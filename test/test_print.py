@@ -23,6 +23,8 @@ from isabelle_theory_agent.store import Forest_Store
 
 READY = M.READY_CLEAN
 CANNOT_EVALUATE = M.CannotEvaluate()
+FULL = fenced_blocks(DOCS / "RENDER_BASELINES.md", "5.")[5][1]     # the line telling the agent to call `construct`
+SHORT = "  Call `construct` to prove."                                   # `Proof_Construction`'s shorter form
 
 
 def failing(*messages: str) -> M.CannotEvaluate:
@@ -56,6 +58,8 @@ class Proof_Construction(jobs.Construction_Job):
     @classmethod
     def title(cls, plural=False): return "proof constructions" if plural else "proof construction"
     def failure_header(self, failure): return "No proof was found:"
+    @classmethod
+    def short_construct_line(cls): return "Call `construct` to prove."     # as `Proof_Job`'s
     async def _run(self): raise NotImplementedError
 
 
@@ -241,12 +245,15 @@ def test_the_root_forms_of_print_md_section_6():
 
 
 def test_the_lines_of_render_baselines_section_5():
-    """RB §5's seven blocks: the default marks' four lines; the two tags, for
+    """RB §5's eight blocks: the default marks' four lines; the two tags, for
     every agent and for the owner alone; the error and notice blocks; a
-    job's failure block; the children header; the summary under a cut-off
-    nesting node."""
-    node_lines, tag_lines, error_block, notice_block, failure_block, children_header, summary = fenced_blocks(
-        DOCS / "RENDER_BASELINES.md", "5.")
+    job's failure block; the line telling the agent to call `construct`;
+    the children header; the summary under a cut-off nesting node."""
+    (node_lines, tag_lines, error_block, notice_block, failure_block, construct_block, children_header,
+     summary) = fenced_blocks(DOCS / "RENDER_BASELINES.md", "5.")
+    c = new_forest()
+    a_ = leaf(Lemma, theory(session(c, "A"), "X", beginning=READY), "lemma", "A", status=READY)
+    assert render(c, a_, focus(a_)) == construct_block
     g = new_forest()                                   # the header: a theory's `imports` over its one lemma, under recall
     gx = theory(session(g, "A"), "X", beginning=READY, ending=READY)
     proven(leaf(Lemma, gx, "lemma", "A", status=READY))
@@ -525,15 +532,17 @@ def test_the_depth_is_how_far_under_a_focus_every_node_is_detailed():
         "    - lemma_R (not evaluated, proof not started)",
     ]
     top = "session_A (incomplete)"
+    def detailed_p(line):                              # lemma_P detailed: the line telling the agent to call `construct`
+        return [*subtree[:3], "    " + line, *subtree[3:]]
     assert render(f, f, focus(x, depth=1)) == [top, *subtree, "- theory_Y (not evaluated)"]
-    assert render(f, f, focus(x, depth=2)) == render(f, f, focus(x, depth=-1)) \
-        == [top, *subtree, "- theory_Y (not evaluated)"]
+    assert render(f, f, focus(x, depth=2)) == [top, *detailed_p(FULL), "- theory_Y (not evaluated)"]
+    assert render(f, f, focus(x, depth=-1)) == [top, *detailed_p(SHORT), "- theory_Y (not evaluated)"]
     assert render(f, f, focus(x, depth=0)) == [
         top, *subtree[:2], "  - section_T (incomplete)", "- theory_Y (not evaluated)"]
     assert render(f, f, focus(s, t, depth=-1)) == [   # several focuses: siblings, an edit's batch
-        top, *subtree, "- theory_Y (not evaluated)"]
+        top, *detailed_p(SHORT), "- theory_Y (not evaluated)"]
     assert render(f, f, focus(f)) == [top]             # the root as the focus: a deleted session's parent
-    assert render(f, f, focus(f, depth=-1)) == [top, *subtree, "- theory_Y (not evaluated)",
+    assert render(f, f, focus(f, depth=-1)) == [top, *detailed_p(SHORT), "- theory_Y (not evaluated)",
                                                  empty("theory_Y")]
 
 
@@ -963,7 +972,8 @@ def test_the_children_header_stands_over_the_children_where_a_keyed_line_was_wri
     k = keyed_section(x, "K")
     leaf(Lemma, k, "lemma", "P", status=READY)
     p_line = "- lemma_P (valid statement, proof not started)"
-    assert render(f, k, RECALL) == ["- section_K (incomplete)", "  parameter: x", "  contents:", "    " + p_line]
+    assert render(f, k, RECALL) == ["- section_K (incomplete)", "  parameter: x", "  contents:", "    " + p_line,
+                                    "    " + FULL]                                     # P at depth 1: detailed
     assert render(f, k, focus(k)) == ["- section_K (incomplete)", "  " + p_line]        # a quickview: no field, no header
     k.evaluation_status_ending = failing("end broke")
     assert render(f, k, OUT_FOCUS) == ["- section_K (failed)", "  Error:", "    end broke"]   # no children shown: no header
@@ -1093,3 +1103,101 @@ def test_the_caption_stands_between_the_id_and_the_mark_where_the_class_answers_
     assert line_of(render(f, f, focus(s)), "section_C") == plain      # beside the path
     assert line_of(render(f, f, BRIEFING), "section_C") == plain
     assert render(f, q, RECALL)[0] == "- lemma_Q (valid statement, proof not started)"    # `Node`'s None
+
+
+# --- the line telling the agent to call `construct` (PRINT.md §2, §4) -------
+
+class Note_Construction(jobs.Construction_Job):
+    """A construction that proves nothing and gives no shorter form."""
+    @classmethod
+    def title(cls, plural=False): return "note constructions" if plural else "note construction"
+    def failure_header(self, failure): return "No note was written:"
+    async def _run(self): raise NotImplementedError
+
+
+class Note(Stub, M.Leaf):
+    construction_job_class = Note_Construction
+    def emit(self, indent, out): raise NotImplementedError
+
+
+class Never_Construction(Proof_Construction):
+    def _check(self): return False                     # the class's own condition refuses every start
+
+
+class Never_Lemma(Lemma):
+    construction_job_class = Never_Construction
+
+
+def ready_theory():
+    f = new_forest()
+    return f, theory(session(f, "A"), "X", beginning=READY, ending=READY)
+
+
+def test_the_line_telling_the_agent_to_call_construct_is_full_once_per_agent_and_node_class():
+    """PRINT.md §2, §4: the framework's sentence the first time the agent
+    sees the line for a node class, the job class's shorter form after it,
+    the full one again for a class that gives none; `recall` alike (the
+    owner's ruling); each agent its own seen set, which a compaction
+    clears."""
+    f, x = ready_theory()
+    a, b = (leaf(Lemma, x, "lemma", n, status=READY) for n in "AB")
+    s = leaf(Standing, x, "lemma", "S", status=READY)
+    n, m = (leaf(Note, x, "note", n, status=READY) for n in "NM")
+    assert render(f, a, focus(a))[1:] == [FULL]
+    assert (M.Forest.ROOT_IDENTITY, "construct Lemma") in agent(f).seen
+    assert render(f, b, focus(b))[1:] == [SHORT]
+    assert render(f, s, focus(s))[1:] == ["  The definition is unverified until termination is proven.", FULL]
+    note = "  Call the `construct` tool to run the note construction."
+    assert render(f, n, focus(n))[1:] == render(f, m, focus(m))[1:] == [note]
+    assert render(f, a, RECALL)[1:] == [SHORT]
+    other = stand_ins.agent(f.conversation, "other", False)
+    assert render(f, a, focus(a), to=other)[1:] == [FULL]
+    agent(f).seen.clear()                              # the context replaced
+    assert render(f, b, focus(b))[1:] == [FULL]
+
+
+def test_no_line_unless_detailed_owed_not_started_not_automatic_and_startable():
+    """PRINT.md §2: only under a detailed node that owes the construction,
+    its job `NOT_STARTED`, automatic construction off, and `can_start()`."""
+    f, x = ready_theory()
+    def under(node): return render(f, node, focus(node))[1:]
+    auto = leaf(Lemma, x, "lemma", "Auto", status=READY)
+    auto.job().auto_construct = True
+    assert under(auto) == []
+    running = leaf(Lemma, x, "lemma", "Running", status=READY)
+    running.job().outcome = jobs.RUNNING
+    assert under(running) == []
+    failed = leaf(Lemma, x, "lemma", "Failed", status=READY)
+    failed.job().outcome = jobs.Failed("no proof")
+    assert under(failed) == ["  No proof was found:", "    no proof"]
+    unchecked = leaf(Lemma, x, "lemma", "Unchecked", status=READY)
+    unchecked.job().outcome = jobs.Succeeded("by simp")
+    assert under(unchecked) == []
+    optional = leaf(Lemma, x, "lemma", "Optional", status=READY)
+    optional.job().compulsory = False
+    assert under(optional) == []
+    never = leaf(Never_Lemma, x, "lemma", "Never", status=READY)
+    assert under(never) == []
+    broken = leaf(Lemma, x, "lemma", "Broken", errors=["e"])
+    assert under(broken) == ["  Error:", "    e"]
+    pending = leaf(Lemma, x, "lemma", "Pending")
+    assert under(pending) == []
+    waiting = leaf(Lemma, x, "lemma", "Waiting", status=READY)
+    assert all("Call" not in line for line in render(f, x, focus(x)))            # out of focus: lines only
+    assert all("Call" not in line for line in render(f, f, BRIEFING))
+    assert under(waiting) == [FULL]                                               # detailed, it gets the line
+
+
+def test_the_line_stands_before_the_children_and_is_not_keyed():
+    """PRINT.md §2: under a nesting node, after the messages and before the
+    children header, the children or the empty node's line; it brings no
+    header."""
+    f, x = ready_theory()
+    u = keyed_section(x, "U", cls=Keyed_Goal_Section)
+    assert render(f, u, focus(u))[1:] == [FULL, empty("section_U")]
+    leaf(Lemma, u, "lemma", "P", status=READY)
+    p_line = "  - lemma_P (valid statement, proof not started)"
+    assert render(f, u, focus(u))[1:] == [SHORT, p_line]
+    u.evaluation_status_ending = failing("end broke")
+    agent(f).seen.clear()
+    assert render(f, u, focus(u))[1:] == ["  Error:", "    end broke", FULL, "  contents:", "  " + p_line]

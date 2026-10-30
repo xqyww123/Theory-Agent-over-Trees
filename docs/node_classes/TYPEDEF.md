@@ -561,8 +561,9 @@ unfinished, and in no group once it is proven.
 `print_fields` (PRINT.md §3) writes the definition, and only under
 `Recall`; wherever it is called the framework writes the two operations'
 messages after it, then the owing line while the definition is
-unverified (§7), then the failure blocks, then the children (PRINT.md
-§2):
+unverified (§7), then the line telling the agent to call `construct`
+while the construction is not started, then the failure blocks, then
+the children (PRINT.md §2):
 
 | mode | `print_fields` writes |
 | --- | --- |

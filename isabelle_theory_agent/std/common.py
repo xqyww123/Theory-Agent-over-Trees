@@ -737,6 +737,10 @@ class Proof_Job(jobs.Construction_Job):
     def title(cls, plural=False):
         return "proof constructions" if plural else "proof construction"
 
+    @classmethod
+    def short_construct_line(cls):
+        return "Call `construct` to prove."
+
     def _failure_sentence(self, failure: Failed, without_assertion: str) -> str:
         """§3's sentence over a failure's message, the node by its shown id:
         the node's `refutation_sentence` when the failure is the agent's

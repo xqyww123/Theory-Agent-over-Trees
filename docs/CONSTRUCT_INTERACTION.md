@@ -218,7 +218,8 @@ not.
 | `start(owner)` | framework, synchronous | called only when `can_start()`: records the owner; drops the node's evaluation job, clearing the stored check; sets `RUNNING`; stores the node in a transaction of its own; spawns the run |
 | `forked(name, args)` | framework, for a `_run` whose work is ML's | the class's callback `name` called with `(args, id)`, `id` fresh, under which the callback forks the work through `fork_job` (§3.3); returns the report's errors — none when the work passed — and its product, None when it yielded none; a cancellation meanwhile takes the id out of the table and cancels the work |
 | `cancel(reason)` | framework, synchronous | detaches the run, drains its question queue (§3.4), sets `NOT_STARTED`, cancels the task; `reason` is `NODE_DELETED`, `NODE_AMENDED` or `CONTEXT_CHANGED` when the framework cancels, and the owner is then told, even when the owner deleted or amended the node itself; `cancel_construct` passes `None`, and nothing is told |
-| wording | class, overridable defaults from `title` | `starting_notice(ids)`, `cancelling_notice(ids)` — `ids` the nodes' ids in their shortest form (§5) —, `answered_notice`, `owned_by_another_refusal`, `finished_notification(outcome)`, `cancelled_notification(reason)` |
+| wording | class, overridable defaults from `title` | `starting_notice(ids)`, `cancelling_notice(ids)` — `ids` the nodes' ids in their shortest form (§5) —, `answered_notice`, `owned_by_another_refusal`, `finished_notification(outcome)`, `cancelled_notification(reason)`, `short_construct_line()` — the line telling the agent to call `construct` once it has seen `construct_line()` for the node's class (PRINT.md §2), by default `construct_line()` itself |
+| `construct_line()` | framework, class method | the line telling the agent to call `construct`, the first time it sees it for the node's class (PRINT.md §2): ``Call the `construct` tool to run the {title}.`` |
 | `failure_header(failure)` | method, abstract | the header of its failure block (§6), printed when the outcome is `FAILED`; asked of the job, so that a class may name what its node owes; `None` prints nothing |
 
 The defaults, for the title `proof construction`: `Started the proof
@@ -767,6 +768,12 @@ framework's `ConstructNotSupported`, `ConstructOwnedByAnother`,
   that, `needs your answer, call \`check_construct\` to see it` — in
   every rendering, the briefing included, to the owner only, until the
   answer is accepted.
+- **The line telling the agent to call `construct`.** Under a detailed
+  node that owes its construction (§3.1), the job `NOT_STARTED`, its
+  automatic construction off and `can_start()` true (§3.2): the
+  framework's `construct_line()` the first time the agent sees it for
+  the node's class, the job class's `short_construct_line()` after
+  (PRINT.md §2, §4).
 - **The failure blocks.** When a node is detailed (PRINT.md §2), unless
   an operation the node's jobs depend on is an obstacle — its
   `job_operation_status()` `cannot_evaluate` (§3.1) —, the framework

@@ -1022,3 +1022,12 @@ async def test_tat_mixfix_refuses_a_malformed_symbol_as_the_build_does(std_harne
     assert tat == [expected for _, _, expected in READ_TEXTS], said
     assert [said[i][1] for i in range(len(READ_TEXTS))] == [
         "ok" if v == "ok" else "refused: Malformed command syntax" for v in tat], said
+
+
+def test_the_proof_job_s_short_construct_line_is_section_3_s():
+    """§3's table: `Proof_Job`'s shorter form of the line telling the agent
+    to call `construct` (PRINT.md §2), which `Define`'s job inherits."""
+    [row] = [cells for cells in table_rows(DOCS / "node_classes" / "COMMON.md", "3.")
+             if cells[0] == "`short_construct_line`"]
+    sentence = row[1].split("``")[1]
+    assert common.Proof_Job.short_construct_line() == define.Define_Proof_Job.short_construct_line() == sentence

@@ -636,18 +636,20 @@ async def test_a_quotient_type_is_defined_its_setup_closed_and_a_proof_checked(s
         [one, _, _, _] = fenced_blocks(QT, "8.")
         recalled = await session.call_tool("recall", {"node_id": "quotient_type_fset"})
         lines = text_of(recalled).splitlines()
-        assert not recalled.isError and lines[:11] == [
+        construct_line = common.Proof_Job.short_construct_line()
+        assert not recalled.isError and lines[:14] == [
             "- quotient_type_fset (unverified definition, proof not started)", *("  " + line for line in one), "  " + OWING_LINE,
+            "  " + construct_line,
             "  - lift_definition_fempty (unverified definition, proof not started)", '    fempty :: "\'a fset" is "[]"',
-            "    " + LD_OWING_LINE,
+            "    " + LD_OWING_LINE, "    " + construct_line,
             "  - lift_definition_fmember (unverified definition, proof not started)",
-            '    fmember :: "\'a ⇒ \'a fset ⇒ bool" is "λx xs. x ∈ set xs"', "    " + LD_OWING_LINE,
+            '    fmember :: "\'a ⇒ \'a fset ⇒ bool" is "λx xs. x ∈ set xs"', "    " + LD_OWING_LINE, "    " + construct_line,
             "  - lemma_fmember_fempty (valid statement, proof not started)"], lines
         recalled = await session.call_tool("recall", {"node_id": "quotient_type_fract"})       # no child: the empty node's line
         assert not recalled.isError and text_of(recalled).splitlines() == [
             "- quotient_type_fract (unverified definition, proof not started)",
             '  \'a fract ("_ ratio" [21] 21) = "\'a :: idom × \'a" / partial: "λ(a, b) (c, d). b ≠ 0 ∧ d ≠ 0 ∧ a * d = c * b"',
-            "  Rational numbers, as fractions with a non-zero denominator", "  " + OWING_LINE_PARTIAL,
+            "  Rational numbers, as fractions with a non-zero denominator", "  " + OWING_LINE_PARTIAL, "  " + construct_line,
             "  " + M.EMPTY_NODE.format(id="quotient_type_fract")], text_of(recalled)
         # the theory rendered as §5 shows, with `sorry`, and its body read back whole under what it imports
         rendered = C.render(forest)

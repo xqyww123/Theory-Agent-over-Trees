@@ -467,20 +467,21 @@ async def test_a_function_is_lifted_the_option_tried_and_a_proof_constructed(std
         lines = text_of(recalled).splitlines()
         assert not recalled.isError and lines == [
             "- lift_definition_dl_tl_opt (unverified definition, proof not started)", *("  " + line for line in tl_opt_block),
-            "  " + OWING_LINE], lines
+            "  " + OWING_LINE, "  " + common.Proof_Job.short_construct_line()], lines
         recalled = await session.call_tool("recall", {"node_id": "theory_X"})       # the nodes at depth 2: no `english`, no option,
         shown = text_of(recalled).splitlines()                                       # no owing line (PRINT §2)
-        assert not recalled.isError and shown[5:16] == [
-            "    - lift_definition_dl_rev (unverified definition, proof not started)",
-            '      dl_rev :: "\'a dlist ⇒ \'a dlist" is rev',
-            "    - lift_definition_dl_cons (unverified definition, proof not started)", "      " + cons_block[0],
-            "    - lift_definition_dl_tl_opt (unverified definition, proof not started)",
-            "      " + tl_opt_block[0].removeprefix("(code_dt) "),
-            "    - lift_definition_dl_length (unverified definition, proof not started)",
-            '      dl_length :: "\'a dlist ⇒ nat" is length',
-            "    - lift_definition_dl_wrap (unverified definition, proof not started)",
-            '      dl_wrap :: "\'a dlist ⇒ \'a dlist dlist" is "λxs. [xs]"',
-            "  - lemma_uses_the_definitions (valid statement, proof not started)"], shown
+        assert not recalled.isError and shown[6:18] == [
+            "      " + common.Proof_Job.short_construct_line(),
+            "      - lift_definition_dl_rev (unverified definition, proof not started)",
+            '        dl_rev :: "\'a dlist ⇒ \'a dlist" is rev',
+            "      - lift_definition_dl_cons (unverified definition, proof not started)", "        " + cons_block[0],
+            "      - lift_definition_dl_tl_opt (unverified definition, proof not started)",
+            "        " + tl_opt_block[0].removeprefix("(code_dt) "),
+            "      - lift_definition_dl_length (unverified definition, proof not started)",
+            '        dl_length :: "\'a dlist ⇒ nat" is length',
+            "      - lift_definition_dl_wrap (unverified definition, proof not started)",
+            '        dl_wrap :: "\'a dlist ⇒ \'a dlist dlist" is "λxs. [xs]"',
+            "    - lemma_uses_the_definitions (valid statement, proof not started)"], shown
         # the theory rendered as §5 shows, with `sorry`, and its body read back whole under what it imports
         rendered = C.render(forest)
         file = rendered.files[C.Path("TAT_Suite/X.thy")]

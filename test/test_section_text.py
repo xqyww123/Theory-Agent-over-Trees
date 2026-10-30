@@ -26,6 +26,7 @@ from isabelle_theory_agent.exceptions import (
     GRAMMARS, DuplicateName, InvalidField, InvalidName, RawASTError, UnexpectedChildren)
 from isabelle_theory_agent.jobs import NOT_STARTED, PASSED
 from isabelle_theory_agent.std import section, text as text_module
+from isabelle_theory_agent.std.common import Proof_Job
 from isabelle_theory_agent.std.section import USE_A_LOWER_LEVEL, Section
 from isabelle_theory_agent.std.text import Text
 from isabelle_theory_agent.store import Forest_Store
@@ -428,7 +429,8 @@ async def test_headings_and_passages_pass_the_state_through(std_conversation):
         lines = text_of(recalled).splitlines()
         assert lines[0] == recall_heading[0] and lines[1:3] == recall_heading[1:3], lines
         assert lines[3].startswith("  - lemma_rev_rev (valid statement, ") and lines[4:6] == recall_heading[4:6]
-        assert lines[6] == recall_heading[6] and lines[7].startswith("    - lemma_rev_length (valid statement, ")
+        assert lines[6] == "    " + Proof_Job.short_construct_line()               # lemma_rev_rev not started
+        assert lines[7] == recall_heading[6] and lines[8].startswith("    - lemma_rev_length (valid statement, ")
     rendered = C.render(forest)
     file = rendered.files[C.Path("TAT_Suite/TAT_Std_ST.thy")]
     [heading_text, passage_text] = fenced_blocks(DOC, "5.")

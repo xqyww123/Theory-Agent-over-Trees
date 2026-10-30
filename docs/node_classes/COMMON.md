@@ -361,15 +361,15 @@ the node's jobs depend on while it runs — leaving `ready`, or rewriting
 it on a rerun; a block's ending, written after a child edit, is no such
 operation when the goal opens on the beginning. Overriding it to
 continue on the new context and repair the stored proof is the AoA
-round's (OPEN_QUESTIONS §2). Its sentences name the node by its id and
-so read the same for every class (the rest are the framework's defaults
-from `title`):
+round's (OPEN_QUESTIONS §2). Its sentences read the same for every
+class (the rest are the framework's defaults from `title`):
 
 | situation | |
 | --- | --- |
 | `finished_notification`, success | `` `theory_X.lemma_P` is proven. `` |
 | `finished_notification`, failure | `` No proof of `theory_X.lemma_P` was found: `` + the message; with an assertion, `Failed to prove that <assertion>:` + the message; a refutation, with a refutation sentence, `<refutation sentence>:` + the message |
 | `failure_header` | `No proof was found:`; with an assertion, `Failed to prove that <assertion>:`; a refutation, with a refutation sentence, `<refutation sentence>:` |
+| `short_construct_line` | ``Call `construct` to prove.`` — the line telling the agent to call `construct` once it has seen the framework's full sentence for the node's class (PRINT.md §2) |
 
 The assertion is the hook `failed_assertion(shown_id)` of
 `With_Proof_Obligations` — what the construction was to prove, the node

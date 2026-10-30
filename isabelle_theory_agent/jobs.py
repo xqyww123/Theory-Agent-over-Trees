@@ -438,6 +438,19 @@ class Construction_Job(ABC):
         started`."""
         return phrased(cls, ids, "Automatically started the", "; call `check_construct` before you exit")
 
+    @final
+    @classmethod
+    def construct_line(cls) -> str:
+        """The framework's line telling the agent to call `construct`, the
+        first time the agent sees it for the node's class (PRINT.md §2)."""
+        return f"Call the `construct` tool to run the {cls.title()}."
+
+    @classmethod
+    def short_construct_line(cls) -> str:
+        """The same line after that; the full one unless the class gives a
+        shorter form."""
+        return cls.construct_line()
+
     def answered_notice(self) -> str:
         return f"Answered the {self.title()} on `{self.shown_id}`; call `check_construct` before you exit."
 

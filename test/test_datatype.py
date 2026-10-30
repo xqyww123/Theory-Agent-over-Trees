@@ -443,14 +443,15 @@ async def test_a_definition_runs_and_a_refused_one_is_an_obstacle(std_conversati
         assert isinstance(sort_broken._status, M.CannotEvaluate) and "linorder" in sort_broken._status.messages[0].unicode
         recalled = await session.call_tool("recall", {"node_id": "theory_TAT_Std_A"})      # the nodes at depth 1: no `english`
         shown = text_of(recalled).splitlines()
-        assert not recalled.isError and shown[2:15] == [
-            "  - datatype_list (complete)", "    " + one[0],
-            "  - datatype_expr_bexp (complete)", *("    " + line for line in two[:2]),
-            "  - datatype_either (complete)", '    (\'a, \'b) either (infixr "⊕" 60) = L "\'a" | R "\'b"',
-            "  - datatype_bot (complete)", '    (\'a :: linorder) bot ("_⇩⊥" [21] 21) = Bot | Val "\'a" ("«_»" [21] 21)',
-            "  - datatype_q (complete)", '    \'a q = N | Q "\'a ⇒ \'a q" (binder "QQ" 10)',
-            "  - codatatype_stream (complete)", "    " + failed[1].strip()], shown
-        assert shown[15] == "  - lemma_uses_the_syntax (valid statement, proof not started)", shown
+        assert not recalled.isError and shown[1:16] == [
+            "  imports: Main", "  declarations:",
+            "    - datatype_list (complete)", "      " + one[0],
+            "    - datatype_expr_bexp (complete)", *("      " + line for line in two[:2]),
+            "    - datatype_either (complete)", '      (\'a, \'b) either (infixr "⊕" 60) = L "\'a" | R "\'b"',
+            "    - datatype_bot (complete)", '      (\'a :: linorder) bot ("_⇩⊥" [21] 21) = Bot | Val "\'a" ("«_»" [21] 21)',
+            "    - datatype_q (complete)", '      \'a q = N | Q "\'a ⇒ \'a q" (binder "QQ" 10)',
+            "    - codatatype_stream (complete)", "      " + failed[1].strip()], shown
+        assert shown[16] == "    - lemma_uses_the_syntax (valid statement, proof not started)", shown
         recalled = await session.call_tool("recall", {"node_id": "datatype_stream"})       # §8's last example whole
         assert not recalled.isError and text_of(recalled).splitlines() == failed, text_of(recalled)
     rendered = C.render(forest)

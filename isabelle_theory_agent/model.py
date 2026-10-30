@@ -942,7 +942,8 @@ class Node(ABC):
         """The line at `indent` — the id, the caption after a colon, the mark
         and the framework's tags inside the parentheses — then
         `print_fields` (never in the briefing), the
-        messages, the owing line, the failure blocks, the children — one
+        messages, the owing line, the line telling the agent to call
+        `construct`, the failure blocks, the children — one
         level deeper, or two under the children header when a keyed line
         was written and the class answers one; for a nesting node with no
         children, where they would be shown, the empty node's line, unless
@@ -962,6 +963,7 @@ class Node(ABC):
         keyed = mode is not BRIEFING and self.print_fields(below, out, mode, depth)
         keyed |= self._print_messages(below, out, mode, depth)
         self._print_owing_line(below, out, mode, depth)
+        self._print_construct_line(below, out, mode, depth)
         keyed |= self._print_failures(below, out, mode, depth)
         children = self._children_to_print(mode, depth)
         empty = (isinstance(self, NonLeaf_Node) and not self.sub_nodes and _shows_children(mode, depth)
@@ -1007,6 +1009,25 @@ class Node(ABC):
         line = self.owing_line()
         if line is not None:
             out.write(INDENT * indent + line + "\n")
+
+    @final
+    def _print_construct_line(self, indent: int, out: TextIO, mode: PrintMode, depth: int) -> None:
+        """The line telling the agent to call `construct` (PRINT.md §2), under
+        a detailed node that owes its construction, the job `NOT_STARTED`,
+        automatic construction off, `can_start()`: the framework's sentence
+        the first time the agent sees it for the node class, the job class's
+        shorter form after, `recall` alike (§4)."""
+        owed = self._unfinished() if self.detailed(mode, depth) else None
+        if not isinstance(owed, Unfinished_Construction):
+            return
+        job = owed.job
+        if job.outcome is not NOT_STARTED or job.auto_construct or not job.can_start():
+            return
+        seen = self.forest().agent.seen
+        key = (Forest.ROOT_IDENTITY, f"construct {type(self).__name__}")
+        line = job.short_construct_line() if key in seen else job.construct_line()
+        seen.add(key)
+        out.write(INDENT * indent + line + "\n")
 
     @final
     def _print_failures(self, indent: int, out: TextIO, mode: PrintMode, depth: int) -> bool:

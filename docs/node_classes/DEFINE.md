@@ -669,13 +669,16 @@ The sum of the naturals from i to N
 ```
 
 After the fields the framework writes the evaluation's messages
-(PRINT.md §3–§4) and, while the node is unverified, its owing line (§7),
-wherever the node is detailed. A focus in a quickview writes no field,
-so there the owing line stands under the mark alone:
+(PRINT.md §3–§4), while the node is unverified its owing line (§7), and,
+while its construction is not started, the line telling the agent to
+call `construct` (PRINT.md §2), wherever the node is detailed. A focus
+in a quickview writes no field, so there the two lines stand under the
+mark alone — the first time the agent sees a `Define` owing a proof:
 
 ```
 - definition_sum_upto (unverified definition, proof not started)
   The definition is unverified until termination is proven.
+  Call the `construct` tool to run the proof construction.
 ```
 
 A node under `recall` that owes nothing — a `fun` —, and one whose

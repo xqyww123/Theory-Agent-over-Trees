@@ -390,6 +390,17 @@ framework's (PRINT.md §2):
     Sledgehammer timed out on every prover.
 ```
 
+The line telling the agent to call `construct` (PRINT.md §2) — the
+framework's sentence, composed from the job's title, the first time the
+agent sees it for the node class; after that, the job class's shorter
+form, which is the full sentence unless the class gives one
+(CONSTRUCT_INTERACTION §3.2):
+
+```
+- lemma_A (valid statement, proof not started)
+  Call the `construct` tool to run the proof construction.
+```
+
 The children header, over a nesting node's children where a keyed line
 stands under its line (PRINT.md §2) — the phrase the class's, `Theory`'s
 here (node_classes/SESSION_AND_THEORY.md §4), the colon and the level

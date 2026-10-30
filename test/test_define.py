@@ -651,9 +651,10 @@ def test_print_fields_writes_the_definition_and_english_by_depth():
         assert fields(p, M.RECALL, 1) == layout[:-1]
     me = stand_ins.agent(f.conversation)
     evaluated(p, SEQUENTIAL, "pat_completeness auto", None)
-    assert f.render(p, M.Relative_Focus(frozenset({p}), 0), me).splitlines() == quickview      # a focus: the owing line alone
+    # a focus: the owing line, then the line telling the agent to call `construct`
+    assert f.render(p, M.Relative_Focus(frozenset({p}), 0), me).splitlines() == quickview
     evaluated(fib, *FUN)
-    assert f.render(fib, M.RECALL, me).splitlines() == valid
+    assert f.render(fib, M.RECALL, me).splitlines() == valid           # no open obligation: no line telling the agent to call `construct`
     for node in (p, fib):
         evaluated(node, None, status=M.NOT_EVALUATED)                        # back to nodes no walk reached
     inv(f)
@@ -792,7 +793,8 @@ async def test_the_three_forms_are_defined_and_the_open_goals_held(std_conversat
         recalled = await session.call_tool("recall", {"node_id": "definition_sum_upto"})
         assert not recalled.isError and text_of(recalled).splitlines() == [
             "- definition_sum_upto (unverified definition, proof not started)", *("  " + line for line in layout),
-            "  The definition is unverified until termination is proven."], text_of(recalled)
+            "  The definition is unverified until termination is proven.", "  " + common.Proof_Job.short_construct_line()], \
+            text_of(recalled)
         recalled = await session.call_tool("recall", {"node_id": "definition_fib"})
         assert not recalled.isError and text_of(recalled).splitlines() == valid, text_of(recalled)
     rendered = C.render(forest)

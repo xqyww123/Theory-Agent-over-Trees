@@ -19,7 +19,7 @@ class Relative_Focus:                       # the quickview: every node of `node
 class Recall: ...                           # the recalled node and what is under it
 PrintMode = Out_Focus | Briefing | Relative_Focus | Recall
 
-def print(self, indent: int, out: TextIO, mode: PrintMode, depth: int) -> None         # the framework's: the line, print_fields, the messages, the owing line, the jobs' blocks, the children header, the children, the summary
+def print(self, indent: int, out: TextIO, mode: PrintMode, depth: int) -> None         # the framework's: the line, print_fields, the messages, the owing line, the line telling the agent to call `construct`, the jobs' blocks, the children header, the children, the summary
 def print_fields(self, indent: int, out: TextIO, mode: PrintMode, depth: int) -> bool  # the class's: its fields, answering whether it wrote a keyed line (§2); nothing and false by default
 def children_header(self) -> str | None                                                # the class's: the phrase over its children where a keyed line stands above them (§2); None by default
 def mark(self, mode: PrintMode, depth: int) -> str                                     # the framework's default (§1); a class may override
@@ -99,14 +99,16 @@ own document's.
 ## 2. What each mode prints
 
 The framework writes the line at `indent`, calls `print_fields` at
-`indent + 1`, writes the messages, the owing line and the blocks
-(below), then the children at `depth + 1`: at `indent + 1`, directly
+`indent + 1`, writes the messages, the owing line, the line telling
+the agent to call `construct` and the blocks (below), then the children
+at `depth + 1`: at `indent + 1`, directly
 under what was written, unless a **keyed line** stands among it — a
 line carrying a key and a colon, its value on the line (`imports:
 Main`) or on the lines below (`description:`, an `Error:` or `Notice:`
 header, a failure block's header over its message); a field written
-bare, such as `english`, the owing line and a failure header closed
-with a period are none —, when the
+bare, such as `english`, the owing line, the line telling the agent to
+call `construct` and a failure header closed with a period are none —,
+when the
 framework first writes the **children header**, the phrase the class's
 `children_header()` answers and a colon, at `indent + 1`, and the
 children one level deeper. `print_fields` answers whether it wrote a
@@ -144,12 +146,20 @@ empty `nodes`, a node of `nodes` outside the rendered node, and one
 under another node of `nodes`.
 
 The descent is the framework's; what a class writes under its line is
-the class's, by mode and depth (§3). Six more things the framework
+the class's, by mode and depth (§3). Seven more things the framework
 writes under a line: after `print_fields`, the operations' messages
 (§3); then, when the node is detailed, the **owing line**, the one
 sentence the class's `owing_line()` answers about what the node still
 owes — `None` on `Node`; a class that defines answers one while its
-definition is unverified (node_classes/COMMON.md §3) —; and then
+definition is unverified (node_classes/COMMON.md §3) —; then, when the
+node is detailed, owes its construction (`_unfinished()` an
+`Unfinished_Construction`), the job is `NOT_STARTED`, its automatic
+construction is off, and `can_start()` holds (CONSTRUCT_INTERACTION
+§3.2), the line telling the agent to call `construct`: the framework's
+`construct_line()`, ``Call the `construct` tool to run the proof
+construction.``, the first time the agent sees it for the node's class,
+and the job class's `short_construct_line()` after that, `recall`
+included (§4); and then
 (CONSTRUCT_INTERACTION §6), when the
 node is detailed, unless an operation the node's jobs depend on is an
 obstacle — its `job_operation_status()` `cannot_evaluate`
@@ -180,12 +190,13 @@ the count alone past five; no period:
 ```
 
 The summary appears under `Recall` alone, never in a quickview or the
-briefing; the owing line and the blocks appear wherever the node is
-detailed — a focus, or `Recall` below depth 2 — and never in the
+briefing; the owing line, the line telling the agent to call
+`construct` and the blocks appear wherever the node is detailed — a
+focus, or `Recall` below depth 2 — and never in the
 briefing, which writes nothing under a line but the empty forest's hint
 (§6) and the empty node's line.
 
-The sixth: a nesting node with no children, in a mode that shows its
+The seventh: a nesting node with no children, in a mode that shows its
 children — `Briefing`, `Relative_Focus`, `Recall` while `depth < 3` —
 writes where its children would go the **empty node's line**, its id the
 one its own line prints, under the children header when there is one —
@@ -217,7 +228,8 @@ its own document names, a short form or nothing deeper — and answers
 whether a line it wrote is keyed (§2); under
 `Relative_Focus` and `Out_Focus` it writes nothing, the framework
 writing the operations' messages (below) and, for a focus, its owing
-line and its jobs' blocks (§2); `Briefing` calls nothing. What `Session` and `Theory` write
+line, the line telling the agent to call `construct` and its jobs'
+blocks (§2); `Briefing` calls nothing. What `Session` and `Theory` write
 is node_classes/SESSION_AND_THEORY.md §4, what `Theorem` writes
 node_classes/THEOREM.md §8.
 
@@ -255,13 +267,20 @@ writing the thing it adds a key of its own choosing, and before writing
 it checks; `Conversation.forget(key)` removes a key from every agent's
 set. The framework keys each own operation's messages (§3)
 `(identity, "beginning")` and `(identity, "ending")` on a nesting node
-and `(identity, None)` on a leaf — those three keys are the framework's,
-a class chooses others — and the status setter discards the key at
-every write, so a run's messages show again after every run, identical
-or not. Every rendering that writes the thing records it, `Recall` included,
+and `(identity, None)` on a leaf, and the status setter discards the key
+at every write, so a run's messages show again after every run,
+identical or not. Those three keys are the framework's, and so is every
+key under the forest root's identity, `Forest.ROOT_IDENTITY`: `(0,
+"background")` (CONSTRUCT_INTERACTION §5) and, per node class, `(0,
+"construct <class name>")`, the class's Python name, for the line
+telling the agent to call `construct` (§2); the root has no operations,
+so only a compaction clears these. A class chooses any other key. Every
+rendering that writes the thing records it, `Recall` included,
 so a quickview after a `recall` does not repeat it; a class checks the
 set to keep a quickview from repeating itself, never to abridge a
-rendering the agent asked for in depth. A deleted node's keys stay
+rendering the agent asked for in depth — save the line telling the
+agent to call `construct`, which `Recall` writes in its short form too
+once the agent has seen the full one for the class. A deleted node's keys stay
 behind, harmlessly: the number of a deleted node is never handed out
 again (`store.next_identity` only grows), and an amend keeps the replaced
 node's identity on purpose (MCP_SPECIFICATION §3.1), the key following

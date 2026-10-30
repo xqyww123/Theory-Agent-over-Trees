@@ -297,7 +297,7 @@ def _background_line(forest: Forest, agent: Agent) -> str:
     words = [f"{len(ids)} {cls.title(plural=len(ids) > 1)}" for _, cls, ids in groups]
     total = sum(len(ids) for _, _, ids in groups)
     line = f"{series(words, 'and')} {'are' if total > 1 else 'is'} running in the background"
-    key = (0, "background")
+    key = (Forest.ROOT_IDENTITY, "background")
     if key in agent.seen:
         return line + "."
     agent.seen.add(key)
