@@ -31,7 +31,13 @@ text the file carries; revised 2026-10-28 with the unused-variable check
 (ai-artifacts/UNUSED_TERM_VARIABLE_PLAN.md): §3's `open_goal`, §4's check
 and its sentence, and the type-parameter sentence ending "but it is not
 used"; implemented the same day for `Theorem` and `Inductive`, `Locale`'s
-part not implemented.
+part not implemented; revised 2026-10-31 with `Inductive`'s `monos`
+(INDUCTIVE.md §6, §7; ai-artifacts/MONOS_PLAN.md): §3's `Inductive` among
+the classes that define, `_check()` and `_unfinished` by `owes_proof()`,
+the construction and check loops `TAT_Proof_Obligation` exports, the
+setup holding a built task; §5's reserved trailing underscore and
+`monos` among the recorded choices, decided again when it no longer
+works; implemented the same day, `Locale`'s part not implemented.
 
 The plugin `Isabelle_Std` (MODULE_STRUCTURE §4.5) carries the node
 classes of Isabelle's standard commands (INDEX.md). What they share is
@@ -149,13 +155,17 @@ block, `None` being no operation of a block, as it refuses
 `Beginning_Proof_Obligation` on a leaf (PLUGIN_SYSTEM §5).
 `Proof_Obligation` derives from `With_Proof_Obligations`, the base of
 every class whose commands open proof obligations — `Define`'s open up
-to two, on two commands (DEFINE.md) —, which holds what the proofs'
-standing decides for every such class: the mark's three words and `mark`
-(the mark, below), `proof_text()` (the emission, below),
-`_carries_job_from` (the amend, below) and the hook `owes_proof()` —
-true by default, `Define`'s whether an obligation is open —; it derives
-from `Node`, so that its abstract methods, `goal_structure()` and
-`message()`, are enforced. `Theorem` and `LiftDefinition` derive from
+to two, on two commands (DEFINE.md); `Inductive`'s one per lemma among
+the monotonicity facts its evaluation supplies (INDUCTIVE.md) —, which
+holds what the
+proofs' standing decides for every such class: the mark's three words
+and `mark` (the mark, below), `proof_text()` (the emission, below),
+`_carries_job_from` (the amend, below), the hook `owes_proof()` — true
+by default, `Define`'s whether an obligation is open, `Inductive`'s
+whether its `monos` records a lemma — and `_unfinished`, the
+framework's (CONSTRUCT_INTERACTION §3.1) when the node owes a proof and
+`None` otherwise; it derives from `Node`, so that its abstract methods,
+`goal_structure()` and `message()`, are enforced. `Theorem` and `LiftDefinition` derive from
 `Proof_Obligation` (THEOREM.md, LIFT_DEFINITION.md), `Typedef` and
 `QuotientType` from `Beginning_Proof_Obligation` (TYPEDEF.md,
 QUOTIENT_TYPE.md); `Interpretation` and `Sublocale` are expected to derive from
@@ -294,7 +304,18 @@ identity (THEOREM.md §6).
 **The jobs.** `Proof_Job` and `Proof_Check` are `Proof_Obligation`'s
 `construction_job_class` and `evaluation_job_class`, their callbacks
 `TAT.Proof_Obligation.construct` and
-`TAT.Proof_Obligation.check`.
+`TAT.Proof_Obligation.check`. A class with several goals subclasses
+them: `Define`'s jobs call these two callbacks, its construction once
+per open obligation (DEFINE.md §7); `Inductive`'s call callbacks of
+their own, one call per job, which open its goals from the input slot before the fork and run the list work
+`TAT_Proof_Obligation` exports (INDUCTIVE.md §7) — the construction
+loop, each goal's construction in turn under its setup, stopping at the
+first give-up, its report one proof per goal in order or the failed
+goal's index with the give-up, which `constructions_from_wire` reads;
+and the check loop, every goal's stored proof replayed in order, a goal
+without one failing it. The ML setup holds a built AoA task: the
+Python side sends a task's name and payload, or none for AoA's `usual`,
+and `TAT_Proof_Obligation` builds it as it unpacks the setup.
 
 `Proof_Job`: `title()` is `proof construction`, `title(plural=True)`
 `proof constructions`; `compulsory` is true, so the node is finished
@@ -350,6 +371,7 @@ construction, with no sentence of its own:
 
 | the node | `_check()` |
 | --- | --- |
+| owes no proof — `owes_proof()` false | false: nothing to prove |
 | no proof — `NOT_STARTED` or `FAILED` | true |
 | `SUCCEEDED`, the proof check `PASSED` | false: it is proven |
 | `SUCCEEDED`, no proof check yet or one `RUNNING` | false: the proof is checked first |
@@ -380,7 +402,8 @@ failure's kind is `refute` —, `None` by default, which leaves a
 refutation's sentences those of any failure. `Theorem` names no
 assertion, and its refutation sentence is `` `theory_X.lemma_P` may
 not hold `` (THEOREM.md §7); the classes that define name both: `Define`
-for the failed obligation (DEFINE.md §7), `Typedef` for its set
+for the failed obligation (DEFINE.md §7), `Inductive` for the failed
+lemma's monotonicity (INDUCTIVE.md §7), `Typedef` for its set
 (TYPEDEF.md §7), `QuotientType` for its relation (QUOTIENT_TYPE.md §7),
 `LiftDefinition` for its term (LIFT_DEFINITION.md §7).
 
@@ -468,7 +491,8 @@ self.goal_structure()`; a class may override the answer, saying in its
 own document why its goal is not decided by those fields alone. No
 class's `gen` reads the replaced node for it; `Define`'s reads it for
 `failed_obligation`, which goes with the outcome, under the same
-question (DEFINE.md §7). `Theorem`'s is its
+question (DEFINE.md §7), `Inductive`'s for `failed_obligation` and
+`monos` (INDUCTIVE.md §4). `Theorem`'s is its
 statement, names included (THEOREM.md §4); `Typedef`'s is
 `type_parameters` and `set` (TYPEDEF.md §4); `LiftDefinition`'s is
 `type` and `is` (LIFT_DEFINITION.md §4).
@@ -502,11 +526,12 @@ one of eleven ways, plus the tags of CONSTRUCT_INTERACTION §6
 (THEOREM.md §7).
 
 A class that defines — `Typedef`, `LiftDefinition`, `QuotientType`,
-`Define` — sets a third word, `unverified_word`, `unverified
+`Define`, `Inductive` — sets a third word, `unverified_word`, `unverified
 definition`: its definition is valid only once its obligation is
 discharged, so under `ready` the first slot is `valid_word` alone, the
 proof slot left out, when the node owes no proof — its `owes_proof()`
-false, `Define`'s with no open obligation (DEFINE.md §7), or `proof`
+false, `Define`'s with no open obligation (DEFINE.md §7), `Inductive`'s
+with no lemma in its `monos` (INDUCTIVE.md §7), or `proof`
 `SUCCEEDED` and the proof check `PASSED` — and `unverified_word` with
 the proof slot's word while it does; `proven` never stands on such a
 line, `valid definition` saying it. Such a line reads one of eleven
@@ -528,9 +553,9 @@ subgoal, for which nothing is recorded, passes through `async_prove`'s
 short circuit (above) — and replays it without
 searching; the `aoa` method is `Minilang_AoA.Minilang_AoA`'s, which
 `TAT_Std.TAT_Std` imports, the theory the plugin has every theory of the
-forest import — it also registers the AoA tasks `Define`'s
-constructions run under (PLUGIN_SYSTEM §1; SESSION_AND_THEORY §2;
-DEFINE.md §7). The plugin's compile hook for AoA's proof stores,
+forest import — it also registers the AoA tasks `Define`'s and
+`Inductive`'s constructions run under (PLUGIN_SYSTEM §1;
+SESSION_AND_THEORY §2; DEFINE.md §7; INDUCTIVE.md §7). The plugin's compile hook for AoA's proof stores,
 `remove_proof_stores_of_no_tree` (COMPILATION.md §5), is `common.py`'s.
 
 **The blocks.** The jobs' blocks — the framework prints them after
@@ -1006,7 +1031,13 @@ names read, under `constants[i].name`: the field check of `Define`
   does not. A name Isabelle reads in a term — a variable's, a
   constructor's, a selector's — does not end with an underscore, since
   Isabelle marks internal names that way (`Name.is_internal`) and
-  refuses one in a term (`Name.reject_internal`); a fact's name may.
+  refuses one in a term (`Name.reject_internal`); a fact's name may. A
+  name the agent gives a fact of the target does not end with an
+  underscore either: such names are reserved for the facts the plugin
+  generates, `Inductive`'s lemmas (INDUCTIVE.md §6). Two authored names
+  stay free to: an `Inductive` rule's name, which the command binds
+  under the predicate's name (`ev.zero_`), and a premise's name, bound
+  inside the proof alone.
 - A refused name's sentence carries the framework's grammar text
   (`GRAMMARS`, RENDER_BASELINES §2): `InvalidName` renders it after the
   noun of its grammar, `InvalidField` after `must be`, the noun of what
@@ -1032,12 +1063,14 @@ names read, under `constants[i].name`: the field check of `Define`
   command's options — `Define`'s `definition`, `function (sequential,
   no_partials)` or `function` (DEFINE.md §6), `Typedef`'s
   `setup_lifting` (TYPEDEF.md §6), `LiftDefinition`'s `(code_dt)`
-  (LIFT_DEFINITION.md §6), `Inductive`'s `for` clause (INDUCTIVE.md §6)
-  — is decided once per set of the
-  authored fields it depends on, and recorded: the class's message
-  carries the recorded choice, `None` until an evaluation has recorded
-  one — on a fresh node, on the one an amend makes, after evaluations
-  that all failed —; under `None` the
+  (LIFT_DEFINITION.md §6), `Inductive`'s `for` clause and its `monos`
+  (INDUCTIVE.md §6) — is decided once per set of the
+  authored fields it depends on, `monos` aside (below), and recorded:
+  the class's message carries the recorded choice, `None` until an
+  evaluation has recorded one — on a fresh node, on the one an amend
+  makes, after evaluations that all failed; `Inductive`'s `monos` alone
+  goes with the outcome an amend carries (INDUCTIVE.md §4), since its
+  lemmas are the goals the carried proofs prove —; under `None` the
   evaluation decides — a first form tried and a second on its refusal;
   a command tried once and kept exactly when accepted; a heuristic on
   the authored fields that decides where it can and, where it cannot, a
@@ -1046,12 +1079,15 @@ names read, under `constants[i].name`: the field check of `Define`
   choice;
   under a
   recorded choice it runs that alone, and a refusal is the operation's
-  failure, never a switch. So the text the evaluation ran is the text
-  the file carries, but for the bodies of the formal comments inside its
-  Isabelle text, which the file carries translated (COMPILATION.md §3)
-  and Isabelle's term reader skips; a re-evaluation under a changed context never
-  changes it, and a decision that costs failed trials or a probe costs
-  them once. A proof attempt whose success depends on the context —
+  failure, never a switch — but for `Inductive`'s `monos`, which names
+  facts of other nodes an upstream change can remove: a refusal under it
+  has the evaluation decide again, as under `None`, and the new record
+  replaces it (INDUCTIVE.md §6). So the text the evaluation ran is the
+  text the file carries, but for the bodies of the formal comments
+  inside its Isabelle text, which the file carries translated
+  (COMPILATION.md §3) and Isabelle's term reader skips; `monos` aside, a
+  re-evaluation under a changed context never changes it, and a decision
+  that costs failed trials or a probe costs them once. A proof attempt whose success depends on the context —
   `Define`'s `pat_completeness auto` and `lexicographic_order` — is no
   such choice: it runs at every evaluation.
 

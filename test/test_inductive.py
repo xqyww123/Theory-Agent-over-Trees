@@ -1,16 +1,20 @@
 """`Inductive` (node_classes/INDUCTIVE.md): with no Isabelle, the schema and
 the descriptions (§2, §3), `gen` and the field check (§4), the definition
 as the node holds, stores and prints it (§1, §8), the node's name (§9),
-the message, the status and the recorded fixed parameters (§6), the mark
-(§7), the emitted text (§5); on a raw ML process, the detection of the
-fixed parameters (§6); through the std harness, the evaluation (§6), the
-callback alone, `recall` (§8), the rendered file (§5) and the products
-of the definition a proof cites.
+the message, the status and the recorded fixed parameters and `monos`
+(§6), the texts, the mark, the jobs and the carry (§4, §7), the emitted
+text (§5); on a raw ML process, the detection of the fixed parameters and
+the monotonicity facts (§6); through the std harness, the evaluation
+(§6), the callback alone, `recall` (§8), the rendered file (§5), the
+products of the definition a proof cites, and the lemmas recorded,
+constructed, checked and emitted (§5–§7).
 Run: python -m pytest test/test_inductive.py
 """
 
 import io
 import json
+import re
+from dataclasses import replace
 
 import jsoncomment
 import pytest
@@ -21,12 +25,14 @@ import test_session_theory as ts
 from baselines import DOCS, fenced_blocks, fenced_lines
 from harness import text_of
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
+from IsaMini.AoA.model import Role_Major, Role_Worker
+from IsaMini.AoA.task import TASK_REGISTRY
 from isabelle_theory_agent import compile as C, edit, isabelle_driver, model as M
-from isabelle_theory_agent.exceptions import InvalidField, InvalidName, RawASTError
-from isabelle_theory_agent.jobs import PASSED, Succeeded
+from isabelle_theory_agent.exceptions import InvalidField, InvalidName, RawASTError, ordinal
+from isabelle_theory_agent.jobs import NOT_STARTED, PASSED, RUNNING, Failed, Succeeded
 from isabelle_theory_agent.std import common, inductive, statement
 from isabelle_theory_agent.std.common import Variable_With_Syntax
-from isabelle_theory_agent.std.inductive import Inductive, Inductive_Rule
+from isabelle_theory_agent.std.inductive import Inductive, Inductive_Rule, Mono_Lemma, Monos
 from isabelle_theory_agent.std.statement import Variable
 from isabelle_theory_agent.store import Forest_Store
 from ml_process import ROOT, ml_process, ml_string, read_back
@@ -34,7 +40,7 @@ from std_forest import KINDS, assert_a_missing_row_is_refused_at_start, field_ch
 from test_descriptions import descriptions
 from test_model import locked, run
 from test_session_theory import Forest_Under_Test, session, theory
-from test_theorem import lemma
+from test_theorem import BAD, INVALID, lemma, with_proof
 
 table = ts.table                    # the fake state slot table and the fake wire, per test
 DI = DOCS / "node_classes" / "INDUCTIVE.md"
@@ -58,6 +64,13 @@ EVEN_ODD = definition(rule("zero", "even 0"), rule("even_suc", "even (Suc n)", p
                       rule("odd_suc", "odd (Suc n)", premises=("even n",)),
                       constants=({"name": "even", "type": "nat ⇒ bool"}, {"name": "odd", "type": "nat ⇒ bool"}),
                       english="Even and odd naturals")
+
+# §5's lemma, as the evaluation prints it (measured)
+MYORF_LEMMA = Mono_Lemma(
+    IsaTerm.from_agent("ev_mono_"), IsaTerm.from_agent("⟦P1 ≤ Q1; P2 ≤ Q2⟧ ⟹ myorf P1 P2 ≤ myorf Q1 Q2"),
+    tuple(Variable(IsaTerm.from_agent(v), IsaTerm.from_agent("bool")) for v in ("P1", "Q1", "P2", "Q2")),
+    IsaTerm.from_agent("myorf"), (0, 1), None)
+NO_MONOS = [[], []]                 # the empty set on the wire
 
 
 def renamed(raw, name):
@@ -118,7 +131,7 @@ def test_gen_keeps_the_definition_normalised_as_isaterms_and_names_the_node():
     assert refl == Inductive_Rule(term("refl"), "Every element reaches itself", (), (), term("star r x x"))
     assert step == Inductive_Rule(term("step"), "A rule", (Variable(term("x"), term("'a")), Variable(term("y"), None)),
                                   (term("r x y"), term("star r y z")), term("star r x z"))
-    assert p.fixed_parameters is None and p.message()[3] is None          # nothing recorded yet (§1, §6)
+    assert p.fixed_parameters is None and p.monos is None and p.message()[4:] == (None, None)   # nothing recorded (§1, §6)
     (q, c) = insert(f, x, 1, [EVEN_ODD, EVEN_ODD | {"kind": "coinductive", "constants": [{"name": "ev"}, {"name": "od"}]}])
     assert q.name == "even_and_odd" and f.id_of(q) == "inductive_even_and_odd"
     assert c.kind == "coinductive" and f.id_of(c) == "coinductive_ev_and_od"
@@ -177,12 +190,15 @@ def test_the_field_check_refuses_as_section_4_says():
 # --- the store (§1) ------------------------------------------------------------
 
 def test_the_definition_is_stored_and_read_back_as_it_was(tmp_path):
-    """Every field, the recorded one `None`, `[]` or names, each loading as
-    itself; a missing row refused at start."""
+    """Every field, the recorded ones `None`, empty or set — `monos` with an
+    equation and a lemma —, each loading as itself; a missing row refused
+    at start."""
     path = tmp_path / "TAT.sqlite"
     f, x = forest(STAR, renamed(STAR_LAST, "walk"), EVEN_ODD, store=Forest_Store(path, ts.stand_ins.log()))
     star, last, even_odd = x.sub_nodes
     star.fixed_parameters, last.fixed_parameters = (term("r"),), ()
+    star.monos, last.monos = Monos((term("myor_def"),), (MYORF_LEMMA,)), Monos((), ())
+    star.failed_obligation = MYORF_LEMMA.goal()
     with f.store.transaction():
         for n in x.sub_nodes:
             f._store_node(n)
@@ -194,17 +210,23 @@ def test_the_definition_is_stored_and_read_back_as_it_was(tmp_path):
          "premises": ["r x y", "star r y z"], "conclusion": "star r x z"}]
     assert rows["fixed_parameters"] == ["r"] and f.store.fields(last.identity)["fixed_parameters"] == []
     assert f.store.fields(even_odd.identity)["fixed_parameters"] is None
+    assert rows["monos"] == {"equations": ["myor_def"], "lemmas": [MYORF_LEMMA.image()]}
+    assert rows["failed_obligation"] == MYORF_LEMMA.goal() and f.store.fields(last.identity)["monos"] == {
+        "equations": [], "lemmas": []}
+    assert f.store.fields(even_odd.identity)["monos"] is None
     f.store.close()
 
     def held(n):
-        return n.name, n.kind, n.english, n.constants, n.inductive_rules, n.fixed_parameters
+        return (n.name, n.kind, n.english, n.constants, n.inductive_rules, n.fixed_parameters, n.monos,
+                n.failed_obligation)
     before = [held(n) for n in x.sub_nodes]
     f2 = Forest_Under_Test(store=Forest_Store(path, ts.stand_ins.log()), kinds=KINDS)
     loaded = f2.sub_nodes[0].sub_nodes[0].sub_nodes
     f2.store.close()
     assert [held(n) for n in loaded] == before and loaded[1].fixed_parameters == () and loaded[2].fixed_parameters is None
-    assert_a_missing_row_is_refused_at_start(path, star.identity,
-                                             ("english", "constants", "inductive_rules", "fixed_parameters"))
+    assert loaded[0].monos == Monos((term("myor_def"),), (MYORF_LEMMA,)) and loaded[2].monos is None
+    assert_a_missing_row_is_refused_at_start(path, star.identity, ("english", "constants", "inductive_rules",
+                                                                   "fixed_parameters", "monos", "failed_obligation"))
 
 
 def test_a_node_stored_with_a_bad_field_loads_and_the_field_check_refuses_it(tmp_path):
@@ -231,9 +253,10 @@ def notices():
 def test_eval_opr_sends_the_definition_and_records_the_parameters(monkeypatch):
     """§6: the callback with the input slot, the resulting slot and the
     message, in the order pinned; a clean answer records the parameters run
-    — `[]` as `[]` — and the notice its variables call for; Isabelle's
-    messages an obstacle, the record untouched and sent again; the mark's
-    three words; an amend's node sends None."""
+    — `[]` as `[]` —, `monos`, and the notice its variables call for;
+    Isabelle's messages an obstacle, the records untouched and sent again;
+    the mark's words; an amend's node sends no parameters and, its goal
+    structure kept, the `monos` it carried."""
     f = Forest_Under_Test(kinds=KINDS)
     (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [
         renamed(STAR_LAST, "walk"), EVEN_ODD, definition(rule("refl", "two x x r"), rule("step", "two x z r s",
@@ -242,47 +265,50 @@ def test_eval_opr_sends_the_definition_and_records_the_parameters(monkeypatch):
     (x,) = s.sub_nodes
     last, even_odd, two, star = x.sub_nodes
     calls = []
-    answers = {"refl": [[], [["r"], []]], "zero": [[], [[], ["n"]]]}
+    answers = {"refl": [[], [["r"], [], NO_MONOS]], "zero": [[], [[], ["n"], NO_MONOS]]}
     refusal = "\n".join(line.strip() for line in fenced_blocks(DI, "8.")[2][8:])     # §8's, `⟦…⟧` in it
 
     async def call(conversation, name, args):
         calls.append((name, args))
-        first_rule = args[2][2][0][0]
-        constant = args[2][1][0][0]
+        first_rule = args[2][1][0]
+        constant = args[2][2][0][0]
         if constant in ("walk", "two"):
-            return [[], [[], ["r"] if constant == "walk" else ["r", "s"]]]
-        return answers[first_rule] if args[2][3] is None else [[ascii_of_unicode(refusal)], None]   # Isabelle's spelling
+            return [[], [[], ["r"] if constant == "walk" else ["r", "s"], NO_MONOS]]
+        return answers[first_rule] if args[2][4] is None else [[ascii_of_unicode(refusal)], None]   # Isabelle's spelling
     monkeypatch.setattr(isabelle_driver, "call", call)
-    star.fixed_parameters = (term("x"),)                                       # an earlier run's record, refused now
+    star.fixed_parameters, star.monos = (term("x"),), Monos((), ())            # an earlier run's record, refused now
     run(x.evaluate_to(None, False))
     assert [name for name, _ in calls] == ["TAT.Inductive.evaluate"] * 4
     assert [args[:2] for _, args in calls] == [(n.state.to_msgpack(), n.resulting_state().to_msgpack())
                                                for n in (last, even_odd, two, star)]
     assert calls[3][1][2] == star.message() == (
-        "inductive", [("star", "('a \\<Rightarrow> 'a \\<Rightarrow> bool) \\<Rightarrow> 'a \\<Rightarrow> 'a \\<Rightarrow> bool", None)],
-        [("refl", "star r x x", [], []), ("step", "star r x z", ["r x y", "star r y z"], [])], ["x"])
+        "inductive", ["refl", "step"],
+        [("star", "('a \\<Rightarrow> 'a \\<Rightarrow> bool) \\<Rightarrow> 'a \\<Rightarrow> 'a \\<Rightarrow> bool", None)],
+        [("star r x x", [], []), ("star r x z", ["r x y", "star r y z"], [])], ["x"], ([], []))
+    assert star.message()[2:4] == star.goal_structure()
     assert isinstance(star._status, M.CannotEvaluate) and [m.unicode for m in star._status.messages] == [refusal]
-    assert star.fixed_parameters == (term("x"),) and star.mark(M.BRIEFING, 0) == "failed"
+    assert star.fixed_parameters == (term("x"),) and star.monos == Monos((), ())
+    assert star.mark(M.BRIEFING, 0) == "invalid definition"
     one, two_names, two_constants = notices()
-    assert last.fixed_parameters == () and last.message()[3] == []
+    assert last.fixed_parameters == () and last.message()[4] == [] and last.monos == Monos((), ())
     assert isinstance(last._status, M.Ready) and [m.unicode for m in last._status.messages] == [
         one[0].replace("`star`", "`walk`")]
     assert [m.unicode for m in two._status.messages] == [two_names[0].replace("`star`", "`two`")]
     assert [m.unicode for m in even_odd._status.messages] == [two_constants[0].replace("`r`", "`n`")]
-    assert last.mark(M.BRIEFING, 0) == "complete" and last.is_finished() and last._unfinished() is None
+    assert last.mark(M.BRIEFING, 0) == "valid definition" and last.is_finished() and last._unfinished() is None
     (t,) = insert(f, x, 4, [renamed(STAR, "later")])
-    assert t.mark(M.BRIEFING, 0) == "not evaluated" and t.message()[3] is None
+    assert t.mark(M.BRIEFING, 0) == "not evaluated, proof not started" and t.message()[4:] == (None, None)
     # the record kept through a refusal is sent again; an amend's node sends None, and its clean answer records
     calls.clear()
     run(tm._invalidate(star))
     run(x.evaluate_to(None, False))
-    assert [args[2][3] for _, args in calls] == [["x"]] and star.fixed_parameters == (term("x"),)
+    assert [args[2][4:] for _, args in calls] == [(["x"], ([], []))] and star.fixed_parameters == (term("x"),)
     (star2,) = run(locked(f, edit.amend(star, [STAR])))
-    assert star2.fixed_parameters is None and star2.message()[3] is None
+    assert star2.fixed_parameters is None and star2.message()[4:] == (None, ([], []))
     calls.clear()
     run(x.evaluate_to(None, False))
-    assert [args[2][3] for _, args in calls if args[2][1][0][0] == "star"] == [None]
-    assert star2.fixed_parameters == (term("r"),) and star2._status == M.READY_CLEAN and star2.message()[3] == ["r"]
+    assert [args[2][4] for _, args in calls if args[2][2][0][0] == "star"] == [None]
+    assert star2.fixed_parameters == (term("r"),) and star2._status == M.READY_CLEAN and star2.message()[4] == ["r"]
     assert f.store.fields(star2.identity)["fixed_parameters"] == ["r"]
 
 
@@ -296,26 +322,30 @@ def test_the_notice_s_three_forms():
 
 def test_the_two_spellings_are_kept_apart(monkeypatch):
     """The message in Isabelle ASCII; the answer read from it; the stored
-    rows, the record, the notice and the recall line in Unicode."""
+    rows, the records — `monos`'s lemma text too —, the notice and the
+    recall line in Unicode."""
     greek = definition(rule("refl", "star ρ x x", for_any=({"name": "ρ", "type": "'α ⇒ 'α ⇒ bool"}, {"name": "x"})),
                        constants=({"name": "star", "type": "('α ⇒ 'α ⇒ bool) ⇒ 'α ⇒ 'α ⇒ bool"},))
     f = Forest_Under_Test(kinds=KINDS)
     (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [greek]})])
     (x,) = s.sub_nodes
     (p,) = x.sub_nodes
-    assert p.message() == ("inductive", [("star", "('\\<alpha> \\<Rightarrow> '\\<alpha> \\<Rightarrow> bool) \\<Rightarrow> '\\<alpha>"
-                                                  " \\<Rightarrow> '\\<alpha> \\<Rightarrow> bool", None)],
-                           [("refl", "star \\<rho> x x", [], [("\\<rho>", "'\\<alpha> \\<Rightarrow> '\\<alpha> \\<Rightarrow> bool"),
-                                                               ("x", None)])], None)
+    assert p.message() == ("inductive", ["refl"], [("star", "('\\<alpha> \\<Rightarrow> '\\<alpha> \\<Rightarrow> bool)"
+                                                            " \\<Rightarrow> '\\<alpha> \\<Rightarrow> '\\<alpha> \\<Rightarrow> bool", None)],
+                           [("star \\<rho> x x", [], [("\\<rho>", "'\\<alpha> \\<Rightarrow> '\\<alpha> \\<Rightarrow> bool"),
+                                                    ("x", None)])], None, None)
 
     async def call(conversation, name, args):
-        return [[], [["\\<rho>"], ["\\<sigma>"]]]
+        return [[], [["\\<rho>"], ["\\<sigma>"], [["myor_def"], [MYORF_LEMMA.wire()]]]]
     monkeypatch.setattr(isabelle_driver, "call", call)
     run(x.evaluate_to(None, False))
-    assert p.fixed_parameters is not None and p.fixed_parameters[0].unicode == "ρ" and p.message()[3] == ["\\<rho>"]
+    assert p.fixed_parameters is not None and p.fixed_parameters[0].unicode == "ρ" and p.message()[4] == ["\\<rho>"]
     assert [m.unicode for m in p._status.messages] == [inductive.notice([term("σ")], [term("star")])]
     assert "`σ`" in p._status.messages[0].unicode
     assert f.store.fields(p.identity)["fixed_parameters"] == ["ρ"]
+    assert MYORF_LEMMA.wire()[1] == "\\<lbrakk>P1 \\<le> Q1; P2 \\<le> Q2\\<rbrakk> \\<Longrightarrow> myorf P1 P2 \\<le> myorf Q1 Q2"
+    assert p.monos == Monos((term("myor_def"),), (MYORF_LEMMA,)) and p.message()[5] == (["myor_def"], [MYORF_LEMMA.wire()])
+    assert f.store.fields(p.identity)["monos"]["lemmas"][0]["statement"] == "⟦P1 ≤ Q1; P2 ≤ Q2⟧ ⟹ myorf P1 P2 ≤ myorf Q1 Q2"
     assert f.store.fields(p.identity)["inductive_rules"][0]["for_any"][0] == {"name": "ρ", "type": "'α ⇒ 'α ⇒ bool"}
     assert fields(p, M.RECALL, 1)[1][0] == "    star :: ('α ⇒ 'α ⇒ bool) ⇒ 'α ⇒ 'α ⇒ bool for ρ"
     assert fields(p, M.RECALL, 1)[1][1] == "    refl: star ρ x x for x"
@@ -324,7 +354,7 @@ def test_the_two_spellings_are_kept_apart(monkeypatch):
 # --- what it prints (§8) -----------------------------------------------------
 
 def test_print_fields_writes_the_definition_and_english_by_depth():
-    layout, notice, failed = fenced_blocks(DI, "8.")
+    layout, notice, failed, *_ = fenced_blocks(DI, "8.")
     f, x = forest(STAR)
     (star,) = x.sub_nodes
     star.fixed_parameters = (term("r"),)
@@ -364,11 +394,11 @@ def test_print_fields_writes_the_definition_and_english_by_depth():
 # --- emission (§5) ------------------------------------------------------------
 
 def test_the_emitted_text_is_section_5_s():
-    [block] = fenced_blocks(DI, "5.")
+    [block, _] = fenced_blocks(DI, "5.")
     f, x = forest(STAR)
     (star,) = x.sub_nodes
     x.keywords = frozenset()
-    star.fixed_parameters = (term("r"),)
+    star.fixed_parameters, star.monos = (term("r"),), Monos((), ())
     assert emitted(star) == block
     star.fixed_parameters = ()
     assert emitted(star)[1] == block[1].replace(" for r where", " where")
@@ -377,6 +407,7 @@ def test_the_emitted_text_is_section_5_s():
                                           constants=({"name": "alw"},), english="Always", kind="coinductive"),
                                EVEN_ODD])
     c.fixed_parameters, eo.fixed_parameters = (term("P"),), ()
+    c.monos = eo.monos = Monos((), ())
     assert emitted(c) == ["text ‹Coinductive ‹alw›. Always.›", "coinductive alw for P where",
                           '  step: "alw P xs" if "P (xs 0)"', "    ―‹Sums of ‹n²›.›"]
     assert emitted(eo)[:4] == ["text ‹Inductive ‹even› and ‹odd›. Even and odd naturals.›",
@@ -385,23 +416,328 @@ def test_the_emitted_text_is_section_5_s():
     # keywords quoted: a constant's name, a fixed parameter's, a rule's name, a `for_any` variable's name
     (k,) = insert(f, x, 3, [definition(rule("refl", "k r x x", for_any=({"name": "x", "type": "'a"},)),
                                        constants=({"name": "k"},))])
-    k.fixed_parameters = (term("r"),)
+    k.fixed_parameters, k.monos = (term("r"),), Monos((), ())
     x.keywords = frozenset({"k", "refl", "x", "r"})
     assert emitted(k)[1:3] == ['inductive "k" for "r" where', '  "refl": "k r x x" for "x" :: "\'a"']
     x.keywords = frozenset()
     # a nullary rule: its conclusion and its premise bare (an identifier)
     (n,) = insert(f, x, 4, [definition(rule("b", "Q", premises=("P",)), constants=({"name": "Q"},))])
-    n.fixed_parameters = ()
+    n.fixed_parameters, n.monos = (), Monos((), ())
     assert emitted(n)[1:3] == ["inductive Q where", "  b: Q if P"]
     # the first type a rule's `for_any` gives a parameter; no rule's `for` keeps it
     (t,) = insert(f, x, 5, [definition(rule("a", "tc r x x", for_any=({"name": "r"}, {"name": "x"})),
                                        rule("b", "tc r x x", for_any=({"name": "r", "type": "T1"},)),
                                        rule("c", "tc r x x", for_any=({"name": "r", "type": "T2"},)),
                                        constants=({"name": "tc"},))])
-    t.fixed_parameters = (term("r"),)
+    t.fixed_parameters, t.monos = (term("r"),), Monos((), ())
     assert emitted(t)[1:] == ['inductive tc for r :: T1 where', '  a: "tc r x x" for x', "    ―‹A rule.›",
                               '| b: "tc r x x"', "    ―‹A rule.›", '| c: "tc r x x"', "    ―‹A rule.›"]
     inv(f)
+
+
+# --- the obligations, the jobs and the texts (§7) -------------------------------
+
+EV = definition(rule("zero", "ev 0", english="Zero is even"),
+                rule("suc", "ev (Suc n)", english="The successor of an even number is even",
+                     premises=("myorf (ev n) (ev n)",)),
+                constants=({"name": "ev", "type": "nat ⇒ bool"},), english="The even numbers")
+FIRST = replace(MYORF_LEMMA, positions=(0,))
+CHOOSE = Mono_Lemma(term("ev_mono_2_"), term("P ≤ Q ⟹ choose c1 P c3 ≤ choose c1 Q c3"),
+                    (Variable(term("c1"), term("bool")), Variable(term("P"), term("bool")),
+                     Variable(term("Q"), term("bool")), Variable(term("c3"), term("bool"))),
+                    term("choose"), (1,), term("bool ⇒ bool ⇒ bool ⇒ bool"))
+PROOF = {"text": "by (auto simp: le_fun_def)", "thread_cpu": 1, "wall": 2}
+PROVED_EV = Succeeded({MYORF_LEMMA.goal(): PROOF})
+
+
+def evaluated(node, monos=Monos((), (MYORF_LEMMA,)), status=M.READY_CLEAN):
+    """The node as an evaluation left it: its records and its status."""
+    node.fixed_parameters, node.monos, node._status = (), monos, status
+
+
+def test_the_texts_are_section_7_s():
+    """§7's blocks: the failed assertion and the refutation sentence — one
+    position, two, the head with its type —, the owing line, and the
+    task's text through the registered task for the major agent, nothing
+    for a worker or the system prompt, the head and the type read from
+    their `ascii`; the ordinals."""
+    [assertions, refutations, owing, task] = fenced_blocks(DI, "7.")
+    f, x = forest(EV)
+    (p,) = x.sub_nodes
+    shown = "theory_X.inductive_ev"
+    for lemma, assertion, refutation in ((FIRST, assertions[0], refutations[0]), (MYORF_LEMMA, assertions[1], None),
+                                         (CHOOSE, assertions[2], refutations[1])):
+        evaluated(p, Monos((), (lemma,)))
+        p.failed_obligation = lemma.goal()
+        assert p.failed_assertion(shown) == assertion
+        assert refutation is None or p.refutation_sentence(shown) == refutation
+    p.failed_obligation = None
+    assert p.failed_assertion(shown) is None and p.refutation_sentence(shown) is None
+    evaluated(p)
+    assert [p.owing_line()] == owing
+    major = TASK_REGISTRY["TAT.monotonicity"](("myorf", [0], None))
+    assert major.task_initial(Role_Major(), True) == major.task_initial(Role_Major(), False) == "\n".join(task) + "\n\n"
+    worker = Role_Worker(target=None)   # type: ignore[arg-type]
+    assert major.task_initial(worker, True) == major.task_system(Role_Major()) == major.task_system(worker) == ""
+    typed = TASK_REGISTRY["TAT.monotonicity"](("choose", [1], ascii_of_unicode("bool ⇒ bool ⇒ bool ⇒ bool")))
+    assert typed.task_initial(Role_Major(), True).splitlines()[0] == (
+        "Your proof goal (given in `proof.yaml`) is to show `choose :: bool ⇒ bool ⇒ bool ⇒ bool` is monotone in its"
+        " second argument.")
+    assert [ordinal(n) for n in (1, 2, 3, 10, 11, 12, 13, 21, 22, 23, 111)] == [
+        "first", "second", "third", "tenth", "11th", "12th", "13th", "21st", "22nd", "23rd", "111th"]
+
+
+def test_the_mark_reads_one_of_eleven_ways():
+    """§7: `Define`'s eleven, state by state, while a lemma is owed; owing
+    none, `valid definition` once evaluated, whatever the job holds."""
+    block = fenced_blocks(DOCS / "node_classes" / "DEFINE.md", "7.")[-1]
+    f, x = forest(EV)
+    (p,) = x.sub_nodes
+    assert p.mark(M.BRIEFING, 0) == "not evaluated, proof not started"
+    evaluated(p)
+    marks = set()
+    for outcome, check, word in [(NOT_STARTED, None, "proof not started"), (RUNNING, None, "proving"),
+                                 (Failed("no"), None, "failed to prove"), (PROVED_EV, None, "unchecked proof"),
+                                 (PROVED_EV, RUNNING, "proof checking"), (PROVED_EV, PASSED, None),
+                                 (PROVED_EV, BAD, "bad proof")]:
+        with_proof(p, M.READY_CLEAN, outcome, check)
+        expected = "valid definition" if word is None else f"unverified definition, {word}"
+        assert p.mark(M.BRIEFING, 0) == expected and (p.owing_line() is None) == (word is None), (outcome, check)
+        marks.add(f"({expected})")
+        with_proof(p, INVALID, outcome, check)
+        assert p.mark(M.BRIEFING, 0) == "invalid definition" and p.owing_line() is None
+        marks.add("(invalid definition)")
+        if outcome is not RUNNING and check is None:
+            with_proof(p, M.NOT_EVALUATED, outcome, check)
+            expected = "not evaluated" if outcome is PROVED_EV else f"not evaluated, {word}"
+            assert p.mark(M.BRIEFING, 0) == expected and p.owing_line() is None
+            marks.add(f"({expected})")
+    assert len(marks) == 11 and marks == set(re.findall(r"\([^)]*\)", "\n".join(block)))
+    evaluated(p, Monos((term("myor_def"),), ()))
+    for outcome, check in ((NOT_STARTED, None), (Failed("no"), None), (PROVED_EV, BAD)):
+        with_proof(p, M.READY_CLEAN, outcome, check)
+        assert p.mark(M.BRIEFING, 0) == "valid definition" and p.owing_line() is None, (outcome, check)
+
+
+def test_a_node_owing_no_lemma_is_finished_and_its_construction_skipped():
+    """COMMON §3's `_check()` table under a lemma; owing none — no record,
+    or a record without a lemma —, `_check()` false and the node finished
+    once evaluated."""
+    f, x = forest(EV)
+    (p,) = x.sub_nodes
+    job = p.job()
+    assert isinstance(job, inductive.Inductive_Proof_Job) and not p.owes_proof() and not job._check()
+    evaluated(p)
+    for outcome, check, expected in ((NOT_STARTED, None, True), (Failed("no"), None, True), (PROVED_EV, PASSED, False),
+                                     (PROVED_EV, None, False), (PROVED_EV, RUNNING, False), (PROVED_EV, BAD, True)):
+        with_proof(p, M.READY_CLEAN, outcome, check)
+        assert job._check() is expected and job.can_start() is expected, (outcome, check)
+    for monos in (Monos((), ()), Monos((term("myor_def"),), ())):
+        evaluated(p, monos)
+        with_proof(p, M.READY_CLEAN, NOT_STARTED)
+        assert not job._check() and not job.can_start() and p.is_finished() and p._unfinished() is None
+
+
+def test_the_construction_is_one_call_and_records_the_lemma_it_failed_on():
+    """§7: `_run` calls `TAT.Inductive.construct` once with the input slot
+    and the record; a give-up on the second lemma records its name, the
+    header naming it; a report of errors alone records none, the header
+    `No proof was found:`; success, one proof per lemma by name,
+    `failed_obligation` cleared and a `PASSED` check attached."""
+    f, x = forest(EV)
+    (p,) = x.sub_nodes
+    monos = Monos((term("myor_def"),), (MYORF_LEMMA, CHOOSE))
+    evaluated(p, monos)
+    job = p.job()
+    calls, reports = [], [([], ["gave_up", [1, "surrender", "No idea."]]), (["Interrupt"], None),
+                          ([], ["gave_up", [1, "surrender", "No idea."]]),
+                          ([], ["proofs", [["by auto", 1, 2], ["by simp", 3, 4]]])]
+
+    async def forked(name, args):
+        calls.append((name, args))
+        return reports[len(calls) - 1]
+    job.forked = forked
+    assert run(job._run()) == Failed("No idea.", "surrender")
+    assert calls == [("TAT.Inductive.construct", (p.state.to_msgpack(), monos.wire()))]
+    assert monos.wire() == (["myor_def"], [MYORF_LEMMA.wire(), CHOOSE.wire()])
+    assert p.failed_obligation == CHOOSE.goal() and p.check_outcome() is None
+    assert job.failure_header(Failed("No idea.")) == (
+        "Failed to prove that `choose :: bool ⇒ bool ⇒ bool ⇒ bool` is monotone in its second argument, as"
+        " `inductive_ev` requires:")
+    assert run(job._run()) == Failed("Interrupt")
+    assert p.failed_obligation is None and job.failure_header(Failed("Interrupt")) == "No proof was found:"
+    assert run(job._run()) == Failed("No idea.", "surrender") and p.failed_obligation == CHOOSE.goal()
+    assert run(job._run()) == Succeeded({MYORF_LEMMA.goal(): {"text": "by auto", "thread_cpu": 1, "wall": 2},
+                                         CHOOSE.goal(): {"text": "by simp", "thread_cpu": 3, "wall": 4}})
+    assert p.failed_obligation is None and p.check_outcome() is PASSED
+    assert len(calls) == 4
+
+
+def test_a_failure_block_stands_only_while_the_lemma_it_names_is_recorded():
+    """§7: the failure block is printed while the record holds the lemma it
+    names — or, for a failure naming none, while a lemma is owed —; once an
+    evaluation decided the record again without it, the header is None and
+    nothing is printed; a node with no record keeps `Proof_Job`'s header."""
+    f, x = forest(EV)
+    (p,) = x.sub_nodes
+    me = stand_ins.agent(f.conversation)
+    failure = Failed("The proof agent ran out of its budget.")
+    focus = M.Relative_Focus(frozenset({p}), 0)
+    assert p.job().failure_header(failure) == "No proof was found:"                   # no record yet
+    evaluated(p, Monos((), (MYORF_LEMMA, CHOOSE)))
+    p.failed_obligation = CHOOSE.goal()
+    with_proof(p, M.READY_CLEAN, failure)
+    assert f.render(p, focus, me).splitlines()[2].startswith("  Failed to prove that `choose :: ")
+    evaluated(p, Monos((), (MYORF_LEMMA,)))                       # decided again, `ev_mono_2_` gone
+    with_proof(p, M.READY_CLEAN, failure)
+    assert p.job().failure_header(failure) is None and p.failed_assertion("x") is None
+    assert f.render(p, focus, me).splitlines() == [
+        "- inductive_ev (unverified definition, failed to prove)",
+        "  The definition is unverified until the monotonicity is proven."]
+    p.failed_obligation = None                                     # a failure naming no lemma
+    assert p.job().failure_header(failure) == "No proof was found:"
+    evaluated(p, Monos((term("myor_def"),), ()))
+    with_proof(p, M.READY_CLEAN, failure)
+    assert p.job().failure_header(failure) is None
+    assert f.render(p, focus, me).splitlines() == ["- inductive_ev (valid definition)"]
+
+
+def test_a_record_decided_again_keeps_a_lemma_by_its_goal_not_its_name(monkeypatch):
+    """§7: a record decided again renumbers its lemmas; the failure block
+    and the stored proofs follow a lemma by its goal — the failed lemma
+    renamed `ev_mono_2_` still heads the block with its texts, a lemma
+    that took its old name neither heads it nor gets its proof."""
+    myimpf = replace(FIRST, head=term("myimpf"), statement=term("P ≤ Q ⟹ myimpf P c2 ≤ myimpf Q c2"),
+                     variables=tuple(Variable(term(v), term("bool")) for v in ("P", "Q", "c2")))
+    myor = replace(myimpf, head=term("myor"), statement=term("P ≤ Q ⟹ myor P c2 ≤ myor Q c2"))
+    f, x = forest(EV)
+    (p,) = x.sub_nodes
+    evaluated(p, Monos((term("myor_def"),), (myimpf,)))
+    p.failed_obligation = myimpf.goal()
+    with_proof(p, M.READY_CLEAN, Failed("A counterexample.", "refute"))
+    header = "`myimpf` may not be monotone in its first argument, which `inductive_ev` requires:"
+    assert p.job().failure_header(p.job().outcome) == header
+    renamed = replace(myimpf, name=term("ev_mono_2_"))
+    evaluated(p, Monos((), (myor, renamed)))                  # `myor_def` gone: `myor` now takes `ev_mono_`
+    assert p.job().failure_header(p.job().outcome) == header
+    evaluated(p, Monos((), (myor,)))                          # the failed lemma gone, its name another's
+    assert p.job().failure_header(p.job().outcome) is None
+    calls = []
+
+    async def call(conversation, name, args):
+        calls.append(args)
+    monkeypatch.setattr(isabelle_driver, "call", call)
+    p.job().outcome = Succeeded({myimpf.goal(): PROOF})      # proved under the name `ev_mono_`
+    evaluated(p, Monos((), (myor, renamed)))
+    run(inductive.Inductive_Proof_Check(p, None)._start())
+    [((_, _, proofs), _)] = calls
+    assert proofs == [None, ("by (auto simp: le_fun_def)", 1, 2)]
+    # row K: one statement at two type instances, two goals
+    at_nat = replace(myimpf, variables=tuple(Variable(v.name, term("nat ⇒ bool")) for v in myimpf.variables))
+    assert at_nat.statement == myimpf.statement and at_nat.goal() != myimpf.goal()
+    evaluated(p, Monos((), (at_nat, renamed)))
+    assert p._failed_lemma() == renamed
+    assert p.job().failure_header(Failed("A counterexample.", "refute")) == header
+
+
+def test_the_check_replays_every_lemma_s_stored_proof_in_one_call(monkeypatch):
+    """§7: one call of `TAT.Inductive.check` with the input slot, the record
+    and each lemma's proof in record order, None for one the product
+    lacks."""
+    f, x = forest(EV)
+    (p,) = x.sub_nodes
+    monos = Monos((), (MYORF_LEMMA, CHOOSE))
+    evaluated(p, monos)
+    calls = []
+
+    async def call(conversation, name, args):
+        calls.append((name, args))
+    monkeypatch.setattr(isabelle_driver, "call", call)
+    p.job().outcome = Succeeded({CHOOSE.goal(): PROOF})
+    check = inductive.Inductive_Proof_Check(p, None)
+    run(check._start())
+    [(name, ((slot, record, proofs), id))] = calls
+    assert (name, slot, record, id) == ("TAT.Inductive.check", p.state.to_msgpack(), monos.wire(), check.id)
+    assert proofs == [None, ("by (auto simp: le_fun_def)", 1, 2)]
+
+
+def test_an_amend_with_the_same_goal_structure_carries_the_record_and_the_proofs():
+    """§4: a renamed rule, a changed `kind` or `english` keeps
+    `goal_structure()` and carries the outcome, `monos` and
+    `failed_obligation` — on the carried node, not yet evaluated, the
+    failure block names the same lemma —; a changed premise, conclusion or
+    constant carries none; `fixed_parameters` is never carried."""
+    f, x = forest(EV)
+    (p,) = x.sub_nodes
+    evaluated(p, Monos((), (MYORF_LEMMA, CHOOSE)))
+    p.failed_obligation = CHOOSE.goal()
+    with_proof(p, M.READY_CLEAN, Failed("gave up", "refute"))
+    for kept in (EV | {"english": "Even naturals"}, EV | {"kind": "coinductive"},
+                 EV | {"inductive_rules": [rule("z", "ev 0", english="Zero"), EV["inductive_rules"][1]]}):
+        (p2,) = run(locked(f, edit.amend(x.sub_nodes[0], [kept])))
+        assert p2.goal_structure() == p.goal_structure() and p2.job().outcome == Failed("gave up", "refute")
+        assert (p2.monos, p2.failed_obligation, p2.fixed_parameters) == (p.monos, CHOOSE.goal(), None)
+        assert p2.message()[5] == p.monos.wire() and p2.job().failure_header(p2.job().outcome) == (
+            "`choose :: bool ⇒ bool ⇒ bool ⇒ bool` may not be monotone in its second argument, which"
+            " `coinductive_ev` requires:" if kept["kind"] == "coinductive" else
+            "`choose :: bool ⇒ bool ⇒ bool ⇒ bool` may not be monotone in its second argument, which"
+            " `inductive_ev` requires:")
+        assert f.store.get(p2.identity, "failed_obligation") == CHOOSE.goal()
+    for changed in (EV | {"inductive_rules": [EV["inductive_rules"][0], rule("suc", "ev (Suc n)", premises=("ev n",))]},
+                    EV | {"inductive_rules": [rule("zero", "ev (0::nat)"), EV["inductive_rules"][1]]},
+                    EV | {"constants": [{"name": "ev"}]}):
+        x.sub_nodes[0].monos, x.sub_nodes[0].failed_obligation = p.monos, CHOOSE.goal()
+        x.sub_nodes[0].job().outcome = PROVED_EV
+        (p3,) = run(locked(f, edit.amend(x.sub_nodes[0], [changed])))
+        assert p3.job().outcome is NOT_STARTED and (p3.monos, p3.failed_obligation) == (None, None), changed
+    inv(f)
+
+
+def test_the_jobs_blocks_and_the_owing_line_print_as_section_8_shows():
+    """§8: a focus's owing line and the line telling the agent to call
+    `construct`; under `recall` the failure block and the refutation block
+    naming the failed lemma; the lemmas never printed."""
+    [*_, quickview, failed, refuted] = fenced_blocks(DI, "8.")
+    f, x = forest(EV)
+    (p,) = x.sub_nodes
+    me = stand_ins.agent(f.conversation)
+    evaluated(p, Monos((), (MYORF_LEMMA,)))
+    assert f.render(p, M.Relative_Focus(frozenset({p}), 0), me).splitlines() == quickview
+    p.failed_obligation = MYORF_LEMMA.goal()
+    with_proof(p, M.READY_CLEAN, Failed(failed[-1].strip()))
+    assert f.render(p, M.RECALL, me).splitlines() == failed
+    f, x = forest(EV | {"inductive_rules": [EV["inductive_rules"][0],
+                                            rule("suc", "ev (Suc n)", english="The successor of an even number is even",
+                                                 premises=("myimpf (ev n) False",))]})
+    (q,) = x.sub_nodes
+    evaluated(q, Monos((), (replace(FIRST, head=term("myimpf")),)))
+    q.failed_obligation = q.monos.lemmas[0].goal()
+    with_proof(q, M.READY_CLEAN, Failed(refuted[-1].strip(), "refute"))
+    assert f.render(q, M.RECALL, stand_ins.agent(f.conversation)).splitlines() == refuted
+    assert "ev_mono_" not in f.render(q, M.RECALL, stand_ins.agent(f.conversation))
+
+
+def test_the_emitted_lemmas_and_monos_line_are_section_5_s():
+    """§5's second block: the lemma in `Theorem`'s long form, `sorry` until
+    the proof stands, `by aoa` for every lemma then; the `monos` line, the
+    equations first; under the empty set no `monos` line."""
+    [_, block] = fenced_blocks(DI, "5.")
+    f, x = forest(EV | {"inductive_rules": [EV["inductive_rules"][0], rule(
+        "suc", "ev (Suc n)", english="The successor of an even number is even",
+        premises=("myorf (ev n) (ev n)", "myor (ev n) False"))]})
+    (p,) = x.sub_nodes
+    x.keywords = frozenset()
+    evaluated(p, Monos((term("myor_def"),), (MYORF_LEMMA,)))
+    assert emitted(p) == block
+    with_proof(p, M.READY_CLEAN, PROVED_EV, PASSED)
+    assert emitted(p) == [*block[:4], "  by aoa", *block[5:]]
+    evaluated(p, Monos((), (MYORF_LEMMA, CHOOSE)))
+    lines = emitted(p)
+    assert lines[5:9] == ["lemma ev_mono_2_:", "  fixes c1 :: bool and P :: bool and Q :: bool and c3 :: bool",
+                          '  shows "P ≤ Q ⟹ choose c1 P c3 ≤ choose c1 Q c3"', "  by aoa"]
+    assert lines[-1] == "monos ev_mono_ ev_mono_2_"
+    evaluated(p, Monos((), ()))
+    assert emitted(p)[1].startswith("inductive ev") and not any(line.startswith("monos") for line in emitted(p))
 
 
 # --- the detection (§6), on a raw ML process ---------------------------------
@@ -417,9 +753,9 @@ DETECT_CASES = r"""
   val top = lthy "";
   val in_L = lthy "locale L = fixes r :: \"'a \<Rightarrow> 'a \<Rightarrow> bool\"\ncontext L begin";
   fun case' recorded label ctxt constants rules =
-    let val definition = ("inductive", map (fn (n, T) => (n, SOME T, NONE)) constants, rules, SOME recorded)
+    let val definition = ("inductive", map (fn (n, T) => (n, SOME T, NONE)) constants, rules, SOME recorded, NONE)
         val args = TAT_Inductive.args ctxt definition recorded
-        val (run, notice) = TAT_Inductive.detect ctxt args (TAT_Inductive.parsed ctxt args)
+        val (run, notice) = TAT_Inductive.detect (TAT_Inductive.read ctxt args) (TAT_Inductive.parsed ctxt args)
     in writeln (label ^ ": [" ^ commas run ^ "] [" ^ commas notice ^ "]") end;
   val case_ = case' [];
   val starT = "('a \<Rightarrow> 'a \<Rightarrow> bool) \<Rightarrow> 'a \<Rightarrow> 'a \<Rightarrow> bool";
@@ -492,10 +828,10 @@ RUN_CASES = r"""
     (Outer_Syntax.parse_text thy0 (K thy0) Position.start text) (Toplevel.make_state (SOME thy0));
   val top = state "";
   fun case' recorded label st constants rules =
-    let val definition = ("inductive", map (fn (n, T) => (n, SOME T, NONE)) constants, rules, recorded)
+    let val definition = ("inductive", map (fn (n, T) => (n, SOME T, NONE)) constants, rules, recorded, NONE)
     in writeln (label ^ ": " ^
       ((case TAT_Inductive.run definition st of
-         TAT_Framework.Accepted (_, (run, notice)) => "Accepted [" ^ commas run ^ "] [" ^ commas notice ^ "]"
+         TAT_Framework.Accepted (_, (run, notice, _)) => "Accepted [" ^ commas run ^ "] [" ^ commas notice ^ "]"
        | TAT_Framework.Refused messages => "Refused " ^ space_implode " | " messages)
        handle ERROR m => "ERROR " ^ m))
     end;
@@ -559,6 +895,183 @@ async def test_the_parse_and_the_unused_variable_check_answer_the_table(std_harn
         "declares `d`, and the field `inductive_rules[2].for_any` declares `c`, but they are not used."], lines
 
 
+# --- the monotonicity facts (§6), on a raw ML process
+
+MONOS_CASES = r"""
+  val thy0 = Context.the_theory (Context.the_generic_context ());
+  fun more st text = fold (Toplevel.command_exception true) (Outer_Syntax.parse_text thy0 (K thy0) Position.start text) st;
+  val st1 = more (Toplevel.make_state (SOME thy0)) (cat_lines [
+    "definition myor :: \"bool \<Rightarrow> bool \<Rightarrow> bool\" where \"myor a b = (a \<or> b)\"",
+    "definition myimp :: \"bool \<Rightarrow> bool \<Rightarrow> bool\" where \"myimp a b = (a \<longrightarrow> b)\"",
+    "fun myorf :: \"bool \<Rightarrow> bool \<Rightarrow> bool\" where \"myorf a b = (a \<or> b)\"",
+    "definition myor2 :: \"bool \<Rightarrow> bool \<Rightarrow> bool\" where \"myor2 = (\<lambda>a b. a \<or> b)\"",
+    "fun myall :: \"('a \<Rightarrow> bool) \<Rightarrow> 'a list \<Rightarrow> bool\" where \"myall P [] = True\" | \"myall P (x # xs) = (P x \<and> myall P xs)\"",
+    "fun pick :: \"nat \<Rightarrow> 'a \<Rightarrow> 'a \<Rightarrow> 'a\" where \"pick 0 a b = a\" | \"pick (Suc k) a b = b\"",
+    "fun wrq :: \"('a \<Rightarrow> bool) \<Rightarrow> 'a \<Rightarrow> bool\" where \"wrq p x = p x\"",
+    "fun le_or :: \"'a::linorder \<Rightarrow> 'a \<Rightarrow> bool \<Rightarrow> bool\" where \"le_or x y b = (x \<le> y \<and> b)\"",
+    "fun h :: \"bool \<Rightarrow> 'b \<Rightarrow> bool\" where \"h b x = b\"",
+    "definition wrap :: \"bool \<Rightarrow> bool\" where \"wrap a = myorf a False\""]);
+  val st_fun = more (Toplevel.make_state (SOME thy0))
+    "fun myor :: \"bool \<Rightarrow> bool \<Rightarrow> bool\" where \"myor a b = (a \<or> b)\"";
+  fun definition kind constants ps rules recorded monos =
+    (kind, map (fn (n, T) => (n, SOME T, NONE)) constants,
+     map (fn (n, c, p) => (n, c, p, map (fn v => (v, NONE)) ps)) rules, recorded, monos);
+  val E = [("ev", "nat \<Rightarrow> bool")];
+  fun one p = (E, [], [("zero", "ev 0", []), ("suc", "ev (Suc n)", [p])]);
+  fun two p1 p2 = (E, [], [("zero", "ev 0", []), ("s1", "ev (Suc n)", [p1]), ("s2", "ev (Suc (Suc n))", [p2])]);
+  fun bare kind (cs, ps, rules) st =
+    let val ctxt = Toplevel.context_of st
+        val d = definition kind cs ps rules NONE NONE
+        val args0 = TAT_Inductive.args ctxt d []
+        val (found, _) = TAT_Inductive.detect (TAT_Inductive.read ctxt args0) (TAT_Inductive.parsed ctxt args0)
+    in TAT_Framework.apply_transition (TAT_Inductive.definition_transition (kind = "coinductive")
+         (TAT_Inductive.args ctxt d found) []) st end;
+  fun lemma_line ({name, statement, variables, head, positions, typ} : TAT_Inductive.lemma) =
+    "  " ^ name ^ ": fixes " ^ space_implode " and " (map (fn (x, T) => x ^ " :: " ^ T) variables) ^
+    " shows " ^ statement ^ " | " ^ head ^ " at " ^ commas (map string_of_int positions) ^
+    (case typ of SOME T => " :: " ^ T | NONE => "");
+  fun show label kind (a as (cs, ps, rules)) recorded monos st =
+    (case TAT_Inductive.run (definition kind cs ps rules recorded monos) st of
+      TAT_Framework.Accepted (_, (_, _, (eqs, lemmas))) =>
+        writeln (cat_lines ((label ^ ": Accepted [" ^ commas eqs ^ "]") :: map lemma_line lemmas))
+    | TAT_Framework.Refused messages =>
+        writeln (label ^ ": Refused, " ^
+          (case bare kind a st of
+            TAT_Framework.Refused own => if own = messages then "the command's own messages" else "OTHER: " ^ hd messages
+          | TAT_Framework.Accepted _ => "the command accepted: " ^ hd messages)));
+  fun case_ label a = show label "inductive" a NONE NONE st1;
+  val _ = case_ "A" (one "myor (ev n) False");
+  val _ = show "A'" "coinductive" (one "myor (ev n) False") NONE NONE st1;
+  val _ = case_ "C" (one "myimp (ev n) False");
+  val _ = case_ "H" (one "ev n = False");
+  val _ = case_ "E" (one "wrap (ev n)");
+  val _ = case_ "I" (one "myor2 (ev n) False");
+  val _ = case_ "K" (two "myall (\<lambda>m. ev m) [n]" "myall (\<lambda>b. b \<and> ev n) [True]");
+  val _ = case_ "L" (one "myorf (ev n) (ev n)");
+  val _ = case_ "O" ([("evr", "(bool \<Rightarrow> bool) \<Rightarrow> nat \<Rightarrow> bool")], [],
+    [("zero", "evr r 0", []), ("suc", "evr r (Suc n)", ["r (evr r n)"])]);
+  val _ = case_ "S1" (one "n \<in> {m. ev m}");
+  val _ = case_ "T" (one "sup (ev n) False");
+  val _ = case_ "X1" ([("pa", "nat \<Rightarrow> nat \<Rightarrow> bool"), ("pb", "nat \<Rightarrow> nat \<Rightarrow> bool")], [],
+    [("a0", "pa 0 0", []), ("b0", "pb 0 0", []),
+     ("main", "pa (length xs) (length ys)",
+       ["\<forall>i<length xs. case_sum (pa \<circ> (f::nat\<Rightarrow>nat)) (pb \<circ> (g::nat\<Rightarrow>nat)) (xs ! i) (ys ! i)"])]);
+  val _ = case_ "X6" (one "case xs of [] \<Rightarrow> True | y # ys \<Rightarrow> ev y");
+  val _ = case_ "X7" (one "pick n (ev n) False");
+  val _ = case_ "X13" (one "sup ev (\<lambda>_. False) n");
+  val _ = case_ "Y2" (one "case n of 0 \<Rightarrow> True | Suc m \<Rightarrow> ev m");
+  val _ = case_ "J2a" ([("evp", "'a list \<Rightarrow> bool")], [], [("nil", "evp []", []), ("cons", "evp (x # xs)", ["myall (wrq evp) [xs]"])]);
+  val _ = case_ "C1" ([("sorted_p", "'a::linorder list \<Rightarrow> bool")], [],
+    [("nil", "sorted_p []", []), ("one", "sorted_p [x]", []), ("cons", "sorted_p (x # y # ys)", ["le_or x y (sorted_p (y # ys))"])]);
+  val _ = case_ "C2" ([("evp", "'a::order list \<Rightarrow> bool")], [],
+    [("nil", "evp []", []), ("cons", "evp (x # xs)", ["case xs of [] \<Rightarrow> True | y # ys \<Rightarrow> evp ys"])]);
+  val _ = case_ "LA" (one "list_all (h (ev n)) (xs :: nat list)");
+  val _ = show "L'" "coinductive" (one "myorf (ev n) (ev n)") NONE NONE st1;
+  val _ = show "U" "inductive" (one "myor (ev n) False") (SOME []) (SOME (["myor_def"], [])) st_fun;
+  val _ = show "V" "inductive" (one "ev n \<and> True") (SOME []) (SOME (["myor_def"], [])) st_fun;
+  fun lemma_about c = {name = "ev_mono_", statement = "P \<le> Q \<Longrightarrow> " ^ c ^ " P c2 \<le> " ^ c ^ " Q c2",
+                       variables = [("P", "bool"), ("Q", "bool"), ("c2", "bool")], head = c, positions = [0], typ = NONE};
+  val _ = show "W" "inductive" (one "myorf (ev n) (ev n)") (SOME []) (SOME ([], [lemma_about "myorg"])) st1;
+  val _ = show "X" "inductive" (one "myor (ev n) False") (SOME []) (SOME ([], [lemma_about "myor"])) st1;
+  val _ = show "Y" "inductive" (one "myor (ev n) False") (SOME []) (SOME ([], [])) st1;
+  val TAT_Framework.Accepted (_, (_, _, (_, K_lemmas))) =
+    TAT_Inductive.run (let val (cs, ps, rules) = two "myall (\<lambda>m. ev m) [n]" "myall (\<lambda>b. b \<and> ev n) [True]"
+                       in definition "inductive" cs ps rules NONE NONE end) st1;
+  val TAT_Framework.Accepted (K_goals, _) = TAT_Inductive.open_lemmas K_lemmas st1;
+  fun admitted (ctxt, _) = can (Proof_Context.get_fact ctxt) (Facts.named "ev_mono_");
+  val _ = writeln ("opened: " ^ commas (map (Value.print_bool o admitted) K_goals));
+  val _ = writeln "MONOS DONE";
+"""
+
+# each row measured by probe (ai-artifacts/probes/monos/rev3), the verdicts its; a lemma's line: its fixes, its
+# statement, then what the texts name
+MONOS_TABLE = [
+    r"A: Accepted [myor_def]",
+    r"A': Accepted [myor_def]",
+    r"C: Refused, the command's own messages",
+    r"H: Refused, the command's own messages",
+    r"E: Refused, the command's own messages",
+    r"I: Accepted []",
+    r"  ev_mono_: fixes P :: bool and Q :: bool and c2 :: bool shows P \<le> Q \<Longrightarrow> myor2 P c2 \<le> myor2 Q c2 | myor2 at 0",
+    r"K: Accepted []",
+    r"  ev_mono_: fixes P :: nat \<Rightarrow> bool and Q :: nat \<Rightarrow> bool and c2 :: nat list shows P \<le> Q \<Longrightarrow> myall P c2 \<le> myall Q c2 | myall at 0 :: (nat \<Rightarrow> bool) \<Rightarrow> nat list \<Rightarrow> bool",
+    r"  ev_mono_2_: fixes P :: bool \<Rightarrow> bool and Q :: bool \<Rightarrow> bool and c2 :: bool list shows P \<le> Q \<Longrightarrow> myall P c2 \<le> myall Q c2 | myall at 0 :: (bool \<Rightarrow> bool) \<Rightarrow> bool list \<Rightarrow> bool",
+    r"L: Accepted []",
+    r"  ev_mono_: fixes P1 :: bool and Q1 :: bool and P2 :: bool and Q2 :: bool shows \<lbrakk>P1 \<le> Q1; P2 \<le> Q2\<rbrakk> \<Longrightarrow> myorf P1 P2 \<le> myorf Q1 Q2 | myorf at 0, 1",
+    r"O: Refused, the command's own messages",
+    r"S1: Refused, the command's own messages",
+    r"T: Accepted [sup_bool_def]",
+    r"X1: Accepted []",
+    r"  pa_mono_: fixes P1 :: nat \<Rightarrow> nat \<Rightarrow> bool and Q1 :: nat \<Rightarrow> nat \<Rightarrow> bool and P2 :: nat \<Rightarrow> nat \<Rightarrow> bool and Q2 :: nat \<Rightarrow> nat \<Rightarrow> bool and c3 :: nat + nat and c4 :: nat shows \<lbrakk>P1 \<le> Q1; P2 \<le> Q2\<rbrakk> \<Longrightarrow> (case c3 of Inl x \<Rightarrow> P1 x | Inr x \<Rightarrow> P2 x) c4 \<le> (case c3 of Inl x \<Rightarrow> Q1 x | Inr x \<Rightarrow> Q2 x) c4 | case_sum at 0, 1",
+    r"  pa_mono_2_: fixes P :: nat \<Rightarrow> nat \<Rightarrow> bool and Q :: nat \<Rightarrow> nat \<Rightarrow> bool and c2 :: nat \<Rightarrow> nat and c3 :: nat and c4 :: nat shows P \<le> Q \<Longrightarrow> (P \<circ> c2) c3 c4 \<le> (Q \<circ> c2) c3 c4 | comp at 0",
+    r"X6: Accepted []",
+    r"  ev_mono_: fixes c1 :: bool and P :: nat \<Rightarrow> nat list \<Rightarrow> bool and Q :: nat \<Rightarrow> nat list \<Rightarrow> bool and c3 :: nat list shows P \<le> Q \<Longrightarrow> (case c3 of [] \<Rightarrow> c1 | x # xa \<Rightarrow> P x xa) \<le> (case c3 of [] \<Rightarrow> c1 | x # xa \<Rightarrow> Q x xa) | case_list at 1",
+    r"X7: Accepted []",
+    r"  ev_mono_: fixes c1 :: nat and P :: bool and Q :: bool and c3 :: bool shows P \<le> Q \<Longrightarrow> pick c1 P c3 \<le> pick c1 Q c3 | pick at 1",
+    r"X13: Accepted []",
+    r"  ev_mono_: fixes P :: nat \<Rightarrow> bool and Q :: nat \<Rightarrow> bool and c2 :: nat \<Rightarrow> bool and c3 :: nat shows P \<le> Q \<Longrightarrow> (P \<squnion> c2) c3 \<le> (Q \<squnion> c2) c3 | sup at 0",
+    r"Y2: Accepted []",
+    r"  ev_mono_: fixes c1 :: bool and P :: nat \<Rightarrow> bool and Q :: nat \<Rightarrow> bool and c3 :: nat shows P \<le> Q \<Longrightarrow> (case c3 of 0 \<Rightarrow> c1 | Suc x \<Rightarrow> P x) \<le> (case c3 of 0 \<Rightarrow> c1 | Suc x \<Rightarrow> Q x) | case_nat at 1",
+    r"J2a: Accepted []",
+    r"  evp_mono_: fixes P :: 'a::type list \<Rightarrow> bool and Q :: 'a::type list \<Rightarrow> bool and c2 :: 'a::type list list shows P \<le> Q \<Longrightarrow> myall P c2 \<le> myall Q c2 | myall at 0",
+    r"  evp_mono_2_: fixes P :: 'a::type list \<Rightarrow> bool and Q :: 'a::type list \<Rightarrow> bool and c2 :: 'a::type list shows P \<le> Q \<Longrightarrow> wrq P c2 \<le> wrq Q c2 | wrq at 0",
+    r"C1: Accepted []",
+    r"  sorted_p_mono_: fixes c1 :: 'a::linorder and c2 :: 'a::linorder and P :: bool and Q :: bool shows P \<le> Q \<Longrightarrow> le_or c1 c2 P \<le> le_or c1 c2 Q | le_or at 2",
+    r"C2: Accepted []",
+    r"  evp_mono_: fixes c1 :: bool and P :: 'a::order \<Rightarrow> 'a::order list \<Rightarrow> bool and Q :: 'a::order \<Rightarrow> 'a::order list \<Rightarrow> bool and c3 :: 'a::order list shows P \<le> Q \<Longrightarrow> (case c3 of [] \<Rightarrow> c1 | x # xa \<Rightarrow> P x xa) \<le> (case c3 of [] \<Rightarrow> c1 | x # xa \<Rightarrow> Q x xa) | case_list at 1",
+    r"LA: Accepted []",
+    r"  ev_mono_: fixes P :: bool and Q :: bool and c2 :: nat shows P \<le> Q \<Longrightarrow> h P c2 \<le> h Q c2 | h at 0",
+    r"L': Accepted []",
+    r"  ev_mono_: fixes P1 :: bool and Q1 :: bool and P2 :: bool and Q2 :: bool shows \<lbrakk>P1 \<le> Q1; P2 \<le> Q2\<rbrakk> \<Longrightarrow> myorf P1 P2 \<le> myorf Q1 Q2 | myorf at 0, 1",
+    r"U: Accepted []",
+    r"  ev_mono_: fixes P :: bool and Q :: bool and c2 :: bool shows P \<le> Q \<Longrightarrow> myor P c2 \<le> myor Q c2 | myor at 0",
+    r"V: Accepted []",
+    r"W: Accepted []",
+    r"  ev_mono_: fixes P1 :: bool and Q1 :: bool and P2 :: bool and Q2 :: bool shows \<lbrakk>P1 \<le> Q1; P2 \<le> Q2\<rbrakk> \<Longrightarrow> myorf P1 P2 \<le> myorf Q1 Q2 | myorf at 0, 1",
+    r"X: Accepted []",
+    r"  ev_mono_: fixes P :: bool and Q :: bool and c2 :: bool shows P \<le> Q \<Longrightarrow> myor P c2 \<le> myor Q c2 | myor at 0",
+    r"Y: Accepted [myor_def]",
+    r"opened: false, true",
+]
+
+
+@pytest.mark.isabelle(deadline=600)
+async def test_the_monotonicity_facts_answer_the_table(std_harness, tmp_path):
+    """§6's steps 3 to 6 through `TAT_Inductive.run`, the input state's
+    theory holding the functions the rules apply: (A) `myor` by
+    `definition`, its equation; (A') the same under `coinductive`; (C) an
+    equation added and the definition still refused, and (H) a head
+    dropped at step 4, and (E) a definition hiding `myorf`, refused at step
+    6, each with the command's own messages; (I) a
+    lambda-form definition the `mono` attribute refuses, a lemma; (K) a
+    head at two type instances, two lemmas, the texts with its type; (L)
+    `myorf` by `fun`, one lemma over two positions; (O) a `for` parameter
+    as head and (S1) a set position, refused; (T) `sup` at `bool`,
+    `sup_bool_def` alone of its entries; (X1) mutual predicates, `comp`
+    refused its definition and `case_sum` over two positions; (X6, X7,
+    Y2) the shapes that ran forever before the fixes; (X13) `sup` at a
+    function type, a lemma; (J2a) a polymorphic predicate, a partial
+    application; (C1, C2) a sorted type variable read back at its sort;
+    (LA) `h` used at `nat` under `list_all`; (L') a `coinductive`
+    definition needing a lemma.  Records that no longer work, decided
+    again: (U) an equation the context no longer has, `myor` now by `fun`,
+    a lemma about `myor`; (V) the same where the command as written goes
+    through, the empty set; (W) a lemma whose constant is gone, refused at
+    its opening, never read as a variable; (Y) the empty set refused, the
+    equation found.  A record that works never decided again: (X) a lemma
+    about `myor` where a decision would take `myor_def`.  Last, the opening function:
+    the second lemma's goal opened with the first admitted."""
+    cases = tmp_path / "monos_cases.ML"
+    cases.write_text(MONOS_CASES)
+    files = ", ".join(ml_string(f) for f in [*DETECT_ML, str(cases)])
+    r = await ml_process(std_harness, f"val _ = in_theory thy0 [{files}];",
+                         logic="Minilang_AoA", base="Minilang_AoA.Minilang_AoA")
+    lines = r.stdout.splitlines()
+    assert r.returncode == 0 and "MONOS DONE" in lines, (r.stdout[-3000:], r.stderr[-3000:])
+    rows = [line for line in lines
+            if re.match(r"[A-Z][A-Za-z0-9']*: |  [a-z_0-9]+_mono_[0-9_]*: |opened: ", line)]
+    assert rows == MONOS_TABLE, rows
+
 # --- the evaluation, in the plugin's run of the harness (§5, §6, §8) --------
 
 ACC = definition(rule("intro", "acc r x", english="Sums of n²", premises=("∀y. r y x ⟶ acc r y",)),
@@ -607,20 +1120,20 @@ async def test_the_definitions_are_made_with_their_parameters_and_their_rules_pr
         (i,) = s.sub_nodes
         star, acc, alw, even_odd, walk, trans, always = i.sub_nodes
         for node in (star, acc, alw, even_odd, walk):
-            assert isinstance(node._status, M.Ready) and node.mark(M.BRIEFING, 0) == "complete", (node.name, node._status)
+            assert isinstance(node._status, M.Ready) and node.mark(M.BRIEFING, 0) == "valid definition", (node.name, node._status)
             assert await node.resulting_state().is_initialized()
         assert [[p.unicode for p in n.fixed_parameters or ()] for n in (star, acc, alw, even_odd, walk)] == [
             ["r"], ["r"], ["P"], [], []]
-        assert all(n.fixed_parameters is not None for n in (star, acc, alw, even_odd, walk))
+        assert all(n.fixed_parameters is not None and n.monos == Monos((), ()) for n in (star, acc, alw, even_odd, walk))
         assert [n._status.messages for n in (star, acc, alw, even_odd)] == [()] * 4
         [one, _, _] = notices()
         assert [m.unicode for m in walk._status.messages] == [one[0].replace("`star`", "`walk`")]
-        [layout, _, _] = fenced_blocks(DI, "8.")
+        [layout, *_] = fenced_blocks(DI, "8.")
         recalled = await session.call_tool("recall", {"node_id": "inductive_star"})
         assert not recalled.isError and text_of(recalled).splitlines() == layout, text_of(recalled)
         rendered = C.render(forest)
         file = rendered.files[C.Path("TAT_Suite/TAT_Std_I.thy")]
-        [block] = fenced_blocks(DI, "5.")
+        [block, _] = fenced_blocks(DI, "5.")
         assert "".join(ascii_of_unicode(line) + "\n" for line in block) in file, file
         assert ascii_of_unicode("coinductive alw :: \"(nat ⇒ bool) ⇒ (nat ⇒ nat) ⇒ bool\" for P :: \"nat ⇒ bool\" where") \
             not in file                                       # `P` takes the first type a rule's `for_any` gives: none
@@ -640,8 +1153,8 @@ async def test_the_definitions_are_made_with_their_parameters_and_their_rules_pr
             resulting = M.Isar_State_Slot.assign(forest.conversation)
             return await isabelle_driver.call(forest.conversation, "TAT.Inductive.evaluate",
                                               (star.state.to_msgpack(), resulting.to_msgpack(),
-                                               (*star.message()[:3], recorded)))
-        assert await evaluate([]) == [[], [[], []]]
+                                               (*star.message()[:4], recorded, ([], []))))
+        assert await evaluate([]) == [[], [[], [], [[], []]]]
         messages, what = await evaluate(["x"])
         assert what is None and len(messages) == 1, messages
         assert messages[0].endswith("Inductive predicate must be applied to parameter(s) x"), messages
@@ -650,8 +1163,8 @@ async def test_the_definitions_are_made_with_their_parameters_and_their_rules_pr
 @pytest.mark.isabelle(deadline=600)
 async def test_refused_definitions_are_obstacles_and_a_record_runs_as_recorded(std_conversation):
     """§6, §8, one theory per obstacle: a conclusion applying no predicate,
-    Isabelle's message as §8 shows under `recall`; a rule needing a
-    monotonicity lemma, the failed proof; the record untouched.  A
+    Isabelle's message as §8 shows under `recall`, the record untouched; a
+    rule needing `myor`'s equation, now supplied and recorded.  A
     recorded `r` under a constant `r :: nat` declared before the node
     later still accepted (step 1 under the record); and the lifted type:
     `star` untyped, `r` typed by a later rule's `for_any`, fixes `star`
@@ -681,7 +1194,7 @@ async def test_refused_definitions_are_obstacles_and_a_record_runs_as_recorded(s
                 ts.theory("TAT_Std_M") | {"children": [renamed(LIFTED, "lstar"), at_b]},
                 ts.theory("TAT_Std_N") | {"children": [sortcase]})]})
         text = text_of(result)
-        assert not result.isError and text.count("Error:") == 4, text
+        assert not result.isError and text.count("Error:") == 3, text
         (s,) = forest.sub_nodes
         j, k, l, m, n = s.sub_nodes
         (unused,) = n.sub_nodes
@@ -692,13 +1205,13 @@ async def test_refused_definitions_are_obstacles_and_a_record_runs_as_recorded(s
         _, ev = k.sub_nodes
         (path,) = l.sub_nodes
         lifted, theorem = m.sub_nodes
-        [_, _, failed] = fenced_blocks(DI, "8.")
+        [_, _, failed, *_] = fenced_blocks(DI, "8.")
         assert isinstance(bad._status, M.CannotEvaluate) and bad.fixed_parameters is None
         assert [msg.unicode for msg in bad._status.messages] == ["\n".join(line.strip() for line in failed[8:])]
         recalled = await session.call_tool("recall", {"node_id": "inductive_star"})
         assert text_of(recalled).splitlines() == failed, text_of(recalled)
-        assert isinstance(ev._status, M.CannotEvaluate) and ev.fixed_parameters is None
-        assert ev._status.messages[0].unicode.startswith("Proof failed."), ev._status.messages
+        assert isinstance(ev._status, M.Ready) and ev.monos == Monos((term("myor_def"),), ())
+        assert ev.fixed_parameters == () and ev.mark(M.BRIEFING, 0) == "valid definition" and ev.is_finished()
         assert [p.unicode for p in lifted.fixed_parameters or ()] == ["r"] and isinstance(lifted._status, M.Ready)
         assert isinstance(theorem._status, M.CannotEvaluate), theorem._status
         assert theorem._status.messages[0].unicode.startswith("Type unification failed"), theorem._status.messages
@@ -713,3 +1226,157 @@ async def test_refused_definitions_are_obstacles_and_a_record_runs_as_recorded(s
         assert not result.isError and "Error:" not in text_of(result), text_of(result)
         assert isinstance(l.sub_nodes[0]._status, M.Ready) and l.sub_nodes[1] is path
         assert isinstance(path._status, M.Ready) and [p.unicode for p in path.fixed_parameters or ()] == ["r"]
+
+
+# --- the lemmas, end to end (§5, §6, §7) ---------------------------------------
+
+MYOR = {"kind": "definition", "english": "Or", "constants": [{"name": "myor", "type": "bool ⇒ bool ⇒ bool"}],
+        "equations": ["myor a b = (a ∨ b)"], "auto_reduction": False}
+MYORF = {"kind": "definition", "english": "Or, by fun", "constants": [{"name": "myorf", "type": "bool ⇒ bool ⇒ bool"}],
+         "equations": ["myorf True b = True", "myorf False b = b"], "auto_reduction": True}     # not `definition`'s shape
+EV5 = EV | {"inductive_rules": [EV["inductive_rules"][0], rule(
+    "suc", "ev (Suc n)", english="The successor of an even number is even",
+    premises=("myorf (ev n) (ev n)", "myor (ev n) False"))]}           # §5's
+
+
+@pytest.mark.isabelle(deadline=900)
+async def test_the_lemmas_are_recorded_constructed_checked_and_emitted(std_conversation, std_harness, tmp_path):
+    """§5's node through the harness: `myor`'s equation and one lemma about
+    `myorf`, `fun`'s, recorded; the line `unverified definition, proof not
+    started`; the file as §5 shows, read back whole.  `construct` proves the
+    lemma — Sledgehammer's automation closes it —, the check passes, the
+    line `valid definition`, the file `by aoa`.  `construct` on a node owing
+    nothing starts nothing, and automatic construction neither.  A later
+    evaluation runs the record; an upstream change removing `myor_def` has
+    the record decided again, a lemma about `myor` now, and the stored
+    proof, which lacks it, fails its check; an amend changing a rule starts
+    the record again."""
+    from harness import until
+    forest = std_conversation.forest
+    async with std_conversation.client() as session:
+        result = await session.call_tool("edit", {
+            "action": "append", "target_id": "Sessions", "evaluate": True,
+            "constructs": [ts.session("TAT_Suite", ts.theory("TAT_Std_P") | {"children": [MYOR, MYORF, EV5]},
+                                      ts.theory("TAT_Std_Q") | {"children": [STAR]})]})
+        assert not result.isError and "Error:" not in text_of(result), text_of(result)
+        (s,) = forest.sub_nodes
+        p_theory, q_theory = s.sub_nodes
+        myor, _, ev = p_theory.sub_nodes
+        (star,) = q_theory.sub_nodes
+        assert ev.monos == Monos((term("myor_def"),), (MYORF_LEMMA,)) and ev.fixed_parameters == ()
+        assert ev.mark(M.BRIEFING, 0) == "unverified definition, proof not started" and not ev.is_finished()
+        assert ev.owing_line() == "The definition is unverified until the monotonicity is proven."
+        [_, block] = fenced_blocks(DI, "5.")
+        file = C.render(forest).files[C.Path("TAT_Suite/TAT_Std_P.thy")]
+        assert "".join(ascii_of_unicode(line) + "\n" for line in block) in file, file
+        await read_back(std_harness, file, tmp_path)
+        # a node owing nothing: `construct` and automatic construction start nothing
+        assert star.monos == Monos((), ()) and star.is_finished()
+        result = await session.call_tool("construct", {"node_ids": ["inductive_star"]})
+        assert text_of(result).startswith("No construction job was started."), text_of(result)
+        star.job().auto_construct = True
+        await tm._invalidate(star)
+        result = await session.call_tool("evaluate_to", {"node_id": "theory_TAT_Std_Q"})
+        assert not result.isError and star.job().outcome is NOT_STARTED and star.is_finished(), text_of(result)
+        # the proof construction and its check
+        result = await session.call_tool("construct", {"node_ids": ["inductive_ev"]})
+        assert not result.isError and "Started the proof construction on `inductive_ev`" in text_of(result)
+        job = ev.job()
+        await until(lambda: job.outcome is not RUNNING, "the proof construction's outcome", 600.0)
+        assert isinstance(job.outcome, Succeeded) and set(job.outcome.product) == {MYORF_LEMMA.goal()}, job.outcome
+        assert ev.check_outcome() is PASSED and ev.mark(M.BRIEFING, 0) == "valid definition" and ev.is_finished()
+        assert emitted(ev) == [*block[:4], "  by aoa", *block[5:]]
+        # invalidated and evaluated with checks: the record run again, the proof replayed
+        await tm._invalidate(ev)
+        result = await session.call_tool("evaluate_to", {"node_id": "theory_TAT_Std_P", "checks": "blocking"})
+        assert not result.isError, text_of(result)
+        assert ev.monos == Monos((term("myor_def"),), (MYORF_LEMMA,)) and ev.check_outcome() is PASSED
+        # `myor` by `fun` upstream: `myor_def` gone, the record decided again, the stored proof failing its check
+        await locked(forest, edit.amend(myor, [MYOR | {"equations": ["myor True b = True", "myor False b = b"]}]))
+        result = await session.call_tool("evaluate_to", {"node_id": "theory_TAT_Std_P", "checks": "blocking"})
+        assert isinstance(ev._status, M.Ready), ev._status
+        assert ev.monos is not None and [(lemma.name.unicode, lemma.head.unicode, lemma.positions)
+                                         for lemma in ev.monos.lemmas] == [("ev_mono_", "myorf", (0, 1)),
+                                                                          ("ev_mono_2_", "myor", (0,))]
+        assert ev.monos.equations == () and ev.monos.lemmas[1].statement.unicode == "P ≤ Q ⟹ myor P c2 ≤ myor Q c2"
+        assert ev.check_outcome() == Failed("") and ev.mark(M.BRIEFING, 0) == "unverified definition, bad proof"
+        assert "The proof of `inductive_ev` no longer holds." in text_of(result), text_of(result)
+        # an amend changing a rule: the record starts again, decided anew
+        (ev2,) = await locked(forest, edit.amend(ev, [EV]))
+        assert ev2.monos is None and ev2.job().outcome is NOT_STARTED
+        result = await session.call_tool("evaluate_to", {"node_id": "theory_TAT_Std_P"})
+        assert ev2.monos == Monos((), (MYORF_LEMMA,)), ev2.monos
+        assert ev2.mark(M.BRIEFING, 0) == "unverified definition, proof not started"
+
+
+@pytest.mark.isabelle(deadline=900)
+async def test_a_false_second_lemma_fails_under_a_scripted_agent(std_conversation):
+    """§7 through `TAT.Inductive.construct` over two lemmas, the proof agent
+    AoA's test driver — test/TAT_Inductive_Helper.thy declares it for a
+    theory that imports it, and the case registered under its name here
+    drives each call by hand: it sees the call's task, `TAT.monotonicity`
+    with the head and the positions, the major's initial message opening
+    with §7's text; it proves the lemma about `myorf` and nothing of the one
+    about `myimpf`, antitone in its first argument.  The run settles
+    `FAILED` on the second lemma, the node recording it, the header §7's
+    failed assertion.  (The test driver reports no refutation: AoA settles a
+    scripted run by what it left unproved.)"""
+    from IsaMini.AoA import test as aoa_test
+    from IsaMini.AoA.helper import MyIO
+    from IsaMini.AoA.model import Obvious
+    calls: list = []
+
+    async def script(root, file):
+        session = root.session
+        call = {"clause": session.task.clause, "initial": await session.task.initial_prompt(Role_Major(), session, True)}
+        calls.append(call)
+        if "`myorf`" in call["clause"]:
+            session.age += 1
+            outcome = await root.fill("2", [Obvious.gen_single({"facts": [{"name": "le_bool_def"}]})])   # after the automatic Intro
+            call["fill"] = (len(outcome.committed), str(outcome.failure))
+        shown = io.StringIO()
+        root.print(0, MyIO(shown))
+        call["tree"] = shown.getvalue()
+        call["unfinished"] = aoa_test._count_unfinished(root, file)
+
+    class Scripted(aoa_test.ModelTestCase):           # no golden: nothing compared, nothing written
+        def correct_yaml_path(self):
+            return None
+
+        def write_expected_yaml(self, yaml):
+            pass
+
+    aoa_test.TESTS["tat_inductive_monotonicity"] = Scripted("tat_inductive_monotonicity", "", 0, script,
+                                                            isolated_db=True)
+    myimpf = MYORF | {"english": "Implication, by fun", "constants": [{"name": "myimpf", "type": "bool ⇒ bool ⇒ bool"}],
+                      "equations": ["myimpf True b = b", "myimpf False b = True"]}
+    ev = EV | {"inductive_rules": [EV["inductive_rules"][0],
+                                   rule("suc", "ev (Suc n)", premises=("myorf (ev n) (ev n)", "myimpf (ev n) False"))]}
+    forest = std_conversation.forest
+    with aoa_test._isolated_semantic_db_process():
+        async with std_conversation.client() as session:
+            result = await session.call_tool("edit", {
+                "action": "append", "target_id": "Sessions", "evaluate": True,
+                "constructs": [ts.session("TAT_Suite", ts.theory("TAT_Std_R", "Main",
+                                                                 "Theory_Agent_over_Trees.TAT_Inductive_Helper")
+                                          | {"children": [MYORF, myimpf, ev]})]})
+            assert not result.isError and "Error:" not in text_of(result), text_of(result)
+            (s,) = forest.sub_nodes
+            (x,) = s.sub_nodes
+            *_, p = x.sub_nodes
+            assert p.monos is not None and [(lemma.head.unicode, lemma.positions) for lemma in p.monos.lemmas] == [
+                ("myorf", (0, 1)), ("myimpf", (0,))]
+            result = await session.call_tool("construct", {"node_ids": ["inductive_ev"]})
+            assert not result.isError, text_of(result)
+            job = p.job()
+            from harness import until
+            await until(lambda: job.outcome is not RUNNING, "the proof construction's outcome", 600.0)
+            assert isinstance(job.outcome, Failed) and job.outcome.kind != "refute", (job.outcome, calls)
+            clauses = ["`myorf` is monotone in its first and second arguments", "`myimpf` is monotone in its first argument"]
+            assert [call["clause"] for call in calls] == clauses, calls
+            assert all(call["initial"].startswith(inductive.task_text(c)) for call, c in zip(calls, clauses)), calls
+            assert calls[0]["unfinished"] == 0, calls[0]
+            assert p.failed_obligation == p.monos.lemmas[1].goal()
+            assert job.failure_header(job.outcome) == (
+                "Failed to prove that `myimpf` is monotone in its first argument, as `inductive_ev` requires:")
+            assert p.mark(M.BRIEFING, 0) == "unverified definition, failed to prove"

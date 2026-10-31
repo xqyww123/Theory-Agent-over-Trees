@@ -1,7 +1,8 @@
 # The node classes of `Isabelle_Std`
 
 Status: the list, fixed 2026-10-04; every class its row marks unspecified
-is design to come.
+is design to come. Revised 2026-10-31: `Inductive`'s obligation, with
+its `monos` (INDUCTIVE.md §6).
 
 The plugin `Isabelle_Std` (MODULE_STRUCTURE §4.5) carries the node
 classes of Isabelle's standard commands. This document is the list of
@@ -46,7 +47,7 @@ COMMON.md.
 | `Define` | `definition`, `fun`, `function` with `termination`, the `form` recorded at evaluation | `Leaf` | pattern completeness and termination, under `function` | DEFINE.md |
 | `Abbreviation` | `abbreviation` | `Leaf` | none | not yet |
 | `TypeSynonym` | `type_synonym` | `Leaf` | none | not yet |
-| `Inductive` | `inductive`, `coinductive` | `Leaf` | none | INDUCTIVE.md |
+| `Inductive` | `inductive`, `coinductive` | `Leaf` | the monotonicity of a function its rules' premises apply to the predicates, when neither Isabelle's own set nor the function's definition equation covers it | INDUCTIVE.md |
 | `Theorem` | `lemma`, `theorem`, `corollary`, `proposition` | `Leaf` | the statement | THEOREM.md |
 | `Lemmas` | `lemmas` | `Leaf` | none | not yet |
 | `Notation` | `notation`; `type_notation` and the `no_` forms, decided with it | `Leaf` | none | not yet |

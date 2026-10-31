@@ -458,12 +458,13 @@ completeness first.
 `Proof_Obligation`'s `Proof_Job` (COMMON.md §3): its title, its
 sentences and its `_check()` are `Proof_Job`'s — the sentences naming
 the failed obligation through `Proof_Job`'s hook (below) —, and
-`_check()` answers false besides when no obligation is open — the common `Define` has
+`Proof_Job`'s `_check()` answers false when the node owes no proof
+(COMMON.md §3), so when no obligation is open — the common `Define` has
 nothing to prove, and `construct` and automatic construction skip it
 with no sentence of their own (CONSTRUCT_INTERACTION §3.2). `compulsory`
-is `Proof_Job`'s, true; `Define`'s `_unfinished` answers `None` when the
-last evaluation recorded no open obligation, and the framework's table
-otherwise (CONSTRUCT_INTERACTION §3.1). Its `_run` calls
+is `Proof_Job`'s, true; `With_Proof_Obligations`'s `_unfinished` answers
+`None` when the last evaluation recorded no open obligation, and the
+framework's table otherwise (CONSTRUCT_INTERACTION §3.1). Its `_run` calls
 `TAT.Proof_Obligation.construct` once per open obligation, in command
 order, with the obligation's slot, the call's setup (below) and the id
 of the run's fork; each call is what `Proof_Job`'s one call is — AoA's

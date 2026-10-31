@@ -63,6 +63,11 @@ fun series _ [one] = one
 
 fun quoted name = "`" ^ name ^ "`"
 
+(*a term, and a type, printed on one line in `ctxt`, Isabelle's markup stripped;
+  a type's sorts under `show_sorts` in `ctxt`*)
+fun term_text ctxt t = Protocol_Message.clean_output (Pretty.unformatted_string_of (Syntax.pretty_term ctxt t))
+fun typ_text ctxt T = Protocol_Message.clean_output (Pretty.unformatted_string_of (Syntax.pretty_typ ctxt T))
+
 (*the head of an undeclared-variable sentence, `Theorem`'s and a `Locale`
   axiom's (§6; LOCALE.md §6): the variables, then the axioms they occur in
   when any are named, each list by `series`, the nouns in number*)

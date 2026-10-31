@@ -135,11 +135,6 @@ class Define_Proof_Job(Proof_Job):
     for the sentences; the product one proof per open obligation, by its
     key."""
 
-    def _check(self):
-        node = self.node
-        assert isinstance(node, Define)
-        return bool(node.open_obligations()) and super()._check()     # the common `Define` has nothing to prove
-
     def failure_header(self, failure):
         """§7: `Proof_Job`'s header while the failure is still owed — the
         obligation it names open, or, for a carried failure naming none,
@@ -330,9 +325,6 @@ class Define(With_Proof_Obligations, Leaf):
         hint = (goal_hint(names), _GOAL_HINT_PATTERNS) if obligation == TERMINATION else None
         return ((f"TAT.{obligation}", (names, equations)), hint, [(t, INTERPRETATIONS[t]) for t in _TACTICS[obligation]],
                 True)
-
-    def _unfinished(self):
-        return super()._unfinished() if self.open_obligations() else None
 
     # --- the evaluation (§6)
 

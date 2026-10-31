@@ -6,12 +6,16 @@ proof check replays it, the emitted theory carrying `by aoa`."""
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from typing import Literal, TypedDict
+
+from Isabelle_RPC_Host.unicode import IsaTerm
 
 from ..model import INDENT, RECALL, Leaf, Theory, emit_lines
 from ..plugin import TAT_node
 from .common import Proof_Obligation, require_id_name, text_line
-from .statement import STATEMENT_DEFS, LongStatement_RawAST, Statement, check_statement, statement_of
+from .statement import (
+    STATEMENT_DEFS, LongStatement_RawAST, Premise, Statement, Variable, check_statement, statement_of)
 
 KINDS = ("lemma", "theorem", "corollary", "proposition")   # the Isar commands Isabelle treats alike
 
@@ -94,15 +98,23 @@ class Theorem(Proof_Obligation, Leaf):
     def emit(self, indent, out):
         emit_lines(indent, out, text_line(self.statement.english, (self.kind.capitalize(), [self.name])))
         print_name = self.enclosing(Theory).print_name   # every piece of Isabelle text through it (§5)
-        lines = [f"{self.kind} {print_name(self.name)}:"]
-        if self.statement.for_any:
-            lines.append("  fixes " + " and ".join(
-                print_name(v.name) + (f" :: {print_name(v.type)}" if v.type is not None else "")
-                for v in self.statement.for_any))
-        if self.statement.premises:
-            lines.append("  assumes " + " and ".join(
-                f"{print_name(p.name)}: {print_name(p.term)}" for p in self.statement.premises))
-        lines.append(f"  shows {print_name(self.statement.conclusion)}")
-        lines.append("  " + self.proof_text())
-        emit_lines(indent, out, "\n".join(lines))
+        s = self.statement
+        emit_lines(indent, out, long_form(self.kind, self.name, s.for_any, s.premises, s.conclusion, self.proof_text(),
+                                          print_name))
         return indent
+
+
+def long_form(kind: str, name: str | IsaTerm, for_any: Sequence[Variable], premises: Sequence[Premise],
+              conclusion: IsaTerm, proof: str, write: Callable[[str | IsaTerm], str]) -> str:
+    """§5's command in its long form, every piece of Isabelle text through
+    `write`: the kind and the name, `fixes` and `assumes` when there are
+    any, `shows`, the terminal proof."""
+    lines = [f"{kind} {write(name)}:"]
+    if for_any:
+        lines.append("  fixes " + " and ".join(
+            write(v.name) + (f" :: {write(v.type)}" if v.type is not None else "") for v in for_any))
+    if premises:
+        lines.append("  assumes " + " and ".join(f"{write(p.name)}: {write(p.term)}" for p in premises))
+    lines.append(f"  shows {write(conclusion)}")
+    lines.append("  " + proof)
+    return "\n".join(lines)

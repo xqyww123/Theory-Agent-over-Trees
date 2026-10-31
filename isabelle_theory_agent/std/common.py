@@ -726,6 +726,23 @@ def construction_from_wire(errors: list[str], product: Any) -> dict[str, Any] | 
             raise TAT_InternalError(f"not a construction's report: {product!r}")
 
 
+def constructions_from_wire(errors: list[str], product: Any) -> tuple[list[dict[str, Any]] | Failed, int | None]:
+    """What `TAT_Proof_Obligation`'s construction loop reports (§3), from
+    `forked`'s errors and product, with the index of the goal the run failed
+    on, None when it failed on none: one proof per goal in order, stored;
+    the agent's give-up on a goal, its message under AoA's reason as the
+    kind; or the errors joined."""
+    if errors:
+        return Failed("\n".join(errors)), None
+    match product:
+        case ["proofs", list(proofs)]:
+            return [proof_from_wire(p) for p in proofs], None
+        case ["gave_up", [int(index), str(reason), str(message)]]:
+            return Failed(message, reason), index
+        case _:
+            raise TAT_InternalError(f"not a construction loop's report: {product!r}")
+
+
 class Proof_Job(jobs.Construction_Job):
     """`Proof_Obligation`'s proof construction (§3): one call of AoA's
     standard entry on the goal `goal_state` holds, forked by
@@ -766,12 +783,17 @@ class Proof_Job(jobs.Construction_Job):
                             outcome.message)
 
     def _check(self):
-        """§3's table: a proof is constructed where none stands, or where
-        the one standing failed its check; a proof not yet checked, or
-        checked and passed, stands."""
+        """§3's table: nothing is constructed on a node that owes no proof;
+        a proof is constructed where none stands, or where the one
+        standing failed its check; a proof not yet checked, or checked and
+        passed, stands."""
+        node = self.node
+        assert isinstance(node, With_Proof_Obligations)
+        if not node.owes_proof():
+            return False
         if not isinstance(self.outcome, Succeeded):
             return True
-        return isinstance(self.node.check_outcome(), Failed)
+        return isinstance(node.check_outcome(), Failed)
 
     async def _construct(self, slot: Isar_State_Slot, setup: Construction_Setup = NO_SETUP) -> dict[str, Any] | Failed:
         """One call of `TAT.Proof_Obligation.construct` (§3) on the goal
@@ -891,11 +913,13 @@ def proof_mark(node: With_Proof_Obligations) -> str:
 
 class With_Proof_Obligations(Node):
     """The base of a class whose commands open proof obligations (§3):
-    `Proof_Obligation` below, one command opening one goal, and `Define`,
-    up to two goals on two commands (DEFINE.md).  What the proofs'
-    standing decides for every such class: the mark's three words and the
-    two-slot `mark`, the terminal proof `proof_text()`, the amend's carry
-    by `goal_structure()`, and `owes_proof()`.  Taken before the framework
+    `Proof_Obligation` below, one command opening one goal; `Define`, up
+    to two goals on two commands (DEFINE.md); `Inductive`, one lemma per
+    monotonicity fact its evaluation supplies as a lemma (INDUCTIVE.md).
+    What the proofs' standing decides for every such class: the mark's
+    three words and the two-slot `mark`, the terminal proof `proof_text()`,
+    the amend's carry by `goal_structure()`, `owes_proof()`, and
+    `_unfinished` by it.  Taken before the framework
     base: `class Define(With_Proof_Obligations, Leaf)`.
     Derives from `Node`, so that the abstract methods are enforced at the
     class's first instantiation."""
@@ -917,8 +941,12 @@ class With_Proof_Obligations(Node):
     def owes_proof(self) -> bool:
         """Whether the node has a proof to owe (§3): always, the default —
         `Proof_Obligation`'s one goal —; `Define` answers whether an
-        obligation is open (DEFINE.md §7)."""
+        obligation is open (DEFINE.md §7), `Inductive` whether its `monos`
+        records a lemma (INDUCTIVE.md §7)."""
         return True
+
+    def _unfinished(self):
+        return super()._unfinished() if self.owes_proof() else None     # a node owing nothing is finished
 
     def failed_assertion(self, shown_id: str) -> str | None:
         """What the construction that failed was to prove, the clause after

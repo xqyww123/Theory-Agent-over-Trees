@@ -403,5 +403,6 @@ here to fix the block's place.
 ## 8. The classes' own marks and fields
 
 `Theorem`'s are node_classes/THEOREM.md §7 and §8, `Define`'s
-node_classes/DEFINE.md §7 and §8; `Section`'s caption and `Text`'s text
-are node_classes/SECTION_AND_TEXT.md §8.
+node_classes/DEFINE.md §7 and §8, `Inductive`'s node_classes/INDUCTIVE.md
+§7 and §8; `Section`'s caption and `Text`'s text are
+node_classes/SECTION_AND_TEXT.md §8.

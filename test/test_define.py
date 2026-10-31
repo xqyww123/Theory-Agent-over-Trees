@@ -32,6 +32,7 @@ from isabelle_theory_agent.std.common import NO_SETUP, Infix, Proof_Check, Varia
 from isabelle_theory_agent.std.define import (
     INTERPRETATIONS, OBLIGATIONS, PATTERN_COMPLETENESS, TERMINATION, Define, Define_Proof_Check,
     Define_Proof_Job, Termination_Task, assertion, goal_hint, task_text)
+from isabelle_theory_agent.std.inductive import Monotonicity_Task
 from isabelle_theory_agent.store import Forest_Store
 from ml_process import TAT_STD, read_back
 from std_forest import KINDS, field_check, forest, insert, inv, refused
@@ -574,13 +575,14 @@ def test_the_texts_the_proof_agent_reads_are_section_7_s():
 
 
 def test_the_theory_tat_std_registers_the_two_tasks_under_the_names_the_python_classes_bear():
-    """§7: `TAT_Std.thy` registers, under this module's package, exactly the
-    names `TAT.<obligation>`, each a key of AoA's registry."""
+    """§7: `TAT_Std.thy` registers, under this module's package, the names
+    `TAT.<obligation>`, and besides them only `Inductive`'s task under its
+    module's (INDUCTIVE.md §7); each a key of AoA's registry."""
     thy = TAT_STD.read_text()
     registered = re.findall(r'register_task \{python_packages = \["([^"]+)"\]\}\s*\{name = "([^"]+)"\}', thy)
-    assert {name for _, name in registered} == {f"TAT.{o}" for o in OBLIGATIONS} and len(registered) == len(OBLIGATIONS)
+    assert sorted(registered) == sorted([(Termination_Task.__module__, f"TAT.{o}") for o in OBLIGATIONS]
+                                        + [(Monotonicity_Task.__module__, "TAT.monotonicity")])
     assert all(name in TASK_REGISTRY for _, name in registered)
-    assert {package for package, _ in registered} == {Termination_Task.__module__}
 
 
 # --- the mark and the owing line (§7) -------------------------------------------

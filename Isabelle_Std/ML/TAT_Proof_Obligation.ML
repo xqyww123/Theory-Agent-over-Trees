@@ -53,6 +53,25 @@ sig
       of the probe's state, then `command` run with the option so decided,
       yielding the state and the option -- the probe's state a value never
       written into a slot; `needed` is not asked under a value given*)
+
+  type goal = Proof.context * thm
+  type product = string * int * int
+  type setup =
+    MiniLang_Agent_Plugin.task * (string * string list) option * (string * string) list * bool
+  val unpack_product : product MessagePackBinIO.Unpack.unpacker
+  val goal_of : Toplevel.state -> goal
+    (*the goal a state with a toplevel goal open holds: the Proof.state's context
+      and goal*)
+  val construct_each : (goal * setup) list -> unit -> MessagePackBinIO.Pack.raw_packer option
+    (*the construction loop (COMMON.md §3), a job's work for fork_job: each
+      goal's construction in turn under its setup, stopping at the first
+      give-up; its report on the wire ["proofs", [proof, ...]], one per goal in
+      order, or ["gave_up", [index, reason, message]], the index the number of
+      proofs made before it*)
+  val check_each : (goal * product option) list -> unit -> MessagePackBinIO.Pack.raw_packer option
+    (*the check loop (COMMON.md §3), a job's work for fork_job: every goal's
+      stored proof replayed in order, a goal without a proof failing; the first
+      that yields no theorem is one empty error*)
 end
 
 structure TAT_Proof_Obligation : TAT_PROOF_OBLIGATION =
@@ -100,6 +119,7 @@ fun register {name, message, open_goal, after_admission, records} =
 
 (*the product on the wire (COMMON.md §3): the method text and the two times of
   its replay in milliseconds, thread CPU then wall, as the store orders them*)
+type product = string * int * int
 val pack_product = packTuple3 (packString, packInt, packInt)
 val unpack_product = unpackTuple3 (unpackString, unpackInt, unpackInt)
 
@@ -111,7 +131,7 @@ val unpack_product = unpackTuple3 (unpackString, unpackInt, unpackInt)
   method's rendering -- the banner over the detail, the banner alone when the
   detail is empty.  On the wire ["proof", [text, cpu, wall]] or
   ["gave_up", [reason, message]]*)
-datatype construction = Proof of string * int * int | Gave_Up of MiniLang_Agent_AoA.reason * string
+datatype construction = Proof of product | Gave_Up of MiniLang_Agent_AoA.reason * string
 
 fun pack_construction (Proof proof) = packPair (packString, pack_product) ("proof", proof)
   | pack_construction (Gave_Up give_up) =
@@ -122,30 +142,38 @@ fun gave_up (reason, detail) =
     if reason = "refute" orelse reason = "surrender" then detail
     else MiniLang_Agent_AoA.give_up_message reason detail)
 
-(*the goal `goal_state` holds: the Proof.state's context and goal*)
-fun goal_of get =
-  let val {context, goal, ...} = Proof.goal (Toplevel.proof_of (get ()))
+type goal = Proof.context * thm
+
+fun goal_of st =
+  let val {context, goal, ...} = Proof.goal (Toplevel.proof_of st)
    in (context, goal) end
 
-(*the setup of a construction's call (COMMON.md §3; DEFINE.md §7), as the
-  Python side sends it: the task -- its name and its payload, a pair of string
-  lists -- or none for AoA's `usual`; the goal hint -- its text and its
-  whole_prop patterns -- or none; the tactic whitelist, each a method name and
-  its interpretation, every entry shown in the prompt; whether the goal is kept
-  as it stands, AoA's automatic Intro not inserted on it*)
+(*the setup of a construction's call (COMMON.md §3; DEFINE.md §7): the task, AoA's
+  `usual` or a class's; the goal hint -- its text and its whole_prop patterns --
+  or none; the tactic whitelist, each a method name and its interpretation, every
+  entry shown in the prompt; whether the goal is kept as it stands, AoA's
+  automatic Intro not inserted on it*)
 type setup =
-  (string * (string list * string list)) option * (string * string list) option * (string * string) list * bool
+  MiniLang_Agent_Plugin.task * (string * string list) option * (string * string) list * bool
 
+(*the setup as the Python side sends it, the task built: its name and its
+  payload, a pair of string lists, or none for `usual`*)
 val unpack_setup =
   unpackTuple4
     (unpackOption (unpackPair (unpackString, unpackPair (unpackList unpackString, unpackList unpackString))),
      unpackOption (unpackPair (unpackString, unpackList unpackString)),
      unpackList (unpackPair (unpackString, unpackString)),
      unpackBool)
+  >> (fn (task, hint, tactics, kept) =>
+       ((case task of
+          NONE => MiniLang_Agent_AoA.usual
+        | SOME (name, payload) =>
+            {name = name, payload = packPair (packList packString, packList packString) payload}),
+        hint, tactics, kept))
 
 (*the call's declarations on the goal's proof context, for the call alone,
   through the ML entries AoA exports for a caller holding a context; the task
-  AoA resolves in the goal's theory, where TAT_Std registers Define's two.  The
+  AoA resolves in the goal's theory, where TAT_Std registers the plugin's.  The
   goal kept as it stands is an auto-Intro hook answering No_Intro on exactly the
   call's leading goal -- the sequent's first premise, the term the decision
   compares (AUTO_INTRO_DECISION.md §2) -- so that the goals a method derives
@@ -169,42 +197,47 @@ fun declared ((_, hint, tactics, kept) : setup) (ctxt, sequent) =
             if g aconv goal then SOME Auto_Intro.No_Intro else NONE))
       | _ => I)
 
-fun task_of ((task, _, _, _) : setup) =
-  (case task of
-    NONE => MiniLang_Agent_AoA.usual
-  | SOME (name, payload) => {name = name, payload = packPair (packList packString, packList packString) payload})
+(*one construction: one call of AoA's standard entry on the goal, under the
+  call's setup, the proof store read and written on AoA's own path; the proof,
+  or the agent's give-up with its reason.  The engine's own failure is the error
+  `method_error` renders it as; any other Auto_Fail is re-raised.  Sync raises
+  them at the call, the join joins a value*)
+fun construction ((ctxt, sequent) : goal, setup as (task, _, _, _) : setup) =
+  let val (fut, _) =
+        MiniLang_Agent_AoA.hammer_or_AoA'
+          {fact_override = Sledgehammer_Fact.no_fact_override, proof_id = NONE,
+           hammer_timeout = NONE, async_mode = Phi_Sledgehammer_Solver.Sync,
+           read_store = SOME true, write_store = SOME true,
+           task = task, user_operations = []} (declared setup (ctxt, sequent)) sequent
+      val (times, text) = Future.join fut
+      val (cpu, wall) = Phi_Proof_Store.ms_of_times times
+  in Proof (text, cpu, wall) end
+  handle MiniLang_Agent_AoA.Agent_Give_Up (reason, detail, _) => gave_up (reason, detail)
+       | exn as Phi_Sledgehammer_Solver.Auto_Fail _ => MiniLang_Agent_AoA.method_error exn
 
-(*the proof construction (COMMON.md §3): one call of AoA's standard entry on the
-  goal, under the call's setup, the proof store read and written on AoA's own
-  path, forked as the job's work; its product the construction -- the proof, or
-  the agent's give-up with its reason.  AoA's Python half is served by this
-  process: the plugin's package imports it.*)
+fun construct_each goals () =
+  let
+    fun loop proofs [] = packPair (packString, packList pack_product) ("proofs", rev proofs)
+      | loop proofs (goal :: rest) =
+          (case construction goal of
+            Proof proof => loop (proof :: proofs) rest
+          | Gave_Up (reason, message) =>
+              packPair (packString, packTuple3 (packInt, packString, packString))
+                ("gave_up", (length proofs, reason, message)))
+  in SOME (loop [] goals) end
+
+(*the proof construction (COMMON.md §3): one construction on the goal the slot
+  holds, under the call's setup, forked as the job's work; its product the
+  construction.  AoA's Python half is served by this process: the plugin's
+  package imports it.*)
 val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn env =>
   {name = "TAT.Proof_Obligation.construct",
     on_interrupt = Remote_Procedure_Calling.Reraise,
     arg_schema = unpackPair (unpackPair (#slot_unpacker env, unpack_setup), unpackInt),    (*`forked`'s (args, id)*)
     ret_schema = packUnit,
-    function = fn ((goal, setup), id) =>
-      let val (ctxt, sequent) = goal_of (#get goal) in
-        #fork_job env {id = id, work = fn () =>
-          let
-            (*the agent's give-up is the construction's; the engine's own
-              failure is the error `method_error` renders it as; any other
-              Auto_Fail is re-raised.  Sync raises them at the call, the join
-              joins a value*)
-            val construction =
-              (let val (fut, _) =
-                     MiniLang_Agent_AoA.hammer_or_AoA'
-                       {fact_override = Sledgehammer_Fact.no_fact_override, proof_id = NONE,
-                        hammer_timeout = NONE, async_mode = Phi_Sledgehammer_Solver.Sync,
-                        read_store = SOME true, write_store = SOME true,
-                        task = task_of setup, user_operations = []} (declared setup (ctxt, sequent)) sequent
-                   val (times, text) = Future.join fut
-                   val (cpu, wall) = Phi_Proof_Store.ms_of_times times
-               in Proof (text, cpu, wall) end
-               handle MiniLang_Agent_AoA.Agent_Give_Up (reason, detail, _) => gave_up (reason, detail)
-                    | exn as Phi_Sledgehammer_Solver.Auto_Fail _ => MiniLang_Agent_AoA.method_error exn)
-          in SOME (pack_construction construction) end}
+    function = fn ((slot, setup), id) =>
+      let val goal = goal_of (#get slot ()) in
+        #fork_job env {id = id, work = fn () => SOME (pack_construction (construction (goal, setup)))}
       end,
     timeout = NONE}))
 
@@ -223,18 +256,19 @@ fun replays ((ctxt, sequent), SOME (text, cpu, wall)) =
           else raise TAT_Framework.Bug ("the proof check's replay raised: " ^ Runtime.exn_message exn))
   | replays (_, NONE) = false
 
+fun check_each goals () = if forall replays goals then NONE else error ""
+
 (*the proof check (COMMON.md §3): the goals, each with its stored proof -- one
   for a Proof_Obligation, one per open obligation for a Define (DEFINE.md §7)
-  --, replayed in order as the job's work; the first that yields no theorem is
-  one empty error*)
+  --, the check loop as the job's work*)
 val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn env =>
   {name = "TAT.Proof_Obligation.check",
     on_interrupt = Remote_Procedure_Calling.Reraise,
     arg_schema = unpackPair (unpackList (unpackPair (#slot_unpacker env, unpackOption unpack_product)), unpackInt),
     ret_schema = packUnit,
     function = fn (goals, id) =>
-      let val goals = map (apfst (goal_of o #get)) goals in
-        #fork_job env {id = id, work = fn () => if forall replays goals then NONE else error ""}
+      let val goals = map (apfst (fn slot => goal_of (#get slot ()))) goals in
+        #fork_job env {id = id, work = check_each goals}
       end,
     timeout = NONE}))
 

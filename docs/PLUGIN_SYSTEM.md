@@ -65,8 +65,9 @@ theories import besides what the agent wrote — `Isabelle_Std`'s declares
 imports `Minilang_AoA.Minilang_AoA`, where the `aoa` method is defined,
 and `Light_Locale.Light_Locale`, where the `light_locale` command is
 defined (node_classes/LOCALE.md),
-registers the AoA tasks `Define`'s constructions run under
-(node_classes/COMMON.md §3, DEFINE.md §7), and sets the configuration
+registers the AoA tasks `Define`'s and `Inductive`'s constructions run
+under (node_classes/COMMON.md §3, DEFINE.md §7, INDUCTIVE.md §7), and
+sets the configuration
 option `typedef_overloaded` (node_classes/COMMON.md §4); a finished
 forest builds on that session. The declaration is a module-level call
 `TAT_import(<theory name>)`, the name in the `imports` field's qualified
