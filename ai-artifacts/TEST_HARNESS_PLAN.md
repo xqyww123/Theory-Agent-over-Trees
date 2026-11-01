@@ -27,7 +27,11 @@ which land with those tools and use this harness.
 
 1. One Python RPC host, in the test process; one `isabelle TAT` per run,
    handed the host's address in `RPC_Host`; every case that needs Isabelle
-   shares that process.
+   shares that process. *To change with the cluster work (the owner left
+   it to the author, 2026-11-01):* `isabelle TAT` will start its own RPC
+   host first (CLUSTER_PLAN_2.md §10.0 item 7), so the test process will
+   call TAT's host entry itself, which starts the local major; item 2
+   stands.
 2. Every such case gets a fresh conversation. The ML side stays: a new
    framework callback, `TAT.reset`, empties the conversation's state slot
    table and theory table, and the Python side is rebuilt. The Isabelle
