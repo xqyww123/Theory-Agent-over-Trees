@@ -469,6 +469,7 @@ isabelle_theory_agent/
   std/                 the Python half of the plugin Isabelle_Std (§4.5): common.py, what its classes share — With_Proof_Obligations and under it Proof_Obligation with Proof_Job and Proof_Check, text_line (the text line), the shared $defs and their writers, Lifting_Closing (the StdBlock whose ending closes a type's Lifting setup), the compile hook for AoA's proof stores (node_classes/COMMON.md; COMPILATION.md §5) — then one module per node class, named after it, with the class's document under node_classes/ (INDEX.md); statement.py, the statement's schema definitions, Statement, its reader, its check and the proposition Theorem prints under recall, shared by Theorem and Locale, and the reader and the check of a for_any list, shared with Inductive
   mcp.py               the tools, recall
   mcp_server.py        the Streamable HTTP MCP server and its tool boundary, which delivers an agent's mailbox; TAT_Server and its two client subclasses (CONSTRUCT_INTERACTION §8)
+  mcp_compat.py        what the server does differently on the installed mcp major, 1 or 2 (§4.6)
   toplevel.py          the two RPC entry points Isabelle calls into, launch_TAT and compile_TAT: the ending object, the Conversation, the Forest, the server
   tools/*.jsonc        the tools' schemas; edit's $defs filled at start (PLUGIN_SYSTEM §4)
 ```
@@ -1483,38 +1484,50 @@ transport code, with no dependency on Isa-Mini; two lessons from AoA's
 (`contrib/Isa-Mini/IsaMini/AoA/mcp_http_server.py`): the session manager's
 lifetime stays inside one asyncio task, and — unlike that file, which
 sleeps — the port is bound before anything is announced, never waited
-for. The server is given the
+for. It serves both MCP eras, the handshake era and 2026-07-28
+(CONSTRUCT_INTERACTION §2), and runs on mcp 1 and mcp 2 alike: what
+differs between the two majors — registering its two handlers, reading a
+request that reaches them, building the session manager, which on mcp 2
+keeps a handshake-era session for as long as its client holds it — is
+`mcp_compat.py`'s, and nothing else depends on the installed major. On
+mcp 2 the server answers the SDK's check of a 2026-07-28 call's
+`Mcp-Param` headers from its own table of the advertised schemas, so
+`tools/list` runs for the client's own listings alone. The server is given the
 SDK's transport security settings — the allowed host is `127.0.0.1` with
 the bound port, the spelling the printed URL uses too — so a request whose `Host` or `Origin`
 header is not TAT's own is refused before dispatch; without them the SDK
 checks nothing.
 
 The tool handler TAT registers is the tool boundary of EXCEPTIONS.md §1.
-Three things about it hold the design's invariants against the SDK's
-defaults.
+Three things about it hold the design's invariants.
 
-- It is registered with the SDK's input validation off
-  (`validate_input=False`): the framework checks a submitted construct
-  against its class's construct schema itself, by `check_call`, and answers
-  `UnknownKind`, `MissingField`, `UnexpectedField` and `InvalidField`
-  (EXCEPTIONS.md §3); the SDK's jsonschema message never reaches the agent.
+- The SDK checks no call's arguments — mcp 1 is told not to
+  (`validate_input=False`), mcp 2 checks none: the framework checks a
+  submitted construct against its class's construct schema itself, by
+  `check_call`, and answers `UnknownKind`, `MissingField`,
+  `UnexpectedField` and `InvalidField` (EXCEPTIONS.md §3); no message of
+  the SDK's reaches the agent.
 - It renders a `TAT_Error` into the result and renders nothing else. Any
   other exception starts the conversation's ending (below): the handler
   records it and hands it to `launch_TAT`, which raises it out of the RPC
   call as an ordinary `Exception`, the only kind the RPC host reports to
-  the ML side. The hand-off is out of band because the SDK turns any
-  ordinary exception a handler lets escape, and any value it returns, into
-  a result the agent would retry against.
+  the ML side. The hand-off is out of band because the SDK answers the
+  client whatever a handler does: any value it returns is a result, and
+  any ordinary exception it lets escape a result (mcp 1) or a JSON-RPC
+  error (mcp 2), which the agent would retry against.
 - It runs the call's body as a task outside the request's cancel scope and
-  waits for that task shielded, so neither a client's
-  `notifications/cancelled` — its per-tool timeout expiring — nor the SDK's
-  unwind reaches a body mid-edit: the client loses its answer, and the body
+  waits for that task shielded, so neither a client's cancellation — its
+  per-tool timeout expiring; `notifications/cancelled` in the handshake
+  era, the call's stream closed on 2026-07-28 — nor the SDK's unwind
+  reaches a body mid-edit: the client loses its answer, and the body
   finishes and releases what it holds. After the body the handler takes a
-  checkpoint, letting a pending cancellation through instead of answering,
-  since the SDK's responder has by then answered the client itself; only
-  past the checkpoint does it take the caller's messages from its mailbox
-  and attach them (CONSTRUCT_INTERACTION §3.4), so a call nobody receives
-  leaves them for the next.
+  checkpoint, letting a pending cancellation through instead of
+  answering: in the handshake era the SDK answers the client itself (mcp
+  2 once the handler returns, mcp 1 at the cancellation), and on
+  2026-07-28 nothing is answered; only past the checkpoint does it take
+  the caller's messages from its mailbox and attach them
+  (CONSTRUCT_INTERACTION §3.4), so a call nobody receives leaves them for
+  the next.
 
 **The conversation's ending** is the server's one state besides serving.
 It is one object, the ending object, which `toplevel.conversation()`
@@ -1530,9 +1543,9 @@ trip with (§4.3) — when a job's settlement, a `make` or `_start`, or the
 `/hook` path's judgement raises anything at all, when a construction run's
 `_run` raises while its run is still its job's, when a tool call arrives
 that no `PreToolUse` announced (CONSTRUCT_INTERACTION §8), when the
-subclass refuses a session or an agent with a `TAT_StartupError` — the
-client's version or name, Codex's sandbox, the main conversation with no
-transcript (below) — when `launch_TAT` finds the connection gone, the connection
+subclass refuses a client or an agent with a `TAT_StartupError` — the
+client's version or name, a client that states no name and version,
+Codex's sandbox, the main conversation with no transcript (below) — when `launch_TAT` finds the connection gone, the connection
 going ending its RPC call, at the server's exit, for whatever escapes the
 third layer, so that the server stops only after the ending's calls are
 answered, or at the context's exit, for whatever else escapes the start
@@ -1575,8 +1588,9 @@ cancellation — is answered what it did. A tool call that arrives while
 the conversation is ending is answered the same message, until the server
 stops accepting, which it does once the ending is entered; one arriving
 after that is refused at the transport. The server then waits for every
-request still in flight — the standalone stream a client holds open for
-as long as it likes excepted — and for every task it cancelled, the
+request still in flight — the standalone stream, which a client holds
+open in the handshake era for as long as it likes, excepted — and for
+every task it cancelled, the
 bodies and the construction runs, to unwind (§4.3). A round
 trip a cancelled body was in finishes on its own, or fails with the
 connection; either way nothing reads its result (§4.3). The forest in
@@ -1616,19 +1630,24 @@ reason when refused and an empty answer otherwise (`TaskStop` needs no
 grant; Codex rejects a bare `allow`), a compaction's empty answer. The
 hooks that keep the agents in the agent directory do not come here: a
 script `configure` writes answers them without TAT (CLIENT_HOOKS.md §5).
-At the
-first request of an MCP session that reaches TAT, the subclass checks
-the session's `clientInfo` — the `name` against the one the subclass
-expects of the client `-c` chose, `claude-code` or `codex-mcp-client`,
-the `version` against the one its facts were measured on — and refuses
-a session that fails with a `ClientRefused` (EXCEPTIONS.md §3), which
-ends the conversation (CONSTRUCT_INTERACTION §8); the launcher prints
-`TAT cannot serve this client: it is <name> <version>; TAT requires
-<client> <version> or newer.` The
-Codex subclass also declares, in the `initialize` result, the capability
-under which Codex sends the sandbox policy in force with every tool
-call, and refuses a session whose policy is not TAT's profile
-(CLIENT_HOOKS.md §5, CONSTRUCT_INTERACTION §8). The path reads
+At
+every request that reaches TAT, the subclass checks the request's
+`clientInfo` — the `name` against the one the subclass expects of the
+client `-c` chose, `claude-code` or `codex-mcp-client`, the `version`
+against the one its facts were measured on — and refuses a client that
+fails, or a request that states no `clientInfo`, with a `ClientRefused`
+(EXCEPTIONS.md §3), which ends the conversation (CONSTRUCT_INTERACTION
+§8); the launcher prints `TAT cannot serve this client: it is <name>
+<version>; TAT requires <client> <version> or newer.` for the first and
+`TAT cannot serve this client: it did not state its name and version;
+TAT requires <client> <version> or newer.` for the second, `<client>
+<version>` being the client `-c` chose and the version its facts were
+measured on. The Codex subclass also declares, through the SDK's
+`get_capabilities` — so in the `initialize` result and in the
+`server/discover` answer alike — the capability under which Codex sends
+the sandbox policy in force with every tool call, and refuses a client
+whose policy is not TAT's profile (CLIENT_HOOKS.md §5,
+CONSTRUCT_INTERACTION §8). The path reads
 the payload, then, in one synchronous step under no lock, tests for the
 ending and judges the event: a stop or an interruption by
 CONSTRUCT_INTERACTION §7's rule, the interruption reading the agents'

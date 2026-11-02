@@ -889,9 +889,9 @@ client with `-c CLIENT` (`claude-code`, the default, or `codex`) and pass the na
 on to the Python side, which writes the client's files into the agent
 directory (`configure`; CONSTRUCT_INTERACTION §8, CLIENT_HOOKS.md,
 MODULE_STRUCTURE §4.6) and, once a client connects, reads the version
-its MCP `initialize` states and refuses the session when it is lower
-than the one TAT's client facts were measured on (CONSTRUCT_INTERACTION
-§8); `TAT_mcp` starts
+each of its requests states in `clientInfo` and refuses the client when
+it is lower than the one TAT's client facts were measured on, or not
+stated (CONSTRUCT_INTERACTION §8); `TAT_mcp` starts
 the Isabelle process on the base heap `BASE` (§8; the default is
 Isabelle's `ISABELLE_LOGIC`; a base heap that is missing or outdated is
 built first), loads TAT's theory and the recorded plugins' theories into

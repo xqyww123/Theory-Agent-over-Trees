@@ -7,6 +7,11 @@ host), *source* (read in the client's source at the installed version), or
 *docs* (the client's documentation, fetched 2026-09-23). Nothing here is
 a decision.
 
+Every fact before the section *Both clients: the MCP revision
+2026-07-28* is of MCP's handshake era (protocol revisions up to
+2025-11-25: `initialize`, sessions, `Mcp-Session-Id`): the servers it
+was measured against ran the `mcp` SDK 1.x, which serves no other.
+
 ## Claude Code (2.1.280)
 
 - *measured* — A subagent that references an MCP server by name shares the
@@ -28,10 +33,10 @@ a decision.
 - *measured* — Claude Code never sent a `DELETE` for any session: not when a
   subagent finished, not when the `claude -p` process exited. A session's
   end is not announced.
-- *measured* — Before every connection Claude Code POSTs a
-  `server/discover` request; the `mcp` SDK (1.26.0) answers 400 and still
-  issues a fresh `Mcp-Session-Id`, so every connection leaves one orphan
-  session in the SDK's table besides the one it uses.
+- *measured* (against the `mcp` SDK 1.26.0) — Before every connection
+  Claude Code POSTs a `server/discover` request; the SDK answers 400 and
+  still issues a fresh `Mcp-Session-Id`, so every connection leaves one
+  orphan session in the SDK's table besides the one it uses.
 - *measured* 2026-10-13 (2.1.296, interactive) — Claude Code's MCP log
   names no `server/discover`; it connected over HTTP (protocol
   2025-11-25) and the first request of the session to reach TAT after
@@ -1243,6 +1248,57 @@ Not measured: interactive sessions and auto mode in these runs;
 `WebFetch` and `WebSearch` toward local addresses; a resolver layout
 other than systemd-resolved; a background subagent with isolation;
 `claude --worktree`.
+
+## Both clients: the MCP revision 2026-07-28 (*measured* 2026-10-31)
+
+On cslh19: Claude Code 2.1.316 and Codex 0.163.0, with fake model APIs,
+against an `mcp` 2.3.0 server shaped like TAT's, with TAT's hook scripts
+and client files; 53 runs, in TAT's `ai-artifacts/probes/mcp_era_live/`.
+2026-07-28 has no handshake and no session: every request carries an
+envelope in its `_meta`.
+
+- *measured* — Claude Code 2.1.316 sends `server/discover` before every
+  connection, which settles what the 2026-10-13 entry above left open;
+  `mcp` 2.3.0 answers it, and Claude Code then stays on 2026-07-28. Against
+  1.26 it falls back to the handshake. Codex 0.163.0 uses the handshake
+  unless its under-development feature `mcp_2026_07_28` is on, and then
+  runs `server/discover` per thread.
+- *source* (2.1.310 and 2.1.316) — `MCP_PROTOCOL_NEGOTIATION=legacy`
+  forces the handshake; unset, Anthropic's remote flags
+  (`tengu_mcp_protocol_negotiation_http`, a server denylist) may send
+  Claude Code to the handshake; `auto` skips both, so against `mcp` 2.3.0
+  the era is 2026-07-28.
+- *measured* — On 2026-07-28 as in the handshake era, for both clients,
+  main conversation and subagents, `-p`/`exec` and TUI, every call's
+  `_meta` id (`claudecode/toolUseId`; Codex's `callId` and `threadId`)
+  matched its hook's announcement, and the hook came first, by 4–22 ms,
+  by up to 74 ms for the first call after a reconnection
+  (`logs/check_ids.txt`).
+- *measured* — Every 2026-07-28 request carries
+  `io.modelcontextprotocol/clientInfo`, on both clients.
+- *measured* — No client re-sends a `tools/call` after a transport error.
+  After a handshake-era 404 both re-initialize and re-send a call the 404
+  kept from the server, its announcement unspent.
+- *measured* — Claude Code on 2026-07-28 cancels — its timeout,
+  `TaskStop`, Escape — by closing the call's stream, and waits for no
+  answer; in the handshake era it sends `notifications/cancelled`. Codex
+  signals no cancellation in either era (timeout, interrupt, Escape): the
+  call runs on, and its late result is delivered and discarded.
+- *measured* — Claude Code does not notice a reset after the SSE headers,
+  in either era, and waits out its tool timeout.
+- *measured* — 610-second calls survived on 2026-07-28: the answer turns
+  into SSE after 15 s, with a ping every 15 s.
+- *measured* — Neither client lists the tools again despite `ttlMs: 0`.
+- *measured* — Codex sends `codex/sandbox-state-meta` (and
+  `codex/sandbox-state`) in a call's `_meta` when `server/discover`
+  advertises the capability.
+- *measured* — In the handshake era both clients hold the standalone GET
+  stream, so the SDK's idle timeout of a session never fired.
+- *measured* — After a -32022 answer to `server/discover` the TUI falls
+  back to the handshake; Claude Code remembers no era across a reconnect
+  or a restart.
+- *measured* — Claude Code's TUI runs subagents in the background; Codex
+  leaves `bwrap` processes behind.
 
 ## The other clients (*docs*)
 

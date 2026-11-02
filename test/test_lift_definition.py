@@ -25,7 +25,7 @@ import test_define as tdf
 import test_model as tm
 import test_session_theory as ts
 from baselines import DOCS, fenced_blocks, fenced_lines
-from harness import text_of, until
+from harness import mcp_field, text_of, until
 from invariants import assert_store_mirrors
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
 from isabelle_theory_agent import compile as C, edit, isabelle_driver, model as M
@@ -446,7 +446,7 @@ async def test_a_function_is_lifted_the_option_tried_and_a_proof_constructed(std
                 ts.theory("Y") | {"children": [DLIST_ALONE, {**FSET, "children": [
                     {"kind": "lifting_context", "name": "with_dlist", "types": ["dlist"], "children": [DL_PAIR]}]}]})]})
         text = text_of(result)
-        assert not result.isError and text.count("Error:") == 0 and text.count("Notice:") == 0, text
+        assert not mcp_field(result, "is_error") and text.count("Error:") == 0 and text.count("Notice:") == 0, text
         (s,) = forest.sub_nodes
         x, y = s.sub_nodes
         dlist, uses = x.sub_nodes
@@ -465,12 +465,12 @@ async def test_a_function_is_lifted_the_option_tried_and_a_proof_constructed(std
         [cons_block, tl_opt_block, _, _] = fenced_blocks(LD, "8.")
         recalled = await session.call_tool("recall", {"node_id": "lift_definition_dl_tl_opt"})      # §8's second block
         lines = text_of(recalled).splitlines()
-        assert not recalled.isError and lines == [
+        assert not mcp_field(recalled, "is_error") and lines == [
             "- lift_definition_dl_tl_opt (unverified definition, proof not started)", *("  " + line for line in tl_opt_block),
             "  " + OWING_LINE, "  " + common.Proof_Job.short_construct_line()], lines
         recalled = await session.call_tool("recall", {"node_id": "theory_X"})       # the nodes at depth 2: no `english`, no option,
         shown = text_of(recalled).splitlines()                                       # no owing line (PRINT §2)
-        assert not recalled.isError and shown[6:18] == [
+        assert not mcp_field(recalled, "is_error") and shown[6:18] == [
             "      " + common.Proof_Job.short_construct_line(),
             "      - lift_definition_dl_rev (unverified definition, proof not started)",
             '        dl_rev :: "\'a dlist ⇒ \'a dlist" is rev',
@@ -493,7 +493,7 @@ async def test_a_function_is_lifted_the_option_tried_and_a_proof_constructed(std
         await read_back(std_harness, file, tmp_path)
         # `construct` on the goal with no subgoal (§6; COMMON §3): the product `-`, the check passed, `valid definition`
         result = await session.call_tool("construct", {"node_ids": ["lift_definition_dl_length"]})
-        assert not result.isError and "Started the proof construction on `lift_definition_dl_length`" in text_of(result)
+        assert not mcp_field(result, "is_error") and "Started the proof construction on `lift_definition_dl_length`" in text_of(result)
         job = length.job()
         await until(lambda: job.outcome is not RUNNING, "the proof construction's outcome", 240.0)
         assert isinstance(job.outcome, Succeeded), job.outcome
@@ -530,7 +530,7 @@ async def test_a_function_is_lifted_the_option_tried_and_a_proof_constructed(std
         await tm._invalidate(tl_opt)
         assert tl_opt.mark(M.BRIEFING, 0) == "not evaluated, proof not started"
         result = await session.call_tool("evaluate_to", {"node_id": "theory_X", "checks": "blocking"})
-        assert not result.isError, text_of(result)
+        assert not mcp_field(result, "is_error"), text_of(result)
         assert isinstance(tl_opt._status, M.Ready) and tl_opt.with_code_dt is False
         file = C.render(forest).files[C.Path("TAT_Suite/X.thy")]
         assert ascii_of_unicode('lift_definition dl_tl_opt :: "\'a dlist ⇒ \'a dlist option"') in file and "(code_dt)" not in file
@@ -569,7 +569,7 @@ async def test_refused_definitions_and_a_refused_admission_are_obstacles(std_con
                 ts.theory("U") | {"children": [
                     definition("int_swap", "int ⇒ int", "λ(a, b). (b, a)", "An integer with its halves swapped")]})]})
         text = text_of(result)
-        assert not result.isError and text.count("Error:") == 6, text
+        assert not mcp_field(result, "is_error") and text.count("Error:") == 6, text
         (s,) = forest.sub_nodes
         x, y, z, w, v, u = s.sub_nodes
         (dlist,), (dlist_y,), (dlist_z,), (defined, dlist_w), (open_,), (int_swap,) = (t.sub_nodes for t in (x, y, z, w, v, u))
@@ -586,7 +586,7 @@ async def test_refused_definitions_and_a_refused_admission_are_obstacles(std_con
         assert isinstance(dlist.evaluation_status_beginning, M.Ready) and isinstance(defined._status, M.Ready)
         assert dlist.evaluation_status_ending is M.NOT_EVALUATED                 # the walk stopped at the child
         recalled = await session.call_tool("recall", {"node_id": "lift_definition_int_swap"})     # §8's `Error:` block shape
-        assert not recalled.isError and text_of(recalled).splitlines() == [
+        assert not mcp_field(recalled, "is_error") and text_of(recalled).splitlines() == [
             "- lift_definition_int_swap (invalid definition)", '  int_swap :: "int ⇒ int" is "λ(a, b). (b, a)"',
             "  An integer with its halves swapped", "  Error:", "    " + sentences[2]], text_of(recalled)
     rendered = C.render(forest)

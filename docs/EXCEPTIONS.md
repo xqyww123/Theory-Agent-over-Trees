@@ -66,19 +66,18 @@ conversation ends on it, or on a folder the system will not make, when
 a theory of that `Session` begins (MODULE_STRUCTURE §4.1) — a file
 `configure` writes for the agent client cannot be written
 (CLIENT_HOOKS.md), the port cannot be bound, the agent client that
-connects states, in its MCP
-`initialize`, a version lower than the one TAT's client facts were
-measured on, or none, or another client's name, or, at an announcement,
-the payload names no transcript, the main conversation's transcript is
-not found, or an agent's transcript TAT has found can no longer be
-read, or a Codex tool call
+connects states, in a request's `clientInfo`, a version lower than the
+one TAT's client facts were measured on, or one that cannot be read, or
+another client's name, or a request states no `clientInfo`, or, at an
+announcement, the payload names no transcript, the main conversation's
+transcript is not found, or an agent's transcript TAT has found can no
+longer be read, or a Codex tool call
 carries a sandbox policy that is not the profile TAT configured
 (CONSTRUCT_INTERACTION §8, CLIENT_HOOKS.md §5). It is raised out of
-`launch_TAT`, or out of `compile_TAT` during a compile, at start, at the
-first request of
-the client's MCP session, at an agent's announcement, or at such a
+`launch_TAT`, or out of `compile_TAT` during a compile, at start, at a
+request of the client's, at an agent's announcement, or at such a
 call — before
-the session or the call concerned is served, which is then refused and
+the request or the call concerned is served, which is then refused and
 enters the conversation's ending, as one raised at start does once the
 conversation's log exists (MODULE_STRUCTURE §4.6) — into the ML
 call that started the conversation or the compile, and is never rendered

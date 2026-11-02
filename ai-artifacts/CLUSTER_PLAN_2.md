@@ -1669,8 +1669,9 @@ start-up latency) are not listed.
    in ai-artifacts/probes/mcp_era_live/, the decisive lines checked by
    the author): on 2026-07-28 as in the handshake era, for both clients,
    main conversation and subagents, `-p`/`exec` and TUI, every call
-   matched its hook announcement and the hook came first, 4-22 ms
-   (logs/check_ids.txt). No client re-sends a `tools/call` after a
+   matched its hook announcement and the hook came first, 4-22 ms, the
+   first call after a reconnection up to 74 ms (logs/check_ids.txt;
+   corrected after review R2, the author first wrote 4-22 ms alone). No client re-sends a `tools/call` after a
    transport error; after a handshake-era 404 both re-initialize and
    re-send a call the 404 kept from TAT, its announcement unspent. Claude
    Code on 2026-07-28 cancels (its timeout, `TaskStop`, Esc) by closing
@@ -1755,9 +1756,11 @@ start-up latency) are not listed.
    ports land before the environment moves, or with it, unless written
    for both majors (as claude-agent-sdk's `_mcp_compat.py`). Claude
    Code's era is decided by `MCP_PROTOCOL_NEGOTIATION` (`legacy` or
-   `auto`, checked in the 2.1.316 binary) and, under `auto`, by remote
-   flags (`tengu_mcp_protocol_negotiation_http`, a server denylist): TAT
-   can force the handshake, never 2026-07-28. Not caused by the upgrade,
+   `auto`, checked in the 2.1.316 binary) and, when it is unset, by
+   remote flags (`tengu_mcp_protocol_negotiation_http`, a server
+   denylist): `legacy` forces the handshake, `auto` skips the flags and,
+   against mcp 2.3.0, gives 2026-07-28 (corrected after review R1; the
+   author first wrote "never 2026-07-28"). Not caused by the upgrade,
    recorded: uvicorn 0.54 keeps the caller's context in requests (the
    move to mcp 2.3 keeps uvicorn 0.41.0, dry run checked); Claude Code's
    MCP idle timeout (300 s by default for HTTP servers, pings not
@@ -1818,8 +1821,9 @@ start-up latency) are not listed.
    TAT does not read. (The owner: weigh TAT's costs on the new protocol,
    not the SDK's possible future changes.)
    *Decided (4), the owner, 2026-11-01:* TAT pins neither client's era:
-   no `MCP_PROTOCOL_NEGOTIATION` for Claude Code (it could force only
-   `legacy`; remote flags decide under `auto`), no
+   no `MCP_PROTOCOL_NEGOTIATION` for Claude Code (its premise "it could
+   force only `legacy`" was wrong — `auto` forces negotiation — and the
+   decision stands, R1-3), no
    `features.mcp_2026_07_28` in Codex's config; TAT serves and is tested
    in both eras, the era of each request logged. AoA's own CLI: with
    AoA's items.
@@ -1852,22 +1856,28 @@ start-up latency) are not listed.
    nobody's (2026-10-02), and that on 2026-07-28 the closed stream is the
    cancellation.
    *(9), the author's (the owner, 2026-11-01: implementation that keeps
-   the design is the author's):* on 2.3.0 `_meta` is a plain dict;
-   `_extra` returns it without the SDK's reserved keys
-   (`io.modelcontextprotocol/*`, `progress_token`), so it stays "the
-   client's own keys". *Decided (10), the owner:* `_dumped` logs a call's
+   the design is the author's):* a call's `_meta` is read once, in the
+   wire form (on 2.x from `ctx.params`), and `_extra` and `_dumped` go
+   (amended after review R1; the author first wrote: on 2.3.0 `_meta` is
+   a plain dict, and `_extra` returns it without the SDK's reserved keys).
+   *Decided (10), the owner:* `_dumped` logs a call's
    `_meta` whole, reserved keys included, in the two records that carry
-   it (`unannounced`; the sandbox refusal's `client_refused`).
+   it (`unannounced`; the sandbox refusal's `client_refused`) — since
+   (9)'s amendment, the wire-form mapping itself, `_dumped` gone.
    *(11), (12), the author's:* ACM marks every existing fact as measured
-   in the handshake era and gains the cslh19 runs as new entries. The
-   ports are written to run on both mcp majors (a check of the installed
-   major, as claude-agent-sdk's `_mcp_compat.py`), so TAT, AoA and
+   in the handshake era and gains the era runs on cslh19 (2026-10-31) as
+   new entries (amended after review R2; the author first wrote: the
+   cslh19 runs, the permission-mode study of 2026-11-01 included). The
+   ports are written to run on both mcp majors (TAT with one module that
+   reads the installed major; AoA and Semantic_Embedding leaving it to
+   claude-agent-sdk's tool server), so TAT, AoA and
    Semantic_Embedding land one by one while the shared `.venv` stays on
    1.26; then the `.venv` moves to mcp 2.3 and `fastmcp` 4; then the 1.x
-   branches go. Declarations: `mcp>=1.26,<3` during the double phase,
-   `>=2.3,<3` after (TAT pyproject:30; Isa-Mini pyproject:80,
-   recipe:333); Isa-Mini's `claude-agent-sdk>=0.2.140`; Semantic_Embedding
-   declares `mcp` and `uvicorn` (its `codex` extra). *Decided, the owner,
+   branches go. Declarations: `mcp>=1.26,<3` in phases A and B,
+   `>=2.3,<3` in phase C (TAT pyproject:30; Isa-Mini pyproject:80,
+   recipe:333); Isa-Mini's and Semantic_Embedding's
+   `claude-agent-sdk>=0.2.140`; Semantic_Embedding declares `mcp` and
+   `uvicorn` (its `codex` extra). *Decided, the owner,
    2026-11-01:* `contrib/Isa-Mini/Agent/IsaMini_MCP/` (an unused stdio
    prototype, "WIP" 2026-03-12, referenced nowhere) is deleted, with the
    port.
@@ -1880,9 +1890,11 @@ start-up latency) are not listed.
    "session" is Codex's own (the user's run), true in both eras; the
    docs' "refuses the session" (CONSTRUCT_INTERACTION §8, MODULE_STRUCTURE)
    become "refuses the client, ending the conversation".
-   *(16), the author's:* AoA's and Semantic_Embedding's ported handlers
-   validate arguments against the advertised schema themselves
-   (`jsonschema`), keeping 1.26's behaviour. *Decided (17), the owner,
+   *(16), the author's:* for AoA and Semantic_Embedding, argument
+   validation and the mapping of an exception to `isError` come from
+   `create_sdk_mcp_server`, which gives 1.26's texts on both majors
+   (amended after review R1; the author first wrote: the handlers
+   validate themselves with `jsonschema`). *Decided (17), the owner,
    2026-11-01:* AoA's `raise asyncio.CancelledError("connection lost")`
    (mcp_http_server.py:2864-2865) stays as it is — it happens only as AoA
    ends. *Decided (18):* AoA pins no era either, as TAT; the port's live
@@ -1897,6 +1909,64 @@ start-up latency) are not listed.
    upgrade is decided. The plan of the work:
    ai-artifacts/MCP2_UPGRADE_PLAN.md (revision 1, 2026-11-01), to be
    reviewed before any code changes (the owner).
+   *Decided after review R1, the owner, 2026-11-01:* (R1-1) Claude Code's
+   measured version rises from 2.1.296 to 2.1.316 (the handshake-era facts
+   carried forward, as at the raise to 2.1.296; the live checks run on
+   2.1.316). (R1-2) The protocol revision is logged as `protocol_version`
+   in `client_connected`, `client_refused` and `call`, the records that
+   open a request's trace; D4's wording relaxed accordingly ("the
+   protocol revision of each request TAT records is logged"). (R1-3) D4's
+   premise corrected — `MCP_PROTOCOL_NEGOTIATION=auto` does force
+   negotiation, so TAT could force either era — and D4's conclusion
+   stands: no pin. (R1-4) `ISABELLE_RPC_PYTHON` in the user's Isabelle
+   settings becomes a default (`${ISABELLE_RPC_PYTHON:-…}`), so a phase-A
+   run on the scratch interpreter really runs there. (R1-5) Phase C raises
+   TAT's IsaMini floor and IsaMini's Isabelle_Semantic_Embedding floor to
+   new releases carrying the ports, each version raised by 0.0.1.
+   (R1-6) D1 relaxed: `tools/list` answers `[]` once the conversation has
+   ended with a `ClientRefused` (the predicate `stopped()` already uses),
+   with no stored flag — refusals decided at an announcement included.
+   Applied in the plan's revision 2 (2026-11-02).
+   *Decided after review R2, the owner, 2026-11-02:* (R2-1) D7 relaxed for
+   the cancellation helper's 1.x branch only (phases A and B, deleted in
+   phase C): it keeps today's lines — `session._request_id`,
+   `CancelledNotification`, the 1.26 answer "Request cancelled" (code 0)
+   awaited as the point where the cancellation has reached TAT; the
+   tests' assertions read TAT's records on both majors. (R2-2) Should
+   D18's live check fail, it is rerun once with
+   `MCP_PROTOCOL_NEGOTIATION=legacy` in place of `auto` (paid, about
+   $0.5–3): a fork that then reuses the cache puts `legacy` into
+   `_CLI_ENV` within A2, before the move; one that still does not leaves
+   `_CLI_ENV` unchanged and both runs go to the owner. *The owner,
+   2026-11-02:* choices about documents and tests that keep the design
+   are the author's; D18's live check is not weighed by its cost.
+   Applied, with R2's author fixes, in the plan's revision 3
+   (2026-11-02).
+   *Decided after review R3, the owner, 2026-11-02:* (R3-1) D18 stands as
+   written, a worker and a fork: Isa-Mini's
+   `ai-artifacts/probes/ClaudeCode_Fork_Cache_Live.thy` is run until one
+   run has both, at most five runs, five without a worker going to the
+   owner; every run that forks is judged by the cache criterion (R2-2
+   for a miss); a worker passes when its tool calls are answered on
+   2026-07-28 without a transport error and its endpoint is registered
+   and unregistered. *Decided (19), (20), the owner, 2026-11-02:* the
+   entry "(11), (12)" above answers (19) and (20)'s declarations;
+   Semantic_Embedding's Codex stays pinned at 0.144.4 for now, its
+   upgrade to be discussed once this work is done. *The owner,
+   2026-11-02:* AutoCorrode's MCP server,
+   `contrib/AutoCorrode/ir/mcp_server.py`, imports `mcp.server.fastmcp`,
+   absent from mcp 2.3.0, and is left as it is — none of the upgrade's
+   servers, registered with no Claude Code configuration; after phase B
+   it no longer runs on the shared environment.
+   *Decided in phase A, the owner, 2026-11-02:* phase A starts; the
+   Isabelle-backed suite and A1's live check may run even should
+   `isabelle TAT_mcp` build a base heap. Then found: TAT's Scala side is
+   not yet ported to the Isabelle2026 in `contrib/` (`tat.jar` fails with
+   a `NoSuchMethodError` on `File.relative_path`, now `get_relative_path`;
+   `tat.scala` has four compile errors against Isabelle2026), so neither
+   runs on either mcp major. *Decided:* A1 is committed on the rest of
+   the evidence (the plan's §9), and the Isabelle-backed cases and A1's
+   live check run once TAT runs on Isabelle2026.
 3. *Decided 2026-10-29:* the memory note (item 30) goes into the
    documents, not the memory: this plan's "Trust" section, and, with the
    rewrite and the implementation, CLUSTER_PLAN.md and the plugin

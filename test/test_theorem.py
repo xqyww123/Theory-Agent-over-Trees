@@ -20,7 +20,7 @@ import test_session_theory as ts
 from baselines import DOCS, fenced_blocks, fenced_lines
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode, is_identifier
 from invariants import assert_invariants, assert_store_mirrors
-from harness import text_of, until
+from harness import mcp_field, text_of, until
 from isabelle_theory_agent import compile as C, edit, isabelle_driver, jobs, model as M, plugin
 from isabelle_theory_agent.exceptions import InvalidName, RawASTError, TAT_InternalError
 from isabelle_theory_agent.jobs import NOT_STARTED, PASSED, RUNNING, Failed, Succeeded
@@ -560,7 +560,7 @@ async def test_a_statement_is_admitted_and_a_bad_one_is_an_obstacle(std_conversa
                 lemma("clash", for_any=({"name": "xs", "type": "'a list"},), premises=(),
                       conclusion="xs = (0::nat)", english="Refused"))]})
         text = text_of(result)
-        assert not result.isError and text.count("Error:") == 1, text
+        assert not mcp_field(result, "is_error") and text.count("Error:") == 1, text
         (s,) = forest.sub_nodes
         (x,) = s.sub_nodes
         p, q, r = x.sub_nodes
@@ -576,7 +576,7 @@ async def test_a_statement_is_admitted_and_a_bad_one_is_an_obstacle(std_conversa
         assert r._status.messages[0].unicode.startswith("Type unification failed"), r._status.messages
         recalled = await session.call_tool("recall", {"node_id": "theory_TAT_Std_A"})
         lines = text_of(recalled).splitlines()
-        assert not recalled.isError and lines[:15] == [
+        assert not mcp_field(recalled, "is_error") and lines[:15] == [
             "- theory_TAT_Std_A (incomplete)",
             "  imports: Main",
             "  declarations:",
@@ -637,9 +637,9 @@ async def test_an_undeclared_or_unused_variable_is_refused(std_conversation):
                 lemma("premise", for_any=({"name": "xs", "type": "'a list"},),
                       premises=({"name": "ne", "term": "xs ≠ []"},), conclusion="True",
                       english="A variable a premise alone uses"))]})
-        assert not result.isError and "evaluation stopped at lemma_one" in text_of(result), text_of(result)
+        assert not mcp_field(result, "is_error") and "evaluation stopped at lemma_one" in text_of(result), text_of(result)
         result = await session.call_tool("evaluate_to", {"node_id": "theory_TAT_Std_A", "ignore_error": True})
-        assert not result.isError, text_of(result)
+        assert not mcp_field(result, "is_error"), text_of(result)
         (s,) = forest.sub_nodes
         (x,) = s.sub_nodes
         one, two, unused, bound, premise = x.sub_nodes
@@ -675,12 +675,12 @@ async def test_a_theorem_is_constructed_checked_invalidated_and_constructed_agai
             "constructs": [over_the_wire(
                 lemma("rev_rev", for_any=({"name": "xs", "type": "'a list"},), premises=(),
                       conclusion="rev (rev xs) = xs", english="Reversing twice is the identity"))]})
-        assert not result.isError, text_of(result)
+        assert not mcp_field(result, "is_error"), text_of(result)
         (s,) = forest.sub_nodes
         (x,) = s.sub_nodes
         (p,) = x.sub_nodes
         result = await session.call_tool("construct", {"node_ids": ["lemma_rev_rev"]})
-        assert not result.isError and "Started the proof construction on `lemma_rev_rev`" in text_of(result)
+        assert not mcp_field(result, "is_error") and "Started the proof construction on `lemma_rev_rev`" in text_of(result)
         job = p.job()
         assert job.outcome is RUNNING and p.mark(M.BRIEFING, 0) == "valid statement, proving"
         await until(lambda: job.outcome is not RUNNING, "the proof construction's outcome", 240.0)
@@ -700,7 +700,7 @@ async def test_a_theorem_is_constructed_checked_invalidated_and_constructed_agai
         assert p.check_outcome() is None and p.mark(M.BRIEFING, 0) == "not evaluated"
         assert not await p.goal_state.is_initialized()
         result = await session.call_tool("evaluate_to", {"node_id": "theory_TAT_Std_A", "checks": "blocking"})
-        assert not result.isError, text_of(result)
+        assert not mcp_field(result, "is_error"), text_of(result)
         assert p.check_outcome() is PASSED and p.mark(M.BRIEFING, 0) == "valid statement, proven"
         # a product that no longer proves the goal: the check fails with an empty message
         bad = Succeeded({**product, "text": "(rule refl)"})
@@ -712,7 +712,7 @@ async def test_a_theorem_is_constructed_checked_invalidated_and_constructed_agai
         assert "The proof of `lemma_rev_rev` no longer holds. Call `construct` to prove it again." in text, text
         assert job.can_start()
         result = await session.call_tool("construct", {"node_ids": ["lemma_rev_rev"]})
-        assert not result.isError, text_of(result)
+        assert not mcp_field(result, "is_error"), text_of(result)
         await until(lambda: job.outcome is not RUNNING, "the proof construction's outcome", 240.0)
         assert isinstance(job.outcome, Succeeded) and p.check_outcome() is PASSED
         assert p.mark(M.BRIEFING, 0) == "valid statement, proven"

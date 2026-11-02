@@ -59,8 +59,8 @@ what the agent sees, and how an agent is kept from leaving work behind.
   a delete or an amend of its node, or the ending.
 - TAT serves a client only from the version its facts were measured on
   (AGENT_CLIENTS_MEASURED.md): it reads the version the client states in
-  its MCP `initialize` and refuses the session when it is lower than
-  the expected one, or cannot be read (§8).
+  each request's `clientInfo` and refuses the client when it is lower
+  than the expected one, cannot be read, or is not stated (§8).
 - Claude Code saves a transcript of the main conversation and of every
   subagent: TAT reads an agent's transcript to learn of its compactions,
   ends the conversation when the main conversation has none, and reads a
@@ -100,6 +100,8 @@ what the agent sees, and how an agent is kept from leaving work behind.
 | **mailbox** | an agent's undelivered messages |
 | **compulsory** | a construction job the forest is not complete without (ARCHITECTURE §3.2) |
 | **the ending** | the conversation's ending (MODULE_STRUCTURE §4.6, §9 here) |
+| **the handshake era** | MCP's protocol revisions up to 2025-11-25: a client opens an MCP session with `initialize`, stating its `clientInfo` once, and its later requests name the session |
+| **2026-07-28** | MCP's protocol revision of that date: no handshake and no session; every request carries an envelope in its `_meta`, which may state the client's `clientInfo` |
 | **the AoA round** | the design round that connects `Proof_Job` to AoA; what it decides is listed in §10 |
 
 ## 3. Jobs
@@ -431,11 +433,15 @@ the message still stands — and the question it carries.
 Anything may post one. A message is delivered at the tool boundary,
 after the body of the recipient's next tool result, whatever the tool
 (§5): the handler takes the mailbox only after its cancellation
-checkpoint (MODULE_STRUCTURE §4.6), so a call the agent client gave up
-before then leaves the mailbox as it was, for the next call; a
-cancellation arriving in the moment between the taking and the
-client's reading of the result loses the messages, which TAT cannot
-see, MCP carrying no receipt. At delivery a message whose evaluation job is no longer on its node, or
+checkpoint (MODULE_STRUCTURE §4.6), so a call whose cancellation reached
+TAT before then leaves the mailbox as it was, for the next call. A
+client's cancellation reaches TAT as its `notifications/cancelled` in the
+handshake era and as its closing the call's stream on 2026-07-28. A
+handshake-era stream dropped without `notifications/cancelled` is no
+cancellation TAT sees; a client drops one only when it exits, and its
+messages are then nobody's. A cancellation arriving in the moment
+between the taking and the client's reading of the result loses the
+messages, which TAT cannot see, MCP carrying no receipt. At delivery a message whose evaluation job is no longer on its node, or
 whose run was cancelled, or whose question is no longer its
 job's front question, is dropped; a cancelled or dropped job so
 leaves no question or notification of its own behind, and a settled
@@ -933,29 +939,37 @@ LOGGING.md §4) and the ending.
 it (MODULE_STRUCTURE §5). `TAT_Server` has one subclass per client, which implements
 `configure`, `launch_arguments` (CLIENT_HOOKS.md §3), `agent_of_call`,
 `event_of_hook` and the result envelope.
-The client's version is read where the client states it: every MCP
-session opens with an `initialize` request whose `clientInfo` carries
-the client's `name` and `version` (the MCP specification's lifecycle;
-the library keeps them as the session's `client_params`, and serves no
-request before them). At the first request of a session that reaches
-TAT, the subclass compares the leading dotted numbers of that `version`
-with the version its facts were measured on — Claude Code 2.1.296,
-Codex 0.163.0, raised with every round of measurement — and the `name`
-with the client `-c` chose; a version that is lower, or cannot be read,
-or a name that is another client's, refuses the session: no tool is
-served, and TAT ends the conversation with a `TAT_StartupError` naming
-both versions, which the launcher prints before exiting 2 (MODULE_STRUCTURE
-§5). Nothing is read from the client's program itself: `isabelle TAT`
-only finds it on the path and starts it, under `TAT_mcp` alone the
-program that connects is started by hand and need not be the one on
-TAT's path, and in both cases what is checked is what the connecting
-client states in `initialize`. On Codex the subclass also checks
-the sandbox the client runs its agents in: every tool call carries the
+The client's version is read where the client states it: the
+`clientInfo` of its requests carries the client's `name` and `version`
+(the MCP specification's lifecycle) — in the handshake era once, in the
+`initialize` that opens an MCP session, for every request of the
+session; on 2026-07-28 in each request's envelope, where it is optional.
+Every request that reaches TAT is checked: the subclass compares the
+leading dotted numbers of that `version` with the version its facts were
+measured on — Claude Code 2.1.316, Codex 0.163.0, raised with every
+round of measurement — and the `name` with the client `-c` chose; the
+first request that passes sets the conversation's client, recorded once.
+A version that is lower, or cannot be read, a name that is another
+client's, or a request stating no `clientInfo`, refuses the client,
+ending the conversation with a `ClientRefused` whose sentence the
+launcher prints before exiting 2 (MODULE_STRUCTURE §4.6, §5). Nothing is
+read from the client's program itself: `isabelle TAT` only finds it on
+the path and starts it, under `TAT_mcp` alone the program that connects
+is started by hand and need not be the one on TAT's path, and in both
+cases what is checked is what the connecting client states in
+`clientInfo` — never a request's `_meta`, which carries whatever the
+client puts there. On Codex the subclass also checks the sandbox the
+client runs its agents in: the server declares the capability
+`codex/sandbox-state-meta`, in the `initialize` result and in the
+`server/discover` answer, under which every tool call carries the
 policy in force, and a call whose policy is not the profile TAT
-configured refuses the session the same way, with
+configured refuses the client the same way, with
 `TAT refuses this Codex session: its sandbox is not the one TAT configured. Start Codex in <working directory>/TAT.agents without a sandbox option.`
-(CLIENT_HOOKS.md §5); every tool call is answered the ending's line for
-it meanwhile (RENDER_BASELINES §4). `configure(working_directory)`
+(CLIENT_HOOKS.md §5). Once a refusal of the client has ended the
+conversation — a name or version failing the check, no `clientInfo`,
+Codex's sandbox, the transcript (below) — `tools/list` lists no tool,
+and every tool call is answered the ending's line for it (RENDER_BASELINES
+§4). `configure(working_directory)`
 writes that client's files whole into the agent directory, and the
 scripts the hooks run into `.tat/` — CLIENT_HOOKS.md §2 and §3 list the
 files, §5 what in them keeps the agents inside the agent directory. Of
@@ -1017,8 +1031,7 @@ on both clients and for subagents as much as for the main conversation
   (EXCEPTIONS.md §3), `TAT cannot serve this client: Claude Code saves
   no transcript of the conversation. Start it without
   --no-session-persistence.`, which the launcher prints before exiting
-  2 (MODULE_STRUCTURE §5); every tool call is answered the ending's
-  line for it meanwhile (RENDER_BASELINES §4).
+  2 (MODULE_STRUCTURE §5); the rule for every refusal above holds.
 
   Two checks guard the premise that the transcript shows every
   compaction before the agent's next call (CLIENT_HOOKS.md §2). Each

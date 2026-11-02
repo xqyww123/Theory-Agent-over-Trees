@@ -19,11 +19,12 @@ import httpx
 import pytest
 import uvicorn
 from mcp import types
-from mcp.shared.exceptions import McpError
 
 import stand_ins
 from baselines import DOCS, fenced_blocks, fenced_lines
-from harness import client, free_port, text_of
+from harness import (
+    cancelling, claude_code, client, free_port, hook_url, mcp_field, post_2026_07_28, post_hook, requires_2026_07_28,
+    text_of, transcript)
 from isabelle_theory_agent import log, mcp, mcp_server, plugin, toplevel
 from isabelle_theory_agent.mcp import EDIT_DESCRIPTION
 from isabelle_theory_agent.exceptions import (
@@ -184,27 +185,27 @@ async def refused_at_the_transport(url: str):
                             headers={"Accept": "application/json, text/event-stream"})
 
 
-def test_tools_are_advertised_and_a_result_is_the_bodys_text():
+def test_tools_are_advertised_and_a_result_is_the_bodys_text(era):
     async def scenario():
         port = free_port()
         bodies = Bodies()
-        async with serving(port, bodies.tools()) as (server, _), client(server.url) as session:
+        async with serving(port, bodies.tools()) as (server, _), client(server.url, era) as session:
             listed = await session.list_tools()
             assert [t.name for t in listed.tools] == [t.name for t in bodies.tools()]
             assert listed.tools[0].description == "the echo tool"
-            assert listed.tools[0].inputSchema == SCHEMA
+            assert mcp_field(listed.tools[0], "input_schema") == SCHEMA
             assert [t.annotations for t in listed.tools[:2]] == [
                 types.ToolAnnotations(readOnlyHint=True), types.ToolAnnotations(readOnlyHint=False)]
             result = await session.call_tool("echo", {"text": "hi"})
-            assert (text_of(result), result.isError) == ("echo hi", False)
+            assert (text_of(result), mcp_field(result, "is_error")) == ("echo hi", False)
             # the SDK's input validation is off: a call the schema would
             # refuse reaches the body, and no SDK message reaches the agent
             unchecked = await session.call_tool("strict", {})
-            assert (text_of(unchecked), unchecked.isError) == ("got []", False)
+            assert (text_of(unchecked), mcp_field(unchecked, "is_error")) == ("got []", False)
     run(scenario)
 
 
-def test_a_tat_error_is_rendered_and_nothing_else_is():
+def test_a_tat_error_is_rendered_and_nothing_else_is(era):
     """A `TAT_Error` becomes the result's text; a bug ends the conversation:
     the call that raised it and a call in flight are answered the one
     line, and so is a tool call arriving while the server still accepts,
@@ -216,25 +217,25 @@ def test_a_tat_error_is_rendered_and_nothing_else_is():
         bodies = Bodies()
         async with serving(port, bodies.tools()) as (server, serve):
             accepting = hold_accepting(server)
-            async with client(server.url) as session:
+            async with client(server.url, era) as session:
                 # the SDK asks for the tool list after a first success it
                 # has no schema for; asked here, so no request of its own
                 # races the assertions below
                 await session.list_tools()
                 refused = await session.call_tool("refused", {})
-                assert refused.isError and text_of(refused) == str(NodeNotFound("theory_X", []))
+                assert mcp_field(refused, "is_error") and text_of(refused) == str(NodeNotFound("theory_X", []))
 
                 in_flight = asyncio.create_task(session.call_tool("slow", {}))
                 kept = asyncio.create_task(session.call_tool("stubborn", {}))
                 await bodies.began("slow").wait()
                 await bodies.began("stubborn").wait()
                 ended_by = await session.call_tool("bug", {})
-                assert ended_by.isError and text_of(ended_by) == INTERNAL
+                assert mcp_field(ended_by, "is_error") and text_of(ended_by) == INTERNAL
                 waiting = await in_flight
-                assert waiting.isError and text_of(waiting) == INTERNAL
+                assert mcp_field(waiting, "is_error") and text_of(waiting) == INTERNAL
                 assert "slow" not in bodies.finished   # cancelled, not run to its end
                 late = await session.call_tool("echo", {"text": "late"})
-                assert late.isError and text_of(late) == INTERNAL
+                assert mcp_field(late, "is_error") and text_of(late) == INTERNAL
                 listed = await session.list_tools()   # not a tool call: answered as ever
                 assert [t.name for t in listed.tools] == [t.name for t in bodies.tools()]
                 accepting.set()
@@ -243,7 +244,7 @@ def test_a_tat_error_is_rendered_and_nothing_else_is():
                 assert not kept.done()                # `stubborn` is still in flight, still to be answered
                 bodies.release.set()
                 stubborn = await kept
-                assert (text_of(stubborn), stubborn.isError) == ("stubborn done", False)
+                assert (text_of(stubborn), mcp_field(stubborn, "is_error")) == ("stubborn done", False)
                 # The records (LOGGING.md §4): every call has its `call`
                 # record, a call arriving during the ending included; then
                 # `result`, a `TAT_Error`'s with its class, or, for the three
@@ -271,7 +272,7 @@ def test_a_tat_error_is_rendered_and_nothing_else_is():
     run(scenario)
 
 
-def test_the_conversation_ends_with_the_client_still_attached():
+def test_the_conversation_ends_with_the_client_still_attached(era):
     """The deployed shape: the agent is still connected, holding the
     standalone stream, when the conversation ends (§4.6).  The server
     leaves regardless — the manager's streams end before uvicorn waits for
@@ -282,9 +283,9 @@ def test_the_conversation_ends_with_the_client_still_attached():
         attached, let_go = asyncio.Event(), asyncio.Event()
 
         async def agent(url):                         # its own task: its own process
-            async with client(url) as session:
+            async with client(url, era) as session:
                 result = await session.call_tool("bug", {})
-                assert result.isError and text_of(result) == INTERNAL
+                assert mcp_field(result, "is_error") and text_of(result) == INTERNAL
                 attached.set()
                 await let_go.wait()
 
@@ -312,12 +313,12 @@ def test_the_stopped_line_names_the_reason():
 
 @pytest.mark.parametrize("tool, ended_type, line", [
     ("disaster", TAT_DisasterError, UNSAVED), ("wire_dead", ConnectionResetError, GONE)])
-def test_a_disaster_and_a_dead_wire_end_the_conversation_too(tool, ended_type, line):
+def test_a_disaster_and_a_dead_wire_end_the_conversation_too(tool, ended_type, line, era):
     async def scenario():
         port = free_port()
-        async with serving(port, Bodies().tools()) as (server, serve), client(server.url) as session:
+        async with serving(port, Bodies().tools()) as (server, serve), client(server.url, era) as session:
             result = await session.call_tool(tool, {})
-            assert result.isError and text_of(result) == line
+            assert mcp_field(result, "is_error") and text_of(result) == line
             assert isinstance(await ended(serve), ended_type)
     run(scenario)
 
@@ -326,15 +327,15 @@ def test_a_disaster_and_a_dead_wire_end_the_conversation_too(tool, ended_type, l
     ("escapes", TAT_InternalError, "the body of `escapes` was cancelled"),
     ("not_text", TAT_InternalError, "the body of `not_text` returned a dict, not a text"),
     ("plain", TypeError, None)])
-def test_the_boundary_failing_is_a_bug_that_ends_the_conversation(tool, ended_type, message):
+def test_the_boundary_failing_is_a_bug_that_ends_the_conversation(tool, ended_type, message, era):
     """A body letting a cancellation escape, returning what is not a text,
     or not being a coroutine at all: the agent gets the internal-error
     line, never an SDK rendering, and the conversation ends."""
     async def scenario():
         port = free_port()
-        async with serving(port, Bodies().tools()) as (server, serve), client(server.url) as session:
+        async with serving(port, Bodies().tools()) as (server, serve), client(server.url, era) as session:
             result = await session.call_tool(tool, {})
-            assert result.isError and text_of(result) == INTERNAL
+            assert mcp_field(result, "is_error") and text_of(result) == INTERNAL
             exn = await ended(serve)
             assert isinstance(exn, ended_type)
             if message is not None:
@@ -343,7 +344,7 @@ def test_the_boundary_failing_is_a_bug_that_ends_the_conversation(tool, ended_ty
 
 
 @pytest.mark.parametrize("another_door_first", [False, True])
-def test_uvicorns_loop_failing_on_its_own_still_drains(another_door_first):
+def test_uvicorns_loop_failing_on_its_own_still_drains(another_door_first, era):
     """uvicorn's loop failing on its own is a bug that enters the ending,
     unless another door was reached first (MODULE_STRUCTURE §4.6) — then it
     is written `while_ending` (LOGGING.md §4): `serve` raises what ended the
@@ -360,7 +361,7 @@ def test_uvicorns_loop_failing_on_its_own_still_drains(another_door_first):
 
         async with serving(port, bodies.tools()) as (server, serve):
             server._uvicorn.main_loop = failing          # type: ignore[method-assign]
-            async with client(server.url) as session:
+            async with client(server.url, era) as session:
                 # the SDK's `call_tool` lists the tools once, to check the
                 # result's shape: here, not after the answer, when nothing
                 # accepts
@@ -374,7 +375,7 @@ def test_uvicorns_loop_failing_on_its_own_still_drains(another_door_first):
                 exn = await ended(serve)
                 bodies.release.set()                  # before any assertion: the exit waits for it
                 stubborn = await kept
-                assert (text_of(stubborn), stubborn.isError) == ("stubborn done", False)
+                assert (text_of(stubborn), mcp_field(stubborn, "is_error")) == ("stubborn done", False)
                 if first is not None:
                     assert exn is first
                 else:
@@ -504,7 +505,7 @@ def test_a_cause_reaching_the_entered_ending_is_recorded_once_and_changes_nothin
     run(scenario)
 
 
-def test_the_hosts_cancellation_enters_the_ending_and_is_raised():
+def test_the_hosts_cancellation_enters_the_ending_and_is_raised(era):
     """The RPC host cancelling `launch_TAT` (the connection gone): a call in
     flight is answered `Isabelle is gone`, and `serve` raises the
     cancellation for `launch_TAT` to pass on; the `ending` record says it in
@@ -513,12 +514,12 @@ def test_the_hosts_cancellation_enters_the_ending_and_is_raised():
     async def scenario():
         port = free_port()
         bodies = Bodies()
-        async with serving(port, bodies.tools()) as (server, serve), client(server.url) as session:
+        async with serving(port, bodies.tools()) as (server, serve), client(server.url, era) as session:
             in_flight = asyncio.create_task(session.call_tool("slow", {}))
             await bodies.began("slow").wait()
             serve.cancel()
             waiting = await in_flight
-            assert waiting.isError and text_of(waiting) == GONE
+            assert mcp_field(waiting, "is_error") and text_of(waiting) == GONE
             assert await ended(serve) is asyncio.CancelledError
         assert stand_ins.events("conversation") == ["client_connected", "ending", "ended"]
         [ending_record] = [r for r in stand_ins.records("conversation") if r["event"] == "ending"]
@@ -528,7 +529,7 @@ def test_the_hosts_cancellation_enters_the_ending_and_is_raised():
     run(scenario)
 
 
-def test_an_escaped_cancellation_is_a_bug_once_another_door_entered_the_ending_too():
+def test_an_escaped_cancellation_is_a_bug_once_another_door_entered_the_ending_too(era):
     """Two bodies woken together, the first a bug that enters the ending,
     the second letting a cancellation escape before its call resumes: it was
     not the ending that cancelled the second (MODULE_STRUCTURE §4.6), so its
@@ -550,7 +551,7 @@ def test_an_escaped_cancellation_is_a_bug_once_another_door_entered_the_ending_t
 
         tools = bodies.tools() + [Tool("bug_on_go", "the bug_on_go tool", SCHEMA, bug_on_go, read_only=False),
                                   Tool("escape_on_go", "the escape_on_go tool", SCHEMA, escape_on_go, read_only=False)]
-        async with serving(free_port(), tools) as (server, serve), client(server.url) as session:
+        async with serving(free_port(), tools) as (server, serve), client(server.url, era) as session:
             await session.list_tools()      # the SDK's one listing, while something accepts
             first = asyncio.create_task(session.call_tool("bug_on_go", {}))
             await bodies.began("bug_on_go").wait()
@@ -558,7 +559,7 @@ def test_an_escaped_cancellation_is_a_bug_once_another_door_entered_the_ending_t
             await bodies.began("escape_on_go").wait()
             go.set()
             for answer in (await first, await second):
-                assert answer.isError and text_of(answer) == INTERNAL
+                assert mcp_field(answer, "is_error") and text_of(answer) == INTERNAL
             exn = await ended(serve)
             assert isinstance(exn, RuntimeError) and str(exn) == "other-door"
             [record] = [r for r in stand_ins.records("conversation") if r["event"] == "while_ending"]
@@ -568,7 +569,7 @@ def test_an_escaped_cancellation_is_a_bug_once_another_door_entered_the_ending_t
     run(scenario)
 
 
-def test_what_escapes_the_servers_block_before_serve_enters_the_ending_at_its_exit():
+def test_what_escapes_the_servers_block_before_serve_enters_the_ending_at_its_exit(era):
     """The connection gone before `serve` ran: the server's exit enters the
     ending and drains (MODULE_STRUCTURE §4.6) — the call in flight is
     answered `Isabelle is gone`, between `ending` and `ended`."""
@@ -580,9 +581,9 @@ def test_what_escapes_the_servers_block_before_serve_enters_the_ending_at_its_ex
             raise ConnectionResetError("peer closed connection")
 
         server, launch = await launched(bodies.tools(), gone_before_serve)
-        async with client(server.url) as session:
+        async with client(server.url, era) as session:
             result = await session.call_tool("slow", {})
-        assert result.isError and text_of(result) == GONE
+        assert mcp_field(result, "is_error") and text_of(result) == GONE
         assert isinstance(await ended(launch), ConnectionResetError)
         assert "slow" not in bodies.finished
         call_record, while_ending = stand_ins.records("tool")
@@ -619,7 +620,7 @@ def test_a_task_unwinding_after_the_ending_still_reads_the_store(tmp_path):
     assert read == [[]]
 
 
-def test_a_cancellation_during_the_drain_still_stops_the_server(caplog):
+def test_a_cancellation_during_the_drain_still_stops_the_server(caplog, era):
     """The RPC host's cancellation reaching `launch_TAT` while the server's
     exit waits for a call in flight (MODULE_STRUCTURE §4.6): the server
     stops regardless — nothing accepts, no connection is left, the session
@@ -636,7 +637,7 @@ def test_a_cancellation_during_the_drain_still_stops_the_server(caplog):
         server._idle.wait = waiting_for_the_calls     # type: ignore[method-assign]
 
         async def agent():
-            async with client(server.url) as session:
+            async with client(server.url, era) as session:
                 await session.call_tool("stubborn", {})
 
         calling = asyncio.create_task(agent())
@@ -658,28 +659,24 @@ def test_a_cancellation_during_the_drain_still_stops_the_server(caplog):
 
 
 @pytest.mark.parametrize("tool", ["slow", "slow_bug"])
-def test_a_clients_cancellation_leaves_the_body_to_finish(tool):
-    """`notifications/cancelled`: the SDK answers the client itself and
-    cancels the handler's scope.  The body runs to its end regardless, the
-    handler answers nobody — and what the body did still counts: a bug
-    after the client gave up ends the conversation."""
+def test_a_clients_cancellation_leaves_the_body_to_finish(tool, era):
+    """A client's cancellation reaching the handler — `notifications/cancelled`
+    in the handshake era, the stream closed on 2026-07-28: the body runs to
+    its end regardless, the handler answers nobody — and what the body did
+    still counts: a bug after the client gave up ends the conversation."""
     async def scenario():
         port = free_port()
         bodies = Bodies()
-        async with serving(port, bodies.tools()) as (server, serve), client(server.url) as session:
-            request_id = session._request_id           # the id the next request takes
+        async with serving(port, bodies.tools()) as (server, serve), client(server.url, era) as session, \
+                cancelling(server, session) as cancel:
             call = asyncio.create_task(session.call_tool(tool, {}))
             await bodies.began(tool).wait()
-            await session.send_notification(types.ClientNotification(types.CancelledNotification(
-                method="notifications/cancelled",
-                params=types.CancelledNotificationParams(requestId=request_id))))
-            with pytest.raises(McpError, match="Request cancelled"):
-                await call
+            await cancel(call)
             assert tool not in bodies.finished and not serve.done()   # the body is still running
             bodies.release.set()
             if tool == "slow":
                 later = await session.call_tool("echo", {"text": "on"})
-                assert (text_of(later), later.isError) == ("echo on", False)
+                assert (text_of(later), mcp_field(later, "is_error")) == ("echo on", False)
                 assert "slow" in bodies.finished and not serve.done()
                 # the body's answer, received by nobody: `given_up`, not `result`
                 assert [(r["event"], r["data"]["tool"]) for r in stand_ins.records("tool")] == [
@@ -711,25 +708,25 @@ def test_codex_is_shown_the_schema_without_recursion_and_claude_code_the_assembl
         assert server._tools["edit"].input_schema == shown and server._tools["edit"].run is body
 
 
-def test_an_empty_tool_list_and_an_unknown_tool():
+def test_an_empty_tool_list_and_an_unknown_tool(era):
     """What `launch_TAT` serves today: no tools, and the provisional refusal
     of a name no tool bears."""
     async def scenario():
         port = free_port()
-        async with serving(port, []) as (server, _), client(server.url) as session:
+        async with serving(port, []) as (server, _), client(server.url, era) as session:
             assert (await session.list_tools()).tools == []
             result = await session.call_tool("nothing", {})
-            assert result.isError and text_of(result) == "unknown tool `nothing`"
+            assert mcp_field(result, "is_error") and text_of(result) == "unknown tool `nothing`"
     run(scenario)
 
 
-def test_the_endpoint_answers_as_soon_as_it_accepts():
+def test_the_endpoint_answers_as_soon_as_it_accepts(era):
     """The session manager runs from `async with` on, not from `serve`: a
     request between the two is answered normally."""
     async def scenario():
         with _bind(free_port()) as sock:
             async with stand_ins.ending() as ending, Claude_Code_Server(ending, sock, [], {}) as server, \
-                    client(server.url) as session:
+                    client(server.url, era) as session:
                 assert (await session.list_tools()).tools == []
     run(scenario)
 
@@ -749,6 +746,73 @@ def test_another_host_or_origin_is_refused_and_another_path_is_not_found():
                 assert other_origin.status_code == 403
                 elsewhere = await http.get(f"http://{HOST}:{port}/elsewhere")
                 assert elsewhere.status_code == 404
+    run(scenario)
+
+
+@requires_2026_07_28
+def test_the_sdk_answers_a_malformed_envelope_and_a_get_on_2026_07_28_itself():
+    """A `clientInfo` without its `version` is answered 400 and a GET 405,
+    both by the SDK before TAT: nothing is recorded, and the conversation
+    goes on."""
+    async def scenario():
+        async with serving(free_port(), Bodies().tools()) as (server, serve):
+            malformed = await post_2026_07_28(
+                server.url, "tools/list", meta={"io.modelcontextprotocol/clientInfo": {"name": "claude-code"}})
+            assert malformed.status_code == 400
+            async with httpx.AsyncClient(trust_env=False) as http:
+                get = await http.get(server.url, headers={"Accept": "text/event-stream",
+                                                          "MCP-Protocol-Version": "2026-07-28"})
+            assert get.status_code == 405
+            assert not serve.done() and stand_ins.records("conversation") == [] == stand_ins.records("tool")
+    run(scenario)
+
+
+@requires_2026_07_28
+def test_a_cancelled_notification_on_2026_07_28_cancels_nothing():
+    """On 2026-07-28 a client cancels by closing its stream; a
+    `notifications/cancelled` is accepted, 202, and the call it names runs
+    on to its `result`."""
+    async def scenario():
+        bodies = Bodies()
+        with transcript() as transcript_path:
+            async with serving(free_port(), bodies.tools()) as (server, serve):
+                await post_hook(hook_url(server.url), claude_code("slow", "toolu_c", transcript_path=str(transcript_path)))
+                call = asyncio.create_task(post_2026_07_28(
+                    server.url, "tools/call", {"name": "slow", "arguments": {}},
+                    meta={Claude_Code_Server.call_key: "toolu_c"}, request_id=7))
+                await bodies.began("slow").wait()
+                cancelled = await post_2026_07_28(server.url, "notifications/cancelled", {"requestId": 7},
+                                                  request_id=None)
+                assert cancelled.status_code == 202
+                bodies.release.set()
+                answer = (await call).json()["result"]
+                assert (answer["content"][0]["text"], answer["isError"]) == ("slow done", False)
+                assert stand_ins.events("tool") == ["call", "result"] and not serve.done()
+    run(scenario)
+
+
+@requires_2026_07_28
+def test_no_tool_list_runs_inside_a_2026_07_28_call_with_arguments(monkeypatch):
+    """The SDK checks a 2026-07-28 call's `Mcp-Param` headers against the
+    tool's schema, which TAT's lookup answers (`mcp_compat.register`), so
+    TAT's `tools/list` handler runs for the client's own listings alone;
+    without the lookup the SDK would run it inside the call."""
+    listings = []
+    list_tools = TAT_Server._list_tools
+
+    async def counted(self, request):
+        listings.append(request)
+        return await list_tools(self, request)
+    monkeypatch.setattr(TAT_Server, "_list_tools", counted)
+
+    async def scenario():
+        async with serving(free_port(), Bodies().tools()) as (server, _), client(server.url, "2026-07-28") as session:
+            await session.list_tools()
+            assert text_of(await session.call_tool("echo", {"text": "hi"})) == "echo hi"
+            assert len(listings) == 1
+            server._manager.app.get_tool_input_schema = None          # type: ignore[attr-defined]
+            assert text_of(await session.call_tool("echo", {"text": "again"})) == "echo again"
+            assert len(listings) == 2
     run(scenario)
 
 
@@ -1024,7 +1088,7 @@ def test_a_toml_string_escapes_what_toml_cannot_hold_raw():
 
 # --- the messages on a tool result (CONSTRUCT_INTERACTION §3.4, §5; MODULE_STRUCTURE §4.6) ----
 
-def test_a_message_rides_on_its_recipients_next_result_between_the_body_and_the_trailer():
+def test_a_message_rides_on_its_recipients_next_result_between_the_body_and_the_trailer(era):
     """CONSTRUCT_INTERACTION §5: every tool result is the body's text, then
     the caller's undelivered messages, then the trailer the body asked
     for, each separated from the one before by one blank line — whatever
@@ -1043,7 +1107,7 @@ def test_a_message_rides_on_its_recipients_next_result_between_the_body_and_the_
     async def scenario():
         bodies = Bodies()
         tools = [*bodies.tools(), Tool("trailed", "the trailed tool", SCHEMA, trailed, read_only=True)]
-        async with serving(free_port(), tools) as (server, serve), client(server.url) as session:
+        async with serving(free_port(), tools) as (server, serve), client(server.url, era) as session:
             assert text_of(await session.call_tool("echo", {"text": "hi"})) == "echo hi"   # nothing waits: as it is
             main, log = server.agents["main"], server.ending.log
             post(log, Message(main, "first message", interrupts=False))
@@ -1059,11 +1123,11 @@ def test_a_message_rides_on_its_recipients_next_result_between_the_body_and_the_
             post(log, Message(main, "third message", interrupts=False))
             refused = await session.call_tool("refused", {})
             error = str(NodeNotFound("theory_X", []))
-            assert refused.isError and text_of(refused) == error + "\n\nthird message"
+            assert mcp_field(refused, "is_error") and text_of(refused) == error + "\n\nthird message"
             assert text_of(await session.call_tool("echo", {"text": "on"})) == "echo on" and not serve.done()
             post(log, Message(main, "a question", interrupts=True, question=object()))   # type: ignore[arg-type]
             unknown = await session.call_tool("no_such_tool", {})      # whatever the tool
-            assert unknown.isError and text_of(unknown) == "unknown tool `no_such_tool`\n\na question"
+            assert mcp_field(unknown, "is_error") and text_of(unknown) == "unknown tool `no_such_tool`\n\na question"
             results = [r["data"] for r in stand_ins.records("tool") if r["event"] == "result"][:5]
             assert [(r["text"], r["messages"], r.get("trailer")) for r in results] == [
                 ("echo hi", [], None),
@@ -1085,7 +1149,7 @@ def test_a_message_rides_on_its_recipients_next_result_between_the_body_and_the_
     run(scenario)
 
 
-def test_a_calls_strings_are_repaired_and_checked_inside_its_body():
+def test_a_calls_strings_are_repaired_and_checked_inside_its_body(era):
     """A tool `mcp._tool` builds, over the wire: the input layer and the
     check run inside the body (MODULE_STRUCTURE §4.6), so a string
     Isabelle reads as source text reaches the body as that text, the
@@ -1101,11 +1165,11 @@ def test_a_calls_strings_are_repaired_and_checked_inside_its_body():
         tool = mcp._tool("echo", "the echo tool", {"type": "object", "properties": {"text": {"type": "string"}},
                                                    "required": ["text"], "additionalProperties": False},
                          echo, read_only=True)
-        async with serving(free_port(), [tool]) as (server, serve), client(server.url) as session:
+        async with serving(free_port(), [tool]) as (server, serve), client(server.url, era) as session:
             assert text_of(await session.call_tool("echo", {"text": framed})) == "echo hi"
             post(server.ending.log, Message(server.agents["main"], "a message", interrupts=False))
             refused = await session.call_tool("echo", {"text": held})
-            assert refused.isError and text_of(refused) == (
+            assert mcp_field(refused, "is_error") and text_of(refused) == (
                 "The argument `text` cannot hold Isabelle's internal markup (U+0005 or U+0006).\n\na message")
             records = stand_ins.records("tool")
             assert [r["data"]["arguments"] for r in records if r["event"] == "call"] == [{"text": framed}, {"text": held}]
@@ -1113,7 +1177,7 @@ def test_a_calls_strings_are_repaired_and_checked_inside_its_body():
     run(scenario)
 
 
-def test_a_call_given_up_and_the_endings_line_leave_the_mailbox_as_it_was():
+def test_a_call_given_up_and_the_endings_line_leave_the_mailbox_as_it_was(era):
     """CONSTRUCT_INTERACTION §3.4: the handler takes the mailbox only past
     its checkpoint, so a call its client gave up leaves the messages for
     the next — `given_up` names what would have gone with it — and the
@@ -1122,21 +1186,17 @@ def test_a_call_given_up_and_the_endings_line_leave_the_mailbox_as_it_was():
         bodies = Bodies()
         async with serving(free_port(), bodies.tools()) as (server, serve):
             accepting = hold_accepting(server)           # before anything is awaited: the main loop is not yet run
-            async with client(server.url) as session:
+            async with client(server.url, era) as session:
                 await given_up_then_ended(bodies, server, serve, session, accepting)
 
     async def given_up_then_ended(bodies, server, serve, session, accepting):
         await session.call_tool("echo", {"text": "hi"})
         main, log = server.agents["main"], server.ending.log
-        request_id = session._request_id             # the id the next request takes
-        call = asyncio.create_task(session.call_tool("slow", {}))
-        await bodies.began("slow").wait()
-        post(log, Message(main, "waiting", interrupts=False))
-        await session.send_notification(types.ClientNotification(types.CancelledNotification(
-            method="notifications/cancelled",
-            params=types.CancelledNotificationParams(requestId=request_id))))
-        with pytest.raises(McpError, match="Request cancelled"):
-            await call
+        async with cancelling(server, session) as cancel:
+            call = asyncio.create_task(session.call_tool("slow", {}))
+            await bodies.began("slow").wait()
+            post(log, Message(main, "waiting", interrupts=False))
+            await cancel(call)
         bodies.release.set()
         assert text_of(await session.call_tool("echo", {"text": "on"})) == "echo on\n\nwaiting"
         [given_up] = [r["data"] for r in stand_ins.records("tool") if r["event"] == "given_up"]
@@ -1146,7 +1206,7 @@ def test_a_call_given_up_and_the_endings_line_leave_the_mailbox_as_it_was():
         post(log, Message(main, "too late", interrupts=False))
         server.ending.end(RuntimeError("ended"))
         stopped_line = await session.call_tool("echo", {"text": "after"})
-        assert (text_of(stopped_line), stopped_line.isError) == (INTERNAL, True)
+        assert (text_of(stopped_line), mcp_field(stopped_line, "is_error")) == (INTERNAL, True)
         assert [message.text for message in main.mailbox] == ["too late"]
         accepting.set()
         assert isinstance(await ended(serve), RuntimeError)
@@ -1188,7 +1248,7 @@ def raising_trailer():
 @pytest.mark.parametrize("trailer, exception, text", [
     (lambda: 7, TAT_InternalError, "a trailer is a int"), (raising_trailer, RuntimeError, "trailer-bug")],
     ids=["no text", "raises"])
-def test_a_trailer_that_is_no_text_or_raises_is_a_bug_that_ends_the_conversation(trailer, exception, text):
+def test_a_trailer_that_is_no_text_or_raises_is_a_bug_that_ends_the_conversation(trailer, exception, text, era):
     """MODULE_STRUCTURE §4.6: the boundary renders a text and nothing else —
     a trailer that is none, or that raises, is a bug like a body's: the
     call is answered the ending's line and the conversation ends."""
@@ -1199,9 +1259,9 @@ def test_a_trailer_that_is_no_text_or_raises_is_a_bug_that_ends_the_conversation
         tool = Tool("wrong", "the wrong tool", SCHEMA, wrong, read_only=True)
         async with serving(free_port(), [tool]) as (server, serve):
             accepting = hold_accepting(server)
-            async with client(server.url) as session:
+            async with client(server.url, era) as session:
                 result = await session.call_tool("wrong", {})
-                assert (text_of(result), result.isError) == (INTERNAL, True)
+                assert (text_of(result), mcp_field(result, "is_error")) == (INTERNAL, True)
                 accepting.set()
                 exn = await ended(serve)
                 assert isinstance(exn, exception) and text in str(exn)

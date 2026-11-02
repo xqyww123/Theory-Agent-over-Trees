@@ -138,7 +138,7 @@ def session() -> None:
 
     async def run() -> None:
         nonlocal requested
-        async with streamable_http_client(report["url"]) as (read, write, _):
+        async with streamable_http_client(report["url"]) as (read, write, *_):
             async with ClientSession(read, write, client_info=types.Implementation(
                     name="claude-code", version=VERSION)) as s:
                 await s.initialize()

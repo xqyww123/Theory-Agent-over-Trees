@@ -22,7 +22,7 @@ import test_ids
 import test_model as tm
 import test_session_theory as ts
 from baselines import DOCS, composed_refusal, fenced_blocks, fenced_lines
-from harness import text_of
+from harness import mcp_field, text_of
 from invariants import assert_store_mirrors
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
 from isabelle_theory_agent import compile as C, edit, isabelle_driver, model as M
@@ -748,7 +748,7 @@ async def test_a_subtype_is_defined_lifting_set_up_and_the_block_closed(std_conv
                                  " ∧ pcr_dlist = pcr_dlist ∧ domain (Abs_t2 0) = 0"
                                  " ∧ dl_length (dl_rev (dlist_of_list xs)) = dl_length (dlist_of_list xs)")]})]})
         text = text_of(result)
-        assert not result.isError and text.count("Error:") == 0 and text.count("Notice:") == 1, text
+        assert not mcp_field(result, "is_error") and text.count("Error:") == 0 and text.count("Notice:") == 1, text
         (s,) = forest.sub_nodes
         (a,) = s.sub_nodes
         dlist, poly, errorable, t2, zero_only, uses = a.sub_nodes
@@ -767,7 +767,7 @@ async def test_a_subtype_is_defined_lifting_set_up_and_the_block_closed(std_conv
         construct_line = common.Proof_Job.short_construct_line()
         recalled = await session.call_tool("recall", {"node_id": "typedef_t2"})                 # §8's notice, no empty node's line
         lines = text_of(recalled).splitlines()
-        assert not recalled.isError and lines == [
+        assert not mcp_field(recalled, "is_error") and lines == [
             "- typedef_t2 (unverified definition, proof not started)", '  t2 = "UNIV :: nat set" morphisms domain Abs_t2',
             "  A copy of the naturals", *notice[3:5], "  " + OWING_LINE, "  " + construct_line], lines
         recalled = await session.call_tool("recall", {"node_id": "theory_TAT_Std_A"})      # the nodes at depth 1: no `english`;
@@ -791,18 +791,18 @@ async def test_a_subtype_is_defined_lifting_set_up_and_the_block_closed(std_conv
             '      t2 = "UNIV :: nat set" morphisms domain Abs_t2', "      Notice:", "        " + LIFTING_NOTICE,
             "      " + OWING_LINE, "      " + construct_line,
             "    - typedef_zero_only (unverified definition, proof not started)"]
-        assert not recalled.isError and shown[:len(expected)] == expected, shown
+        assert not mcp_field(recalled, "is_error") and shown[:len(expected)] == expected, shown
         # a node hung into `t2`'s block: accepted at the edit, refused at its first own operation under `t2`'s full id
         result = await session.call_tool("edit", {"action": "append", "target_id": "typedef_t2", "evaluate": True,
                                                   "constructs": [lift("t2_zero", "t2", "0", "Zero")]})
         expected = composed_refusal("lift_definition", "session_TAT_Suite.theory_TAT_Std_A.typedef_t2", LIFTING_REFUSAL)
         (zero,) = t2.sub_nodes
-        assert not result.isError and expected in text_of(result), text_of(result)
+        assert not mcp_field(result, "is_error") and expected in text_of(result), text_of(result)
         assert isinstance(zero._status, M.CannotEvaluate) and [m.unicode for m in zero._status.messages] == [expected]
         result = await session.call_tool("delete", {"node_id": "lift_definition_t2_zero"})
-        assert not result.isError and t2.sub_nodes == [], text_of(result)
+        assert not mcp_field(result, "is_error") and t2.sub_nodes == [], text_of(result)
         result = await session.call_tool("evaluate_to", {"node_id": "theory_TAT_Std_A"})      # the obstacle gone: to `end` again
-        assert not result.isError and t2.evaluation_status_ending == M.READY_CLEAN, text_of(result)
+        assert not mcp_field(result, "is_error") and t2.evaluation_status_ending == M.READY_CLEAN, text_of(result)
     rendered = C.render(forest)
     file = rendered.files[C.Path("TAT_Suite/TAT_Std_A.thy")]
     assert file.startswith('theory "TAT_Std_A"\n  imports "Main" "TAT_Std.TAT_Std"\nbegin\n') and file.endswith("end\n")
@@ -823,7 +823,7 @@ async def test_a_subtype_is_defined_lifting_set_up_and_the_block_closed(std_conv
         await tm._invalidate(dlist)
         assert dlist.mark(M.BRIEFING, 0) == "not evaluated" and inner.mark(M.BRIEFING, 0) == "not evaluated"
         result = await session.call_tool("evaluate_to", {"node_id": "theory_TAT_Std_A", "checks": "blocking"})
-        assert not result.isError, text_of(result)
+        assert not mcp_field(result, "is_error"), text_of(result)
         assert dlist.check_outcome() is PASSED and inner.check_outcome() is PASSED
         assert dlist.mark(M.BRIEFING, 0) == "valid definition" and dlist.owing_line() is None
         assert inner.mark(M.BRIEFING, 0) == "valid statement, proven"
@@ -880,7 +880,7 @@ async def test_the_setup_is_closed_after_the_block_and_a_child_held_by_a_refusin
                                       ts.theory("TAT_Std_F") | {"children": [{**DLIST, "children": [DL_REV, inside]}]},
                                       ts.theory("TAT_Std_G") | {"children": [{**T2, "children": [lift("t2_zero", "t2", "0", "Zero")]}]})]})
         text = text_of(result)
-        assert not result.isError and text.count("Error:") == 2 and text.count("Notice:") == 1, text
+        assert not mcp_field(result, "is_error") and text.count("Error:") == 2 and text.count("Notice:") == 1, text
         (s,) = forest.sub_nodes
         d, e, f_, g = s.sub_nodes
         (_, refused_after), (_, ctx), (block,), (t2,) = (t.sub_nodes for t in (d, e, f_, g))
@@ -898,11 +898,11 @@ async def test_the_setup_is_closed_after_the_block_and_a_child_held_by_a_refusin
             composed_refusal("lift_definition", "session_TAT_Suite.theory_TAT_Std_G.typedef_t2", LIFTING_REFUSAL)]
         assert t2.evaluation_status_ending is M.NOT_EVALUATED
         recalled = await session.call_tool("recall", {"node_id": "typedef_t2"})
-        assert not recalled.isError and "Empty so far" not in text_of(recalled) and "lift_definition_t2_zero (invalid definition)" in text_of(recalled)
+        assert not mcp_field(recalled, "is_error") and "Empty so far" not in text_of(recalled) and "lift_definition_t2_zero (invalid definition)" in text_of(recalled)
         result = await session.call_tool("delete", {"node_id": "lift_definition_t2_zero"})
-        assert not result.isError and t2.sub_nodes == [], text_of(result)
+        assert not mcp_field(result, "is_error") and t2.sub_nodes == [], text_of(result)
         result = await session.call_tool("evaluate_to", {"node_id": "theory_TAT_Std_G"})
-        assert not result.isError, text_of(result)
+        assert not mcp_field(result, "is_error"), text_of(result)
         assert t2.evaluation_status_ending == M.READY_CLEAN and await t2.resulting_state().is_initialized()
     rendered = C.render(forest)
     assert not any(C.Path(f"TAT_Suite/TAT_Std_{t}.thy") in rendered.files for t in "D")     # an obstacle: not written
@@ -932,7 +932,7 @@ async def test_a_refused_definition_and_a_refused_admission_are_obstacles(std_co
                                           definition("g", "UNIV :: nat set", "A copy whose Rep name is a fact the admission notes",
                                                      type_parameters=(), rep_function_name="g_inverse", abs_function_name="g")]})]})
         text = text_of(result)
-        assert not result.isError and text.count("Error:") == 2, text
+        assert not mcp_field(result, "is_error") and text.count("Error:") == 2, text
         (s,) = forest.sub_nodes
         b, c = s.sub_nodes
         (bad,) = b.sub_nodes
@@ -943,7 +943,7 @@ async def test_a_refused_definition_and_a_refused_admission_are_obstacles(std_co
         assert bad.lifting is None                                                            # nothing recorded (§1)
         assert all(ch._status is M.NOT_EVALUATED for ch in bad.sub_nodes) and bad.evaluation_status_ending == M.READY_CLEAN
         recalled = await session.call_tool("recall", {"node_id": "typedef_dlist"})                      # §8's example whole
-        assert not recalled.isError and text_of(recalled).splitlines() == failed, text_of(recalled)
+        assert not mcp_field(recalled, "is_error") and text_of(recalled).splitlines() == failed, text_of(recalled)
         assert isinstance(g.evaluation_status_beginning, M.CannotEvaluate) and g.lifting is None
         assert g.evaluation_status_beginning.messages[0].unicode.startswith("Duplicate fact declaration")
         assert not await g.goal_state.is_initialized()      # emptied; after the walk the resulting slot holds the framework's

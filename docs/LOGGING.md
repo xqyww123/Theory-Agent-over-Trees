@@ -98,8 +98,8 @@ Arguments, results and payloads are recorded whole, never cut.
 | `plugins_loaded` | info | the kinds, each with its package |
 | `configured` | info | the files written for the client |
 | `serving` | info | the URL, with the port bound |
-| `client_connected` | info | the `clientInfo` of the MCP `initialize`: name, version |
-| `client_refused` | error | the same, and `message`: what refused it (CONSTRUCT_INTERACTION §8); the call's `_meta` when a call's sandbox policy did |
+| `client_connected` | info | the `clientInfo` of the first request that passed the client check: name, version; and its `protocol_version`, the request's protocol revision (`2025-11-25`, `2026-07-28`, …) |
+| `client_refused` | error | the refused request's `clientInfo` — an empty name and version when it stated none; for a refusal decided at an announcement, the client that passed — its `protocol_version` when a request was refused, `message`: what refused it (CONSTRUCT_INTERACTION §8); the call's `_meta` as sent, as `unannounced` carries it, when a call's sandbox policy did |
 | `ending` | error | what ended the conversation: its class, `message` — Python's one-line form, class first; for a cancellation, which reaches the ending only from the RPC host, `The RPC host cancelled TAT: its connection to the Isabelle process closed, or the host is stopping.` — the traceback, one line when the cause was never raised |
 | `while_ending` | error | a further cause reaching the ending object's `end` (MODULE_STRUCTURE §4.6), each once: its class, `message` and traceback as for `ending`; the end stays the first cause's |
 | `ended` | info | written by the ending object's exit once the unwinding is over (MODULE_STRUCTURE §4.6): how long the unwinding took; each call's and each job's fate is in its own record; a compile that returns normally writes neither `ending` nor `ended` |
@@ -115,10 +115,10 @@ stood.
 
 | event | level | data |
 | --- | --- | --- |
-| `call` | info | the tool, the arguments as received |
+| `call` | info | the tool, the arguments as received, `protocol_version`: the request's protocol revision |
 | `result` | info | the tool, `is_error`, the body's text, the messages delivered with it, the trailer, the `TAT_Error`'s class when there is one, the duration |
 | `given_up` | info | the tool, the text the body produced — when it produced one — the messages that would have gone with it, the duration: the body finished after its client had given up on the call, and nobody received the answer (MODULE_STRUCTURE §4.6) |
-| `unannounced` | error | the tool, the call's `_meta`, `message` (CONSTRUCT_INTERACTION §8) |
+| `unannounced` | error | the tool, the call's `_meta` as sent — on 2026-07-28 with the envelope's keys — `message` (CONSTRUCT_INTERACTION §8) |
 | `while_ending` | info | the tool: a call answered with the ending's line |
 
 ### `hook`

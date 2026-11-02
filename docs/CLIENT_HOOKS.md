@@ -4,8 +4,9 @@ Status: decided (2026-09-30, with CONSTRUCT_INTERACTION.md §7 and §8).
 The client facts these files rest on are measured in
 ai-artifacts/AGENT_CLIENTS_MEASURED.md, each on the version named
 there, not every one on the versions TAT requires. TAT requires of the
-client that connects at least Claude Code 2.1.296 or Codex 0.163.0,
-read from its MCP `initialize` (CONSTRUCT_INTERACTION §8).
+client that connects at least Claude Code 2.1.316 or Codex 0.163.0,
+read from the `clientInfo` of each of its requests
+(CONSTRUCT_INTERACTION §8).
 
 One conversation — `isabelle TAT`, or `isabelle TAT_mcp` for a client
 started by hand — serves one agent client process, Claude Code or
@@ -450,12 +451,12 @@ A sandbox option at launch — `-s`,
 arguments of §3 — makes Codex ignore the
 profile, so TAT checks it: TAT's server declares
 `capabilities.experimental["codex/sandbox-state-meta"]` in its
-`initialize` result, Codex then sends the policy in force as
-`_meta["codex/sandbox-state-meta"]` with every tool call, and a call
-whose policy is not the profile's — the profile's is recognised by its
-`deny` entry on the working directory, and a call without the key is not
-the profile's — refuses the session
-(CONSTRUCT_INTERACTION §8).
+`initialize` result and in its `server/discover` answer, Codex then
+sends the policy in force as `_meta["codex/sandbox-state-meta"]` with
+every tool call, in either MCP era, and a call whose policy is not the
+profile's — the profile's is recognised by its `deny` entry on the
+working directory, and a call without the key is not the profile's —
+refuses the client, ending the conversation (CONSTRUCT_INTERACTION §8).
 
 Accepted as they are:
 

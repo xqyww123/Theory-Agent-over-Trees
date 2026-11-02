@@ -17,7 +17,7 @@ import pytest
 import test_model as tm
 import test_session_theory as ts
 from baselines import DOCS, fenced_blocks, fenced_lines
-from harness import text_of
+from harness import mcp_field, text_of
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
 from invariants import assert_invariants, assert_store_mirrors
 from isabelle_theory_agent import compile as C, isabelle_driver, model as M
@@ -421,14 +421,14 @@ async def test_a_definition_runs_and_a_refused_one_is_an_obstacle(std_conversati
                                                            " ∧ (QQ z. N) = Q (λz. N) ∧ set_bot (Val x) = {x}")]},   # `«x»` of priority 21: parenthesised
                                       ts.theory("TAT_Std_B") | {"children": [definition(STREAM, english="An infinite sequence")]})]})
         text = text_of(result)
-        assert not result.isError and text.count("Error:") == 1, text
+        assert not mcp_field(result, "is_error") and text.count("Error:") == 1, text
         result = await session.call_tool("edit", {                    # a walk stops at an obstacle: the third theory after it
             "action": "append", "target_id": "session_TAT_Suite", "evaluate": True,
             "constructs": [ts.theory("TAT_Std_C", "TAT_Suite.TAT_Std_A") | {"children": [
                 lemma("sort_broken", english="A sort the argument lacks", premises=(), conclusion="Val y = Val y",
                       for_any=({"name": "y", "type": "bool set"},))]}]})      # `bool set` is no `linorder`
         text = text_of(result)
-        assert not result.isError and text.count("Error:") == 1, text
+        assert not mcp_field(result, "is_error") and text.count("Error:") == 1, text
         (s,) = forest.sub_nodes
         a, b, c = s.sub_nodes
         (r,) = b.sub_nodes
@@ -443,7 +443,7 @@ async def test_a_definition_runs_and_a_refused_one_is_an_obstacle(std_conversati
         assert isinstance(sort_broken._status, M.CannotEvaluate) and "linorder" in sort_broken._status.messages[0].unicode
         recalled = await session.call_tool("recall", {"node_id": "theory_TAT_Std_A"})      # the nodes at depth 1: no `english`
         shown = text_of(recalled).splitlines()
-        assert not recalled.isError and shown[1:16] == [
+        assert not mcp_field(recalled, "is_error") and shown[1:16] == [
             "  imports: Main", "  declarations:",
             "    - datatype_list (complete)", "      " + one[0],
             "    - datatype_expr_bexp (complete)", *("      " + line for line in two[:2]),
@@ -453,7 +453,7 @@ async def test_a_definition_runs_and_a_refused_one_is_an_obstacle(std_conversati
             "    - codatatype_stream (complete)", "      " + failed[1].strip()], shown
         assert shown[16] == "    - lemma_uses_the_syntax (valid statement, proof not started)", shown
         recalled = await session.call_tool("recall", {"node_id": "datatype_stream"})       # §8's last example whole
-        assert not recalled.isError and text_of(recalled).splitlines() == failed, text_of(recalled)
+        assert not mcp_field(recalled, "is_error") and text_of(recalled).splitlines() == failed, text_of(recalled)
     rendered = C.render(forest)
     file = rendered.files[C.Path("TAT_Suite/TAT_Std_A.thy")]
     assert file.startswith('theory "TAT_Std_A"\n  imports "Main" "TAT_Std.TAT_Std"\nbegin\n') and file.endswith("end\n")

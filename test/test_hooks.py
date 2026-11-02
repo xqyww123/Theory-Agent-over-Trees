@@ -16,23 +16,21 @@ import asyncio
 import json
 import os
 from collections.abc import Generator
-from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
 import pytest
-from mcp import ClientSession, types
-from mcp.client.streamable_http import streamable_http_client
-from mcp.shared.exceptions import McpError
+from mcp import types
 
 import stand_ins
 import test_jobs
 import test_model as tm
 from baselines import DOCS, fenced_blocks
 from harness import (
-    CLIENT_INFO, SESSION_ID, claude_code, client, compact_boundary, free_port, hook_url, post_hook, text_of,
-    transcript, transcript_line)
+    CLIENT_INFO, REVISION, SESSION_ID, cancelling, claude_code, client, compact_boundary, envelope, free_port,
+    hook_url, mcp_field, post_2026_07_28, post_hook, requires_2026_07_28, server_capabilities, text_of, transcript,
+    transcript_line)
 from isabelle_theory_agent.exceptions import TAT_InternalError
 from isabelle_theory_agent.jobs import BLOCKED, Message, post
 from isabelle_theory_agent.mcp_server import (
@@ -117,15 +115,6 @@ def info(server_class) -> types.Implementation:
     return types.Implementation(name=server_class.client_name, version=server_class.measured_version)
 
 
-@asynccontextmanager
-async def plain_client(url: str, client_info: types.Implementation = CLIENT_INFO):
-    """A client session that announces nothing by itself: the test does."""
-    async with streamable_http_client(url) as (read, write, _):
-        async with ClientSession(read, write, client_info=client_info) as session:
-            await session.initialize()
-            yield session
-
-
 def records(category: str) -> list[tuple]:
     """Each record's event, `agent` and `call`."""
     return [(r["event"], r.get("agent"), r.get("call")) for r in stand_ins.records(category)]
@@ -141,24 +130,27 @@ def answers() -> list[tuple]:
             if r["event"] == "answer"]
 
 
-def test_an_announced_call_is_served_and_its_records_name_the_call_and_the_agent(transcript_path):
+def test_an_announced_call_is_served_and_its_records_name_the_call_and_the_agent(transcript_path, era):
     """CONSTRUCT_INTERACTION §8; LOGGING.md §3: the announcement is answered
     the grant and creates the agent; the call it named is served; the
     records of the hook request, of the agent's creation and of the call
     carry the call's id and the agent; the client's `clientInfo` is
-    recorded once, belonging to no call."""
+    recorded once, belonging to no call; `client_connected` and `call`
+    carry the request's protocol revision."""
     async def scenario():
         bodies = Bodies()
         async with serving(free_port(), bodies.tools()) as (server, serve), \
-                plain_client(server.url) as session:
+                client(server.url, era, announcing=False) as session:
             payload = claude_code("echo", "toolu_01", transcript_path=transcript_path)
             r = await post_hook(hook_url(server.url), payload)
             assert r.status_code == 200 and r.json() == Claude_Code_Server.announcement_answer
             result = await session.call_tool("echo", {"text": "hi"},
                                              meta={"claudecode/toolUseId": "toolu_01", "progressToken": 1})
-            assert (text_of(result), result.isError) == ("echo hi", False) and not serve.done()
+            assert (text_of(result), mcp_field(result, "is_error")) == ("echo hi", False) and not serve.done()
             assert list(server.agents) == ["main"] and server.agents["main"].main
             assert tool_records() == [("call", "main", "toolu_01"), ("result", "main", "toolu_01")]
+            assert stand_ins.records("tool")[0]["data"] == {
+                "tool": "echo", "arguments": {"text": "hi"}, "protocol_version": REVISION[era]}
             assert records("hook") == [("request", "main", "toolu_01"), ("answer", "main", "toolu_01")]
             request, answer = stand_ins.records("hook")
             assert request["data"] == {"payload": payload}
@@ -172,8 +164,9 @@ def test_an_announced_call_is_served_and_its_records_name_the_call_and_the_agent
             assert read["data"] == {"file": transcript_path, "offset": 0, "lines": 1, "boundaries": [],
                                     "bytes": Path(transcript_path).stat().st_size}
             [connected] = stand_ins.records("conversation")
-            assert (connected["event"], connected["data"]) == (
-                "client_connected", {"name": "claude-code", "version": "2.1.296"})
+            assert (connected["event"], connected["data"]) == ("client_connected", {
+                "name": "claude-code", "version": Claude_Code_Server.measured_version,
+                "protocol_version": REVISION[era]})
             assert "call" not in connected and "agent" not in connected
     run(scenario)
 
@@ -181,23 +174,24 @@ def test_an_announced_call_is_served_and_its_records_name_the_call_and_the_agent
 @pytest.mark.parametrize("meta", [None, {"claudecode/toolUseId": "toolu_unknown"},
                                   {"claudecode/toolUseId": "toolu_00"}],
                          ids=["no id", "an id no announcement named", "an id already spent"])
-def test_an_unannounced_call_ends_the_conversation(meta, transcript_path):
+def test_an_unannounced_call_ends_the_conversation(meta, transcript_path, era):
     """CONSTRUCT_INTERACTION §8: TAT never guesses, an agent at hand or
     not — a call carrying no id, one no announcement named, or one whose
     announcement a first call has spent, ends the conversation with a
     `TAT_InternalError`; the call is answered the first line of
     RENDER_BASELINES §4, after `call` the `unannounced` record is written,
-    naming no agent."""
+    naming no agent and carrying the call's `_meta` as sent, the envelope
+    included on 2026-07-28."""
     async def scenario():
         bodies = Bodies()
         async with serving(free_port(), bodies.tools()) as (server, serve), \
-                plain_client(server.url) as session:
+                client(server.url, era, announcing=False) as session:
             url = hook_url(server.url)
             await post_hook(url, claude_code("echo", "toolu_00", transcript_path=transcript_path))
             served = await session.call_tool("echo", {"text": "first"}, meta={"claudecode/toolUseId": "toolu_00"})
             assert text_of(served) == "echo first"
             result = await session.call_tool("echo", {"text": "hi"}, meta=meta)
-            assert (text_of(result), result.isError) == (INTERNAL, True)
+            assert (text_of(result), mcp_field(result, "is_error")) == (INTERNAL, True)
             exn = await ended(serve)
             assert isinstance(exn, TAT_InternalError) and str(exn) == UNANNOUNCED
             call = None if meta is None else meta["claudecode/toolUseId"]
@@ -205,8 +199,8 @@ def test_an_unannounced_call_ends_the_conversation(meta, transcript_path):
                                           ("while_ending", None, call)]
             unannounced = stand_ins.records("tool")[3]
             assert unannounced["level"] == "error"
-            assert unannounced["data"] == {"tool": "echo", "message": UNANNOUNCED} | (
-                {} if meta is None else {"_meta": meta})
+            sent = (meta or {}) | envelope(era)
+            assert unannounced["data"] == {"tool": "echo", "message": UNANNOUNCED} | ({"_meta": sent} if sent else {})
             assert list(server.agents) == ["main"]
     run(scenario)
 
@@ -238,7 +232,7 @@ def test_a_second_announcement_of_a_pending_call_is_a_bug_of_the_path(transcript
      codex_meta, CX_SESSION, CX_SUBAGENT, [(CX_SUBAGENT, False, "call"), (CX_SESSION, True, "call")])],
     ids=["claude-code", "codex"])
 def test_the_main_conversation_and_a_subagent_are_two_agents_on_each_client(
-        tmp_path, transcript_path, server_class, payload, meta, main_identity, subagent, created):
+        tmp_path, transcript_path, server_class, payload, meta, main_identity, subagent, created, era):
     """CONSTRUCT_INTERACTION §4, §8; CLIENT_HOOKS.md §2, §3.  On Claude Code
     the announcement names the agent — `agent_id`, or `main` — and
     creates it; on Codex the announcement names the call alone, and the
@@ -251,7 +245,7 @@ def test_the_main_conversation_and_a_subagent_are_two_agents_on_each_client(
         bodies = Bodies()
         subagent_file(transcript_path, CC_SUBAGENT)
         async with serving(free_port(), bodies.tools(), server_class=server_class) as (server, serve), \
-                plain_client(server.url, info(server_class)) as session:
+                client(server.url, era, info(server_class), announcing=False) as session:
             server.configure(tmp_path)
             url = hook_url(server.url)
             for r in (await post_hook(url, payload("echo", "id-main", transcript_path=transcript_path)),
@@ -267,7 +261,7 @@ def test_the_main_conversation_and_a_subagent_are_two_agents_on_each_client(
             for call_id, identity in (("id-sub", subagent), ("id-main", main_identity)):
                 result = await session.call_tool("echo", {"text": identity},
                                                  meta=meta(call_id, identity, tmp_path))
-                assert (text_of(result), result.isError) == ("echo " + identity, False)
+                assert (text_of(result), mcp_field(result, "is_error")) == ("echo " + identity, False)
             assert not serve.done()
             assert {identity: agent.main for identity, agent in server.agents.items()} == {
                 main_identity: True, subagent: False}
@@ -279,24 +273,20 @@ def test_the_main_conversation_and_a_subagent_are_two_agents_on_each_client(
     run(scenario)
 
 
-def test_the_working_call_count_follows_the_body_not_the_client():
+def test_the_working_call_count_follows_the_body_not_the_client(era):
     """CONSTRUCT_INTERACTION §4: the count rises as soon as the agent is
     named and falls when the body ends — after the client gave up on the
     call, the body still running, it still counts; the `given_up` record
     carries the call and the agent (LOGGING.md §3)."""
     async def scenario():
         bodies = Bodies()
-        async with serving(free_port(), bodies.tools()) as (server, serve), client(server.url) as session:
-            request_id = session._request_id             # the id the next request takes
+        async with serving(free_port(), bodies.tools()) as (server, serve), client(server.url, era) as session, \
+                cancelling(server, session) as cancel:
             call = asyncio.create_task(session.call_tool("slow", {}))
             await bodies.began("slow").wait()
             [agent] = server.agents.values()
             assert agent.working_calls == 1
-            await session.send_notification(types.ClientNotification(types.CancelledNotification(
-                method="notifications/cancelled",
-                params=types.CancelledNotificationParams(requestId=request_id))))
-            with pytest.raises(McpError, match="Request cancelled"):
-                await call
+            await cancel(call)
             assert agent.working_calls == 1 and "slow" not in bodies.finished
             bodies.release.set()
             later = await session.call_tool("echo", {"text": "on"})
@@ -353,36 +343,38 @@ def test_the_path_answers_503_while_ending_and_500_on_a_bug_and_ignores_other_ho
 
 
 @pytest.mark.parametrize("server_class, name, version, served", [
-    (Claude_Code_Server, "claude-code", "2.1.296", True), (Claude_Code_Server, "claude-code", "2.1.300", True),
+    (Claude_Code_Server, "claude-code", "2.1.316", True), (Claude_Code_Server, "claude-code", "2.1.320", True),
     (Claude_Code_Server, "claude-code", "3.0.0-beta", True),
-    (Claude_Code_Server, "claude-code", "2.1.295", False), (Claude_Code_Server, "claude-code", "2.1", False),
-    (Claude_Code_Server, "claude-code", "dev", False), (Claude_Code_Server, "codex-mcp-client", "2.1.296", False),
+    (Claude_Code_Server, "claude-code", "2.1.315", False), (Claude_Code_Server, "claude-code", "2.1", False),
+    (Claude_Code_Server, "claude-code", "dev", False), (Claude_Code_Server, "codex-mcp-client", "2.1.316", False),
     (Codex_Server, "codex-mcp-client", "0.163.0", True), (Codex_Server, "codex-mcp-client", "0.162.9", False),
-    (Codex_Server, "claude-code", "2.1.296", False)])
-def test_the_client_info_check(server_class, name, version, served):
-    """CONSTRUCT_INTERACTION §8; MODULE_STRUCTURE §4.6: at a session's first
-    request the `clientInfo` is checked — the name against the one the
-    subclass expects, the leading dotted numbers of the version against the
-    measured one.  Equal or higher is served, with `client_connected` once
-    per session; lower, unreadable or another client's name is refused: no
-    tool is served, every call is answered the sixth line, the conversation
-    ends with the `ClientRefused` the launcher prints — naming the client
-    `-c` takes — and `client_refused` is recorded."""
+    (Codex_Server, "claude-code", "2.1.316", False)])
+def test_the_client_info_check(server_class, name, version, served, era):
+    """CONSTRUCT_INTERACTION §8; MODULE_STRUCTURE §4.6: every request is
+    checked, its `clientInfo` — the name against the one the subclass
+    expects, the leading dotted numbers of the version against the
+    measured one.  Equal or higher is served, `client_connected` written
+    once per conversation; lower, unreadable or another client's name is
+    refused: no tool is served, every call is answered the sixth line, the
+    conversation ends with the `ClientRefused` the launcher prints —
+    naming the client `-c` takes — and `client_refused` is recorded.  Both
+    records carry the request's protocol revision."""
     async def scenario():
         bodies = Bodies()
         async with serving(free_port(), bodies.tools(), server_class=server_class) as (server, serve):
             accepting = hold_accepting(server)
-            async with plain_client(server.url, types.Implementation(name=name, version=version)) as session:
+            async with client(server.url, era, types.Implementation(name=name, version=version),
+                              announcing=False) as session:
                 if served:
                     listed = await session.list_tools()
                     assert [t.name for t in listed.tools] == [t.name for t in bodies.tools()]
                     assert (await session.list_tools()).tools == listed.tools and not serve.done()
                     [connected] = stand_ins.records("conversation")
                     assert (connected["event"], connected["data"]) == (
-                        "client_connected", {"name": name, "version": version})
+                        "client_connected", {"name": name, "version": version, "protocol_version": REVISION[era]})
                 else:
                     result = await session.call_tool("echo", {"text": "a"})      # the first request
-                    assert (text_of(result), result.isError) == (NOT_CONNECTED, True)
+                    assert (text_of(result), mcp_field(result, "is_error")) == (NOT_CONNECTED, True)
                     assert (await session.list_tools()).tools == []
                     accepting.set()
                     exn = await ended(serve)
@@ -392,38 +384,93 @@ def test_the_client_info_check(server_class, name, version, served):
                     assert exn.line == NOT_CONNECTED
                     [refused] = [r for r in stand_ins.records("conversation") if r["event"] == "client_refused"]
                     assert refused["level"] == "error" and "call" not in refused
-                    assert refused["data"] == {"name": name, "version": version, "message": sentence}
+                    assert refused["data"] == {"name": name, "version": version, "protocol_version": REVISION[era],
+                                               "message": sentence}
                     assert tool_records() == [("call", None, None), ("while_ending", None, None)]
             accepting.set()
     run(scenario)
 
 
-def test_the_check_is_per_session_and_a_refused_session_alone_is_served_no_tool(transcript_path):
-    """CONSTRUCT_INTERACTION §8: every MCP session is checked at its first
-    request, `tools/list` or `tools/call`; a session that passed lists the
-    tools even while the conversation ends for a session that failed, which
-    is answered an empty list."""
+def test_the_check_is_per_request_and_after_a_refusal_no_client_is_listed_a_tool(transcript_path, era):
+    """CONSTRUCT_INTERACTION §8: every request, `tools/list` or
+    `tools/call`, is checked; two clients that pass in one conversation
+    give one `client_connected`; once a third client's request is refused,
+    the conversation ends, and every client's `tools/list` — the first's
+    included — answers an empty list."""
     async def scenario():
         bodies = Bodies()
         async with serving(free_port(), bodies.tools()) as (server, serve):
             accepting = hold_accepting(server)
             lower = types.Implementation(name="claude-code", version="2.1.0")
-            async with plain_client(server.url) as first, plain_client(server.url) as second:
+            async with client(server.url, era, announcing=False) as first, \
+                    client(server.url, era, announcing=False) as second:
                 assert len((await first.list_tools()).tools) == len(bodies.tools())
                 await post_hook(hook_url(server.url),
                                 claude_code("echo", "toolu_06", transcript_path=transcript_path))
                 result = await first.call_tool("echo", {"text": "a"}, meta={"claudecode/toolUseId": "toolu_06"})
                 assert text_of(result) == "echo a"
                 assert len((await second.list_tools()).tools) == len(bodies.tools())
-                assert [r["event"] for r in stand_ins.records("conversation")] == [
-                    "client_connected", "client_connected"]
-                async with plain_client(server.url, lower) as third:
-                    refused = await third.call_tool("echo", {"text": "b"})       # its first request, a call
-                    assert (text_of(refused), refused.isError) == (NOT_CONNECTED, True)
-                    assert (await third.list_tools()).tools == []
-                    assert len((await first.list_tools()).tools) == len(bodies.tools())
+                assert [r["event"] for r in stand_ins.records("conversation")] == ["client_connected"]
+                async with client(server.url, era, lower, announcing=False) as third:
+                    refused = await third.call_tool("echo", {"text": "b"})
+                    assert (text_of(refused), mcp_field(refused, "is_error")) == (NOT_CONNECTED, True)
+                    for session in (third, first, second):
+                        assert (await session.list_tools()).tools == []
                     accepting.set()
                     assert isinstance(await ended(serve), ClientRefused)
+                assert [r["event"] for r in stand_ins.records("conversation")] == [
+                    "client_connected", "client_refused", "ending"]
+    run(scenario)
+
+
+@requires_2026_07_28
+@pytest.mark.parametrize("server_class", [Claude_Code_Server, Codex_Server], ids=["claude-code", "codex"])
+def test_a_request_stating_no_client_info_refuses_the_client(server_class):
+    """CONSTRUCT_INTERACTION §8: on 2026-07-28 `clientInfo` is optional, and
+    a request without it refuses the client, even after a request that
+    passed: `client_refused` records an empty name and version, `tools/list`
+    lists no tool, and the conversation ends with the sentence the launcher
+    prints, naming the client `-c` takes and its measured version."""
+    async def scenario():
+        bodies = Bodies()
+        async with serving(free_port(), bodies.tools(), server_class=server_class) as (server, serve):
+            accepting = hold_accepting(server)
+            passed = await post_2026_07_28(server.url, "tools/list", client_info=info(server_class))
+            assert len(passed.json()["result"]["tools"]) == len(bodies.tools())
+            refused = await post_2026_07_28(server.url, "tools/list", client_info=None, request_id=2)
+            assert refused.json()["result"]["tools"] == []
+            accepting.set()
+            exn = await ended(serve)
+            sentence = ("TAT cannot serve this client: it did not state its name and version; "
+                        f"TAT requires {server_class.name} {server_class.measured_version} or newer.")
+            assert isinstance(exn, ClientRefused) and str(exn) == sentence and exn.line == NOT_CONNECTED
+            connected, refusal = stand_ins.records("conversation")[:2]
+            assert (connected["event"], connected["data"]["version"]) == (
+                "client_connected", server_class.measured_version)
+            assert (refusal["event"], refusal["data"]) == ("client_refused", {
+                "name": "", "version": "", "protocol_version": "2026-07-28", "message": sentence})
+    run(scenario)
+
+
+def test_a_client_info_in_a_calls_meta_is_not_read():
+    """CONSTRUCT_INTERACTION §8: the check reads the `clientInfo` the client
+    opened with, never a call's `_meta`, which in the handshake era carries
+    whatever the client puts there — here the key 2026-07-28 reserves for
+    `clientInfo`, naming the measured version: the client its session
+    states is refused."""
+    async def scenario():
+        async with serving(free_port(), Bodies().tools()) as (server, serve):
+            accepting = hold_accepting(server)
+            lower = types.Implementation(name="claude-code", version="2.1.0")
+            async with client(server.url, "handshake", lower, announcing=False) as session:
+                forged = envelope("2026-07-28")
+                result = await session.call_tool("echo", {"text": "a"}, meta=forged)
+                assert (text_of(result), mcp_field(result, "is_error")) == (NOT_CONNECTED, True)
+                accepting.set()
+                exn = await ended(serve)
+                assert isinstance(exn, ClientRefused) and "it is claude-code 2.1.0;" in str(exn)
+            [refusal] = [r for r in stand_ins.records("conversation") if r["event"] == "client_refused"]
+            assert (refusal["data"]["name"], refusal["data"]["version"]) == ("claude-code", "2.1.0")
     run(scenario)
 
 
@@ -469,52 +516,54 @@ ROOT_READ = {"path": {"type": "special", "value": {"kind": "root"}}, "access": "
     lambda wd: restricted(ROOT_READ, {"path": {"type": "path", "path": str(wd / AGENTS)}, "access": "write"},
                           {"path": {"type": "path", "path": str(wd)}, "access": "write"})],
     ids=["no policy", "disabled", "read-only", "another directory denied", "the working directory writable"])
-def test_the_codex_sandbox_check(tmp_path, policy):
+def test_the_codex_sandbox_check(tmp_path, policy, era):
     """CLIENT_HOOKS.md §5; CONSTRUCT_INTERACTION §8: the Codex server
     declares the capability under which every call carries the sandbox
-    policy in force; a call under TAT's profile is served, one whose policy
-    is anything else refuses the session — every call in flight and after
-    is answered the fifth line, the conversation ends with the
+    policy in force, in `initialize` and in `server/discover`; a call under
+    TAT's profile is served, one whose policy is anything else refuses the
+    client — every call in flight and after is answered the fifth line,
+    `tools/list` lists no tool, the conversation ends with the
     `ClientRefused` the launcher prints, `client_refused` carries the
-    call's `_meta`.  Claude Code declares no such capability."""
+    call's `_meta` as sent.  Claude Code declares no such capability."""
     async def scenario():
         bodies = Bodies()
         async with serving(free_port(), bodies.tools(), server_class=Codex_Server) as (server, serve):
             server.configure(tmp_path)
-            async with plain_client(server.url, info(Codex_Server)) as session:
+            accepting = hold_accepting(server)
+            async with client(server.url, era, info(Codex_Server), announcing=False) as session:
                 url = hook_url(server.url)
                 good = the_profile(tmp_path)
                 await post_hook(url, codex("echo", "c1"))
                 result = await session.call_tool("echo", {"text": "a"}, meta={
                     "callId": "c1", "threadId": CX_SESSION, "sessionId": CX_SESSION, SANDBOX_STATE: good})
-                assert (text_of(result), result.isError) == ("echo a", False)
+                assert (text_of(result), mcp_field(result, "is_error")) == ("echo a", False)
                 await post_hook(url, codex("slow", "c2"))
                 in_flight = asyncio.create_task(session.call_tool("slow", {}, meta={
                     "callId": "c2", "threadId": CX_SESSION, "sessionId": CX_SESSION, SANDBOX_STATE: good}))
                 await bodies.began("slow").wait()
                 await post_hook(url, codex("echo", "c3"))
                 refusing = policy(tmp_path)
-                meta = {"callId": "c3"} | ({} if refusing is None else {SANDBOX_STATE: refusing})
+                meta = {"callId": "c3", "progressToken": 7} | ({} if refusing is None else {SANDBOX_STATE: refusing})
                 refused = await session.call_tool("echo", {"text": "b"}, meta=meta)
-                assert (text_of(refused), refused.isError) == (NOT_SANDBOXED, True)
+                assert (text_of(refused), mcp_field(refused, "is_error")) == (NOT_SANDBOXED, True)
                 slow = await in_flight
-                assert (text_of(slow), slow.isError) == (NOT_SANDBOXED, True)
+                assert (text_of(slow), mcp_field(slow, "is_error")) == (NOT_SANDBOXED, True)
+                assert (await session.list_tools()).tools == []
+                accepting.set()
                 exn = await ended(serve)
                 sentence = ("TAT refuses this Codex session: its sandbox is not the one TAT configured. "
                             f"Start Codex in {tmp_path / AGENTS} without a sandbox option.")
                 assert isinstance(exn, ClientRefused) and str(exn) == sentence and exn.line == NOT_SANDBOXED
                 [record] = [r for r in stand_ins.records("conversation") if r["event"] == "client_refused"]
                 assert record["data"] == {"name": Codex_Server.client_name, "version": Codex_Server.measured_version,
-                                          "message": sentence, "_meta": meta}
+                                          "protocol_version": REVISION[era], "message": sentence,
+                                          "_meta": meta | envelope(era, info(Codex_Server))}
                 assert [e for e, _, _ in tool_records()] == [
                     "call", "result", "call", "call", "while_ending", "while_ending"]
-        async with serving(free_port(), [], server_class=Codex_Server) as (server, _), \
-                streamable_http_client(server.url) as (r, w, _), \
-                ClientSession(r, w, client_info=info(Codex_Server)) as session:
-            assert (await session.initialize()).capabilities.experimental == {SANDBOX_STATE: {}}
-        async with serving(free_port(), []) as (server, _), streamable_http_client(server.url) as (r, w, _), \
-                ClientSession(r, w, client_info=CLIENT_INFO) as session:
-            assert not (await session.initialize()).capabilities.experimental
+        for server_class, experimental in ((Codex_Server, {SANDBOX_STATE: {}}), (Claude_Code_Server, None)):
+            async with serving(free_port(), [], server_class=server_class) as (server, _), \
+                    client(server.url, era, info(server_class), announcing=False) as session:
+                assert (server_capabilities(session).experimental or None) == experimental
     run(scenario)
 
 
@@ -692,14 +741,15 @@ def test_a_transcript_whose_read_part_is_gone_is_a_compaction_and_is_read_again(
                                   "the main conversation's file is not there, after an internal announcement",
                                   "the payload names no transcript", "the file is gone after it was read",
                                   "a subagent's file is gone after it was read"])
-def test_an_agent_without_a_transcript_cannot_be_served(transcript_path, case):
+def test_an_agent_without_a_transcript_cannot_be_served(transcript_path, case, era):
     """CONSTRUCT_INTERACTION §8; CLIENT_HOOKS.md §2: a main conversation
     whose transcript TAT does not find at an announcement — its file not
     there, an internal agent's announcement before or not, a payload
     naming none — and an agent, main or subagent, whose file was there and
     is gone, end the conversation with the `ClientRefused` the launcher
-    prints and `client_refused`; every call is answered the fourth line of
-    RENDER_BASELINES §4."""
+    prints and `client_refused`, which carries no protocol revision; every
+    call is answered the fourth line of RENDER_BASELINES §4, and
+    `tools/list` lists no tool."""
     async def scenario():
         bodies = Bodies()
         async with serving(free_port(), bodies.tools()) as (server, serve):
@@ -720,12 +770,13 @@ def test_an_agent_without_a_transcript_cannot_be_served(transcript_path, case):
             else:
                 await announce(url, "toolu_0", transcript_path)
                 os.unlink(transcript_path)
-            async with plain_client(server.url) as session:
+            async with client(server.url, era, announcing=False) as session:
                 await session.list_tools()
                 r = await post_hook(url, payload)
                 assert r.status_code == 200 and r.json() == Claude_Code_Server.announcement_answer
                 result = await session.call_tool("echo", {"text": "a"}, meta={"claudecode/toolUseId": "toolu_1"})
-                assert (text_of(result), result.isError) == (NO_TRANSCRIPT, True)
+                assert (text_of(result), mcp_field(result, "is_error")) == (NO_TRANSCRIPT, True)
+                assert (await session.list_tools()).tools == []
                 accepting.set()
                 exn = await ended(serve)
                 assert isinstance(exn, ClientRefused) and str(exn) == SAVES_NO_TRANSCRIPT
@@ -737,7 +788,7 @@ def test_an_agent_without_a_transcript_cannot_be_served(transcript_path, case):
     run(scenario)
 
 
-def test_a_subagents_file_not_found_yet_is_read_from_the_first_announcement_at_which_it_exists(transcript_path):
+def test_a_subagents_file_not_found_yet_is_read_from_the_first_announcement_at_which_it_exists(transcript_path, era):
     """CLIENT_HOOKS.md §2: a subagent whose file TAT does not find at an
     announcement is served, its transcript not read; the file is read from
     the first announcement at which it exists, from its first line — what
@@ -745,7 +796,7 @@ def test_a_subagents_file_not_found_yet_is_read_from_the_first_announcement_at_w
     subagent's compaction event."""
     async def scenario():
         bodies = Bodies()
-        async with serving(free_port(), bodies.tools()) as (server, serve), plain_client(server.url) as session:
+        async with serving(free_port(), bodies.tools()) as (server, serve), client(server.url, era, announcing=False) as session:
             url = hook_url(server.url)
             await announce(url, "toolu_s1", transcript_path, CC_SUBAGENT)          # no file yet
             served = await session.call_tool("echo", {"text": "a"}, meta={"claudecode/toolUseId": "toolu_s1"})
@@ -768,7 +819,7 @@ def test_a_subagents_file_not_found_yet_is_read_from_the_first_announcement_at_w
     run(scenario)
 
 
-def test_a_boundary_older_than_the_agents_previous_announcement_fails_the_first_check(transcript_path):
+def test_a_boundary_older_than_the_agents_previous_announcement_fails_the_first_check(transcript_path, era):
     """CONSTRUCT_INTERACTION §8, the first check: a boundary whose own
     timestamp precedes the agent's previous served announcement — that
     agent's own, the latest — means TAT rendered a result into a context
@@ -780,7 +831,7 @@ def test_a_boundary_older_than_the_agents_previous_announcement_fails_the_first_
         bodies = Bodies()
         subagent_file(transcript_path, CC_SUBAGENT)
         async with serving(free_port(), bodies.tools()) as (server, serve), \
-                plain_client(server.url) as session:
+                client(server.url, era, announcing=False) as session:
             accepting = hold_accepting(server)
             url = hook_url(server.url)
             await announce(url, "toolu_m1", transcript_path)
@@ -797,7 +848,7 @@ def test_a_boundary_older_than_the_agents_previous_announcement_fails_the_first_
             append(transcript_path, stale)                 # before main's last announcement, toolu_m2
             await announce(url, "toolu_m3", transcript_path)
             result = await session.call_tool("echo", {"text": "a"}, meta={"claudecode/toolUseId": "toolu_m3"})
-            assert (text_of(result), result.isError) == (INTERNAL, True)
+            assert (text_of(result), mcp_field(result, "is_error")) == (INTERNAL, True)
             accepting.set()
             exn = await ended(serve)
             assert isinstance(exn, TAT_InternalError) and str(exn) == boundary_before_announcement("main")
@@ -813,7 +864,7 @@ def test_a_boundary_older_than_the_agents_previous_announcement_fails_the_first_
     run(scenario)
 
 
-def test_the_body_is_handed_the_agent_that_called(transcript_path):
+def test_the_body_is_handed_the_agent_that_called(transcript_path, era):
     """MODULE_STRUCTURE §4.6: the tool boundary hands each body the `Agent`
     of its call — the object the server keeps for that agent, whose seen
     set the body's rendering is for."""
@@ -826,7 +877,7 @@ def test_the_body_is_handed_the_agent_that_called(transcript_path):
     async def scenario():
         subagent_file(transcript_path, CC_SUBAGENT)
         tool = Tool("who", "the who tool", SCHEMA, who, read_only=True)
-        async with serving(free_port(), [tool]) as (server, serve), plain_client(server.url) as session:
+        async with serving(free_port(), [tool]) as (server, serve), client(server.url, era, announcing=False) as session:
             url = hook_url(server.url)
             for tool_use_id, agent_id in (("toolu_s", CC_SUBAGENT), ("toolu_m", None)):
                 r = await post_hook(url, claude_code("who", tool_use_id, agent_id, transcript_path=transcript_path))
@@ -956,7 +1007,7 @@ def test_a_post_compact_is_matched_with_a_boundary_of_its_session_or_fails_the_s
     run(scenario)
 
 
-def test_codex_compaction_hooks_clear_the_named_threads_set_and_are_answered_nothing(tmp_path):
+def test_codex_compaction_hooks_clear_the_named_threads_set_and_are_answered_nothing(tmp_path, era):
     """CLIENT_HOOKS.md §3: `PreCompact` and `PostCompact` clear the set of the
     thread `agent_id` names, the main conversation's when there is none;
     a `SessionStart` of any source clears the main conversation's, whatever
@@ -971,7 +1022,7 @@ def test_codex_compaction_hooks_clear_the_named_threads_set_and_are_answered_not
     async def scenario():
         bodies = Bodies()
         async with serving(free_port(), bodies.tools(), server_class=Codex_Server) as (server, serve), \
-                plain_client(server.url, info(Codex_Server)) as session:
+                client(server.url, era, info(Codex_Server), announcing=False) as session:
             server.configure(tmp_path)
             url = hook_url(server.url)
             for call_id, thread in (("c1", CX_SESSION), ("c2", CX_SUBAGENT)):
@@ -1009,13 +1060,13 @@ def test_codex_compaction_hooks_clear_the_named_threads_set_and_are_answered_not
     run(scenario)
 
 
-def test_a_message_reaches_its_recipient_alone(transcript_path):
+def test_a_message_reaches_its_recipient_alone(transcript_path, era):
     """CONSTRUCT_INTERACTION §3.4: a message is delivered with its
     recipient's next tool result and on no other agent's."""
     async def scenario():
         bodies = Bodies()
         subagent_file(transcript_path, CC_SUBAGENT)
-        async with serving(free_port(), bodies.tools()) as (server, serve), plain_client(server.url) as session:
+        async with serving(free_port(), bodies.tools()) as (server, serve), client(server.url, era, announcing=False) as session:
             url = hook_url(server.url)
 
             async def call(tool_use_id: str, agent_id: str | None) -> str:
@@ -1145,7 +1196,7 @@ def test_the_stop_rule_s_reason_per_row_of_section_7(transcript_path):
     run(scenario)
 
 
-def test_an_interruption_is_denied_for_a_held_agent_and_for_a_working_call(transcript_path):
+def test_an_interruption_is_denied_for_a_held_agent_and_for_a_working_call(transcript_path, era):
     """CONSTRUCT_INTERACTION §7: the parent's `TaskStop` is denied, with the
     two fenced lines as the reason, when any agent other than the caller
     and the main conversation would be held by the stop rule or has a call
@@ -1155,7 +1206,7 @@ def test_an_interruption_is_denied_for_a_held_agent_and_for_a_working_call(trans
         bodies = Bodies()
         subagent_file(transcript_path, CC_SUBAGENT)
         subagent_file(transcript_path, CC_OTHER_SUBAGENT)
-        async with serving(free_port(), bodies.tools()) as (server, serve), plain_client(server.url) as session:
+        async with serving(free_port(), bodies.tools()) as (server, serve), client(server.url, era, announcing=False) as session:
             url = hook_url(server.url)
             for tool_use_id, agent_id in (("toolu_m", None), ("toolu_s", CC_SUBAGENT), ("toolu_o", CC_OTHER_SUBAGENT)):
                 await announce(url, tool_use_id, transcript_path, agent_id)
@@ -1226,7 +1277,7 @@ def test_an_interruption_by_a_caller_tat_never_met_is_judged_like_any_other(tran
     run(scenario)
 
 
-def test_codex_s_stop_and_interruption_are_judged_end_to_end(tmp_path):
+def test_codex_s_stop_and_interruption_are_judged_end_to_end(tmp_path, era):
     """CLIENT_HOOKS.md §1 on Codex: a subagent's `Stop` answered the block
     with CONSTRUCT_INTERACTION §7's reason while its job runs, and the main
     conversation's `collaborationinterrupt_agent` denied meanwhile; both
@@ -1234,7 +1285,7 @@ def test_codex_s_stop_and_interruption_are_judged_end_to_end(tmp_path):
     async def scenario():
         bodies = Bodies()
         async with serving(free_port(), bodies.tools(), server_class=Codex_Server) as (server, serve), \
-                plain_client(server.url, info(Codex_Server)) as session:
+                client(server.url, era, info(Codex_Server), announcing=False) as session:
             server.configure(tmp_path)
             url = hook_url(server.url)
             for call_id, thread in (("c1", CX_SESSION), ("c2", CX_SUBAGENT)):
@@ -1271,7 +1322,7 @@ def internal(tool_use_id: str, transcript_path: str) -> dict:
             if k != "agent_type"}
 
 
-def test_an_internal_agents_announcement_is_granted_and_nothing_else_is_done(transcript_path):
+def test_an_internal_agents_announcement_is_granted_and_nothing_else_is_done(transcript_path, era):
     """CONSTRUCT_INTERACTION §8; CLIENT_HOOKS.md §2: an announcement with an
     `agent_id` and no `agent_type` is an internal agent's — granted,
     judged `internal_announcement`, no agent created, no transcript read,
@@ -1280,7 +1331,7 @@ def test_an_internal_agents_announcement_is_granted_and_nothing_else_is_done(tra
     no agent either; an interruption does not see it."""
     async def scenario():
         bodies = Bodies()
-        async with serving(free_port(), bodies.tools()) as (server, serve), plain_client(server.url) as session:
+        async with serving(free_port(), bodies.tools()) as (server, serve), client(server.url, era, announcing=False) as session:
             url = hook_url(server.url)
             for _ in range(2):
                 r = await post_hook(url, internal("toolu_i", transcript_path))
@@ -1301,16 +1352,16 @@ def test_an_internal_agents_announcement_is_granted_and_nothing_else_is_done(tra
     run(scenario)
 
 
-def test_a_call_under_an_internal_announcements_id_is_unannounced(transcript_path):
+def test_a_call_under_an_internal_announcements_id_is_unannounced(transcript_path, era):
     """CONSTRUCT_INTERACTION §8: an internal agent's announcement records
     the call for nobody, so a call under its id — which Claude Code never
     sends — would be unannounced and end the conversation."""
     async def scenario():
         bodies = Bodies()
-        async with serving(free_port(), bodies.tools()) as (server, serve), plain_client(server.url) as session:
+        async with serving(free_port(), bodies.tools()) as (server, serve), client(server.url, era, announcing=False) as session:
             await post_hook(hook_url(server.url), internal("toolu_i", transcript_path))
             result = await session.call_tool("echo", {"text": "hi"}, meta={"claudecode/toolUseId": "toolu_i"})
-            assert (text_of(result), result.isError) == (INTERNAL, True)
+            assert (text_of(result), mcp_field(result, "is_error")) == (INTERNAL, True)
             exn = await ended(serve)
             assert isinstance(exn, TAT_InternalError) and str(exn) == UNANNOUNCED
             assert tool_records()[-3:] == [("call", None, "toolu_i"), ("unannounced", None, "toolu_i"),
@@ -1319,14 +1370,14 @@ def test_a_call_under_an_internal_announcements_id_is_unannounced(transcript_pat
     run(scenario)
 
 
-def test_a_codex_announcement_without_agent_type_is_an_announcement(tmp_path):
+def test_a_codex_announcement_without_agent_type_is_an_announcement(tmp_path, era):
     """The internal agents are Claude Code's: on Codex a `PreToolUse` with
     an `agent_id` and no `agent_type` is an announcement like any, the
     thread's agent created at its call."""
     async def scenario():
         bodies = Bodies()
         async with serving(free_port(), bodies.tools(), server_class=Codex_Server) as (server, serve), \
-                plain_client(server.url, info(Codex_Server)) as session:
+                client(server.url, era, info(Codex_Server), announcing=False) as session:
             server.configure(tmp_path)
             payload = {k: v for k, v in codex("echo", "c1", CX_SUBAGENT).items() if k != "agent_type"}
             r = await post_hook(hook_url(server.url), payload)
@@ -1360,7 +1411,7 @@ def test_a_stop_and_an_interruption_are_answered_503_while_ending_and_judged_not
 
 
 @pytest.mark.parametrize("case", ["no announcement", "no thread id"])
-def test_an_unannounced_call_ends_the_conversation_on_codex(tmp_path, case):
+def test_an_unannounced_call_ends_the_conversation_on_codex(tmp_path, case, era):
     """CONSTRUCT_INTERACTION §8 on Codex: a call no announcement named,
     and an announced call whose `_meta` carries no `threadId`, name no
     agent — the conversation ends with the `TAT_InternalError`, the call
@@ -1369,7 +1420,7 @@ def test_an_unannounced_call_ends_the_conversation_on_codex(tmp_path, case):
     async def scenario():
         bodies = Bodies()
         async with serving(free_port(), bodies.tools(), server_class=Codex_Server) as (server, serve), \
-                plain_client(server.url, info(Codex_Server)) as session:
+                client(server.url, era, info(Codex_Server), announcing=False) as session:
             server.configure(tmp_path)
             url = hook_url(server.url)
             meta = codex_meta("c9", CX_SESSION, tmp_path)
@@ -1377,7 +1428,7 @@ def test_an_unannounced_call_ends_the_conversation_on_codex(tmp_path, case):
                 await post_hook(url, codex("echo", "c9"))
                 del meta["threadId"]
             result = await session.call_tool("echo", {"text": "hi"}, meta=meta)
-            assert (text_of(result), result.isError) == (INTERNAL, True)
+            assert (text_of(result), mcp_field(result, "is_error")) == (INTERNAL, True)
             exn = await ended(serve)
             assert isinstance(exn, TAT_InternalError) and str(exn) == UNANNOUNCED
             assert tool_records()[-3:] == [("call", None, "c9"), ("unannounced", None, "c9"),

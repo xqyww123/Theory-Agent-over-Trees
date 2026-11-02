@@ -330,8 +330,8 @@ TAT has stopped: it cannot use its working directory; this is a critical error, 
 The line is chosen by what ended the conversation (MODULE_STRUCTURE
 §4.6): the second for a `TAT_DisasterError`, the third for the
 connection gone, the fourth to sixth for a `ClientRefused` (EXCEPTIONS.md
-§3), each of which carries its line — the sixth is the client's version
-or name failing the check in a later MCP session — the seventh for the
+§3), each of which carries its line — the sixth is the client's name
+or version failing the check, or not stated, in a later request — the seventh for the
 `TAT_StartupError` of a `Session`'s folder that cannot be made when a
 theory begins (MODULE_STRUCTURE §4.1), and the first for everything
 else.

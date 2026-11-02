@@ -15,7 +15,7 @@ from Isabelle_RPC_Host import IsabelleError, IsabelleInterrupt
 
 import stand_ins
 from baselines import DOCS, fenced_blocks, fenced_lines
-from harness import text_of
+from harness import mcp_field, text_of
 from isabelle_theory_agent import compile, edit, isabelle_driver, model as M
 from isabelle_theory_agent.exceptions import (
     DuplicateTheoryShortName, InvalidField, ReservedTheoryName, TAT_IsabelleError,
@@ -770,7 +770,7 @@ async def test_the_tools_evaluate_a_tree_and_the_next_conversation_restores_it(c
                             "children": [theory("TAT_E2E_A", "Main",
                                                 "HOL-Library.Phantom_Type")]}]})
     text = text_of(result)
-    assert not result.isError, text
+    assert not mcp_field(result, "is_error"), text
     assert text.startswith("Done: append Sessions.\n"), text
     assert "- theory_TAT_E2E_A (complete)" in text, text
 
@@ -805,20 +805,21 @@ async def test_recall_through_the_wire(conversation):
                             "children": [theory("TAT_RECALL_A", "Main"),
                                          theory("TAT_RECALL_B", "TAT_Nowhere.Nope")]}]})
         text = text_of(result)
-        assert not result.isError and text.count("Error:") == 1, text
+        assert not mcp_field(result, "is_error") and text.count("Error:") == 1, text
         briefing = await session.call_tool("recall")
         empty = lambda node_id: "  " + EMPTY_NODE.format(id=node_id)   # noqa: E731  # PRINT.md §2
-        assert not briefing.isError and text_of(briefing).splitlines() == [
+        assert not mcp_field(briefing, "is_error") and text_of(briefing).splitlines() == [
             "session_TAT_RECALL (incomplete)","- theory_TAT_RECALL_A (complete)", empty("theory_TAT_RECALL_A"),
             "- theory_TAT_RECALL_B (failed)", empty("theory_TAT_RECALL_B")], text_of(briefing)
         sessions = await session.call_tool("recall", {"node_id": "Sessions"})
-        assert not sessions.isError and text_of(sessions).splitlines() == [   # the children headers (PRINT.md §2)
+        assert not mcp_field(sessions, "is_error")
+        assert text_of(sessions).splitlines() == [   # the children headers (PRINT.md §2)
             "session_TAT_RECALL (incomplete)", "parent_session: HOL", "theories:",
             "  - theory_TAT_RECALL_A (complete)", "    imports: Main", "    declarations:", "    " + empty("theory_TAT_RECALL_A"),
             "  - theory_TAT_RECALL_B (failed)", "    imports: TAT_Nowhere.Nope", "    declarations:", "    " + empty("theory_TAT_RECALL_B")
             ], text_of(sessions)
         failed = await session.call_tool("recall", {"node_id": "theory_TAT_RECALL_B"})
-        assert not failed.isError and text_of(failed).splitlines() == [
+        assert not mcp_field(failed, "is_error") and text_of(failed).splitlines() == [
             "- theory_TAT_RECALL_B (failed)", "  imports: TAT_Nowhere.Nope",
             "  Error:", "    " + NOT_FOUND, "  declarations:", "  " + empty("theory_TAT_RECALL_B")], text_of(failed)
 

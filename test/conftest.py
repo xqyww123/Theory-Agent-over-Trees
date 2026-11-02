@@ -29,6 +29,13 @@ def no_uvicorn_error_is_logged(caplog):
             if r.name == "uvicorn.error" and r.levelno >= logging.ERROR] == []
 
 
+@pytest.fixture(params=H.ERAS)
+def era(request):
+    """The MCP era a case's clients open in, each the installed mcp serves
+    (`harness.client`)."""
+    return request.param
+
+
 @pytest.fixture(scope="session")
 def anyio_backend():
     """Session-scoped so that `harness` may depend on it; anyio keeps its

@@ -100,7 +100,7 @@ def test_a_field_whose_value_is_none_is_absent(log):
     assert clean["data"]["messages"] == []
     assert "messages" not in blocked["data"] and "duration" not in blocked["data"]
     # inside a value, None stays: arguments are recorded whole
-    log.tool.call(tool="edit", arguments={"target_id": None, "constructs": [None]})
+    log.tool.call(tool="edit", arguments={"target_id": None, "constructs": [None]}, protocol_version="2026-07-28")
     assert only("tool")["data"]["arguments"] == {"target_id": None, "constructs": [None]}
 
 
@@ -118,7 +118,7 @@ def test_agent_and_call_come_from_the_context_variables(log):
     def body():
         current_agent.set("a3f9c1")
         current_call.set("toolu_01Hx")
-        log.tool.call(tool="print", arguments={})
+        log.tool.call(tool="print", arguments={}, protocol_version="2026-07-28")
     contextvars.copy_context().run(body)
     record = only("tool")
     assert record["agent"] == "a3f9c1" and record["call"] == "toolu_01Hx"
@@ -184,7 +184,7 @@ def test_a_warning_or_error_record_is_also_sent_to_the_logger(log, caplog):
     with caplog.at_level(logging.DEBUG, logger=stand_ins.LOGGER):
         log.agent.check_failed(check="transcript", message="The transcript moved.", path="/t")
         log.store.transaction_failed(message="disk full")
-        log.tool.call(tool="print", arguments={})
+        log.tool.call(tool="print", arguments={}, protocol_version="2026-07-28")
         log.store.note("quiet")
     assert [(r.levelno, r.getMessage()) for r in caplog.records] == [
         (logging.ERROR, "The transcript moved."), (logging.ERROR, "disk full")]
@@ -195,7 +195,7 @@ def test_a_warning_or_error_record_is_also_sent_to_the_logger(log, caplog):
 def test_a_lone_surrogate_round_trips(log):
     """Non-ASCII text as it is; a lone surrogate as its escape (§5)."""
     text = "∀x. P x \ud800 tail"
-    log.tool.call(tool="print", arguments={"text": text})
+    log.tool.call(tool="print", arguments={"text": text}, protocol_version="2026-07-28")
     raw = (log.directory / "tool.jsonl").read_bytes()
     assert "∀x. P x".encode() in raw and b"\\ud800" in raw
     assert only("tool")["data"]["arguments"]["text"] == text
@@ -218,13 +218,14 @@ def test_a_value_that_will_not_encode_is_reported_once_and_raises_nothing(log, c
         def __str__(self):
             raise RuntimeError("no words")
     with caplog.at_level(logging.DEBUG, logger=stand_ins.LOGGER):
-        log.tool.call(tool="print", arguments=Unspeakable())
-        log.tool.call(tool="print", arguments=Unspeakable())
-        log.tool.call(tool="print", arguments={})       # the writer goes on
+        log.tool.call(tool="print", arguments=Unspeakable(), protocol_version="2026-07-28")
+        log.tool.call(tool="print", arguments=Unspeakable(), protocol_version="2026-07-28")
+        log.tool.call(tool="print", arguments={}, protocol_version="2026-07-28")       # the writer goes on
     assert [r.getMessage() for r in caplog.records] == [
         f"TAT could not write its log file {log.directory / 'tool.jsonl'}: no words. "
         "Later failures are not reported."]
-    assert [r["data"] for r in stand_ins.records("tool")] == [{"tool": "print", "arguments": {}}]
+    assert [r["data"] for r in stand_ins.records("tool")] == [
+        {"tool": "print", "arguments": {}, "protocol_version": "2026-07-28"}]
 
 
 def test_a_file_that_cannot_be_opened_is_reported_once_and_later_failures_are_silent(log, caplog):
@@ -235,9 +236,9 @@ def test_a_file_that_cannot_be_opened_is_reported_once_and_later_failures_are_si
         log.store.transaction(rows_written=[[1, "proof"]], nodes_deleted=[], duration=0.1)
         log.store.transaction_failed(message="disk full")
         log.store.transaction(rows_written=[], nodes_deleted=[2], duration=0.1)
-        log.tool.call(tool="print", arguments={})       # another file is written as before
+        log.tool.call(tool="print", arguments={}, protocol_version="2026-07-28")       # another file is written as before
     assert [(r.levelno, r.getMessage()) for r in caplog.records] == [
         (logging.ERROR, f"TAT could not write its log file {log.directory / 'store.jsonl'}: "
                         "Is a directory. Later failures are not reported."),
         (logging.ERROR, "disk full")]
-    assert only("tool")["data"] == {"tool": "print", "arguments": {}}
+    assert only("tool")["data"] == {"tool": "print", "arguments": {}, "protocol_version": "2026-07-28"}
