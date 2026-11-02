@@ -1,6 +1,8 @@
 # Moving to the MCP SDK 2: plan
 
-Status: revision 3, 2026-11-02. Not implemented. The owner's decisions and
+Status: revision 3, 2026-11-02. Phase A's ports are committed, its live
+checks deferred; phase B is done: the shared environment runs mcp 2.3.0;
+phase C's code is done, its commits and releases wait for the owner (§9). The owner's decisions and
 the studies behind them are recorded in CLUSTER_PLAN_2.md §10.0, item 2
 (2026-10-29 to 2026-11-02); this plan turns them into work. A decision
 cited as (D*n*) is item *n* of that record's list "To discuss with the
@@ -737,7 +739,12 @@ where said:
   2.1.310 (fact 3), under `MCP_PROTOCOL_NEGOTIATION=auto`: its theory,
   its runs until one has a fork and a worker, its criteria, where the
   variable is set, and the one rerun with `legacy`, as §4 says (R2-2,
-  R3-1).
+  R3-1). Deferred (the owner, 2026-11-02): Isa-Mini does not yet build
+  on the Isabelle2026 in `contrib/` (`library/function/proof_local_inductive.ML:513`
+  uses `addsimps`, gone from Isabelle2026), and on Isabelle2025-2 the
+  REPL server does not start (Semantic_Embedding's jar is compiled for
+  Isabelle2026's Java). A2 is committed on the rest; D18's check runs
+  once Isa-Mini runs on Isabelle2026.
 
 **Phase B — the shared environment moves.** Precondition: no Python
 process of the shared environment runs but the `isabelle-mcp` servers and
@@ -801,7 +808,7 @@ to start phase A on 2026-11-02, and, the same day, to run the
 Isabelle-backed suite and A1's live check even should `isabelle TAT_mcp`
 have to build a base heap.
 
-Phase A so far:
+Phase A:
 
 - R1-4's settings line is in both settings files, checked with
   `isabelle getenv`: unset, the shared environment's Python; exported,
@@ -809,8 +816,9 @@ Phase A so far:
 - The scratch environment is `/var/tmp/mcp2-scratch-venv`, built as §6
   says (the shared environment's freeze, then mcp 2.3.0 and `fastmcp`
   4.1.4; uvicorn 0.41.0 and anyio 4.12.1 kept).
-- A1 is written, not committed: `mcp_compat.py` (a new file, for the
-  owner's approval at the commit), `mcp_server.py`, `log.py`,
+- A1 is committed in TAT as 1cc5356 (the owner's approval, the new
+  `mcp_compat.py` and the two plans included; MLML tracks no TAT
+  pointer, so nothing there): `mcp_compat.py`, `mcp_server.py`, `log.py`,
   `pyproject.toml`; the tests of §3.10, and `test_log.py`'s calls of the
   tool event, which gained `protocol_version`; the documents of §3.9,
   with the two eras defined in CONSTRUCT_INTERACTION §2 and
@@ -834,10 +842,121 @@ Phase A so far:
   decided, 2026-11-02, that A1 is committed on this evidence, and the
   Isabelle-backed cases and A1's live check run once TAT runs on
   Isabelle2026.
+- A2 is committed in Isa-Mini as e5b50d3 (the owner's approval, the new
+  `test_mcp_transport.py` included): `_create_mcp_server` on
+  `create_sdk_mcp_server`, the extras path gone, the declarations,
+  `Agent/IsaMini_MCP/` deleted. A name no tool has is now answered the
+  SDK's `Tool 'X' not found` instead of AoA's `Unknown tool: X` (told to
+  the owner; every listed tool has its handler). AoA's tests (§4): the
+  16 files with a `__main__` block exit 0, and pytest passes 97 on 1.26
+  and 100 on 2.3.0; three mutants of the server (no permission check,
+  `isError` dropped, a schema rewritten) each turn the transport test
+  red on both majors. Pyright: no new error. D18's live check is
+  deferred (§6).
+- A3 is committed in Semantic_Embedding as 146852e (the owner's
+  approval, the new `tests/test_interpretation_mcp_server.py`
+  included): `build_mcp_server` on `create_sdk_mcp_server`,
+  `to_call_tool_result` and `_content_block` gone, the declarations of
+  §5. Its `tests/`: 83 passed on 1.26, 85 on 2.3.0; two mutants (no
+  connection bound, `is_error` dropped) each turn the new test red on
+  both majors.
+- MLML d7757729 moves the pointers of Isa-Mini and Semantic_Embedding to
+  those commits (the owner's approval; nothing pushed). MLML tracks no
+  pointer of TAT.
 
-Next: the owner's approval of A1's commit and of the new file
-`mcp_compat.py`; then A2. On resuming, read this plan in full and
-CLUSTER_PLAN_2.md §10.0 item 2 from "mcp (item 28)" to its end.
+Phase A's ports are done; its live checks wait for Isabelle2026 (§6).
+
+Phase B, done 2026-11-02 (the move at 11:51 UTC; the owner's start, after
+a compaction):
+
+- The precondition held: the shared interpreter ran only `isabelle-mcp`
+  servers and `pyright-langserver` (checked by command line and by the
+  libraries each Python process had mapped).
+- The freeze before the move is
+  `/home/qiyuan/Current/MLML/ai-artifacts/venv_freeze_before_mcp2_2026-11-02.txt`
+  (204 lines; the rollback's source, §6). The dry run listed exactly the
+  changes made on the scratch environment: certifi 2026.2.25 →
+  2026.10.23, `fastmcp` 3.2.4 → 4.1.4 with `fastmcp-slim` 4.1.4 added,
+  mcp 1.26.0 → 2.3.0 with `mcp-types` 2.3.0 added, `openapi-pydantic`
+  0.5.1 → 0.6.0, `uncalled-for` 0.3.1 → 0.4.1. After the move the
+  freezes of the shared and the scratch environment are identical.
+- The suites, from the shared interpreter with Isabelle2026's `bin` first
+  on `PATH`, equal the scratch environment's results: TAT's whole suite
+  935 passed, and the same 86 cases as there fail (84 Isabelle-backed
+  errors, two `test_launcher.py` failures), all on `tat.jar`'s
+  `NoSuchMethodError`; AoA's tests (§4, run by
+  `/home/qiyuan/.claude/jobs/614adc75/tmp/aoa_tests.sh`): the 16 files
+  with a `__main__` block exit 0, pytest 100 passed;
+  Semantic_Embedding's `tests/` 85 passed; Isabelle-MCP's unit tests
+  (`-m "not integration"`) 958 passed, 56 deselected, its four `mode=`
+  tests among them (on `fastmcp` 3.2.4 they had failed).
+- An `isabelle-mcp` server started before the move fails every tool call
+  with `No module named 'fastmcp.server.tasks.routing'`: 3.2.4 imports
+  that module at the first call, and 4.1.4 has none (measured on this
+  session's own server). A server started after the move runs on
+  `fastmcp` 4.1.4: 24 tools listed, a call answered. A server is
+  restarted only from the Claude Code session that runs it (`/mcp`,
+  reconnect); the 27 running at the move are the owner's to restart.
+  This session's, reconnected by the owner, answers on 4.1.4; Claude
+  Code 2.1.312 started a new server and kept the old one's connection
+  open, so the old process stays, idle, until the session ends.
+- The optional live run cannot be made yet: neither TAT nor AoA runs on
+  Isabelle2026 (§6). `ISABELLE_RPC_PYTHON`'s default, the shared
+  interpreter, is now on mcp 2.3.0.
+
+Phase C, started 2026-11-02 (the owner's word), its code done:
+
+- TAT: `mcp_compat.py` deleted. Its 2.x bodies are in `mcp_server.py`:
+  the two handlers and the schema lookup are handed to the SDK's
+  `Server` by its constructor's public keywords `on_list_tools`,
+  `on_call_tool` and `get_tool_input_schema` (the author's, in place of
+  `add_request_handler`), the handlers taking the SDK's context and
+  parameters; `Request` and `_read_request` stand beside `_App`, and
+  starlette's request is named `starlette.requests.Request`; the session
+  manager is built in `__init__` with `session_idle_timeout=None`; the
+  SDK types take their 2.x field names; the checkpoint comment lost its
+  1.26 clause. The harness: `ERAS` is a literal; `requires_2026_07_28`,
+  `mcp_field`, `server_capabilities` and the cancellation helper's 1.x
+  branch are gone, their callers rewritten; the watcher is typed as the
+  SDK's middleware (`ctx`, `call_next`). MODULE_STRUCTURE: `mcp_compat.py`
+  left §4's list, and §4.6's sentences on the two majors went.
+  `pyproject.toml`: `mcp>=2.3,<3`.
+- AoA: `ToolAnnotations` in the 2.x field names,
+  `session_idle_timeout=None`, the transport test's era list a literal,
+  `mcp>=2.3,<3` in `pyproject.toml` and the recipe.
+- Semantic_Embedding: `session_idle_timeout=None`, the transport test's
+  era list a literal, the `codex` extra's `mcp>=2.3,<3`.
+- §2's check finds nothing. The suites as in phase B: TAT 935 passed,
+  the same 86 cases failing on `tat.jar`; AoA's 16 files exit 0, pytest
+  100 passed; Semantic_Embedding 85 passed; Isabelle-MCP 958 passed.
+  The nine mutants of A1, moved onto the inlined code, each turn TAT's
+  MCP tests red (166 passed without them). Pyright: no new error in the
+  changed files.
+
+The owner, 2026-11-02: the commits approved — Semantic_Embedding
+7cea2b4, Isa-Mini a4140c1, TAT's with this plan and CLUSTER_PLAN_2.md
+§10.0 item 2's entries since 1cc5356, then MLML's pointers of the two
+submodules. IsaMini is not released before Isa-Mini runs on
+Isabelle2026, so IsaMini's floor `Isabelle_Semantic_Embedding>=0.5.1`
+(`pyproject.toml:54`, `conda/recipe.yaml:299`), IsaMini 0.7.1 and TAT's
+floor `IsaMini>=0.7.1` (`pyproject.toml:26`) wait for that port.
+Semantic_Embedding 0.5.1 may be released (by the SKILL conda-release:
+a `v*` tag, its unpushed commits pushed with it) unless it needs further
+tests first, in which case it waits.
+
+The author's answer, to the owner: it needs them. (1) No real client has
+called Semantic_Embedding's tools on mcp 2.3.0: its pinned Codex 0.144.4
+against the ported HTTP server, and the Claude Code driver's
+in-process tool server (claude-agent-sdk's); the transport test drives
+the HTTP server with the Python SDK's client alone. (2) 0.5.1 would also
+ship the twelve commits since v0.5.0 that are not this work's (from
+7296563 to 798d737: the entity catalog, the link layer, migrations,
+plain-text printing through `RPC_Pretty`), whose Isabelle-backed tests
+this work has not run, and the working tree holds another session's
+uncommitted edits to Semantic_Embedding's `Test/` theories.
+
+On resuming, read this plan in full and CLUSTER_PLAN_2.md §10.0 item 2
+from "mcp (item 28)" to its end.
 
 The conversation with the owner is in Chinese, always; the plan in
 English; plans edited by hand; no code before the owner agrees.

@@ -29,8 +29,7 @@ import test_model as tm
 from baselines import DOCS, fenced_blocks
 from harness import (
     CLIENT_INFO, REVISION, SESSION_ID, cancelling, claude_code, client, compact_boundary, envelope, free_port,
-    hook_url, mcp_field, post_2026_07_28, post_hook, requires_2026_07_28, server_capabilities, text_of, transcript,
-    transcript_line)
+    hook_url, post_2026_07_28, post_hook, text_of, transcript, transcript_line)
 from isabelle_theory_agent.exceptions import TAT_InternalError
 from isabelle_theory_agent.jobs import BLOCKED, Message, post
 from isabelle_theory_agent.mcp_server import (
@@ -146,7 +145,7 @@ def test_an_announced_call_is_served_and_its_records_name_the_call_and_the_agent
             assert r.status_code == 200 and r.json() == Claude_Code_Server.announcement_answer
             result = await session.call_tool("echo", {"text": "hi"},
                                              meta={"claudecode/toolUseId": "toolu_01", "progressToken": 1})
-            assert (text_of(result), mcp_field(result, "is_error")) == ("echo hi", False) and not serve.done()
+            assert (text_of(result), result.is_error) == ("echo hi", False) and not serve.done()
             assert list(server.agents) == ["main"] and server.agents["main"].main
             assert tool_records() == [("call", "main", "toolu_01"), ("result", "main", "toolu_01")]
             assert stand_ins.records("tool")[0]["data"] == {
@@ -191,7 +190,7 @@ def test_an_unannounced_call_ends_the_conversation(meta, transcript_path, era):
             served = await session.call_tool("echo", {"text": "first"}, meta={"claudecode/toolUseId": "toolu_00"})
             assert text_of(served) == "echo first"
             result = await session.call_tool("echo", {"text": "hi"}, meta=meta)
-            assert (text_of(result), mcp_field(result, "is_error")) == (INTERNAL, True)
+            assert (text_of(result), result.is_error) == (INTERNAL, True)
             exn = await ended(serve)
             assert isinstance(exn, TAT_InternalError) and str(exn) == UNANNOUNCED
             call = None if meta is None else meta["claudecode/toolUseId"]
@@ -261,7 +260,7 @@ def test_the_main_conversation_and_a_subagent_are_two_agents_on_each_client(
             for call_id, identity in (("id-sub", subagent), ("id-main", main_identity)):
                 result = await session.call_tool("echo", {"text": identity},
                                                  meta=meta(call_id, identity, tmp_path))
-                assert (text_of(result), mcp_field(result, "is_error")) == ("echo " + identity, False)
+                assert (text_of(result), result.is_error) == ("echo " + identity, False)
             assert not serve.done()
             assert {identity: agent.main for identity, agent in server.agents.items()} == {
                 main_identity: True, subagent: False}
@@ -374,7 +373,7 @@ def test_the_client_info_check(server_class, name, version, served, era):
                         "client_connected", {"name": name, "version": version, "protocol_version": REVISION[era]})
                 else:
                     result = await session.call_tool("echo", {"text": "a"})      # the first request
-                    assert (text_of(result), mcp_field(result, "is_error")) == (NOT_CONNECTED, True)
+                    assert (text_of(result), result.is_error) == (NOT_CONNECTED, True)
                     assert (await session.list_tools()).tools == []
                     accepting.set()
                     exn = await ended(serve)
@@ -413,7 +412,7 @@ def test_the_check_is_per_request_and_after_a_refusal_no_client_is_listed_a_tool
                 assert [r["event"] for r in stand_ins.records("conversation")] == ["client_connected"]
                 async with client(server.url, era, lower, announcing=False) as third:
                     refused = await third.call_tool("echo", {"text": "b"})
-                    assert (text_of(refused), mcp_field(refused, "is_error")) == (NOT_CONNECTED, True)
+                    assert (text_of(refused), refused.is_error) == (NOT_CONNECTED, True)
                     for session in (third, first, second):
                         assert (await session.list_tools()).tools == []
                     accepting.set()
@@ -423,7 +422,6 @@ def test_the_check_is_per_request_and_after_a_refusal_no_client_is_listed_a_tool
     run(scenario)
 
 
-@requires_2026_07_28
 @pytest.mark.parametrize("server_class", [Claude_Code_Server, Codex_Server], ids=["claude-code", "codex"])
 def test_a_request_stating_no_client_info_refuses_the_client(server_class):
     """CONSTRUCT_INTERACTION §8: on 2026-07-28 `clientInfo` is optional, and
@@ -465,7 +463,7 @@ def test_a_client_info_in_a_calls_meta_is_not_read():
             async with client(server.url, "handshake", lower, announcing=False) as session:
                 forged = envelope("2026-07-28")
                 result = await session.call_tool("echo", {"text": "a"}, meta=forged)
-                assert (text_of(result), mcp_field(result, "is_error")) == (NOT_CONNECTED, True)
+                assert (text_of(result), result.is_error) == (NOT_CONNECTED, True)
                 accepting.set()
                 exn = await ended(serve)
                 assert isinstance(exn, ClientRefused) and "it is claude-code 2.1.0;" in str(exn)
@@ -536,7 +534,7 @@ def test_the_codex_sandbox_check(tmp_path, policy, era):
                 await post_hook(url, codex("echo", "c1"))
                 result = await session.call_tool("echo", {"text": "a"}, meta={
                     "callId": "c1", "threadId": CX_SESSION, "sessionId": CX_SESSION, SANDBOX_STATE: good})
-                assert (text_of(result), mcp_field(result, "is_error")) == ("echo a", False)
+                assert (text_of(result), result.is_error) == ("echo a", False)
                 await post_hook(url, codex("slow", "c2"))
                 in_flight = asyncio.create_task(session.call_tool("slow", {}, meta={
                     "callId": "c2", "threadId": CX_SESSION, "sessionId": CX_SESSION, SANDBOX_STATE: good}))
@@ -545,9 +543,9 @@ def test_the_codex_sandbox_check(tmp_path, policy, era):
                 refusing = policy(tmp_path)
                 meta = {"callId": "c3", "progressToken": 7} | ({} if refusing is None else {SANDBOX_STATE: refusing})
                 refused = await session.call_tool("echo", {"text": "b"}, meta=meta)
-                assert (text_of(refused), mcp_field(refused, "is_error")) == (NOT_SANDBOXED, True)
+                assert (text_of(refused), refused.is_error) == (NOT_SANDBOXED, True)
                 slow = await in_flight
-                assert (text_of(slow), mcp_field(slow, "is_error")) == (NOT_SANDBOXED, True)
+                assert (text_of(slow), slow.is_error) == (NOT_SANDBOXED, True)
                 assert (await session.list_tools()).tools == []
                 accepting.set()
                 exn = await ended(serve)
@@ -563,7 +561,8 @@ def test_the_codex_sandbox_check(tmp_path, policy, era):
         for server_class, experimental in ((Codex_Server, {SANDBOX_STATE: {}}), (Claude_Code_Server, None)):
             async with serving(free_port(), [], server_class=server_class) as (server, _), \
                     client(server.url, era, info(server_class), announcing=False) as session:
-                assert (server_capabilities(session).experimental or None) == experimental
+                capabilities = session.server_capabilities
+                assert capabilities is not None and (capabilities.experimental or None) == experimental
     run(scenario)
 
 
@@ -775,7 +774,7 @@ def test_an_agent_without_a_transcript_cannot_be_served(transcript_path, case, e
                 r = await post_hook(url, payload)
                 assert r.status_code == 200 and r.json() == Claude_Code_Server.announcement_answer
                 result = await session.call_tool("echo", {"text": "a"}, meta={"claudecode/toolUseId": "toolu_1"})
-                assert (text_of(result), mcp_field(result, "is_error")) == (NO_TRANSCRIPT, True)
+                assert (text_of(result), result.is_error) == (NO_TRANSCRIPT, True)
                 assert (await session.list_tools()).tools == []
                 accepting.set()
                 exn = await ended(serve)
@@ -848,7 +847,7 @@ def test_a_boundary_older_than_the_agents_previous_announcement_fails_the_first_
             append(transcript_path, stale)                 # before main's last announcement, toolu_m2
             await announce(url, "toolu_m3", transcript_path)
             result = await session.call_tool("echo", {"text": "a"}, meta={"claudecode/toolUseId": "toolu_m3"})
-            assert (text_of(result), mcp_field(result, "is_error")) == (INTERNAL, True)
+            assert (text_of(result), result.is_error) == (INTERNAL, True)
             accepting.set()
             exn = await ended(serve)
             assert isinstance(exn, TAT_InternalError) and str(exn) == boundary_before_announcement("main")
@@ -1361,7 +1360,7 @@ def test_a_call_under_an_internal_announcements_id_is_unannounced(transcript_pat
         async with serving(free_port(), bodies.tools()) as (server, serve), client(server.url, era, announcing=False) as session:
             await post_hook(hook_url(server.url), internal("toolu_i", transcript_path))
             result = await session.call_tool("echo", {"text": "hi"}, meta={"claudecode/toolUseId": "toolu_i"})
-            assert (text_of(result), mcp_field(result, "is_error")) == (INTERNAL, True)
+            assert (text_of(result), result.is_error) == (INTERNAL, True)
             exn = await ended(serve)
             assert isinstance(exn, TAT_InternalError) and str(exn) == UNANNOUNCED
             assert tool_records()[-3:] == [("call", None, "toolu_i"), ("unannounced", None, "toolu_i"),
@@ -1428,7 +1427,7 @@ def test_an_unannounced_call_ends_the_conversation_on_codex(tmp_path, case, era)
                 await post_hook(url, codex("echo", "c9"))
                 del meta["threadId"]
             result = await session.call_tool("echo", {"text": "hi"}, meta=meta)
-            assert (text_of(result), mcp_field(result, "is_error")) == (INTERNAL, True)
+            assert (text_of(result), result.is_error) == (INTERNAL, True)
             exn = await ended(serve)
             assert isinstance(exn, TAT_InternalError) and str(exn) == UNANNOUNCED
             assert tool_records()[-3:] == [("call", None, "c9"), ("unannounced", None, "c9"),

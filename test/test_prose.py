@@ -28,7 +28,7 @@ from Isabelle_RPC_Host.unicode import ascii_of_unicode, pretty_unicode, symbol_e
 import hostile_prose
 import test_session_theory as ts
 from baselines import DOCS, fenced_blocks
-from harness import mcp_field, text_of
+from harness import text_of
 from ml_process import BUILD_READER, ml_process, ml_string, read_back
 
 from isabelle_theory_agent import compile as C, model as M
@@ -493,7 +493,7 @@ async def test_prose_reads_back_in_every_place(std_conversation, std_harness, tm
                         "english": ENGLISH, "for_any": [], "premises": [], "conclusion": CONCLUSION}},
                     {"kind": "definition", "english": "Twice a natural number", "constants": [{"name": "twice", "type": "nat ⇒ nat"}],
                      "equations": [EQUATION], "auto_reduction": True}]}]})]})
-        assert not mcp_field(result, "is_error") and "Error:" not in text_of(result), text_of(result)
+        assert not result.is_error and "Error:" not in text_of(result), text_of(result)
     file = C.render(forest).files[C.Path("TAT_Suite/TAT_Std_P.thy")]
     await read_back(std_harness, file, tmp_path)
     for line in WRITTEN:

@@ -19,7 +19,7 @@ import pytest
 import stand_ins
 import test_session_theory as ts
 from baselines import DOCS, fenced_blocks, fenced_lines
-from harness import mcp_field, text_of
+from harness import text_of
 from invariants import assert_store_mirrors
 from IsaMini.AoA.model import Role_Major, Role_Worker
 from IsaMini.AoA.task import TASK_REGISTRY
@@ -771,7 +771,7 @@ async def test_the_three_forms_are_defined_and_the_open_goals_held(std_conversat
                       for_any=({"name": "n", "type": "nat"},),
                       conclusion="twice n = fib n + sum_upto n n + half n + step n + pred_pos n ∧ (even n ∨ odd n)"))]})
         text = text_of(result)
-        assert not mcp_field(result, "is_error") and text.count("Error:") == 0, text
+        assert not result.is_error and text.count("Error:") == 0, text
         (s,) = forest.sub_nodes
         (a,) = s.sub_nodes
         twice, fib, sum_upto, even_odd, half, step, pred_pos, uses = a.sub_nodes
@@ -793,12 +793,12 @@ async def test_the_three_forms_are_defined_and_the_open_goals_held(std_conversat
         assert [n.message()[3] for n in (twice, fib, sum_upto, step)] == ["definition", SEQUENTIAL, SEQUENTIAL, "function"]
         [layout, _, valid, _, _, _, _] = fenced_blocks(DD, "8.")
         recalled = await session.call_tool("recall", {"node_id": "definition_sum_upto"})
-        assert not mcp_field(recalled, "is_error") and text_of(recalled).splitlines() == [
+        assert not recalled.is_error and text_of(recalled).splitlines() == [
             "- definition_sum_upto (unverified definition, proof not started)", *("  " + line for line in layout),
             "  The definition is unverified until termination is proven.", "  " + common.Proof_Job.short_construct_line()], \
             text_of(recalled)
         recalled = await session.call_tool("recall", {"node_id": "definition_fib"})
-        assert not mcp_field(recalled, "is_error") and text_of(recalled).splitlines() == valid, text_of(recalled)
+        assert not recalled.is_error and text_of(recalled).splitlines() == valid, text_of(recalled)
     rendered = C.render(forest)
     file = rendered.files[C.Path("TAT_Suite/TAT_Std_A.thy")]
     assert file.startswith('theory "TAT_Std_A"\n  imports "Main" "TAT_Std.TAT_Std"\nbegin\n') and file.endswith("end\n")
@@ -849,7 +849,7 @@ async def test_a_refused_definition_is_an_obstacle_with_both_slots_empty(std_con
                                       ts.theory("TAT_Std_B") | {"children": [definition(equations=("sum_upto i N = (if N < i then 0 else i + suma (Suc i) N)",))]},
                                       ts.theory("TAT_Std_C") | {"children": [definition("g", ("g n = h n",), "Unknown", type="nat ⇒ nat", auto_reduction=True)]})]})
         text = text_of(result)
-        assert not mcp_field(result, "is_error") and text.count("Error:") == 2, text
+        assert not result.is_error and text.count("Error:") == 2, text
         (s,) = forest.sub_nodes
         b, c = s.sub_nodes
         (bad,) = b.sub_nodes
@@ -861,7 +861,7 @@ async def test_a_refused_definition_is_an_obstacle_with_both_slots_empty(std_con
             assert (node.form, node.completeness_method, node.termination_method) == (None, None, None)
         assert [m.unicode for m in bad._status.messages] == ["\n".join(line.strip() for line in invalid[5:])]   # one message, three lines
         recalled = await session.call_tool("recall", {"node_id": "definition_sum_upto"})
-        assert not mcp_field(recalled, "is_error") and text_of(recalled).splitlines() == invalid, text_of(recalled)
+        assert not recalled.is_error and text_of(recalled).splitlines() == invalid, text_of(recalled)
         assert g._status.messages[0].unicode.startswith("Extra variables on rhs"), g._status.messages
     rendered = C.render(forest)
     assert not any(C.Path(f"TAT_Suite/TAT_Std_{t}.thy") in rendered.files for t in "BC")
@@ -883,7 +883,7 @@ async def test_a_template_with_a_malformed_symbol_is_refused_at_evaluation(std_c
                            constants=[{"name": "bad", "type": "nat ⇒ nat", "syntax": syntax | {"template": "\\<foo _"}}]),
                 definition("good", ("good n = n",), "Good", type=None, auto_reduction=True,
                            constants=[{"name": "good", "type": "nat ⇒ nat", "syntax": syntax | {"template": "⊙ _"}}])]})]})
-        assert not mcp_field(result, "is_error"), text_of(result)
+        assert not result.is_error, text_of(result)
     (s,) = forest.sub_nodes
     (b,) = s.sub_nodes
     bad, good = b.sub_nodes
@@ -965,13 +965,13 @@ async def test_a_termination_proof_is_constructed_by_a_scripted_agent_checked_an
                     "action": "append", "target_id": "Sessions", "evaluate": True,
                     "constructs": [ts.session("TAT_Suite", ts.theory("TAT_Std_A", "Main", "Theory_Agent_over_Trees.TAT_Define_Helper")
                                               | {"children": [SUM_UPTO]})]})
-                assert not mcp_field(result, "is_error"), text_of(result)
+                assert not result.is_error, text_of(result)
                 (s,) = forest.sub_nodes
                 (x,) = s.sub_nodes
                 (p,) = x.sub_nodes
                 assert p.open_obligations() == (TERMINATION,) and p.mark(M.BRIEFING, 0) == "unverified definition, proof not started"
                 result = await session.call_tool("construct", {"node_ids": ["definition_sum_upto"]})
-                assert not mcp_field(result, "is_error")
+                assert not result.is_error
                 assert "Started the proof construction on `definition_sum_upto`" in text_of(result)
                 job = p.job()
                 assert job.outcome is RUNNING and p.mark(M.BRIEFING, 0) == "unverified definition, proving"
@@ -998,7 +998,7 @@ async def test_a_termination_proof_is_constructed_by_a_scripted_agent_checked_an
                 assert p.check_outcome() is None and p.mark(M.BRIEFING, 0) == "not evaluated"
                 assert not await p.termination_state.is_initialized()
                 result = await session.call_tool("evaluate_to", {"node_id": "theory_TAT_Std_A", "checks": "blocking"})
-                assert not mcp_field(result, "is_error"), text_of(result)
+                assert not result.is_error, text_of(result)
                 assert p.check_outcome() is PASSED and p.mark(M.BRIEFING, 0) == "valid definition"
                 # a proof that no longer proves the goal fails its check with the empty message, the agent sent to `construct`
                 job.outcome = Succeeded({TERMINATION: {**product[TERMINATION], "text": "(rule refl)"}})
@@ -1047,12 +1047,12 @@ async def test_the_agents_give_up_settles_the_construction_failed_of_its_reasons
                     "action": "append", "target_id": "Sessions", "evaluate": True,
                     "constructs": [ts.session("TAT_Suite", ts.theory("TAT_Std_A", "Main", "Theory_Agent_over_Trees.TAT_Define_Helper")
                                               | {"children": [sum_from]})]})
-                assert not mcp_field(result, "is_error"), text_of(result)
+                assert not result.is_error, text_of(result)
                 (s,) = forest.sub_nodes
                 (x,) = s.sub_nodes
                 (p,) = x.sub_nodes
                 result = await session.call_tool("construct", {"node_ids": ["definition_sum_from"]})
-                assert not mcp_field(result, "is_error"), text_of(result)
+                assert not result.is_error, text_of(result)
                 job = p.job()
                 await until(lambda: job.outcome is not RUNNING, "the proof construction's outcome", 600.0)
                 assert seen.get("task") is Termination_Task, (seen, job.outcome)

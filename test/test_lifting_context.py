@@ -20,7 +20,7 @@ import test_ids
 import test_model as tm
 import test_session_theory as ts
 from baselines import DOCS, fenced_blocks, fenced_lines
-from harness import mcp_field, text_of
+from harness import text_of
 from invariants import assert_store_mirrors
 from Isabelle_RPC_Host.unicode import IsaTerm
 from isabelle_theory_agent import compile as C, edit, isabelle_driver, model as M
@@ -533,7 +533,7 @@ async def test_a_block_opens_setups_again_and_its_ending_stores_the_rules_and_cl
                 ts.theory("TAT_Std_LQ") | {"children": [FQ, QUALIFIED]},
                 ts.theory("TAT_Std_LA") | {"children": [FS, FS_OPEN, FS_AFTER]})]})
         text = text_of(result)
-        assert not mcp_field(result, "is_error") and text.count("Error:") == 1, text
+        assert not result.is_error and text.count("Error:") == 1, text
         (s,) = forest.sub_nodes
         lc, li, lq, la = s.sub_nodes
         fset, fset_size, again, both, outer = lc.sub_nodes
@@ -561,7 +561,7 @@ async def test_a_block_opens_setups_again_and_its_ending_stores_the_rules_and_cl
         # `recall` (§8): the command under the node's line, the children after it; the empty block's line
         recalled = await session.call_tool("recall", {"node_id": "lifting_context_fset_size"})
         lines = text_of(recalled).splitlines()
-        assert not mcp_field(recalled, "is_error") and "Error:" not in text_of(recalled), text_of(recalled)
+        assert not recalled.is_error and "Error:" not in text_of(recalled), text_of(recalled)
         assert lines[:3] == ["- lifting_context_fset_size (incomplete)", "  context includes fset.lifting begin",
                              "  - lift_definition_fempty (unverified definition, proof not started)"], lines
         recalled = await session.call_tool("recall", {"node_id": "lifting_context_in_fset"})
@@ -599,7 +599,7 @@ async def test_a_block_opens_setups_again_and_its_ending_stores_the_rules_and_cl
             await tm._invalidate(node)
         for theory_id in ("theory_TAT_Std_LC", "theory_TAT_Std_LI", "theory_TAT_Std_LQ"):
             result = await session.call_tool("evaluate_to", {"node_id": theory_id, "checks": "blocking"})
-            assert not mcp_field(result, "is_error"), text_of(result)
+            assert not result.is_error, text_of(result)
         for node in proofs:
             assert node.check_outcome() is PASSED and node.mark(M.BRIEFING, 0) == "valid statement, proven", node.name
         assert [t.unicode for t in fset_size.opened] == ["fset"]                    # the same record after the re-run (§1)
@@ -647,7 +647,7 @@ async def test_refused_openings_are_obstacles(std_conversation):
                 ts.theory("TAT_Std_LU") | {"children": [quotient("fs4"), block("after4", ("nosuch", "fs4", "nat"))]},
                 ts.theory("TAT_Std_LG") | {"children": [block("greek", ("α",))]})]})
         text = text_of(result)
-        assert not mcp_field(result, "is_error") and text.count("Error:") == 6, text       # one block per operation: `after4`'s two messages under one (PRINT.md §3)
+        assert not result.is_error and text.count("Error:") == 6, text       # one block per operation: `after4`'s two messages under one (PRINT.md §3)
         (s,) = forest.sub_nodes
         (fset_size,), (nat_block,), (nosuch_block,), (_, after3), (_, after4), (greek,) = (t.sub_nodes for t in s.sub_nodes)
         refused_names = {fset_size: ["fset"], nat_block: ["nat"], nosuch_block: ["nosuch"], after3: ["nat"],
@@ -662,6 +662,6 @@ async def test_refused_openings_are_obstacles(std_conversation):
         assert greek.evaluation_status_beginning.messages[0].ascii == sentence("\\<alpha>")   # Isabelle's spelling on the wire
         [_, failed, _] = fenced_blocks(LC, "8.")
         recalled = await session.call_tool("recall", {"node_id": "lifting_context_fset_size"})
-        assert not mcp_field(recalled, "is_error") and text_of(recalled).splitlines() == failed, text_of(recalled)
+        assert not recalled.is_error and text_of(recalled).splitlines() == failed, text_of(recalled)
     rendered = C.render(forest)
     assert not any(C.Path(f"TAT_Suite/TAT_Std_L{t}.thy") in rendered.files for t in "RNSTUG")

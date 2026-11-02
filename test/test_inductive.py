@@ -23,7 +23,7 @@ import stand_ins
 import test_model as tm
 import test_session_theory as ts
 from baselines import DOCS, fenced_blocks, fenced_lines
-from harness import mcp_field, text_of
+from harness import text_of
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
 from IsaMini.AoA.model import Role_Major, Role_Worker
 from IsaMini.AoA.task import TASK_REGISTRY
@@ -1115,7 +1115,7 @@ async def test_the_definitions_are_made_with_their_parameters_and_their_rules_pr
             "constructs": [ts.session("TAT_Suite", ts.theory("TAT_Std_I") | {"children": [
                 STAR, ACC, ALW, EVEN_ODD, renamed(STAR_LAST, "walk"), TRANS, ALWAYS]})]})
         text = text_of(result)
-        assert not mcp_field(result, "is_error") and text.count("Error:") == 0, text
+        assert not result.is_error and text.count("Error:") == 0, text
         (s,) = forest.sub_nodes
         (i,) = s.sub_nodes
         star, acc, alw, even_odd, walk, trans, always = i.sub_nodes
@@ -1130,7 +1130,7 @@ async def test_the_definitions_are_made_with_their_parameters_and_their_rules_pr
         assert [m.unicode for m in walk._status.messages] == [one[0].replace("`star`", "`walk`")]
         [layout, *_] = fenced_blocks(DI, "8.")
         recalled = await session.call_tool("recall", {"node_id": "inductive_star"})
-        assert not mcp_field(recalled, "is_error") and text_of(recalled).splitlines() == layout, text_of(recalled)
+        assert not recalled.is_error and text_of(recalled).splitlines() == layout, text_of(recalled)
         rendered = C.render(forest)
         file = rendered.files[C.Path("TAT_Suite/TAT_Std_I.thy")]
         [block, _] = fenced_blocks(DI, "5.")
@@ -1145,7 +1145,7 @@ async def test_the_definitions_are_made_with_their_parameters_and_their_rules_pr
             node.job().outcome = Succeeded({"text": PROOFS[node.name], "thread_cpu": 2000, "wall": 2000})
         await tm._invalidate(trans)
         result = await session.call_tool("evaluate_to", {"node_id": "theory_TAT_Std_I", "checks": "blocking"})
-        assert not mcp_field(result, "is_error"), text_of(result)
+        assert not result.is_error, text_of(result)
         for node in (trans, always):
             assert node.check_outcome() is PASSED and node.mark(M.BRIEFING, 0) == "valid statement, proven", node.name
         # the callback alone (§6; COMMON §5): the recorded parameters run as recorded, a refusal never a switch
@@ -1194,7 +1194,7 @@ async def test_refused_definitions_are_obstacles_and_a_record_runs_as_recorded(s
                 ts.theory("TAT_Std_M") | {"children": [renamed(LIFTED, "lstar"), at_b]},
                 ts.theory("TAT_Std_N") | {"children": [sortcase]})]})
         text = text_of(result)
-        assert not mcp_field(result, "is_error") and text.count("Error:") == 3, text
+        assert not result.is_error and text.count("Error:") == 3, text
         (s,) = forest.sub_nodes
         j, k, l, m, n = s.sub_nodes
         (unused,) = n.sub_nodes
@@ -1221,9 +1221,9 @@ async def test_refused_definitions_are_obstacles_and_a_record_runs_as_recorded(s
             "action": "insert_before", "target_id": "inductive_path", "evaluate": True,
             "constructs": [{"kind": "definition", "english": "A number", "constants": [{"name": "r", "type": "nat"}],
                             "equations": ["r = (0::nat)"], "auto_reduction": False}]})
-        assert not mcp_field(result, "is_error") and "Error:" not in text_of(result), text_of(result)
+        assert not result.is_error and "Error:" not in text_of(result), text_of(result)
         result = await session.call_tool("evaluate_to", {"node_id": "theory_TAT_Std_L"})
-        assert not mcp_field(result, "is_error") and "Error:" not in text_of(result), text_of(result)
+        assert not result.is_error and "Error:" not in text_of(result), text_of(result)
         assert isinstance(l.sub_nodes[0]._status, M.Ready) and l.sub_nodes[1] is path
         assert isinstance(path._status, M.Ready) and [p.unicode for p in path.fixed_parameters or ()] == ["r"]
 
@@ -1258,7 +1258,7 @@ async def test_the_lemmas_are_recorded_constructed_checked_and_emitted(std_conve
             "action": "append", "target_id": "Sessions", "evaluate": True,
             "constructs": [ts.session("TAT_Suite", ts.theory("TAT_Std_P") | {"children": [MYOR, MYORF, EV5]},
                                       ts.theory("TAT_Std_Q") | {"children": [STAR]})]})
-        assert not mcp_field(result, "is_error") and "Error:" not in text_of(result), text_of(result)
+        assert not result.is_error and "Error:" not in text_of(result), text_of(result)
         (s,) = forest.sub_nodes
         p_theory, q_theory = s.sub_nodes
         myor, _, ev = p_theory.sub_nodes
@@ -1277,10 +1277,10 @@ async def test_the_lemmas_are_recorded_constructed_checked_and_emitted(std_conve
         star.job().auto_construct = True
         await tm._invalidate(star)
         result = await session.call_tool("evaluate_to", {"node_id": "theory_TAT_Std_Q"})
-        assert not mcp_field(result, "is_error") and star.job().outcome is NOT_STARTED and star.is_finished(), text_of(result)
+        assert not result.is_error and star.job().outcome is NOT_STARTED and star.is_finished(), text_of(result)
         # the proof construction and its check
         result = await session.call_tool("construct", {"node_ids": ["inductive_ev"]})
-        assert not mcp_field(result, "is_error") and "Started the proof construction on `inductive_ev`" in text_of(result)
+        assert not result.is_error and "Started the proof construction on `inductive_ev`" in text_of(result)
         job = ev.job()
         await until(lambda: job.outcome is not RUNNING, "the proof construction's outcome", 600.0)
         assert isinstance(job.outcome, Succeeded) and set(job.outcome.product) == {MYORF_LEMMA.goal()}, job.outcome
@@ -1289,7 +1289,7 @@ async def test_the_lemmas_are_recorded_constructed_checked_and_emitted(std_conve
         # invalidated and evaluated with checks: the record run again, the proof replayed
         await tm._invalidate(ev)
         result = await session.call_tool("evaluate_to", {"node_id": "theory_TAT_Std_P", "checks": "blocking"})
-        assert not mcp_field(result, "is_error"), text_of(result)
+        assert not result.is_error, text_of(result)
         assert ev.monos == Monos((term("myor_def"),), (MYORF_LEMMA,)) and ev.check_outcome() is PASSED
         # `myor` by `fun` upstream: `myor_def` gone, the record decided again, the stored proof failing its check
         await locked(forest, edit.amend(myor, [MYOR | {"equations": ["myor True b = True", "myor False b = b"]}]))
@@ -1360,14 +1360,14 @@ async def test_a_false_second_lemma_fails_under_a_scripted_agent(std_conversatio
                 "constructs": [ts.session("TAT_Suite", ts.theory("TAT_Std_R", "Main",
                                                                  "Theory_Agent_over_Trees.TAT_Inductive_Helper")
                                           | {"children": [MYORF, myimpf, ev]})]})
-            assert not mcp_field(result, "is_error") and "Error:" not in text_of(result), text_of(result)
+            assert not result.is_error and "Error:" not in text_of(result), text_of(result)
             (s,) = forest.sub_nodes
             (x,) = s.sub_nodes
             *_, p = x.sub_nodes
             assert p.monos is not None and [(lemma.head.unicode, lemma.positions) for lemma in p.monos.lemmas] == [
                 ("myorf", (0, 1)), ("myimpf", (0,))]
             result = await session.call_tool("construct", {"node_ids": ["inductive_ev"]})
-            assert not mcp_field(result, "is_error"), text_of(result)
+            assert not result.is_error, text_of(result)
             job = p.job()
             from harness import until
             await until(lambda: job.outcome is not RUNNING, "the proof construction's outcome", 600.0)

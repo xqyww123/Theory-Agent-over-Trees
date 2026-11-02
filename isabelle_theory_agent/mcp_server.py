@@ -32,13 +32,14 @@ from typing import Any, ClassVar, Literal, NamedTuple, NoReturn, TypeVar
 
 import anyio
 import anyio.lowlevel
+import starlette.requests
 import uvicorn
 from mcp import types
+from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel import Server
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
-from starlette.requests import Request
 
-from . import mcp_compat
 from .compile import _create, _is_folder
 from .exceptions import TAT_DisasterError, TAT_Error, TAT_InternalError, TAT_StartupError
 from .guard import ALLOW
@@ -160,8 +161,8 @@ class _App(Server):
     capabilities: the `initialize` result and the `server/discover`
     answer."""
 
-    def __init__(self, experimental: dict[str, dict[str, Any]]):
-        super().__init__(SERVER_NAME)
+    def __init__(self, experimental: dict[str, dict[str, Any]], **handlers: Any):
+        super().__init__(SERVER_NAME, **handlers)
         self._experimental = experimental
 
     def get_capabilities(self, notification_options: Any = None,
@@ -169,6 +170,22 @@ class _App(Server):
                          *args: Any, **kwargs: Any) -> types.ServerCapabilities:
         return super().get_capabilities(
             notification_options, {**self._experimental, **(experimental_capabilities or {})}, *args, **kwargs)
+
+
+class Request(NamedTuple):
+    """What TAT reads of a request reaching its handlers: the client's
+    `clientInfo`, None when the request states none; the request's
+    protocol revision; its `_meta` in the wire form, None when it carries
+    none."""
+    client: types.Implementation | None
+    protocol_version: str
+    meta: Mapping[str, Any] | None
+
+
+def _read_request(context: ServerRequestContext) -> Request:
+    params = context.session.client_params
+    return Request(None if params is None else params.client_info, context.protocol_version,
+                   (context.params or {}).get("_meta"))
 
 
 # What stands at a call's return, written last on its result: asked for by the
@@ -527,8 +544,11 @@ class TAT_Server:
         self._idle = asyncio.Event()        # no request in flight
         self._idle.set()
 
-        app = _App(self.experimental)
-        mcp_compat.register(app, self._list_tools, self._call_tool, self._input_schema)
+        # the SDK checks no call's arguments; it checks a 2026-07-28 call's
+        # `Mcp-Param` headers against `_input_schema`, which without it would
+        # run `tools/list` inside the call
+        app = _App(self.experimental, get_tool_input_schema=self._input_schema,
+                   on_list_tools=self._list_tools, on_call_tool=self._call_tool)
         # the SDK checks Host and Origin only when told what to accept;
         # the spelling is the printed URL's, and `/hook` checks with the
         # same settings, so the two paths cannot drift
@@ -536,7 +556,8 @@ class TAT_Server:
         security = TransportSecuritySettings(
             allowed_hosts=[authority], allowed_origins=["http://" + authority])
         self._security = TransportSecurityMiddleware(security)
-        self._manager = mcp_compat.session_manager(app, security)
+        # a handshake-era session lives until its client ends it or TAT stops
+        self._manager = StreamableHTTPSessionManager(app, security_settings=security, session_idle_timeout=None)
         self._running = AsyncExitStack()    # holds the manager's `run` while the endpoint is open
 
         # not `uvicorn.Server.serve`: it takes over SIGINT and SIGTERM for
@@ -591,7 +612,7 @@ class TAT_Server:
     def _input_schema(self, name: str) -> JSON_Schema | None:
         """The schema `tools/list` shows for the tool `name`, None for a
         name TAT has no tool of: what the SDK checks a call's headers
-        against (`mcp_compat.register`)."""
+        against."""
         tool = self._tools.get(name)
         return tool.input_schema if tool is not None else None
 
@@ -734,7 +755,7 @@ class TAT_Server:
 
     # --- the client (CONSTRUCT_INTERACTION §8) ----------------------------
 
-    def _check_client(self, request: mcp_compat.Request) -> None:
+    def _check_client(self, request: Request) -> None:
         """At every request that reaches TAT: its `clientInfo` against the
         client `-c` chose and the version TAT's facts were measured on.
         The first request that passes sets the conversation's client; one
@@ -780,7 +801,7 @@ class TAT_Server:
             current_agent.set(agent.identity)
         return agent
 
-    def _check_sandbox(self, request: mcp_compat.Request) -> None:
+    def _check_sandbox(self, request: Request) -> None:
         """At every tool call, the sandbox the client runs its agents in,
         where the client tells it (CLIENT_HOOKS.md §5): Codex does, Claude
         Code does not."""
@@ -881,11 +902,11 @@ class TAT_Server:
             if self._requests == 0:
                 self._idle.set()
 
-    async def _post(self, scope: dict[str, Any], receive: Any, send: Any) -> Request | None:
+    async def _post(self, scope: dict[str, Any], receive: Any, send: Any) -> starlette.requests.Request | None:
         """A request on a path of TAT's own: the transport check as for
         `/mcp` — `Host` and `Origin`, no content type — and POST alone;
         None when it was answered here."""
-        request = Request(scope, receive)
+        request = starlette.requests.Request(scope, receive)
         refused = await self._security.validate_request(request, is_post=False)
         if refused is not None:
             await refused(scope, receive, send)
@@ -969,17 +990,18 @@ class TAT_Server:
 
     # --- the tool boundary (EXCEPTIONS.md §1) ----------------------------
 
-    async def _list_tools(self, request: mcp_compat.Request) -> list[types.Tool]:
-        self._check_client(request)
+    async def _list_tools(self, context: ServerRequestContext,
+                          _: types.PaginatedRequestParams | None) -> types.ListToolsResult:
+        self._check_client(_read_request(context))
         if self.ending.entered and isinstance(self.ending.ended_by, ClientRefused):
-            return []                       # no tool is listed once a client is refused
-        return [types.Tool(name=tool.name, description=tool.description,
-                           inputSchema=tool.input_schema,
-                           annotations=types.ToolAnnotations(readOnlyHint=tool.read_only))
-                for tool in self._tools.values()]
+            return types.ListToolsResult(tools=[])     # no tool is listed once a client is refused
+        return types.ListToolsResult(tools=[
+            types.Tool(name=tool.name, description=tool.description, input_schema=tool.input_schema,
+                       annotations=types.ToolAnnotations(read_only_hint=tool.read_only))
+            for tool in self._tools.values()])
 
-    async def _call_tool(self, request: mcp_compat.Request, name: str,
-                         arguments: dict[str, Any]) -> types.CallToolResult:
+    async def _call_tool(self, context: ServerRequestContext,
+                         params: types.CallToolRequestParams) -> types.CallToolResult:
         """Every call writes `call`, then exactly one of `result`,
         `given_up` and `while_ending` (LOGGING.md §4), each carrying the
         call's id and its agent (§3), both set before `call` is written —
@@ -988,6 +1010,7 @@ class TAT_Server:
         announcement named ends the conversation (CONSTRUCT_INTERACTION
         §8).  The SDK runs each request in a task of its own, so the two
         context variables are this call's alone and need no reset."""
+        request, name, arguments = _read_request(context), params.name, params.arguments or {}
         self._check_client(request)
         if not self.ending.entered:
             self._check_sandbox(request)
@@ -1019,8 +1042,8 @@ class TAT_Server:
         try:
             # a cancellation that arrived meanwhile passes here, and this call
             # is nobody's to answer: in the handshake era the SDK answers the
-            # client itself (mcp 2 once this handler returns, mcp 1 at the
-            # cancellation); on 2026-07-28 the client closed the stream
+            # client itself once this handler returns; on 2026-07-28 the
+            # client closed the stream
             await anyio.lowlevel.checkpoint()
         except asyncio.CancelledError:
             # the mailbox is left as it was, for the caller's next call (CONSTRUCT_INTERACTION §3.4)
@@ -1402,7 +1425,7 @@ class Codex_Server(TAT_Server):
                               {"source": _text(payload.get("source"))})
         return None
 
-    def _check_sandbox(self, request: mcp_compat.Request) -> None:
+    def _check_sandbox(self, request: Request) -> None:
         """The policy in force comes with every call under `SANDBOX_STATE`; a
         call whose policy is not the profile TAT configured — one without
         the key included — refuses the client (CLIENT_HOOKS.md §5,
@@ -1553,8 +1576,7 @@ def _composed(text: str, messages: list[str], trailer: str | None) -> str:
 
 
 def _call_tool_result(text: str, is_error: bool) -> types.CallToolResult:
-    return types.CallToolResult(content=[types.TextContent(type="text", text=text)],
-                                isError=is_error)
+    return types.CallToolResult(content=[types.TextContent(type="text", text=text)], is_error=is_error)
 
 
 async def _answer(send: Any, status: int, body: bytes, content_type: str) -> None:

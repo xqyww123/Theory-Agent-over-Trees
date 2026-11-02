@@ -18,7 +18,7 @@ import stand_ins
 import test_model as tm
 import test_session_theory as ts
 from baselines import DOCS, fenced_blocks, fenced_lines
-from harness import mcp_field, text_of
+from harness import text_of
 from baselines import composed_refusal
 from Isabelle_RPC_Host.unicode import IsaTerm
 from isabelle_theory_agent import compile as C, edit, model as M
@@ -409,7 +409,7 @@ async def test_headings_and_passages_pass_the_state_through(std_conversation):
                     heading("Outer", "Outer", "subsection", children=[
                         heading("Inner", "Inner", children=[passage("blocked", "Never run.")])])]})]})
         text = text_of(result)
-        assert not mcp_field(result, "is_error") and text.count("Error:") == 1, text
+        assert not result.is_error and text.count("Error:") == 1, text
         (s,) = forest.sub_nodes
         (basics, overview), (outer,) = (t.sub_nodes for t in s.sub_nodes)
         (inner,) = outer.sub_nodes

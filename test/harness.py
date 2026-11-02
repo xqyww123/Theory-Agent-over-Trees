@@ -29,13 +29,12 @@ from typing import Any, NamedTuple, NoReturn
 
 import anyio
 import httpx
-import pytest
 from Isabelle_RPC_Host import Connection, Server, isabelle_remote_procedure
 from mcp import ClientSession, types
 from mcp.client.streamable_http import streamable_http_client
+from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 
 from isabelle_theory_agent import isabelle_driver, toplevel
-from isabelle_theory_agent.mcp_compat import MCP_MAJOR
 from isabelle_theory_agent.mcp_server import (
     HOOK, HOST, PATH, SERVER_NAME, TOOL_PREFIX, Claude_Code_Server, Ending, TAT_Server)
 
@@ -58,13 +57,10 @@ SESSION_ID = "6c1f0e4a-2b7d-4f3e-9a58-0d2c7b1e8f90"            # invented, as th
 TRANSCRIPT_PATH = f"/home/agent/.claude/projects/-work-TAT-agents/{SESSION_ID}.jsonl"   # named; no file there
 MAX_CONCURRENT_CONSTRUCTION_JOBS = "7"  # the child's environment; `launch_TAT` sees the text arrive
 
-# The MCP eras a client opens in (`client`): the handshake, and on mcp 2
-# also 2026-07-28, which an mcp 1 server does not serve.  The Isabelle-backed
-# cases' clients open in the last, Claude Code's against the installed server.
-ERAS = ["handshake", "2026-07-28"] if MCP_MAJOR >= 2 else ["handshake"]
+# The MCP eras a client opens in (`client`).  The Isabelle-backed cases'
+# clients open in the last, Claude Code's against TAT's server.
+ERAS = ["handshake", "2026-07-28"]
 REVISION = {"handshake": "2025-11-25", "2026-07-28": "2026-07-28"}     # what such a client's requests carry
-# a case of the 2026-07-28 era alone
-requires_2026_07_28 = pytest.mark.skipif("2026-07-28" not in ERAS, reason="an mcp 1 server serves the handshake alone")
 
 
 def claude_code(tool: str, tool_use_id: str, agent_id: str | None = None,
@@ -476,8 +472,7 @@ async def client(url: str, era: str, client_info: types.Implementation = CLIENT_
             else:
                 session = ClientSession(read, write, client_info=client_info)
             async with session:
-                opened: Any = session                   # `discover` is mcp 2's
-                await (session.initialize() if era == "handshake" else opened.discover())
+                await (session.initialize() if era == "handshake" else session.discover())
                 yield session
 
 
@@ -517,21 +512,6 @@ def text_of(result) -> str:
     return result.content[0].text
 
 
-def mcp_field(model: Any, name: str) -> Any:
-    """The field `name` of an `mcp` model, `is_error` or `input_schema`,
-    which mcp 1 spells in camelCase."""
-    if MCP_MAJOR < 2:
-        first, *rest = name.split("_")
-        name = first + "".join(word.capitalize() for word in rest)
-    return getattr(model, name)
-
-
-def server_capabilities(session: Any) -> Any:
-    """The capabilities the server stated as `session` opened; mcp 1 names
-    the reader differently."""
-    return session.server_capabilities if MCP_MAJOR >= 2 else session.get_server_capabilities()
-
-
 Cancel = Callable[["asyncio.Task[Any]"], Awaitable[None]]
 
 
@@ -539,64 +519,42 @@ Cancel = Callable[["asyncio.Task[Any]"], Awaitable[None]]
 async def cancelling(server: TAT_Server, session: ClientSession) -> AsyncGenerator[Cancel]:
     """Entered before a tool call of `session`'s: yields what cancels that
     call in flight, returning once the cancellation has reached TAT's
-    handler (CONSTRUCT_INTERACTION §3.4).  On mcp 2 the call is abandoned,
-    which makes the measured clients' gesture of the session's era —
+    handler (CONSTRUCT_INTERACTION §3.4).  The call is abandoned, which
+    makes the measured clients' gesture of the session's era —
     `notifications/cancelled` in the handshake era, the stream closed on
     2026-07-28 — and a watcher beside the handler, cancelled with the
-    handler's enclosing scopes, tells when the cancellation reached it.  On
-    mcp 1, whose client sends nothing for an abandoned call,
-    `notifications/cancelled` is sent by hand, and the SDK's answer, given
-    once it has cancelled the handler's scope, tells it."""
-    if MCP_MAJOR >= 2:
-        reached = asyncio.Event()
+    handler's enclosing scopes, tells when the cancellation reached it."""
+    reached = asyncio.Event()
 
-        async def watcher(context: Any, call_next: Any) -> Any:
-            if context.method != "tools/call":
-                return await call_next(context)
-            answered = False
+    async def watcher(ctx: ServerRequestContext, call_next: CallNext) -> HandlerResult:
+        if ctx.method != "tools/call":
+            return await call_next(ctx)
+        answered = False
 
-            async def watch() -> None:
-                try:
-                    await anyio.sleep_forever()
-                finally:
-                    if not answered:
-                        reached.set()
-            async with anyio.create_task_group() as group:
-                group.start_soon(watch)
-                try:
-                    return await call_next(context)
-                finally:
-                    answered = True
-                    group.cancel_scope.cancel()
+        async def watch() -> None:
+            try:
+                await anyio.sleep_forever()
+            finally:
+                if not answered:
+                    reached.set()
+        async with anyio.create_task_group() as group:
+            group.start_soon(watch)
+            try:
+                return await call_next(ctx)
+            finally:
+                answered = True
+                group.cancel_scope.cancel()
 
-        async def abandoned(call: asyncio.Task[Any]) -> None:
-            call.cancel()
-            await asyncio.wait({call})
-            await reached.wait()
-        app: Any = server._manager.app
-        middleware: list[Any] = app.middleware
-        middleware.append(watcher)
-        try:
-            yield abandoned
-        finally:
-            middleware.remove(watcher)
-        return
-
-    from mcp.shared.exceptions import McpError
-    untyped: Any = session
-    request_id = untyped._request_id                   # the id the call takes
-
-    async def cancelled_by_hand(call: asyncio.Task[Any]) -> None:
-        untyped_types: Any = types
-        await session.send_notification(untyped_types.ClientNotification(untyped_types.CancelledNotification(
-            method="notifications/cancelled", params=untyped_types.CancelledNotificationParams(requestId=request_id))))
-        try:
-            await call
-        except McpError as answer:
-            assert str(answer) == "Request cancelled", answer
-        else:
-            raise AssertionError("the SDK did not answer the cancelled call")
-    yield cancelled_by_hand
+    async def abandoned(call: asyncio.Task[Any]) -> None:
+        call.cancel()
+        await asyncio.wait({call})
+        await reached.wait()
+    middleware = server._manager.app.middleware
+    middleware.append(watcher)
+    try:
+        yield abandoned
+    finally:
+        middleware.remove(watcher)
 
 
 class Next(BaseException):

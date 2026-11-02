@@ -469,7 +469,6 @@ isabelle_theory_agent/
   std/                 the Python half of the plugin Isabelle_Std (§4.5): common.py, what its classes share — With_Proof_Obligations and under it Proof_Obligation with Proof_Job and Proof_Check, text_line (the text line), the shared $defs and their writers, Lifting_Closing (the StdBlock whose ending closes a type's Lifting setup), the compile hook for AoA's proof stores (node_classes/COMMON.md; COMPILATION.md §5) — then one module per node class, named after it, with the class's document under node_classes/ (INDEX.md); statement.py, the statement's schema definitions, Statement, its reader, its check and the proposition Theorem prints under recall, shared by Theorem and Locale, and the reader and the check of a for_any list, shared with Inductive
   mcp.py               the tools, recall
   mcp_server.py        the Streamable HTTP MCP server and its tool boundary, which delivers an agent's mailbox; TAT_Server and its two client subclasses (CONSTRUCT_INTERACTION §8)
-  mcp_compat.py        what the server does differently on the installed mcp major, 1 or 2 (§4.6)
   toplevel.py          the two RPC entry points Isabelle calls into, launch_TAT and compile_TAT: the ending object, the Conversation, the Forest, the server
   tools/*.jsonc        the tools' schemas; edit's $defs filled at start (PLUGIN_SYSTEM §4)
 ```
@@ -1485,14 +1484,11 @@ transport code, with no dependency on Isa-Mini; two lessons from AoA's
 lifetime stays inside one asyncio task, and — unlike that file, which
 sleeps — the port is bound before anything is announced, never waited
 for. It serves both MCP eras, the handshake era and 2026-07-28
-(CONSTRUCT_INTERACTION §2), and runs on mcp 1 and mcp 2 alike: what
-differs between the two majors — registering its two handlers, reading a
-request that reaches them, building the session manager, which on mcp 2
-keeps a handshake-era session for as long as its client holds it — is
-`mcp_compat.py`'s, and nothing else depends on the installed major. On
-mcp 2 the server answers the SDK's check of a 2026-07-28 call's
-`Mcp-Param` headers from its own table of the advertised schemas, so
-`tools/list` runs for the client's own listings alone. The server is given the
+(CONSTRUCT_INTERACTION §2); its session manager keeps a handshake-era
+session for as long as its client holds it. The server answers the SDK's
+check of a 2026-07-28 call's `Mcp-Param` headers from its own table of
+the advertised schemas, so `tools/list` runs for the client's own
+listings alone. The server is given the
 SDK's transport security settings — the allowed host is `127.0.0.1` with
 the bound port, the spelling the printed URL uses too — so a request whose `Host` or `Origin`
 header is not TAT's own is refused before dispatch; without them the SDK
@@ -1501,8 +1497,7 @@ checks nothing.
 The tool handler TAT registers is the tool boundary of EXCEPTIONS.md §1.
 Three things about it hold the design's invariants.
 
-- The SDK checks no call's arguments — mcp 1 is told not to
-  (`validate_input=False`), mcp 2 checks none: the framework checks a
+- The SDK checks no call's arguments: the framework checks a
   submitted construct against its class's construct schema itself, by
   `check_call`, and answers `UnknownKind`, `MissingField`,
   `UnexpectedField` and `InvalidField` (EXCEPTIONS.md §3); no message of
@@ -1513,8 +1508,8 @@ Three things about it hold the design's invariants.
   call as an ordinary `Exception`, the only kind the RPC host reports to
   the ML side. The hand-off is out of band because the SDK answers the
   client whatever a handler does: any value it returns is a result, and
-  any ordinary exception it lets escape a result (mcp 1) or a JSON-RPC
-  error (mcp 2), which the agent would retry against.
+  any ordinary exception it lets escape a JSON-RPC error, which the agent
+  would retry against.
 - It runs the call's body as a task outside the request's cancel scope and
   waits for that task shielded, so neither a client's cancellation — its
   per-tool timeout expiring; `notifications/cancelled` in the handshake
@@ -1522,12 +1517,11 @@ Three things about it hold the design's invariants.
   reaches a body mid-edit: the client loses its answer, and the body
   finishes and releases what it holds. After the body the handler takes a
   checkpoint, letting a pending cancellation through instead of
-  answering: in the handshake era the SDK answers the client itself (mcp
-  2 once the handler returns, mcp 1 at the cancellation), and on
-  2026-07-28 nothing is answered; only past the checkpoint does it take
-  the caller's messages from its mailbox and attach them
-  (CONSTRUCT_INTERACTION §3.4), so a call nobody receives leaves them for
-  the next.
+  answering: in the handshake era the SDK answers the client itself once
+  the handler returns, and on 2026-07-28 nothing is answered; only past
+  the checkpoint does it take the caller's messages from its mailbox and
+  attach them (CONSTRUCT_INTERACTION §3.4), so a call nobody receives
+  leaves them for the next.
 
 **The conversation's ending** is the server's one state besides serving.
 It is one object, the ending object, which `toplevel.conversation()`

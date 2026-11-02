@@ -21,7 +21,7 @@ import test_ids
 import test_model as tm
 import test_session_theory as ts
 from baselines import DOCS, fenced_blocks, fenced_lines
-from harness import mcp_field, text_of
+from harness import text_of
 from invariants import assert_store_mirrors
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
 from isabelle_theory_agent import compile as C, edit, isabelle_driver, model as M
@@ -622,7 +622,7 @@ async def test_a_quotient_type_is_defined_its_setup_closed_and_a_proof_checked(s
                       conclusion="fmember x (fset_of_list xs) = fmember x (fset_of_list xs) ∧ list_of_fset fempty = []"
                                  " ∧ rep_zint z = rep_zint z ∧ rep_fract q = rep_fract q")]})]})
         text = text_of(result)
-        assert not mcp_field(result, "is_error") and text.count("Error:") == 0 and text.count("Notice:") == 0, text
+        assert not result.is_error and text.count("Error:") == 0 and text.count("Notice:") == 0, text
         (s,) = forest.sub_nodes
         (a,) = s.sub_nodes
         fset, zint, fract, uses = a.sub_nodes
@@ -637,7 +637,7 @@ async def test_a_quotient_type_is_defined_its_setup_closed_and_a_proof_checked(s
         recalled = await session.call_tool("recall", {"node_id": "quotient_type_fset"})
         lines = text_of(recalled).splitlines()
         construct_line = common.Proof_Job.short_construct_line()
-        assert not mcp_field(recalled, "is_error") and lines[:14] == [
+        assert not recalled.is_error and lines[:14] == [
             "- quotient_type_fset (unverified definition, proof not started)", *("  " + line for line in one), "  " + OWING_LINE,
             "  " + construct_line,
             "  - lift_definition_fempty (unverified definition, proof not started)", '    fempty :: "\'a fset" is "[]"',
@@ -646,7 +646,7 @@ async def test_a_quotient_type_is_defined_its_setup_closed_and_a_proof_checked(s
             '    fmember :: "\'a ⇒ \'a fset ⇒ bool" is "λx xs. x ∈ set xs"', "    " + LD_OWING_LINE, "    " + construct_line,
             "  - lemma_fmember_fempty (valid statement, proof not started)"], lines
         recalled = await session.call_tool("recall", {"node_id": "quotient_type_fract"})       # no child: the empty node's line
-        assert not mcp_field(recalled, "is_error") and text_of(recalled).splitlines() == [
+        assert not recalled.is_error and text_of(recalled).splitlines() == [
             "- quotient_type_fract (unverified definition, proof not started)",
             '  \'a fract ("_ ratio" [21] 21) = "\'a :: idom × \'a" / partial: "λ(a, b) (c, d). b ≠ 0 ∧ d ≠ 0 ∧ a * d = c * b"',
             "  Rational numbers, as fractions with a non-zero denominator", "  " + OWING_LINE_PARTIAL, "  " + construct_line,
@@ -667,7 +667,7 @@ async def test_a_quotient_type_is_defined_its_setup_closed_and_a_proof_checked(s
         await tm._invalidate(fset)
         assert fset.mark(M.BRIEFING, 0) == "not evaluated" and inner.mark(M.BRIEFING, 0) == "not evaluated"
         result = await session.call_tool("evaluate_to", {"node_id": "theory_TAT_Std_Q", "checks": "blocking"})
-        assert not mcp_field(result, "is_error"), text_of(result)
+        assert not result.is_error, text_of(result)
         assert fset.check_outcome() is PASSED and inner.check_outcome() is PASSED
         assert fset.mark(M.BRIEFING, 0) == "valid definition" and fset.owing_line() is None
         assert inner.mark(M.BRIEFING, 0) == "valid statement, proven"
@@ -708,7 +708,7 @@ async def test_refused_definitions_and_a_refused_admission_are_obstacles(std_con
                     definition("fs"), lift("fcard", "'a fs ⇒ nat", "λxs. card (set xs)", "The number of members")]},
                 ts.theory("TAT_Std_QE") | {"children": [definition("fs"), FRACT]})]})
         text = text_of(result)
-        assert not mcp_field(result, "is_error") and text.count("Error:") == 3, text
+        assert not result.is_error and text.count("Error:") == 3, text
         (s,) = forest.sub_nodes
         b, c, d, e = s.sub_nodes
         (free,), (clash,), (_, after), _ = (t.sub_nodes for t in (b, c, d, e))
@@ -717,7 +717,7 @@ async def test_refused_definitions_and_a_refused_admission_are_obstacles(std_con
         assert [m.unicode for m in free.evaluation_status_beginning.messages] == [failed[4].strip()]
         assert all(ch._status is M.NOT_EVALUATED for ch in free.sub_nodes) and free.evaluation_status_ending == M.READY_CLEAN
         recalled = await session.call_tool("recall", {"node_id": "quotient_type_fset"})                 # §8's example whole
-        assert not mcp_field(recalled, "is_error") and text_of(recalled).splitlines() == failed, text_of(recalled)
+        assert not recalled.is_error and text_of(recalled).splitlines() == failed, text_of(recalled)
         assert isinstance(clash.evaluation_status_beginning, M.CannotEvaluate) and not await clash.goal_state.is_initialized()
         assert clash.evaluation_status_beginning.messages[0].unicode.startswith("Duplicate constant declaration"), clash.evaluation_status_beginning
         [_, _, _, sentences, _] = fenced_blocks(DOCS / "node_classes" / "LIFT_DEFINITION.md", "6.")

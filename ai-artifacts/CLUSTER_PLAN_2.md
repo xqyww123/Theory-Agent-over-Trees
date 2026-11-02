@@ -1966,7 +1966,29 @@ start-up latency) are not listed.
    `tat.scala` has four compile errors against Isabelle2026), so neither
    runs on either mcp major. *Decided:* A1 is committed on the rest of
    the evidence (the plan's §9), and the Isabelle-backed cases and A1's
-   live check run once TAT runs on Isabelle2026.
+   live check run once TAT runs on Isabelle2026. Likewise for A2
+   (decided the same day): Isa-Mini does not yet build on Isabelle2026
+   (`addsimps`), and on Isabelle2025-2 the REPL server does not start
+   (Semantic_Embedding's jar is built for Isabelle2026's Java), so D18's
+   live check waits until Isa-Mini runs on Isabelle2026; A2 is committed
+   on the rest. A3 followed (Semantic_Embedding 146852e), and MLML
+   d7757729 moves the two submodules' pointers. *The owner, 2026-11-02:*
+   phase B starts after a compaction.
+   *Phase B done, 2026-11-02:* the shared `.venv` runs mcp 2.3.0 and
+   `fastmcp` 4.1.4 (the versions before:
+   ai-artifacts/venv_freeze_before_mcp2_2026-11-02.txt at the MLML root);
+   TAT's, AoA's, Semantic_Embedding's and Isabelle-MCP's suites give the
+   scratch environment's results (the plan's §9). The `isabelle-mcp`
+   servers started before the move fail every tool call until their
+   sessions reconnect them; restarting them is the owner's.
+   *Phase C, the owner's start, 2026-11-02:* the code of the three
+   packages runs on mcp 2 alone, TAT's `mcp_compat.py` deleted, the
+   suites as in phase B (the plan's §9). *Decided, the owner, the same
+   day:* the commits approved; IsaMini is not released before Isa-Mini
+   runs on Isabelle2026 (its floor on Semantic_Embedding and TAT's on
+   IsaMini wait with it); Semantic_Embedding 0.5.1 may be released unless
+   it needs further tests first — the author's answer, that it does, in
+   the plan's §9.
 3. *Decided 2026-10-29:* the memory note (item 30) goes into the
    documents, not the memory: this plan's "Trust" section, and, with the
    rewrite and the implementation, CLUSTER_PLAN.md and the plugin
