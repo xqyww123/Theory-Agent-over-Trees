@@ -795,7 +795,8 @@ Claude Code's default against mcp 2.3.0.
   Codex pin, 0.144.4 (the owner, 2026-11-02).
 - Removing the scratch environments (`oa3-env`, `imcp-env`, phase A's,
   the probes' `probes/mcp_2026_07_28_plan/venv` and
-  `probes/mcp2_cancel_reached/venv041`) and cslh19's
+  `probes/mcp2_cancel_reached/venv041`, the comparison's
+  `/var/tmp/mcp1-cmp-venv` and `/var/tmp/mcp1-cmp-se`) and cslh19's
   `~/tmp/tat_mcp_era_measure/` (1.2 GB): later, together (the owner).
 
 ## 9. Where the work stands (2026-11-02)
@@ -816,7 +817,7 @@ Phase A:
 - The scratch environment is `/var/tmp/mcp2-scratch-venv`, built as §6
   says (the shared environment's freeze, then mcp 2.3.0 and `fastmcp`
   4.1.4; uvicorn 0.41.0 and anyio 4.12.1 kept).
-- A1 is committed in TAT as 1cc5356 (the owner's approval, the new
+- A1 is committed in TAT as d77b72c (the owner's approval, the new
   `mcp_compat.py` and the two plans included; MLML tracks no TAT
   pointer, so nothing there): `mcp_compat.py`, `mcp_server.py`, `log.py`,
   `pyproject.toml`; the tests of §3.10, and `test_log.py`'s calls of the
@@ -934,9 +935,12 @@ Phase C, started 2026-11-02 (the owner's word), its code done:
   changed files.
 
 The owner, 2026-11-02: the commits approved — Semantic_Embedding
-7cea2b4, Isa-Mini a4140c1, TAT's with this plan and CLUSTER_PLAN_2.md
-§10.0 item 2's entries since 1cc5356, then MLML's pointers of the two
-submodules. IsaMini is not released before Isa-Mini runs on
+7cea2b4, Isa-Mini a4140c1, TAT 690aa47 with this plan and
+CLUSTER_PLAN_2.md §10.0 item 2's entries since d77b72c, MLML 02da5fac
+with the pointers of the two submodules. (TAT's hashes are those of
+its history as rewritten on 2026-11-11, which removed review JSON from
+every commit; the old to new map is in
+`/var/tmp/tat-rewrite-20261111/old-to-new.txt`.) IsaMini is not released before Isa-Mini runs on
 Isabelle2026, so IsaMini's floor `Isabelle_Semantic_Embedding>=0.5.1`
 (`pyproject.toml:54`, `conda/recipe.yaml:299`), IsaMini 0.7.1 and TAT's
 floor `IsaMini>=0.7.1` (`pyproject.toml:26`) wait for that port.
@@ -953,7 +957,42 @@ ship the twelve commits since v0.5.0 that are not this work's (from
 7296563 to 798d737: the entity catalog, the link layer, migrations,
 plain-text printing through `RPC_Pretty`), whose Isabelle-backed tests
 this work has not run, and the working tree holds another session's
-uncommitted edits to Semantic_Embedding's `Test/` theories.
+uncommitted edits to Semantic_Embedding's `Test/` theories. (3) Found
+after 690aa47: Semantic_Embedding's ML calls `RPC_Pretty.plain_string`
+(`Tools/explain_term.ML`, the Sledgehammer embedding; commit 3068d3d),
+which Isabelle_RPC has from 0.5.2 on (its commit 02ca48f), while
+Semantic_Embedding declares `isabelle-rpc >=0.5.0` (`conda/recipe.yaml:334`,
+`pyproject.toml`): beside isabelle-rpc 0.5.0 or 0.5.1 its Isabelle side
+would not build. The floor is not this work's to raise. Since then
+(checked 2026-11-11): Semantic_Embedding's 69bb058 (its port to
+Isabelle2026, 2026-11-05) raised the recipe to `isabelle-rpc >=0.5.3`,
+for a stronger reason of its own, while `pyproject.toml:64` still reads
+`>=0.5.0`; at the owner's word the session `semantic embedding 2026` was
+told to raise it to match. The same commit records its Isabelle-backed
+tests run on Isabelle2026 (`batch -D Test`, four sessions), which bears
+on (2). (3) is settled by Semantic_Embedding faf017c (that session's,
+approved by the owner there, pushed to origin with 146852e and 7cea2b4):
+`isabelle-rpc >=0.6.0` in both declarations, for `Theory_Hash_Store`
+(called since 0ede715), and `isabelle-performant-ml >=0.3.0,<0.4.0` in
+the recipe, which isabelle-rpc 0.6.0 itself requires.
+
+(1) is done (2026-11-03; the owner asked whether it could run before
+Isa-Mini reaches Isabelle2026, and it needs neither Isa-Mini nor
+Isabelle): Semantic_Embedding's
+`ai-artifacts/probes/mcp2_driver_live/live.py` runs one turn of the
+ClaudeCode driver (the bundled CLI 2.1.310, the in-process tool server)
+and of the Codex driver (the pinned Codex 0.144.4, the HTTP server) as
+`_run_agent` does, with a stand-in tool and TAT's fake model APIs
+(`probes/mcp_era_live`). On mcp 2.3.0 both turns end without an error,
+the tool is called once with the model's arguments, and the model reads
+its three-line Unicode answer whole; under Codex the tool sees the
+task's connection, and every request is of the handshake era (Codex
+0.144.4 negotiates 2025-06-18). A mutant dropping a line of the answer
+turns the answer check red for both drivers. On mcp 1.26 with the code
+before the port (798d737, in a scratch venv from the freeze of phase B),
+the model reads the same text, the wall time Codex prefixes aside: Codex
+renders an MCP result as `Wall time: … seconds\nOutput:\n` followed by
+its content blocks' JSON, on either major.
 
 On resuming, read this plan in full and CLUSTER_PLAN_2.md §10.0 item 2
 from "mcp (item 28)" to its end.
