@@ -3,8 +3,9 @@ gates, commit, completed events — atomicity, hook order, the exception
 paths, amend inheritance, move.  Run: python -m pytest test/test_edit.py
 """
 
+import itertools
 import random
-from typing import Annotated, NotRequired, TypedDict
+from typing import Annotated, NotRequired, Required, TypedDict
 
 import pytest
 
@@ -18,7 +19,7 @@ import isabelle_theory_agent.model as M
 from isabelle_theory_agent import edit, plugin
 from isabelle_theory_agent.exceptions import (
     BadEdit, ChildrenNotInheritable, DuplicateName, DuplicateTheoryShortName,
-    InvalidField, InvalidName, MalformedRawAST, MissingField,
+    IncompatibleFields, InvalidField, InvalidName, MalformedRawAST, MissingField,
     MoveIntoOwnSubtree, TAT_DisasterError, TAT_InternalError, UnexpectedChildren,
     UnexpectedField, UnknownKind)
 from isabelle_theory_agent.model import NON_EMPTY, NOT_EVALUATED, Location
@@ -377,8 +378,9 @@ def test_a_union_of_objects_is_told_apart_by_its_choosing_field_in_the_documents
     # one arm of the value's type: straight to it, a `$ref` arm followed
     e = refused(UNION, UnexpectedField, {"kind": "t", "either": {"bogus": 1}})
     assert (e.holder, e.field, e.takes) == ("either", "bogus", ["name"])
-    # the choosing field is the one every arm requires with an `enum`: an
-    # optional `enum` field the arms share chooses nothing
+    # the choosing field is the one every arm requires with an `enum` of
+    # values disjoint between the arms: an optional `enum` field the arms
+    # share chooses nothing
     STYLED = construct_schema({"s": {"anyOf": [
         {"type": "object", "required": ["form"], "additionalProperties": False,
          "properties": {"form": {"type": "string", "enum": ["a"]}, "style": {"type": "string", "enum": ["x", "y"]}}},
@@ -389,11 +391,190 @@ def test_a_union_of_objects_is_told_apart_by_its_choosing_field_in_the_documents
     assert (e.field, e.reason) == ("s.style", "must be one of `x`, `y`")
 
 
+VARIABLE = {"type": "object",
+            "properties": {"name": {"type": "string"}, "type": {"type": "string"},
+                           "syntax": {"type": "object", "required": ["form"], "additionalProperties": False,
+                                      "properties": {"form": {"type": "string", "enum": ["NoSyntax"]}}}},
+            "required": ["name"], "additionalProperties": False}
+STRUCTURE = {"type": "object",
+             "properties": {"name": {"type": "string"}, "concept": {"type": "string"},
+                            "where": {"type": "array", "items": {"$ref": "#/$defs/Fact"}}},
+             "required": ["name", "concept"], "additionalProperties": False}
+
+
+def components(variable):
+    """A construct schema whose `components` lists `variable`s and
+    `STRUCTURE`s, two objects with no choosing field."""
+    return construct_schema({"components": {"type": "array", "items": {"anyOf": [
+        {"$ref": "#/$defs/Variable"}, {"$ref": "#/$defs/Structure"}]}}},
+        defs={"Variable": variable, "Structure": STRUCTURE, "Fact": FACT})
+
+
+def object_arm(required, optional=(), **enums):
+    """An object schema of string fields, those of `enums` with an `enum`."""
+    return {"type": "object", "required": list(required), "additionalProperties": False,
+            "properties": {f: {"type": "string", **({"enum": enums[f]} if f in enums else {})}
+                           for f in (*required, *optional)}}
+
+
+def test_a_union_of_objects_is_told_apart_by_its_fields_in_the_documents_order():
+    """MODULE_STRUCTURE §4.4's order for objects no field chooses among: a
+    field none of them declares, over all their fields; fields no arm
+    declares together, `IncompatibleFields` over those of the object none
+    of which can be left out; of the arms declaring every field the object
+    carries, the one whose required fields it carries all; none,
+    `MissingField` for the first required field each of them lacks, one its
+    `field` and the others its `alternatives`; then the chosen arm."""
+    OPTIONAL = components(VARIABLE)
+    check(OPTIONAL, {"kind": "t", "components": [
+        {"name": "inv", "type": "'a ⇒ 'a"}, {"name": "x"}, {"name": "x", "syntax": {"form": "NoSyntax"}},
+        {"name": "add", "concept": "'a comm_group"},
+        {"concept": "'a comm_group", "where": [{"name": "carrier"}], "name": "add"}]})
+
+    def item(schema, cls, value):
+        return refused(schema, cls, {"kind": "t", "components": [{"name": "ok", "type": "nat"}, value]})
+    takes = ["name", "type", "syntax", "concept", "where"]
+    for value, typo in [({"name": "x", "typ": "nat"}, "typ"),
+                        ({"nmae": "x", "concept": "'a monoid"}, "nmae")]:       # a typo before the hole it leaves
+        e = item(OPTIONAL, UnexpectedField, value)
+        assert (e.holder, e.field, e.takes, e.holder_is_top) == ("components[1]", typo, takes, False)
+    e = item(OPTIONAL, IncompatibleFields, {"name": "x", "type": "nat", "concept": "'a monoid"})
+    assert (e.holder, e.fields) == ("components[1]", ["type", "concept"])
+    # in the object's order, and none to spare: `where` and `name` can be left out
+    e = item(OPTIONAL, IncompatibleFields, {"concept": "c", "where": [], "syntax": {"form": "NoSyntax"}, "name": "x"})
+    assert (e.holder, e.fields) == ("components[1]", ["concept", "syntax"])
+    for value, field in [({"name": "x", "where": []}, "components[1].concept"),     # `where` is one arm's alone
+                         ({}, "components[1].name"),                                # every arm lacks it: named once
+                         ({"type": "nat"}, "components[1].name"),
+                         ({"name": "add", "concept": "c", "where": [{}]}, "components[1].where[0].name")]:
+        e = item(OPTIONAL, MissingField, value)
+        assert (e.holder, e.field, e.alternatives) == ("t", field, []), value
+    for value, field, reason in [("x", "components[1]", "must be an object"),
+                                 ({"name": 5}, "components[1].name", "must be a string"),
+                                 ({"name": "add", "concept": 5}, "components[1].concept", "must be a string"),
+                                 ({"name": "x", "syntax": {"form": "infix"}}, "components[1].syntax.form",
+                                  "must be one of `NoSyntax`")]:
+        e = item(OPTIONAL, InvalidField, value)
+        assert (e.field, e.reason) == (field, reason), value
+    # each arm requiring a field of its own: an object carrying neither is not yet either's
+    REQUIRED = components({**VARIABLE, "required": ["name", "type"]})
+    check(REQUIRED, {"kind": "t", "components": [{"name": "inv", "type": "nat"}, {"name": "add", "concept": "c"}]})
+    for value in ({"name": "x"}, {"name": 5}):                   # the names before any value
+        e = item(REQUIRED, MissingField, value)
+        assert (e.holder, e.field, e.alternatives) == ("t", "components[1].type", ["components[1].concept"])
+    e = item(REQUIRED, MissingField, {"name": "x", "syntax": {"form": "NoSyntax"}})
+    assert (e.field, e.alternatives) == ("components[1].type", [])
+    # three arms: fields any two of which one arm declares, and all three none
+    THREE = construct_schema({"v": {"anyOf": [object_arm(["a"], ["x", "y"]), object_arm(["b"], ["y", "z"]),
+                                              object_arm(["c"], ["x", "z"])]}})
+    check(THREE, {"kind": "t", "v": {"b": "1", "z": "2"}})
+    e = refused(THREE, IncompatibleFields, {"kind": "t", "v": {"x": "1", "y": "2", "z": "3"}})
+    assert (e.holder, e.fields) == ("v", ["x", "y", "z"])
+    e = refused(THREE, IncompatibleFields, {"kind": "t", "v": {"a": "1", "y": "2", "z": "3"}})
+    assert e.fields == ["a", "z"]
+    e = refused(THREE, MissingField, {"kind": "t", "v": {}})
+    assert (e.field, e.alternatives) == ("v.a", ["v.b", "v.c"])
+    e = refused(THREE, MissingField, {"kind": "t", "v": {"z": "1"}})        # the arms declaring `z`
+    assert (e.field, e.alternatives) == ("v.b", ["v.c"])
+    # an arm's first lacking field is the first it declares, whatever the order of its `required`
+    REORDERED = construct_schema({"v": {"anyOf": [object_arm(["a"]),
+                                                  {**object_arm(["b", "c"]), "required": ["c", "b"]}]}})
+    e = refused(REORDERED, MissingField, {"kind": "t", "v": {}})
+    assert (e.field, e.alternatives) == ("v.a", ["v.b"])
+    # a field every arm requires with the same values chooses nothing: the fields tell the arms apart
+    SHARED = construct_schema({"v": {"anyOf": [object_arm(["vis", "a"], vis=["p", "q"]),
+                                               object_arm(["vis", "b"], vis=["p", "q"])]}})
+    check(SHARED, {"kind": "t", "v": {"vis": "p", "a": "1"}})
+    check(SHARED, {"kind": "t", "v": {"vis": "p", "b": "1"}})
+    e = refused(SHARED, MissingField, {"kind": "t", "v": {"vis": "q"}})
+    assert (e.field, e.alternatives) == ("v.a", ["v.b"])
+    e = refused(SHARED, InvalidField, {"kind": "t", "v": {"vis": "r", "b": "1"}})
+    assert (e.field, e.reason) == ("v.vis", "must be one of `p`, `q`")
+    e = refused(SHARED, IncompatibleFields, {"kind": "t", "v": {"vis": "p", "a": "1", "b": "2"}})
+    assert e.fields == ["a", "b"]
+
+
+def test_one_field_chooses_beside_a_required_enum_field_of_overlapping_values():
+    """MODULE_STRUCTURE §4.4: a field could choose only with values disjoint
+    between the arms, so `form` is the choosing field beside `mode`, which
+    every arm requires too, and `mode` is read once `form` has chosen."""
+    MODES = construct_schema({"v": {"anyOf": [object_arm(["form", "mode"], form=["a"], mode=["x", "y"]),
+                                              object_arm(["form", "mode"], form=["b"], mode=["y", "z"])]}})
+    check(MODES, {"kind": "t", "v": {"form": "a", "mode": "y"}})
+    check(MODES, {"kind": "t", "v": {"form": "b", "mode": "y"}})
+    e = refused(MODES, InvalidField, {"kind": "t", "v": {"form": "a", "mode": "z"}})
+    assert (e.field, e.reason) == ("v.mode", "must be one of `x`, `y`")
+    e = refused(MODES, MissingField, {"kind": "t", "v": {"mode": "y"}})
+    assert (e.holder, e.field, e.alternatives) == ("t", "v.form", [])
+    e = refused(MODES, InvalidField, {"kind": "t", "v": {"form": "c", "mode": "y"}})
+    assert (e.field, e.reason) == ("v.form", "must be one of `a`, `b`")
+
+
+def test_the_arm_chosen_by_fields_is_the_one_whose_fields_the_objects_are_over_every_small_union():
+    """MODULE_STRUCTURE §4.4, exhaustively: every union of two and of three
+    object arms over three field names, each field absent, optional or
+    required in each arm.  Registration admits the union exactly when no
+    set of fields is two arms'; for an admitted union and every sequence of
+    fields, the check chooses the arm whose fields the object's are, and
+    each refusal says something true."""
+    names = ("a", "b", "c")
+    shapes = list(itertools.product("-or", repeat=len(names)))
+    schemas = {shape: object_arm([n for n, m in zip(names, shape) if m == "r"],
+                                 [n for n, m in zip(names, shape) if m == "o"]) for shape in shapes}
+    typed = {shape: TypedDict("Arm_" + "".join(shape).replace("-", "_"),
+                              {n: (Required if m == "r" else NotRequired)[str]
+                               for n, m in zip(names, shape) if m != "-"}) for shape in shapes}
+    subsets = [set(c) for n in range(len(names) + 1) for c in itertools.combinations(names, n)]
+
+    def are(fields, arm):                  # the object's fields are the arm's
+        return set(arm["required"]) <= set(fields) <= set(arm["properties"])
+    def declared_together(fields, arms):
+        return any(set(fields) <= set(arm["properties"]) for arm in arms)
+    seen = {"arm": 0, "unexpected": 0, "two together": 0, "three together": 0, "missing": 0, "alternatives": 0}
+    for size in (2, 3):
+        for union in itertools.combinations_with_replacement(shapes, size):
+            arms = [schemas[shape] for shape in union]
+            try:
+                plugin._told_apart([typed[shape] for shape in union], "w")
+                admitted = True
+            except TAT_InternalError:
+                admitted = False
+            assert admitted == all(sum(are(fields, arm) for arm in arms) <= 1 for fields in subsets), union
+            if not admitted:
+                continue
+            for n in range(len(names) + 2):
+                for fields in itertools.permutations((*names, "zz"), n):
+                    theirs = [arm for arm in arms if are(fields, arm)]
+                    try:
+                        arm = plugin._Check({}, True).arm(dict.fromkeys(fields, "s"), arms, "k", "v")
+                    except UnexpectedField as e:
+                        seen["unexpected"] += 1
+                        assert not theirs and e.field in fields and not declared_together([e.field], arms)
+                    except IncompatibleFields as e:
+                        seen["two together" if len(e.fields) == 2 else "three together"] += 1
+                        assert not theirs and set(e.fields) <= set(fields) and not declared_together(e.fields, arms)
+                        assert all(declared_together(set(e.fields) - {f}, arms) for f in e.fields)   # none to spare
+                        assert size == 3 or len(e.fields) == 2
+                    except MissingField as e:
+                        seen["alternatives" if e.alternatives else "missing"] += 1
+                        named = {f.removeprefix("v.") for f in (e.field, *e.alternatives)}
+                        assert not theirs and not named & set(fields)
+                        assert declared_together(fields, arms)       # else `IncompatibleFields` is owed
+                        for more in subsets:           # every way of completing the object adds one of them
+                            if any(are(set(fields) | more, arm) for arm in arms):
+                                assert more & named, (union, fields, named)
+                    else:
+                        seen["arm"] += 1
+                        assert theirs == [arm], (union, fields)
+    assert all(seen.values()), seen
+
+
 def test_schema_grammar_is_closed_at_registration():
     """MODULE_STRUCTURE §4.4's argument schema grammar: what it admits,
     what it refuses, and the union rules — arms of distinct JSON types,
-    TypedDicts told apart by one required `Literal` field with disjoint
-    values, a `Literal` and a non-empty list never arms."""
+    TypedDicts told apart by the one field that could choose, a required
+    `Literal` of disjoint values, or by their fields, a `Literal` and a
+    non-empty list never arms."""
     from typing import Any, Literal, NotRequired, TypedDict
 
     class Fact(TypedDict):
@@ -426,7 +607,46 @@ def test_schema_grammar_is_closed_at_registration():
     class LitInt(TypedDict):
         a: Literal[1]
     class TwoObjects(TypedDict):
-        a: Fact | Fine                       # no `Literal` tells them apart
+        a: Fact | Fine                       # told apart by their fields: `Fine` requires `a`
+    plugin.validate_argument_schema(TwoObjects)
+    class Typed(TypedDict):
+        name: str
+        type: NotRequired[str]
+    class Structured(TypedDict):
+        name: str
+        concept: str
+    class OneRequires(TypedDict):
+        a: list[Typed | Structured]          # one arm alone requires a field the other does not declare
+    plugin.validate_argument_schema(OneRequires)
+    class Noted(TypedDict):
+        name: str
+        note: NotRequired[str]
+    class Same_Names(TypedDict):
+        a: Fact | Noted                      # an object with `name` alone is both's
+    class Numbered(TypedDict):
+        name: int
+        number: int
+    class Two_Types(TypedDict):
+        a: Fact | Numbered                   # `name` a `str` in one and an `int` in the other
+    class Int_Name(TypedDict):
+        name: int
+    class First_Pair(TypedDict):
+        a: Fact | Int_Name | Numbered        # the first two arms at fault, and of them the first condition
+    class Maybe_Str(TypedDict):
+        a: str
+        x: NotRequired[str]
+    class Maybe_Int(TypedDict):
+        x: NotRequired[int]
+    class Optional_In_Both(TypedDict):
+        s: Maybe_Str | Maybe_Int             # the same annotation, of a field neither arm requires too
+    class Own_C(TypedDict):
+        c: str
+        x: str
+    class Own_D(TypedDict):
+        d: str
+        x: int
+    class Each_Its_Own(TypedDict):
+        s: Own_C | Own_D                     # and between arms each requiring a field of its own
     class TwoObjectsInLists(TypedDict):
         a: list[Fact] | list[Fine]           # two arrays
     class TwoObjectsThroughAUnionInAList(TypedDict):
@@ -443,7 +663,18 @@ def test_schema_grammar_is_closed_at_registration():
         a: Annotated[list[str], NON_EMPTY] | int
     for td, match in [(HasChildren, "children"), (Optional, "outside"), (Dicty, "outside"),
                       (Anything, "outside"), (LitInt, "one or more strings"),
-                      (TwoObjects, "one and the same"), (TwoObjectsInLists, "one JSON type"),
+                      (Same_Names, "`Fact` and `Noted` cannot be told apart: no required `Literal` field"),
+                      (Two_Types, "`Fact` and `Numbered` cannot be told apart: no required `Literal` field of"
+                                  " disjoint values chooses among the arms, and they declare `name` differently"),
+                      (First_Pair, "`Fact` and `Int_Name` cannot be told apart: no required `Literal` field of"
+                                   " disjoint values chooses among the arms, and neither of the two requires a"
+                                   " field the other does not declare"),
+                      (Optional_In_Both, "`Maybe_Str` and `Maybe_Int` cannot be told apart: no required `Literal`"
+                                         " field of disjoint values chooses among the arms, and they declare `x`"
+                                         " differently"),
+                      (Each_Its_Own, "`Own_C` and `Own_D` cannot be told apart: no required `Literal` field of"
+                                     " disjoint values chooses among the arms, and they declare `x` differently"),
+                      (TwoObjectsInLists, "one JSON type"),
                       (TwoObjectsThroughAUnionInAList, "one JSON type"), (AnyArm, "outside"),
                       (Nums, "one JSON type"), (Dangling, "unresolvable"),
                       (Nesting_RawAST, "nests itself"),
@@ -456,7 +687,8 @@ def test_schema_grammar_is_closed_at_registration():
         pass
     plugin.validate_argument_schema(Empty)
 
-    # TypedDict arms told apart by one required `Literal` field of disjoint values
+    # TypedDict arms told apart by the one field that could choose: required in
+    # every arm, a `Literal` of values disjoint between them
     class Infix(TypedDict):
         form: Literal["infix", "infixl"]
         symbol: str
@@ -481,9 +713,32 @@ def test_schema_grammar_is_closed_at_registration():
         mode: Literal["b"]
     class Two_Fields(TypedDict):
         s: Infix_Mode | Binder_Mode
-    refused(Overlap, "not disjoint")
-    refused(Hole, "one and the same")
-    refused(Two_Fields, "one and the same")
+    # `form` cannot choose, and the arms declare it differently: what one arm says of it another would not
+    refused(Overlap, "`Infix` and `Overlapping` cannot be told apart: no required `Literal` field of disjoint values"
+                     " chooses among the arms, and they declare `form` differently")
+    refused(Hole, "`Infix` and `Unrequired` cannot be told apart: no required `Literal` field of disjoint values"
+                  " chooses among the arms, and they declare `form` differently")
+    refused(Two_Fields, "by one required `Literal` field of disjoint values, not by several: `form`, `mode`")
+    # one field chooses beside another every arm requires, whose values overlap
+    class Mode_A(TypedDict):
+        form: Literal["a"]
+        mode: Literal["x", "y"]
+    class Mode_B(TypedDict):
+        form: Literal["b"]
+        mode: Literal["y", "z"]
+    class Modes(TypedDict):
+        s: Mode_A | Mode_B
+    plugin.validate_argument_schema(Modes)
+    # a `Literal` every arm requires with the same values chooses nothing: the fields tell the arms apart
+    class Vis_A(TypedDict):
+        vis: Literal["p", "q"]
+        a: str
+    class Vis_B(TypedDict):
+        vis: Literal["q", "p"]
+        b: str
+    class Vis(TypedDict):
+        s: Vis_A | Vis_B
+    plugin.validate_argument_schema(Vis)
 
 
 def test_children_field_must_be_a_list():

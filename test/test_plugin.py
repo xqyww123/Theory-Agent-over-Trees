@@ -501,8 +501,9 @@ def test_the_agreement_holds_at_every_depth():
     """PLUGIN_SYSTEM §5: a `$ref` is followed into `$defs`; a string with
     an `enum` is a `Literal` of those values, as sets; `minItems: 1` is
     the non-empty list and only that; an `anyOf` pairs with a union by
-    JSON type, objects by the choosing field's values; the field at fault
-    is named by its path."""
+    JSON type, objects by the choosing field's values or, told apart by
+    their fields, by the fields they declare; the field at fault is named
+    by its path."""
     class Wrong_Statement(TypedDict):
         text: int
     class Holds(TypedDict):
@@ -570,9 +571,11 @@ def test_the_agreement_holds_at_every_depth():
     refused(declaring("D14", syntax, Other_Syntax, required=["syntax"]),
             r"the `anyOf` arms' `form` values \[\['binder'\], \['infix', 'infixl'\]\] against the union's"
             r" \[\['infix', 'infixl'\], \['postfix'\]\]")
-    # one for one: two arms of one value set, and as many arms of a type as the union has
+    # one for one: two arms of one value set, among which `form` cannot choose, and as many arms of a type as the
+    # union has
     doubled = {"syntax": {"anyOf": [syntax["syntax"]["anyOf"][0], syntax["syntax"]["anyOf"][0]]}}
-    refused(declaring("D14b", doubled, Syntax, required=["syntax"]), r"the `anyOf` arms' `form` values")
+    refused(declaring("D14b", doubled, Syntax, required=["syntax"]),
+            r"told apart by \[\], the union's TypedDicts by `form`")
     class No_Literal(TypedDict):
         x: str
     class One_Object(TypedDict):
@@ -616,6 +619,86 @@ def test_the_agreement_holds_at_every_depth():
          "properties": {"form": {"type": "string", "enum": ["a"]}, "style": style}},
         {"type": "object", "required": ["form"], "additionalProperties": False,
          "properties": {"form": {"type": "string", "enum": ["b"]}, "style": style}}]}}, Styled, required=["s"]))
+    # a choosing field is read as the check reads it, its `enum` as written: one behind a `$ref` chooses nothing
+    forms = {"Infix_Form": {"type": "string", "enum": ["infix", "infixl"]},
+             "Binder_Form": {"type": "string", "enum": ["binder"]}}
+    behind_refs = {"syntax": {"anyOf": [
+        {**arm, "properties": {**arm["properties"], "form": {"$ref": f"#/$defs/{name}"}}}
+        for arm, name in zip(syntax["syntax"]["anyOf"], forms)]}}
+    refused(declaring("D16c", behind_refs, Syntax, required=["syntax"], defs=forms),
+            r"told apart by \[\], the union's TypedDicts by `form`")
+    # one field chooses beside another every arm requires, whose values overlap
+    class Mode_A(TypedDict):
+        form: Literal["a"]
+        mode: Literal["x", "y"]
+    class Mode_B(TypedDict):
+        form: Literal["b"]
+        mode: Literal["y", "z"]
+    class Modes(TypedDict):
+        s: Mode_B | Mode_A
+    def mode_arm(form, modes):
+        return {"type": "object", "required": ["form", "mode"], "additionalProperties": False,
+                "properties": {"form": {"type": "string", "enum": [form]}, "mode": {"type": "string", "enum": modes}}}
+    plugin.TAT_node(declaring("D16d", {"s": {"anyOf": [mode_arm("a", ["x", "y"]), mode_arm("b", ["y", "z"])]}},
+                              Modes, required=["s"]))
+    refused(declaring("D16e", {"s": {"anyOf": [mode_arm("a", ["x", "y"]), mode_arm("b", ["x", "z"])]}},
+                      Modes, required=["s"]),
+            r"disagree at `construct_schema.s<form=b>.mode`: an `enum` of \['x', 'z'\]")
+    # objects told apart by their fields pair by the fields they declare, whatever the order
+    class Variable_RawAST(TypedDict):
+        name: str
+        type: NotRequired[str]
+    class Structure_RawAST(TypedDict):
+        name: str
+        concept: str
+        where: NotRequired[list[str]]
+    class Components(TypedDict):
+        components: list[Structure_RawAST | Variable_RawAST]
+    variable = {"type": "object", "required": ["name"], "additionalProperties": False,
+                "properties": {"name": {"type": "string"}, "type": {"type": "string"}}}
+    structure = {"type": "object", "required": ["name", "concept"], "additionalProperties": False,
+                 "properties": {"name": {"type": "string"}, "concept": {"type": "string"},
+                                "where": {"type": "array", "items": {"type": "string"}}}}
+    def components(*arms, **defs):
+        return declaring(f"D{next(numbers)}", {"components": {"type": "array", "items": {"anyOf": list(arms)}}},
+                         Components, required=["components"], defs=defs or None)
+    numbers = iter(range(30, 40))
+    plugin.TAT_node(components(variable, structure))
+    plugin.TAT_node(components({"$ref": "#/$defs/Structure"}, {"$ref": "#/$defs/Variable"},
+                               Variable=variable, Structure=structure))
+    def less(arm, field):
+        return {**arm, "properties": {f: p for f, p in arm["properties"].items() if f != field}}
+    refused(components(variable, less(structure, "where")),            # a set of fields on one side only
+            r"the `anyOf` arms' fields \[\['concept', 'name'\], \['name', 'type'\]\] against the union's"
+            r" \[\['concept', 'name', 'where'\], \['name', 'type'\]\]")
+    refused(components(variable, variable),                            # one for one
+            r"the `anyOf` arms' fields \[\['name', 'type'\], \['name', 'type'\]\] against the union's")
+    refused(components({**variable, "required": ["name", "type"]}, structure),     # inside a pair: the arm's fields
+            r"disagree at `construct_schema.components\[\]<name,type>`: the required fields \['name', 'type'\]"
+            r" against \['name'\]")
+    refused(components(variable, {**structure, "properties": {**structure["properties"],
+                                                             "concept": {"type": "integer"}}}),
+            r"disagree at `construct_schema.components\[\]<name,concept,where>.concept`: an integer against"
+            r" <class 'str'>")
+    # the fields that could choose are the same on both sides: a choosing field on the schema's alone
+    def kinded(arm, kind):
+        return {**arm, "required": ["is", *arm["required"]],
+                "properties": {"is": {"type": "string", "enum": [kind]}, **arm["properties"]}}
+    refused(components(kinded(variable, "variable"), kinded(structure, "structure")),
+            r"told apart by \['is'\], the union's TypedDicts by their fields")
+    # a `Literal` every arm requires with the same values chooses nothing, on either side
+    class Vis_A(TypedDict):
+        vis: Literal["p", "q"]
+        a: str
+    class Vis_B(TypedDict):
+        vis: Literal["q", "p"]
+        b: str
+    class Vis(TypedDict):
+        s: Vis_A | Vis_B
+    def vis_arm(field):
+        return {"type": "object", "required": ["vis", field], "additionalProperties": False,
+                "properties": {"vis": {"type": "string", "enum": ["p", "q"]}, field: {"type": "string"}}}
+    plugin.TAT_node(declaring("D40", {"s": {"anyOf": [vis_arm("b"), vis_arm("a")]}}, Vis, required=["s"]))
     # a `$ref` met again with another annotation is followed again
     class Twice(TypedDict):
         a: Thm_Statement

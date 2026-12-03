@@ -11,7 +11,7 @@ from isabelle_theory_agent.exceptions import (
     AmbiguousId, BadAnswer, BadEdit, BadNodeParent, BadSessionNodeParent, BadTheoryNodeParent,
     ChildrenNotInheritable, ConstructionError,
     ConstructNotSupported, ConstructOwnedByAnother, DuplicateName, DuplicateTheoryShortName,
-    HoldsNoChildren, InvalidField, InvalidName, MalformedRawAST, MissingField,
+    HoldsNoChildren, IncompatibleFields, InvalidField, InvalidName, MalformedRawAST, MissingField,
     MoveBesideItself, MoveIntoOwnSubtree, NodeNotFound, NoQuestionPending, ProtectedNode, RawASTError,
     ReservedSessionName, ReservedTheoryName, ResolutionError, TAT_DisasterError, TAT_Error,
     TAT_InternalError,
@@ -83,6 +83,11 @@ def test_missing_field():
           "An `inductive` needs the field `name`.")
     check(of_tool(MissingField(holder="edit", field="evaluate")),
           "The `edit` tool needs the argument `evaluate`.")
+    # A union of objects told apart by their fields: one of several would do.
+    check(MissingField(holder="concept", field="components[0].type", alternatives=["components[0].concept"]),
+          "A `concept` needs the field `components[0].type` or `components[0].concept`.")
+    assert (str(MissingField(holder="t", field="x.a", alternatives=["x.b", "x.c"]))
+            == "A `t` needs the field `x.a`, `x.b` or `x.c`.")
 
 def test_the_article_before_a_kind_is_computed():
     """RENDER_BASELINES §2: `an` before a vowel letter, `a` otherwise,
@@ -354,6 +359,12 @@ def test_opening_line_above_prefixed_cause():
             "Cannot append theory_X.section_Basics\n"
             "At `constructs[2]`: A `lemma` needs the field `statement`.")
 
+def test_incompatible_fields():
+    check(IncompatibleFields(holder="components[0]", fields=["type", "concept"]),
+          "The `components[0]` cannot have fields `type` and `concept` together.")
+    assert (str(IncompatibleFields(holder="x", fields=["a", "b", "c"]))
+            == "The `x` cannot have fields `a`, `b` and `c` together.")
+
 
 # --- the hierarchy's shape (EXCEPTIONS.md §1, §3) ---------------------------
 
@@ -368,6 +379,7 @@ def test_the_four_kinds_are_disjoint():
 def test_groups():
     assert issubclass(NodeNotFound, ResolutionError)
     assert issubclass(MalformedRawAST, RawASTError)
+    assert issubclass(IncompatibleFields, RawASTError)
     assert issubclass(DuplicateTheoryShortName, BadEdit)
     assert issubclass(ReservedTheoryName, BadEdit)
     assert issubclass(ReservedSessionName, BadEdit)

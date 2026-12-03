@@ -59,12 +59,17 @@ Unknown kind `lemna`. Available kinds: `lemma`, `theorem`, `corollary`, `proposi
 ```
 
 `MissingField`, and its form for a tool call's own arguments
-(TOOL_SCHEMAS.md §4):
+(TOOL_SCHEMAS.md §4); where several of a union's arms, told apart by
+their fields, declare every field an object carries, each lacking a
+required field, the first one each lacks is named, each field once,
+joined with `or`, a comma between all but the last two
+(MODULE_STRUCTURE §4.4):
 
 ```
 A `lemma` needs the field `statement`.
 An `inductive` needs the field `name`.
 The `edit` tool needs the argument `evaluate`.
+A `concept` needs the field `components[0].type` or `components[0].concept`.
 ```
 
 `InvalidField` — `<reason>` is a schema check's or the class's, from its
@@ -86,8 +91,8 @@ backticked, `must not be empty` for `minItems`, `must be a 64-bit
 integer` for an integer outside the signed 64-bit range, and `cannot
 hold Isabelle's internal markup (U+0005 or U+0006)` for a string still
 holding either character once the call's strings are repaired
-(MCP_SPECIFICATION §1) — but in the field that tells a union's arms
-apart, whose value matches no arm's `enum` and is told `must be one of`
+(MCP_SPECIFICATION §1) — but in a union's choosing field, whose value
+matches no arm's `enum` and is told `must be one of`
 — for a tool call's arguments and a construct's fields alike
 (MODULE_STRUCTURE §4.4);
 and `must not be nested deeper than 100 levels`, said of a tool call's
@@ -109,9 +114,9 @@ The argument `node_id` cannot hold Isabelle's internal markup (U+0005 or U+0006)
 `UnexpectedField` — the holder is the kind, or a nested container's path,
 and `it takes` lists that holder's fields in the order the schema
 declares them, less `kind` and `children` at a construct's top — for a
-union told apart by a `Literal` field, before
-that field has chosen an arm, every arm's fields in the order they
-first appear, the arms in the schema's order (MODULE_STRUCTURE §4.4);
+union of objects, before an arm is chosen, every arm's fields in the
+order they first appear, the arms in the schema's order
+(MODULE_STRUCTURE §4.4);
 a holder declaring no field takes `no fields`, or `no arguments` within
 a tool call; for a tool call's own arguments the holder is the tool:
 
@@ -122,6 +127,17 @@ A `note` has no field `children`; it takes no fields.
 The `edit` tool has no argument `kind`; it takes `action`, `target_id`, `constructs`, `evaluate`, `auto_construct`.
 `location` has no argument `where`; it takes `position`, `node_id`.
 `answer` has no argument `verdict`; it takes no arguments.
+```
+
+`IncompatibleFields`, never of a tool call's arguments, which hold no
+union — an object of a union whose arms are told apart by their fields
+carries fields that no arm declares together; the holder is the
+object's path, and the fields named, in the object's order, are joined
+with `and`, a comma between all but the last two (MODULE_STRUCTURE
+§4.4):
+
+```
+The `components[0]` cannot have fields `type` and `concept` together.
 ```
 
 `InvalidName`, against the name grammar of MCP_SPECIFICATION §2 (the

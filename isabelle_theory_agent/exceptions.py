@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import re
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from typing import Literal, get_args
 
 
@@ -192,10 +193,11 @@ class RawASTError(TAT_Error, ABC):
     (EXCEPTIONS.md §2)."""
 
     # The holder is a tool and its fields the call's arguments, not a kind
-    # and a construct's (TOOL_SCHEMAS.md §4); the three shape errors' sentences
-    # say so.  Written by `plugin.check_call` as the exception leaves it, so
-    # no raise site knows whose shape it reads.  Inert on `MalformedRawAST`
-    # and `UnknownKind`.
+    # and a construct's (TOOL_SCHEMAS.md §4); the sentences of `MissingField`,
+    # `UnexpectedField` and `InvalidField` say so.  Written by
+    # `plugin.check_call` as the exception leaves it, so
+    # no raise site knows whose shape it reads.  Inert on `MalformedRawAST`,
+    # `UnknownKind` and `IncompatibleFields`.
     of_tool: bool = False
 
     def _mark_of_tool(self) -> None:
@@ -228,15 +230,20 @@ class UnknownKind(RawASTError):
 
 
 class MissingField(RawASTError):
-    def __init__(self, holder: str, field: str):
+    def __init__(self, holder: str, field: str, alternatives: Sequence[str] = ()):
         super().__init__()
         self.holder = holder             # the kind, or the tool (of_tool)
         self.field = field
+        # Further fields any one of which would do as well: where several of a
+        # union's arms, told apart by their fields, declare every field the
+        # object carries, the first required field each of the others lacks.
+        self.alternatives = list(alternatives)
 
     def _cause(self) -> str:
+        fields = series([f"`{f}`" for f in (self.field, *self.alternatives)], "or")
         if self.of_tool:
-            return f"The `{self.holder}` tool needs the argument `{self.field}`."
-        return f"{a_kind(self.holder, initial=True)} needs the field `{self.field}`."
+            return f"The `{self.holder}` tool needs the argument {fields}."
+        return f"{a_kind(self.holder, initial=True)} needs the field {fields}."
 
 
 class InvalidField(RawASTError):
@@ -282,6 +289,20 @@ class UnexpectedField(RawASTError):
         what = "argument" if self.of_tool else "field"
         takes = ", ".join(f"`{t}`" for t in self.takes) or f"no {what}s"
         return f"{subject} has no {what} `{self.field}`; it takes {takes}."
+
+
+class IncompatibleFields(RawASTError):
+    """Fields of one object that no arm of its union declares together.
+    Schema-derived like `MissingField`; never a tool call's, whose schema
+    holds no union."""
+
+    def __init__(self, holder: str, fields: Sequence[str]):
+        super().__init__()
+        self.holder = holder             # the path of the object, e.g. "components[0]"
+        self.fields = list(fields)       # two or more, in the object's order
+
+    def _cause(self) -> str:
+        return f"The `{self.holder}` cannot have fields {series([f'`{f}`' for f in self.fields], 'and')} together."
 
 
 # ---------------------------------------------------------------------------

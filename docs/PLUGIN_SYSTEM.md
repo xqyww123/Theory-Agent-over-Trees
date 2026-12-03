@@ -364,8 +364,11 @@ registration, per class:
   are `bool`, `int` and `float`; an `array` is a list of what its
   `items` is, with `minItems: 1` a non-empty list; an `anyOf`, no arm
   of which is itself an `anyOf`, is a union whose arms pair with its
-  own one for one — by JSON type, and TypedDicts told apart by a
-  `Literal` by the values of the choosing field —, an arm `{"type":
+  own one for one — by JSON type, and objects as they are told apart
+  (MODULE_STRUCTURE §4.4), the fields that could choose the same on
+  both sides, a field's `enum` read where the arm writes it and not
+  behind a `$ref`: by a choosing field, by its values; by their fields,
+  by the fields they declare —, an arm `{"type":
   "null"}`, JSON null, pairing with `None`: the one place null is
   admitted, as an arm of an `anyOf` and nowhere else (node_classes/LOCALE.md
   §2); and no schema carries a keyword besides

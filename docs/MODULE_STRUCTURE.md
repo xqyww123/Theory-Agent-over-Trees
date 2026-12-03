@@ -1060,7 +1060,7 @@ The framework checks the construct's mechanical
 shape — no field the class does not declare, required fields present,
 types right — against the class's construct schema, by the
 tool-argument checker (`check_call`, §4.4), raising `UnexpectedField` / `MissingField` /
-`InvalidField` before the class is consulted. The JSON tool schemas are
+`IncompatibleFields` / `InvalidField` before the class is consulted. The JSON tool schemas are
 hand-written, as AoA's (`contrib/Isa-Mini/IsaMini/AoA/tools/`).
 
 An `edit` takes the trees' record first — per tree, its qualified name
@@ -1279,13 +1279,20 @@ fields by their names and a typed `items`' elements by their index, a
 value of no arm's JSON type, `must be` the arms' distinct JSON types,
 each once, in the order the schema first names them, joined by `or`,
 `null` the phrase of a null arm; a
-value of one arm's type, against that arm; an object among objects told
-apart by a required `enum` field, a field none of them declares,
-`UnexpectedField`, whose `it takes` lists their fields in the order
-they first appear, then the choosing field missing, `MissingField`,
-then its value not a string or outside every arm, `must be one of …`,
-then the chosen arm — the innermost at fault reported, so a typo in a
-field's name is told before the hole it leaves; and an `items` that
+value of one arm's type, against that arm; an object among objects, a
+field none of them declares, `UnexpectedField`, whose `it takes` lists
+their fields in the order they first appear; then, the objects told
+apart by a choosing field, that field missing, `MissingField`, then its
+value not a string or outside every arm, `must be one of …`, then the
+chosen arm; the objects told apart by their fields, no arm declaring
+every field the object carries, `IncompatibleFields`, naming fields of
+the object, in its order, that no arm declares together and none of
+which can be left out, then, of the arms declaring them all, the one
+whose required fields the object carries all, and where there is none,
+`MissingField` for the first required field each of those arms lacks,
+the arms in the schema's order, each field once — the innermost at
+fault reported, so a typo in a field's name is told before the hole it
+leaves; and an `items` that
 names `Construct` or a node class — `edit`'s `constructs`, a class's
 `children` — checked to be an array, with `minItems` where declared,
 its elements left to `edit.py`, which checks each against its own
@@ -1295,8 +1302,9 @@ placement check runs at evaluation (§4.1).
 The tool call's entry point alone, before the check, refuses an
 argument nested deeper than 100 levels, each object or array a level,
 `must not be nested deeper than 100 levels`, and marks every refusal as
-the call's on its way out (`RawASTError.of_tool`), which the three shape
-errors render as tool and argument (RENDER_BASELINES §2); a construct's
+the call's on its way out (`RawASTError.of_tool`), which `MissingField`,
+`UnexpectedField` and `InvalidField` render as tool and argument
+(RENDER_BASELINES §2); a construct's
 refusal is never so marked, renders with the word `field`, and its `it
 takes` lists the top-level fields less `kind` and `children`. The
 vocabulary is one, the JSON types' phrases, held once.
@@ -1342,11 +1350,19 @@ vocabulary. A union's arms are `str`, `bool`,
 `int`, `float`, `list[X]`, TypedDicts and `None` — JSON null, the arm
 `{"type": "null"}` of the construct schema's `anyOf`, admitted as an
 arm of a union and nowhere else —, no two of one JSON type —
-`int` and `float` are both numbers — except TypedDicts declaring one
-and the same required `Literal` field, one such field only, its values
-disjoint from the other arms', which chooses among them: the value's
-JSON type chooses the arm, and among such TypedDicts the choosing
-field. A `Literal` and a non-empty list are never arms: their refusals,
+`int` and `float` are both numbers — except TypedDicts that are told
+apart, in one of two ways. A field could choose among them when every
+arm requires it as a `Literal` and its values in each arm are disjoint
+from its values in every other. By a choosing field: exactly one field
+could choose, and its value chooses the arm. By their fields: no field
+could choose, and of every two arms one requires a field the other does
+not declare — so that no object carries every field one arm requires
+and only fields it declares, for two arms at once — and a field both
+declare has the same annotation in both, a `Required` or `NotRequired`
+wrapper set aside — so that what the arm an object is checked against
+says of a field, every arm declaring that field says. The value's JSON
+type chooses the arm, and among TypedDicts the choosing field's value
+or the fields the object carries. A `Literal` and a non-empty list are never arms: their refusals,
 `must be one of …` and `must not be empty`, speak for the whole field,
 and would be false where another arm accepts what they refuse. There is
 no `Any`: a field the construct schema structures is checked as deep as
@@ -1500,7 +1516,8 @@ Three things about it hold the design's invariants.
 - The SDK checks no call's arguments: the framework checks a
   submitted construct against its class's construct schema itself, by
   `check_call`, and answers `UnknownKind`, `MissingField`,
-  `UnexpectedField` and `InvalidField` (EXCEPTIONS.md §3); no message of
+  `UnexpectedField`, `IncompatibleFields` and `InvalidField`
+  (EXCEPTIONS.md §3); no message of
   the SDK's reaches the agent.
 - It renders a `TAT_Error` into the result and renders nothing else. Any
   other exception starts the conversation's ending (below): the handler

@@ -20,6 +20,7 @@ from __future__ import annotations
 import copy
 import importlib
 import inspect
+import itertools
 import re
 import sys
 from collections import Counter
@@ -37,7 +38,7 @@ import jsonschema
 from . import model
 from .jobs import Construction_Job, Evaluation_Job
 from .exceptions import (
-    InvalidField, MissingField, RawASTError, TAT_InternalError, TAT_StartupError,
+    IncompatibleFields, InvalidField, MissingField, RawASTError, TAT_InternalError, TAT_StartupError,
     UnexpectedField)
 from .model import (NON_EMPTY, Forest, JSON_Schema, Leaf, Node, NonLeaf_Node, StdBlock,
                     Unchained_Node, is_valid_name)
@@ -498,7 +499,7 @@ def _validate_node(schema: Any, top: bool, grammar: str, refuse: Callable[[str],
 # non-empty list `Annotated[list[X], NON_EMPTY]`, a TypedDict, and unions of
 # `str`, `bool`, `int`, `float`, `list[X]`, TypedDicts and `None` — no two of
 # one JSON type (`int` and `float` both numbers), but TypedDicts told apart by
-# one `Literal` field — each field
+# a choosing field or by their fields (`_told_apart`) — each field
 # optionally wrapped in `NotRequired[X]` or `Required[X]`.  Closed, so that
 # every construct schema the agreement below admits is one `check_call`
 # enforces and its sentences can say.  Validated once, at registration; a
@@ -575,8 +576,8 @@ def _validate_annotation(ann: Any, where: str, enclosing: tuple) -> None:
 
 
 def _validate_union(arms: tuple, where: str, enclosing: tuple) -> None:
-    """A union's arms, no two of one JSON type but TypedDicts told apart by
-    `_choosing_field`; `None`, JSON null, is an arm and nothing else.  A
+    """A union's arms, no two of one JSON type but TypedDicts told apart
+    (`_told_apart`); `None`, JSON null, is an arm and nothing else.  A
     `Literal` and a non-empty list are never arms: their refusals speak
     for the whole field, and would be false where another arm accepts what
     they refuse."""
@@ -589,25 +590,65 @@ def _validate_union(arms: tuple, where: str, enclosing: tuple) -> None:
     if any(types.count(t) > 1 for t in types if t != "object"):
         raise TAT_InternalError(f"{where}: two arms of one JSON type could not be told apart")
     if types.count("object") > 1:
-        _choosing_field([arm for arm in arms if is_typeddict(arm)], where)
+        _told_apart([arm for arm in arms if is_typeddict(arm)], where)
 
 
-def _choosing_field(tds: list[Any], where: str) -> str:
-    """The one field required in every TypedDict and a `Literal` in each,
-    its values disjoint between them: what tells the arms apart, on both
-    sides of the agreement."""
-    declared = [_declared(td) for td in tds]
-    candidates = [f for f in declared[0][0]
-                  if all(f in required and get_origin(hints.get(f)) is Literal
-                         for hints, required in declared)]
-    if len(candidates) != 1:
-        raise TAT_InternalError(f"{where}: TypedDict arms are told apart by one and the same"
-                                " required `Literal` field")
-    (field,) = candidates
-    values = [get_args(hints[field]) for hints, _ in declared]
-    if len({v for vs in values for v in vs}) != sum(len(vs) for vs in values):
-        raise TAT_InternalError(f"{where}: the arms' `{field}` values are not disjoint")
-    return field
+# An object arm as `_could_choose` reads it: its required fields and, by
+# declared field in declaration order, the field's `Literal` or `enum`
+# values, None where it has none.
+_Arm: TypeAlias = tuple[Collection[str], Mapping[str, Collection[Any] | None]]
+
+
+def _could_choose(arms: list[_Arm]) -> list[str]:
+    """The fields that could choose among object arms (MODULE_STRUCTURE
+    §4.4), in the first arm's order: every arm requires the field with
+    values, disjoint from every other arm's.  Exactly one is the choosing
+    field; none, and the arms are told apart by their fields.  The one
+    reading of registration, the agreement and the check."""
+    def chooses(field: str) -> bool:
+        values = [fields.get(field) for required, fields in arms if field in required]
+        sets = [set(v) for v in values if v is not None]
+        return len(sets) == len(arms) and len(set().union(*sets)) == sum(map(len, sets))
+    return [field for field in arms[0][1] if chooses(field)]
+
+
+def _typed_arm(td: Any) -> _Arm:
+    hints, required = _declared(td)
+    return required, {f: get_args(ann) if get_origin(ann) is Literal else None for f, ann in hints.items()}
+
+
+def _schema_arm(arm: JSON_Schema) -> _Arm:
+    """An object schema's arm: a property's `enum` as written, a `$ref` not
+    followed."""
+    return arm.get("required", ()), {f: p.get("enum") for f, p in arm["properties"].items()}
+
+
+def _told_apart(tds: list[Any], where: str) -> str | None:
+    """How a union's TypedDict arms are told apart, on both sides of the
+    agreement: the choosing field, the one field that could choose; or
+    None, by their fields — no field could choose, and of every two arms
+    one requires a field the other does not declare, so that no object's
+    fields are two arms', and a field both declare has one annotation in
+    both, so that what the arm checked says of it every arm declaring it
+    says."""
+    choosing = _could_choose([_typed_arm(td) for td in tds])
+    if len(choosing) == 1:
+        return choosing[0]
+    if choosing:
+        raise TAT_InternalError(f"{where}: TypedDict arms are told apart by one required `Literal` field of"
+                                f" disjoint values, not by several: {', '.join(f'`{f}`' for f in choosing)}")
+    for a, b in itertools.combinations(tds, 2):
+        (hints_a, required_a), (hints_b, required_b) = _declared(a), _declared(b)
+        if not (required_a - hints_b.keys() or required_b - hints_a.keys()):
+            why = "neither of the two requires a field the other does not declare"
+        else:
+            differing = [f for f, ann in hints_a.items() if f in hints_b and ann != hints_b[f]]
+            if not differing:
+                continue
+            why = f"they declare `{differing[0]}` differently"
+        raise TAT_InternalError(f"{where}: `{a.__name__}` and `{b.__name__}` cannot be told apart: no required"
+                                " `Literal` field of disjoint values chooses among the arms, and " + why)
+    return None
 
 
 def _list_item(ann: Any) -> tuple[Any, bool] | None:
@@ -721,14 +762,6 @@ def _validate_construct_schema(cls: type[Node]) -> None:
                            " top-level `children`")
 
 
-def _required_enum_fields(arms: list[JSON_Schema]) -> list[str]:
-    """The fields every object arm requires and declares with an `enum`, in
-    the first arm's order — the schema side of `_choosing_field`: one field
-    when the arms are told apart."""
-    return [f for f in arms[0]["properties"]
-            if all(f in arm.get("required", ()) and "enum" in arm["properties"].get(f, {}) for arm in arms)]
-
-
 @dataclass(frozen=True)
 class _Agreement:
     """The two schemas held to each other at every depth (PLUGIN_SYSTEM §5),
@@ -788,8 +821,8 @@ class _Agreement:
 
     def union(self, arms: list[JSON_Schema], ann: Any, where: str) -> None:
         """The `anyOf`'s arms and the union's pair one for one: by JSON
-        type, as many of each on both sides, and objects by the values of
-        the choosing field."""
+        type, as many of each on both sides, and objects as they are told
+        apart (`told_apart`)."""
         if get_origin(ann) not in (Union, UnionType):
             raise self.disagree(where, f"an `anyOf` against {ann!r}")
         by_type: dict[str, list[JSON_Schema]] = {}
@@ -812,23 +845,33 @@ class _Agreement:
                 self.told_apart(schema_arms, typed_arms, where)
 
     def told_apart(self, arms: list[JSON_Schema], typed_arms: list[Any], where: str) -> None:
-        """Objects among objects: the one field every arm requires with an
-        `enum` is the TypedDicts' choosing field, and the arms' value sets
-        are the TypedDicts' `Literal` value sets, one for one."""
-        field = _choosing_field(typed_arms, where)
+        """Objects among objects: the fields that could choose are the same
+        on both sides, so that the check reads the schema as registration
+        read the TypedDicts; then the arms pair one for one — told apart
+        by a choosing field, by its value sets; by their fields, by the
+        sets of fields they declare."""
+        field = _told_apart(typed_arms, where)
         resolved = [_resolved(arm, self.defs) for arm in arms]
-        choosing = _required_enum_fields(resolved)
-        if choosing != [field]:
+        choosing = _could_choose([_schema_arm(r) for r in resolved])
+        if choosing != ([field] if field else []):
             raise self.disagree(where, f"the `anyOf`'s objects are told apart by {choosing},"
-                                       f" the union's TypedDicts by `{field}`")
-        by_values = {frozenset(get_args(_declared(td)[0][field])): td for td in typed_arms}
-        arm_values = [frozenset(r["properties"][field]["enum"]) for r in resolved]
-        if Counter(arm_values) != Counter(by_values.keys()):
-            shown = [sorted(map(str, values)) for values in arm_values]
-            raise self.disagree(where, f"the `anyOf` arms' `{field}` values {sorted(shown)} against the"
-                                       f" union's {sorted(sorted(values) for values in by_values)}")
-        for arm, values in zip(arms, arm_values):
-            self.agree(arm, by_values[values], f"{where}<{field}={'|'.join(sorted(values))}>")
+                                       f" the union's TypedDicts by {f'`{field}`' if field else 'their fields'}")
+        if field:
+            what = f"`{field}` values"
+            keys = [frozenset(r["properties"][field]["enum"]) for r in resolved]
+            typed = {frozenset(get_args(_declared(td)[0][field])): td for td in typed_arms}
+            labels = [f"{field}={'|'.join(sorted(key))}" for key in keys]
+        else:
+            what = "fields"
+            keys = [frozenset(r["properties"]) for r in resolved]
+            typed = {frozenset(_declared(td)[0]): td for td in typed_arms}
+            labels = [",".join(r["properties"]) for r in resolved]
+        if Counter(keys) != Counter(typed.keys()):
+            shown = sorted(sorted(map(str, key)) for key in keys)
+            raise self.disagree(where, f"the `anyOf` arms' {what} {shown} against the"
+                                       f" union's {sorted(sorted(key) for key in typed)}")
+        for arm, key, label in zip(arms, keys, labels):
+            self.agree(arm, typed[key], f"{where}<{label}>")
 
 
 # --- the input layer (MODULE_STRUCTURE §4.4) ------------------------------------
@@ -1072,12 +1115,11 @@ class _Check:
     def arm(self, value: Any, arms: list[JSON_Schema], holder: str, path: str) -> JSON_Schema:
         """The arm of an `anyOf` the value is checked against: by its JSON
         type — of no arm's, `must be` the arms' distinct types, each once,
-        in the schema's order; among objects told apart by a required
-        `enum` field, the one every arm requires with an `enum`: a field
-        none of them declares first, `UnexpectedField` over all their
-        fields in the order they first appear, then the choosing field
-        missing, then its value outside every arm, `must be one of` all
-        their values."""
+        in the schema's order; among objects, a field none of them
+        declares first, `UnexpectedField` over all their fields in the
+        order they first appear; then, told apart by a choosing field, that
+        field missing, then its value outside every arm, `must be one of`
+        all their values; told apart by their fields, `_arm_by_fields`."""
         fitting = [arm for arm in arms if _fits(value, arm["type"])]
         if not fitting:
             raise InvalidField(path, _must_be([arm["type"] for arm in arms]))
@@ -1085,7 +1127,10 @@ class _Check:
             return fitting[0]
         declared = list(dict.fromkeys(field for arm in fitting for field in arm["properties"]))
         _check_names(declared, (), holder, value, path + ".")
-        choosing, = _required_enum_fields(fitting)
+        could_choose = _could_choose([_schema_arm(arm) for arm in fitting])
+        if not could_choose:
+            return _arm_by_fields(value, fitting, holder, path)
+        choosing, = could_choose
         if choosing not in value:
             raise MissingField(holder, f"{path}.{choosing}")
         for arm in fitting:
@@ -1093,6 +1138,34 @@ class _Check:
                 return arm
         raise InvalidField(f"{path}.{choosing}",
                            _one_of([v for arm in fitting for v in arm["properties"][choosing]["enum"]]))
+
+
+def _arm_by_fields(value: Mapping[str, Any], arms: list[JSON_Schema], holder: str, path: str) -> JSON_Schema:
+    """The arm an object is checked against among arms told apart by their
+    fields (MODULE_STRUCTURE §4.4), every field it carries declared by some
+    arm: of the arms declaring all of them, the one whose required fields
+    it carries all — at most one.  No arm declaring them all,
+    `IncompatibleFields` over fields of the object no arm declares
+    together, none of them to spare; none complete, `MissingField` for the
+    first required field each of those arms lacks, each once."""
+    def declaring(fields: Iterable[str]) -> list[JSON_Schema]:
+        return [arm for arm in arms if all(f in arm["properties"] for f in fields)]
+    taken = declaring(value)
+    if not taken:
+        together = list(value)
+        for field in reversed(list(value)):
+            rest = [f for f in together if f != field]
+            if not declaring(rest):
+                together = rest
+        raise IncompatibleFields(path, together)
+    lacking = []
+    for arm in taken:
+        lacks = [f for f in arm["properties"] if f in arm.get("required", ()) and f not in value]
+        if not lacks:
+            return arm
+        lacking.append(f"{path}.{lacks[0]}")
+    field, *alternatives = dict.fromkeys(lacking)
+    raise MissingField(holder, field, alternatives)
 
 
 def _check_names(declared: Collection[str], required: Collection[str], holder: str,

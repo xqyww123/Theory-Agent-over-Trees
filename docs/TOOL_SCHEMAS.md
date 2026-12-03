@@ -75,7 +75,8 @@ leaf construct (`UnexpectedChildren`), `GivenLater` where the class
 declares `children` aside, on `amend`'s first construct too
 (MCP_SPECIFICATION §3.1); and every construct's fields against
 its class's construct schema (`UnexpectedField`, `MissingField`,
-`InvalidField`), which the schema already enforces for a client that
+`IncompatibleFields`, `InvalidField`), which the schema already
+enforces for a client that
 validates it.
 
 ## 2. `move` *(decided 2026-09-04)*

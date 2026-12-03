@@ -186,19 +186,30 @@ TAT_Error                     two framework-written fields: raw_ast_path (§5), 
 │  │                          of_tool, written after the raise only when
 │  │                          `check_call` read a tool's schema
 │  │                          (§4's shape): the holder is a tool,
-│  │                          the fields its arguments, and the three shape
-│  │                          errors' sentences say so (TOOL_SCHEMAS §4)
+│  │                          the fields its arguments, and the sentences
+│  │                          of MissingField, UnexpectedField and
+│  │                          InvalidField say so (TOOL_SCHEMAS §4)
 │  ├─ MalformedRawAST         missing_kind — an object with no `kind`, or
 │  │                          not an object at all                [framework]
 │  ├─ UnknownKind             kind, available_kinds               [framework]
-│  ├─ MissingField            holder, field — derived from the class's
-│  │                          construct schema or the tool's schema, before
-│  │                          a gen                               [framework]
+│  ├─ MissingField            holder, field, alternatives — derived from
+│  │                          the class's construct schema or the tool's
+│  │                          schema, before a gen; alternatives are
+│  │                          further fields any one of which would do as
+│  │                          well, where several of a union's arms, told
+│  │                          apart by their fields, declare every field
+│  │                          the object carries
+│  │                          (MODULE_STRUCTURE §4.4)             [framework]
 │  ├─ UnexpectedField         holder, holder_is_top, field, takes — a field
 │  │                          the class does not declare; holder is the
 │  │                          kind or the tool (holder_is_top), or a nested
 │  │                          container's path.  Schema-derived like
 │  │                          MissingField, its dual              [framework]
+│  ├─ IncompatibleFields      holder, fields — fields of one object that
+│  │                          no arm of its union declares together;
+│  │                          holder is the object's path.  Schema-derived
+│  │                          like MissingField; never a tool call's,
+│  │                          whose schema holds no union         [framework]
 │  └─ InvalidField            field, reason — schema-derived like
 │                             MissingField; also `Session.gen`'s and
 │                             `Theory.gen`'s (node_classes/
