@@ -361,9 +361,9 @@ def test_opening_line_above_prefixed_cause():
 
 def test_incompatible_fields():
     check(IncompatibleFields(holder="components[0]", fields=["type", "concept"]),
-          "The `components[0]` cannot have fields `type` and `concept` together.")
+          "`components[0]` cannot have fields `type` and `concept` together.")
     assert (str(IncompatibleFields(holder="x", fields=["a", "b", "c"]))
-            == "The `x` cannot have fields `a`, `b` and `c` together.")
+            == "`x` cannot have fields `a`, `b` and `c` together.")
 
 
 # --- the hierarchy's shape (EXCEPTIONS.md §1, §3) ---------------------------

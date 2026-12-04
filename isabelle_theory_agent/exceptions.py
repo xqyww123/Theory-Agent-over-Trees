@@ -302,7 +302,7 @@ class IncompatibleFields(RawASTError):
         self.fields = list(fields)       # two or more, in the object's order
 
     def _cause(self) -> str:
-        return f"The `{self.holder}` cannot have fields {series([f'`{f}`' for f in self.fields], 'and')} together."
+        return f"`{self.holder}` cannot have fields {series([f'`{f}`' for f in self.fields], 'and')} together."
 
 
 # ---------------------------------------------------------------------------

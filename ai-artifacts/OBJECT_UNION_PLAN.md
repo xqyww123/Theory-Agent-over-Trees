@@ -52,7 +52,9 @@ was submitted with.
 - D2 (2026-12-03) The session "TAT framework" does the framework's side;
   the plan is written and reviewed before anything changes.
 - D3 (2026-12-03) The sentence for an object mixing fields of different
-  arms: ``The `components[0]` cannot have fields `type` and `concept` together.``
+  arms: `` `components[0]` cannot have fields `type` and `concept` together.``
+  It opens with the object's path and no article (2026-12-04), as
+  `UnexpectedField`'s sentence for a nested object does.
 - D4 (2026-12-03) Everything else in this plan is the session's to decide.
 
 ## 2. The rule at registration
@@ -184,7 +186,7 @@ optional):
 | `{"name": "add", "concept": "'a comm_group"}` | `ConceptStructure` |
 | `{"name": "x", "typ": "nat"}` | `` `components[0]` has no field `typ`; it takes `name`, `type`, `syntax`, `concept`, `where`. `` |
 | `{"nmae": "x", "concept": "'a monoid"}` | `` `components[0]` has no field `nmae`; it takes `name`, `type`, `syntax`, `concept`, `where`. `` |
-| `{"name": "x", "type": "nat", "concept": "'a monoid"}` | `` The `components[0]` cannot have fields `type` and `concept` together. `` |
+| `{"name": "x", "type": "nat", "concept": "'a monoid"}` | `` `components[0]` cannot have fields `type` and `concept` together. `` |
 | `{"name": "x", "where": []}` | `` A `concept` needs the field `components[0].concept`. `` |
 | `{}` | `` A `concept` needs the field `components[0].name`. `` |
 | `"x"` | `` The field `components[0]` must be an object. `` |
@@ -205,9 +207,9 @@ since a tool's schema admits no `anyOf`; neither has a form for one.
 - **S1**, the owner's (D3), of a new exception `IncompatibleFields(holder,
   fields)`, the holder the object's path, one form for any number of
   fields:
-  - two fields: ``The `components[0]` cannot have fields `type` and `concept` together.``
+  - two fields: `` `components[0]` cannot have fields `type` and `concept` together.``
   - three or more (possible only with three or more object arms):
-    ``The `x` cannot have fields `a`, `b` and `c` together.``
+    `` `x` cannot have fields `a`, `b` and `c` together.``
 - **S2**, `MissingField` naming several fields:
   - two: ``A `concept` needs the field `components[0].type` or `components[0].concept`.``
   - three or more: ``A `concept` needs the field `x.a`, `x.b` or `x.c`.``
@@ -316,7 +318,7 @@ Edited by hand, to say what §2–§5 say:
 - `docs/RENDER_BASELINES.md` §2: `MissingField`'s form S2, with the
   example ``A `concept` needs the field `components[0].type` or `components[0].concept`.``;
   `IncompatibleFields` and S1, with the owner's line as the example,
-  ``The `components[0]` cannot have fields `type` and `concept` together.``;
+  `` `components[0]` cannot have fields `type` and `concept` together.``;
   `UnexpectedField`'s clause "for a union told apart by a `Literal`
   field, before that field has chosen an arm" becomes "for a union of
   objects, before an arm is chosen".

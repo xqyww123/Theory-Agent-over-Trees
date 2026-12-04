@@ -137,7 +137,7 @@ with `and`, a comma between all but the last two (MODULE_STRUCTURE
 §4.4):
 
 ```
-The `components[0]` cannot have fields `type` and `concept` together.
+`components[0]` cannot have fields `type` and `concept` together.
 ```
 
 `InvalidName`, against the name grammar of MCP_SPECIFICATION §2 (the
