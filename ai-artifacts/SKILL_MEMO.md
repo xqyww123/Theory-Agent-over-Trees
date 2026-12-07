@@ -1,9 +1,10 @@
-# Memo for the SKILL files
+# Memo for TAT's own guidance
 
-What the SKILL files TAT will give its agents have to say. A list of
-points, each with where it was decided; no wording here is approved, and
-the SKILL files themselves are not written yet. Add a point when a
-decision produces something an agent must be told.
+What the guidance TAT gives its agents — its instructions and skills,
+registered through `TAT_instructions` and `TAT_skill` (PLUGIN_SYSTEM §1)
+— has to say. A list of points, each with where it was decided; no
+wording here is approved, and the guidance itself is not written yet.
+Add a point when a decision produces something an agent must be told.
 
 ## Must say
 
@@ -21,14 +22,14 @@ decision produces something an agent must be told.
 
 ## Candidates — what the agent directory design does to an agent
 
-Decided in LOGGING_DECISIONS.md and CLIENT_HOOKS.md §5; whether a SKILL
-file says each of them is not decided.
+Decided in LOGGING_DECISIONS.md and CLIENT_HOOKS.md §5; whether the
+guidance says each of them is not decided.
 
 - The agent reads and writes files only inside the directory it was
   started in; the Isabelle sessions it works on are reached through TAT's
   tools alone, and their `.thy` files are not visible to it.
-- A file tool's write outside that directory, or to the client's own
-  files in it (`.mcp.json`, `.claude/`), is refused.
+- A write outside that directory, or to the files of the agent clients
+  in it (`.mcp.json`, `.claude`, `.codex`, `.agents`), is refused.
 - Programs installed among the user's files — an `isabelle` under `/home`
   among them — are not found by the agent's shell.
 - The shell has the network.

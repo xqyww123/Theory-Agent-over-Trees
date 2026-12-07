@@ -64,8 +64,8 @@ path under it holds something that is not a directory — a compile
 refuses it before it removes anything (COMPILATION.md §2, §7), and a
 conversation ends on it, or on a folder the system will not make, when
 a theory of that `Session` begins (MODULE_STRUCTURE §4.1) — a file
-`configure` writes for the agent client cannot be written
-(CLIENT_HOOKS.md), the port cannot be bound, the agent client that
+`configure` writes for the agent client cannot be written, or a file of
+a skill it copies cannot be read (CLIENT_HOOKS.md), the port cannot be bound, the agent client that
 connects states, in a request's `clientInfo`, a version lower than the
 one TAT's client facts were measured on, or one that cannot be read, or
 another client's name, or a request states no `clientInfo`, or, at an

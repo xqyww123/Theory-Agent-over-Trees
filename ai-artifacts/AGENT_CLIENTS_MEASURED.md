@@ -1377,6 +1377,144 @@ envelope in its `_meta`.
 - *measured* — Claude Code's TUI runs subagents in the background; Codex
   leaves `bwrap` processes behind.
 
+## Both clients: guidance channels (*measured* 2026-12-04 to 2026-12-07)
+
+Claude Code 2.1.336 and Codex 0.163.0, fake models, the settings and
+launch arguments TAT writes; the Codex facts on a skill's name, on who
+wins and on protection also on 0.174.0. Probes:
+`probes/guidance_claude_code/`, `probes/guidance_codex/`,
+`probes/guidance_rereview/`, `probes/rules_frontmatter/`. What TAT
+builds on them is CLIENT_HOOKS.md §2, §3, §5 and PLUGIN_SYSTEM §1.
+
+**Instructions.**
+
+- *measured* — Claude Code: an unscoped `.claude/rules/<name>.md` in the
+  agent directory reaches the main conversation's first request and
+  general-purpose, custom, workflow and fork subagents, not `Explore`
+  and not `Plan`; after a compaction it is read from the file again,
+  whole, in the main conversation and in a subagent; 120,000 characters
+  arrived whole. Each file is put after the line `Contents of <path>
+  (project instructions, checked into the codebase):`.
+- *measured* — Claude Code reads a rules file's frontmatter from a first
+  line `---` to the next `---` anywhere after it, even inside a line, and
+  drops it with no word in the debug log or on standard error, whatever
+  it holds, invalid YAML too; a `paths` in it keeps the file out of the
+  first request. An empty block, two lines `---` at the top, is dropped
+  and leaves the rest whole. With or without it the text is trimmed at
+  both ends, an HTML comment on a line of its own is deleted, and an
+  `@<path>` outside code naming an existing file adds that file as a
+  block of its own. *source* (the 2.1.336 binary): the pattern
+  `/^---\s*\n([\s\S]*?)---\s*\n?/`, tried when another `---` follows.
+- *measured* — Codex: `developer_instructions` in `.codex/config.toml`
+  reaches every thread's first request as a developer message and is
+  rebuilt after a compaction; 200,000 characters arrived whole. It takes
+  the place of the user's `developer_instructions`, in `config.toml` and
+  in a `-p` profile; a `-c developer_instructions=…` takes its place; in
+  every subagent a `subagent_developer_instructions` of the user's
+  `[features.multi_agent_v2]` takes its place unless the agent
+  directory's file sets that key too; an agent role of the user's whose
+  file gives `developer_instructions` puts the role's text in its place
+  in subagents spawned with it, a role named `default` in a subagent
+  spawned with no role and no history. The user's `AGENTS.md` loads
+  beside it.
+- *measured* — Channels not taken: MCP's `instructions` (Claude Code cuts
+  it at 4,096 characters and gives it to no subagent's first request;
+  Codex puts it among no first message); a hook's `additionalContext`
+  (about 10,000 characters, gone after a compaction); MCP prompts (no
+  model of either client can use them); Claude Code's
+  `--append-system-prompt` (no subagent has it); Codex's `AGENTS.md`
+  (a user message, cut at 32 KiB without a warning).
+
+**Skills.**
+
+- *measured* — Claude Code: `.claude/skills/<name>/SKILL.md`; every kind
+  of agent, `Explore` and `Plan` too, has `- <name>: <description>`; the
+  `Skill` tool takes the name and returns the body whole (60,000
+  characters); after a compaction the list is rebuilt and a body read
+  is kept to its first 5,000 tokens; a description is cut at 1,536
+  characters; the list has 1% of the context window, shared with the
+  client's own skills and the user's. A file beside `SKILL.md` is
+  readable inside the agent directory.
+- *measured* — Claude Code, a skill's name: listed under the directory's
+  name, `<directory> (<name>)` when the frontmatter's differs; the
+  `Skill` tool takes either name, in the main conversation and in a
+  subagent. Letters of either case, digits, `-`, `_` and `.` are listed
+  and invocable, case mattering; a blank-like character, `<` or `>` hides
+  a frontmatter `name`, and two spaces in a directory's name leave the
+  skill unloaded, with no word; 65 characters are listed and invocable.
+  A user's own skill of the same name takes the place of the agent
+  directory's with no notice, and so does the agent directory's of a
+  bundled skill's name. Measured under `-p`.
+- *measured* — Codex: `.codex/skills/<name>/SKILL.md`; every thread has
+  `- <name>: <description> (file: <path>)` and reads the file with its
+  shell, about 10,000 tokens a read; a file beside `SKILL.md` is
+  readable; after a compaction the list is rebuilt and a body read is
+  dropped; a description is cut at 1,024 characters, and an empty, blank
+  or unparsable one drops the skill with an error on standard error
+  alone; the list has 2% of the context window, shared with the client's
+  own skills and the user's.
+- *measured* — Codex, a skill's name: listed under the frontmatter's
+  `name`, the directory's when there is none; the model acts on the path
+  in the list; any characters, runs of white space collapsed to one
+  space; over 64 characters the skill is dropped with no word to the
+  model; a user's skill of the same name is listed beside it, unmarked.
+- *measured* — Both clients read the frontmatter as YAML. Claude Code
+  ends a skill's frontmatter at any `---` after its first line, as it
+  ends a rules file's: a description holding `---` reaches its agents cut
+  there, with a parse error in the debug log alone (the code review's
+  probe, 2026-12-07).
+- *source* — Claude Code holds a skill it serves over MCP to the name
+  pattern `^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$`, the name equal to the
+  directory's (the 2.1.336 binary); Codex's own skill-creator validator
+  reads the frontmatter with `yaml.safe_load` and checks the same shape
+  (Codex 0.163.0's source).
+
+**Protection.**
+
+- *measured* — Claude Code in bypass mode: its shell rewrites, replaces
+  and deletes `.claude/rules/*.md`, the changed text loading at the next
+  compaction; `sandbox.filesystem.denyWrite` naming the agent
+  directory's `.claude` refuses it. With `denyWrite` on `.mcp.json`,
+  `.claude`, `.codex` and `.agents` the shell is refused on each, whether
+  `.codex` and `.agents` exist or not, nothing left on disk for an
+  absent one, and ordinary writes succeed. `denyWrite` does not reach
+  the file tools: TAT's guard alone refuses them. `.claude/.cc-writes/`
+  is made by Claude Code's main process, outside the sandbox.
+- *measured* — Codex: `.codex/` and `.agents/` are read-only to its
+  agents by themselves; with `"read"` on the four names under
+  `":workspace_roots"` the shell and `apply_patch` are refused on each,
+  present or absent, and ordinary writes succeed. A symbolic link at a
+  name so given refuses Codex's start (`cannot enforce sandbox read-only
+  path … because it crosses writable symlink`); for an absent one a
+  command leaves an empty regular file of mode 0444 at the name, a mount
+  point Codex does not remove. *source*: codex-rs/linux-sandbox/src/bwrap.rs.
+- *measured* — Without that protection an agent of one client writes the
+  other's files, in force at its next launch: `.codex/agents/default.toml`
+  takes TAT's instructions from Codex subagents spawned with no role and
+  no history; `.claude/settings.local.json` overrides `.claude/settings.json`.
+- *measured* — After a Codex conversation, Claude Code with the four
+  `denyWrite` entries launches and runs in an agent directory holding
+  Codex's empty `.git/`, and leaves empty entries of its own inside it
+  (`config.worktree`, `info/`, `branches/`, `worktrees/`, …); any
+  sandboxed command leaves an empty `.claude/.cc-writes/` in the agent
+  directory, with no git repository anywhere.
+- *measured* (the implementation, `probes/guidance_impl/REPORT.md`) —
+  TAT's real server classes and `configure` with two texts (one opening
+  with a line `---` and holding more) and one skill: the text arrives
+  whole on both clients in the main conversation's and a general-purpose
+  subagent's first requests and after each compaction; a skill's body is
+  read on both; every write to the four names is refused on both, in
+  Claude Code's bypass and default modes, the other client's files
+  present or absent, ordinary writes succeeding; a Claude Code launch
+  after a Codex conversation, and a Codex launch after links were left at
+  the four names, both work; a Codex subagent is started and interrupted
+  under `[features.multi_agent_v2] enabled = true`. Codex lists a skill as
+  `(file: r0/<name>/SKILL.md)`, after a line saying what `r0` stands for;
+  Codex 0.163.0 refuses a command holding `rm -f` before running it.
+
+Not measured: Claude Code's auto mode; a skill's name in Claude Code's
+interactive mode; whether a real model opens a skill unprompted.
+
 ## The other clients (*docs*)
 
 Gemini CLI: `AfterAgent` with `decision: deny` retries a turn with the

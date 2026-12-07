@@ -220,12 +220,11 @@ def paths(working_directory: Path) -> Iterator[Entry]:
     yield from under(working_directory, Path())
 
 
-def _create(path: Path, text: str) -> None:
+def _create(path: Path, content: str | bytes, mode: int = 0o666) -> None:
     """Create a file afresh, so that nothing still at the path, a link
-    included, is written through."""
-    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666), "w",
-                   encoding="utf-8", newline="\n") as file:
-        file.write(text)
+    included, is written through; a text in UTF-8, as it is."""
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "wb") as file:
+        file.write(content.encode("utf-8") if isinstance(content, str) else content)
 
 
 def identity(path: Path) -> tuple[int, int]:

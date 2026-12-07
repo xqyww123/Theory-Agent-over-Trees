@@ -6,6 +6,7 @@ HTTP client.  Run: python -m pytest test/test_mcp_server.py
 
 import asyncio
 import json
+import os
 import shlex
 import shutil
 import sys
@@ -27,11 +28,13 @@ from harness import (
 from isabelle_theory_agent import log, mcp, mcp_server, toplevel
 from isabelle_theory_agent.exceptions import (
     NodeNotFound, TAT_DisasterError, TAT_InternalError, TAT_StartupError)
+from isabelle_theory_agent.guard import CLIENT_FILE_NAMES
 from isabelle_theory_agent.jobs import Agent, Message, post
 from isabelle_theory_agent.mcp_server import (
     AGENTS, DOT_TAT, HOST, Claude_Code_Server, Codex_Server, TAT_Server, Tool, With_Trailer, _bind,
     agent_directory, resolver_entry, stopped, stopped_for, toml_string)
 from isabelle_theory_agent.model import CannotUseWorkingDirectory
+from isabelle_theory_agent.plugin import Guidance
 
 # The seven server lines, in document order; an eighth, a missing one or a
 # reordering fails here, an edited one fails the assertions below.
@@ -902,13 +905,14 @@ def working_directory(tmp_path: Path) -> Path:
     return path
 
 
-def configured(server_class: type[TAT_Server], working_directory: Path, monkeypatch) -> TAT_Server:
+def configured(server_class: type[TAT_Server], working_directory: Path, monkeypatch,
+               guidance: Guidance = Guidance()) -> TAT_Server:
     """`configure` under an interpreter whose path holds a space and both
     quotes, on a socket closed at once: the files alone are under test."""
     monkeypatch.setattr(sys, "executable", '/opt/my "python\'s"/bin/python3')
     with _bind(0) as sock:
         server = server_class(stand_ins.ending(), sock, [], {})
-        server.configure(working_directory)
+        server.configure(working_directory, guidance)
     return server
 
 
@@ -924,7 +928,8 @@ def test_configure_writes_claude_codes_files_and_the_scripts(working_directory, 
     server = configured(Claude_Code_Server, working_directory, monkeypatch)
     agents, scripts = working_directory / AGENTS, working_directory / DOT_TAT
     placeholders = {"<port>": str(server.port), "<python>": sys.executable,
-                    "<working directory>": str(working_directory)}
+                    "<working directory>": str(working_directory),
+                    "<agent directory>": str(agent_directory(working_directory))}
     mcp_json, settings = fenced_blocks(DOCS / "CLIENT_HOOKS.md", "2.")
     assert written(agents / ".mcp.json") == documented(mcp_json, placeholders)
     assert written(agents / ".claude" / "settings.json") == documented(settings, placeholders)
@@ -941,7 +946,7 @@ def test_configure_writes_claude_codes_files_and_the_scripts(working_directory, 
         f"{AGENTS}/.mcp.json", f"{AGENTS}/.claude/settings.json", f"{DOT_TAT}/hook.py", f"{DOT_TAT}/guard.py"]}
     (agents / "notes.md").write_text("an agent's")
     (agents / ".mcp.json").write_text("{}")
-    server.configure(working_directory)
+    server.configure(working_directory, Guidance())
     assert (agents / "notes.md").read_text() == "an agent's"
     assert written(agents / ".mcp.json") == documented(mcp_json, placeholders)
 
@@ -984,6 +989,229 @@ def test_configure_replaces_what_stands_at_its_names_and_writes_through_nothing(
     assert sorted(p.name for p in (users / ".codex").iterdir()) == ["config.toml"]
     for name in (".claude/settings.json", ".codex"):
         assert not (agents / name).is_symlink(), name
+
+
+INSTRUCTIONS = ('Write "x" — a back\\slash,\nthen a line break.', "Ünïcode, the second text.")
+JOINED = "\n\n".join(INSTRUCTIONS)
+
+
+def a_skill_source(directory: Path, name: str) -> Path:
+    """A skill's directory: `SKILL.md`, a file in a folder, an executable
+    script, a link to a file elsewhere and one to a folder elsewhere."""
+    source = directory / name
+    (source / "refs").mkdir(parents=True)
+    (source / "SKILL.md").write_text(f"---\nname: {name}\ndescription: d\n---\nThe body of {name}.\n")
+    (source / "refs" / "a.md").write_text("a reference\n")
+    (source / "run.sh").write_text("#!/bin/sh\n")
+    (source / "run.sh").chmod(0o755)
+    (directory / f"{name}-elsewhere.md").write_text("linked\n")
+    (source / "linked.md").symlink_to(directory / f"{name}-elsewhere.md")
+    (directory / f"{name}-shared").mkdir()
+    (directory / f"{name}-shared" / "s.md").write_text("shared\n")
+    (source / "shared").symlink_to(directory / f"{name}-shared")
+    return source
+
+
+def test_configure_writes_the_instructions(working_directory, monkeypatch):
+    """CLIENT_HOOKS §2, §3: the instructions joined by a blank line, as
+    `.claude/rules/TAT.md` after an empty frontmatter block and as Codex's
+    two keys, which TOML reads back as the same text, the rest of
+    `config.toml` as without them; none of it when there are none, one
+    left by an earlier launch removed."""
+    agents = working_directory / AGENTS
+    def config() -> dict[str, Any]:
+        """`config.toml` but the server entry, whose port each launch's own."""
+        read = tomllib.loads((agents / ".codex" / "config.toml").read_text())
+        del read["mcp_servers"]
+        return read
+    configured(Codex_Server, working_directory, monkeypatch)
+    bare = config()
+    assert bare["features"]["multi_agent_v2"] == {"enabled": True} and "developer_instructions" not in bare
+    for server_class in (Claude_Code_Server, Codex_Server):
+        configured(server_class, working_directory, monkeypatch, Guidance(INSTRUCTIONS))
+    assert (agents / ".claude" / "rules" / "TAT.md").read_text() == "---\n---\n" + JOINED
+    instructed = config()
+    assert instructed.pop("developer_instructions") == JOINED
+    assert instructed["features"]["multi_agent_v2"].pop("subagent_developer_instructions") == JOINED
+    assert instructed == bare
+    for server_class in (Claude_Code_Server, Codex_Server):
+        configured(server_class, working_directory, monkeypatch)
+    assert not (agents / ".claude" / "rules" / "TAT.md").exists()
+    assert config() == bare
+
+
+def test_configure_protects_the_files_of_the_agent_clients(tmp_path, working_directory, monkeypatch):
+    """CLIENT_HOOKS §5: on a working directory reached through a symbolic
+    link, Claude Code's `denyWrite` names each of the files of the agent
+    clients by the canonical agent directory's path, and Codex's profile
+    gives each `"read"` beside the agent directory's `"write"`."""
+    link = tmp_path / "link"
+    link.symlink_to(working_directory)
+    for server_class in (Claude_Code_Server, Codex_Server):
+        configured(server_class, link, monkeypatch)
+    agents = working_directory / AGENTS
+    settings = json.loads((agents / ".claude" / "settings.json").read_text())
+    assert settings["sandbox"]["filesystem"]["denyWrite"] == [
+        str(agent_directory(working_directory) / name) for name in (".mcp.json", ".claude", ".codex", ".agents")]
+    assert agent_directory(working_directory) == agents.resolve() != link / AGENTS
+    config = tomllib.loads((agents / ".codex" / "config.toml").read_text())
+    assert config["permissions"]["tat-agent"]["filesystem"][":workspace_roots"] == {
+        ".": "write", ".mcp.json": "read", ".claude": "read", ".codex": "read", ".agents": "read"}
+    assert CLIENT_FILE_NAMES == (".mcp.json", ".claude", ".codex", ".agents")
+
+
+@pytest.mark.parametrize("server_class", [Claude_Code_Server, Codex_Server])
+def test_configure_writes_the_skills_whole(tmp_path, working_directory, monkeypatch, server_class):
+    """CLIENT_HOOKS §2, §3: each skill's regular files, links followed,
+    under the client's skills directory, an executable one executable; the
+    `configured` record lists them; a skill of an earlier launch is gone,
+    and a link or a file at the skills directory is replaced, a link's
+    target untouched; no skills, no directory."""
+    sources = tmp_path / "sources"
+    alpha, beta = a_skill_source(sources, "alpha"), a_skill_source(sources, "beta")
+    agents = working_directory / AGENTS
+    skills = agents / server_class.skills_directory
+    configured(server_class, working_directory, monkeypatch, Guidance(skills={"alpha": alpha}))
+    for file in ("SKILL.md", "refs/a.md", "run.sh", "linked.md", "shared/s.md"):
+        assert (skills / "alpha" / file).read_bytes() == (alpha / file).read_bytes(), file
+        assert not (skills / "alpha" / file).is_symlink() and not (skills / "alpha" / file).parent.is_symlink()
+    assert os.access(skills / "alpha" / "run.sh", os.X_OK) and not os.access(skills / "alpha" / "SKILL.md", os.X_OK)
+    [record] = stand_ins.records("conversation")
+    assert [f for f in record["data"]["files"] if "/skills/" in f] == [
+        f"{AGENTS}/{server_class.skills_directory}/alpha/{file}"
+        for file in ("SKILL.md", "linked.md", "run.sh", "refs/a.md", "shared/s.md")]
+    configured(server_class, working_directory, monkeypatch, Guidance(skills={"beta": beta}))
+    assert sorted(p.name for p in skills.iterdir()) == ["beta"]
+    users = tmp_path / "users-skills"
+    (users / "mine").mkdir(parents=True)
+    (users / "mine" / "SKILL.md").write_text("the user's")
+    shutil.rmtree(skills)
+    skills.symlink_to(users)
+    configured(server_class, working_directory, monkeypatch, Guidance(skills={"alpha": alpha}))
+    assert not skills.is_symlink() and sorted(p.name for p in skills.iterdir()) == ["alpha"]
+    assert (users / "mine" / "SKILL.md").read_text() == "the user's"
+    shutil.rmtree(skills)
+    skills.write_text("an agent's")
+    configured(server_class, working_directory, monkeypatch, Guidance(skills={"alpha": alpha}))
+    assert (skills / "alpha" / "SKILL.md").is_file()
+    configured(server_class, working_directory, monkeypatch)
+    assert not skills.exists()
+
+
+def test_a_skill_of_read_only_files_is_written_again(tmp_path, working_directory, monkeypatch):
+    """A skill whose source folders are mode 0555 and files 0444, written
+    twice: the copies are TAT's own files, writable by their owner."""
+    source = a_skill_source(tmp_path, "locked")
+    for path in (source / "SKILL.md", source / "refs" / "a.md", tmp_path / "locked-elsewhere.md"):
+        path.chmod(0o444)
+    for folder in (source / "refs", source):
+        folder.chmod(0o555)
+    try:
+        for _ in range(2):
+            configured(Claude_Code_Server, working_directory, monkeypatch, Guidance(skills={"locked": source}))
+        copy = working_directory / AGENTS / ".claude" / "skills" / "locked"
+        assert os.access(copy / "SKILL.md", os.W_OK) and os.access(copy / "refs", os.W_OK)
+    finally:
+        for folder in (source, source / "refs"):
+            folder.chmod(0o755)
+
+
+@pytest.mark.parametrize("server_class", [Claude_Code_Server, Codex_Server])
+def test_a_skill_file_configure_cannot_read_is_a_startup_error(
+        tmp_path, working_directory, monkeypatch, server_class):
+    """MODULE_STRUCTURE §4.6: a dangling link in a skill's directory is
+    refused before anything in the agent directory changes."""
+    source = a_skill_source(tmp_path, "alpha")
+    configured(server_class, working_directory, monkeypatch, Guidance(INSTRUCTIONS, {"alpha": source}))
+    agents = working_directory / AGENTS
+    before = sorted((p.relative_to(agents), p.read_bytes() if p.is_file() else None) for p in agents.rglob("*"))
+    (source / "gone.md").symlink_to(tmp_path / "nowhere")
+    with pytest.raises(TAT_StartupError) as refused:
+        configured(server_class, working_directory, monkeypatch, Guidance(skills={"alpha": source}))
+    assert str(refused.value) == f"TAT cannot read {source / 'gone.md'}: No such file or directory"
+    assert sorted((p.relative_to(agents), p.read_bytes() if p.is_file() else None)
+                  for p in agents.rglob("*")) == before
+
+
+def test_configure_reaches_every_name_through_real_folders_only(tmp_path, working_directory, monkeypatch):
+    """CLIENT_HOOKS §5: a link left at `.claude` or `.codex` is unlinked,
+    never followed, with skills and without, with instructions and without:
+    what the user's folders hold stays; so is the empty read-only file
+    Codex leaves at `.claude`; a symbolic link at a name of the files of
+    the agent clients, a dangling one among them, is unlinked by either
+    client's launch."""
+    users = tmp_path / "users"
+    for path in (".claude/skills/mine/SKILL.md", ".claude/rules/TAT.md", ".codex/skills/mine/SKILL.md"):
+        (users / path).parent.mkdir(parents=True, exist_ok=True)
+        (users / path).write_text("the user's")
+    source = a_skill_source(tmp_path / "sources", "alpha")
+    agents = working_directory / AGENTS
+    agents.mkdir()
+    def cleared(path: Path) -> Path:
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
+        return path
+    for guidance in (Guidance(), Guidance(INSTRUCTIONS, {"alpha": source})):
+        for server_class, name in ((Claude_Code_Server, ".claude"), (Codex_Server, ".codex")):
+            cleared(agents / name).symlink_to(users / name)
+            configured(server_class, working_directory, monkeypatch, guidance)
+            assert (agents / name).is_dir() and not (agents / name).is_symlink()
+    assert all(p.read_text() == "the user's" for p in users.rglob("*") if p.is_file())
+    assert len([p for p in users.rglob("*") if p.is_file()]) == 3
+
+    for guidance in (Guidance(), Guidance(skills={"alpha": source})):
+        cleared(agents / ".claude").write_text("")
+        (agents / ".claude").chmod(0o444)
+        configured(Claude_Code_Server, working_directory, monkeypatch, guidance)
+        assert (agents / ".claude" / "settings.json").is_file()
+        assert (agents / ".claude" / "skills" / "alpha" / "SKILL.md").is_file() == bool(guidance.skills)
+
+    for server_class, written_by_it in ((Claude_Code_Server, {".mcp.json", ".claude"}), (Codex_Server, {".codex"})):
+        for name in CLIENT_FILE_NAMES:
+            cleared(agents / name).symlink_to(users / name if name in (".claude", ".codex") else tmp_path / "nowhere")
+        configured(server_class, working_directory, monkeypatch)
+        for name in CLIENT_FILE_NAMES:
+            assert not (agents / name).is_symlink(), (server_class.name, name)
+            assert (agents / name).exists() == (name in written_by_it), (server_class.name, name)
+    assert len([p for p in users.rglob("*") if p.is_file()]) == 3
+
+
+@pytest.mark.parametrize("server_class", [Claude_Code_Server, Codex_Server])
+def test_configure_follows_a_link_at_the_agent_directory_itself(
+        tmp_path, working_directory, monkeypatch, server_class):
+    """A symbolic link at `TAT.agents` itself, which the user may make, is
+    followed by the removal as by the writes: a launch without guidance
+    leaves none of an earlier launch's in the link's target."""
+    target = tmp_path / "agents elsewhere"
+    target.mkdir()
+    (working_directory / AGENTS).symlink_to(target)
+    source = a_skill_source(tmp_path / "sources", "alpha")
+    configured(server_class, working_directory, monkeypatch, Guidance(INSTRUCTIONS, {"alpha": source}))
+    assert (target / server_class.skills_directory / "alpha" / "SKILL.md").is_file()
+    configured(server_class, working_directory, monkeypatch)
+    assert not (target / server_class.skills_directory).exists()
+    assert not (target / ".claude" / "rules" / "TAT.md").exists()
+    assert (working_directory / AGENTS).is_symlink()
+
+
+@pytest.mark.parametrize("server_class", [Claude_Code_Server, Codex_Server])
+def test_what_configure_cannot_remove_is_a_startup_error_naming_its_path(
+        tmp_path, working_directory, monkeypatch, server_class):
+    """MODULE_STRUCTURE §4.6: a folder below the skills directory that
+    cannot be emptied refuses the launch with the skills directory's path."""
+    source = a_skill_source(tmp_path / "sources", "alpha")
+    configured(server_class, working_directory, monkeypatch, Guidance(skills={"alpha": source}))
+    skills = working_directory / AGENTS / server_class.skills_directory
+    locked = skills / "alpha" / "refs"
+    locked.chmod(0o555)
+    try:
+        with pytest.raises(TAT_StartupError) as refused:
+            configured(server_class, working_directory, monkeypatch)
+        assert str(refused.value) == f"TAT cannot write {skills}: Permission denied"
+    finally:
+        locked.chmod(0o755)
 
 
 @pytest.mark.parametrize("planted, reason", [(AGENTS, "File exists"), (f"{AGENTS}/.mcp.json/", "Is a directory")],

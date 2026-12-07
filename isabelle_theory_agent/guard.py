@@ -13,7 +13,10 @@ import sys
 
 WRITE_TOOLS = {"Write", "Edit", "NotebookEdit", "MultiEdit"}
 LAUNCH_TOOLS = {"Agent", "Task"}
-CLIENTS_FILES = "TAT does not allow changing the agent client's own files."
+# the files of the agent clients in the agent directory, which no agent of
+# either client changes (CLIENT_HOOKS.md §5); the server classes read it here
+CLIENT_FILE_NAMES = (".mcp.json", ".claude", ".codex", ".agents")
+CLIENTS_FILES = "TAT does not allow changing the files of the agent clients."
 WORKTREES = "TAT does not allow git worktrees. Start the subagent without worktree isolation."
 ALLOW = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}}
 
@@ -42,7 +45,8 @@ def hook_of(payload: dict) -> str | None:
 
 def write_judged(agent_directory: str, tool_input: dict) -> dict:
     """The one rule: the path, absolute, made canonical, lies inside the
-    agent directory and is neither `.mcp.json` nor under `.claude/`."""
+    agent directory and is none of the files of the agent clients, nor
+    below one."""
     path = tool_input.get("file_path") or tool_input.get("notebook_path")
     if not isinstance(path, str) or not os.path.isabs(path):
         return deny(outside(agent_directory))
@@ -50,7 +54,7 @@ def write_judged(agent_directory: str, tool_input: dict) -> dict:
     if not canonical.startswith(agent_directory + os.sep):
         return deny(outside(agent_directory))
     relative = os.path.relpath(canonical, agent_directory)
-    if relative == ".mcp.json" or relative == ".claude" or relative.startswith(".claude" + os.sep):
+    if relative.split(os.sep, 1)[0] in CLIENT_FILE_NAMES:
         return deny(CLIENTS_FILES)
     return ALLOW
 

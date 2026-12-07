@@ -56,7 +56,7 @@ def test_the_schema_and_the_descriptions_are_the_documents(monkeypatch):
     expected["$defs"] = statement.STATEMENT_DEFS
     assert Theorem.construct_schema == expected
     assert list(theorem.KINDS) == ["lemma", "theorem", "corollary", "proposition"]
-    monkeypatch.setitem(plugin.imports, "Other.Thy", __name__)        # another package's: not the plugin's
+    monkeypatch.setattr(plugin, "imports", [*plugin.imports, (__name__, "Other.Thy")])   # another package's: not the plugin's
     loaded = plugin.load(["isabelle_theory_agent.std"])
     assert loaded.imports == ("TAT_Std.TAT_Std",) and loaded.kinds["lemma"] is Theorem
     long = fenced_lines(TH, "3.")

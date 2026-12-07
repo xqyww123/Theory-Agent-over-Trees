@@ -36,6 +36,7 @@ from isabelle_theory_agent.mcp_server import (
     AGENTS, INTERRUPTION_DENIED, SANDBOX_STATE, SAVES_NO_TRANSCRIPT, TOOL_PREFIX, Claude_Code_Server,
     ClientRefused, Codex_Server, Interruption, Tool, boundary_before_announcement,
     post_compact_without_boundary, sandbox_is_the_profile)
+from isabelle_theory_agent.plugin import Guidance
 from test_jobs import Checked, report
 from test_mcp import Block, asked, forest
 from test_mcp_server import (
@@ -245,7 +246,7 @@ def test_the_main_conversation_and_a_subagent_are_two_agents_on_each_client(
         subagent_file(transcript_path, CC_SUBAGENT)
         async with serving(free_port(), bodies.tools(), server_class=server_class) as (server, serve), \
                 client(server.url, era, info(server_class), announcing=False) as session:
-            server.configure(tmp_path)
+            server.configure(tmp_path, Guidance())
             url = hook_url(server.url)
             for r in (await post_hook(url, payload("echo", "id-main", transcript_path=transcript_path)),
                       await post_hook(url, payload("echo", "id-sub", agent_id=subagent,
@@ -342,12 +343,12 @@ def test_the_path_answers_503_while_ending_and_500_on_a_bug_and_ignores_other_ho
 
 
 @pytest.mark.parametrize("server_class, name, version, served", [
-    (Claude_Code_Server, "claude-code", "2.1.316", True), (Claude_Code_Server, "claude-code", "2.1.320", True),
+    (Claude_Code_Server, "claude-code", "2.1.336", True), (Claude_Code_Server, "claude-code", "2.1.340", True),
     (Claude_Code_Server, "claude-code", "3.0.0-beta", True),
-    (Claude_Code_Server, "claude-code", "2.1.315", False), (Claude_Code_Server, "claude-code", "2.1", False),
-    (Claude_Code_Server, "claude-code", "dev", False), (Claude_Code_Server, "codex-mcp-client", "2.1.316", False),
+    (Claude_Code_Server, "claude-code", "2.1.335", False), (Claude_Code_Server, "claude-code", "2.1", False),
+    (Claude_Code_Server, "claude-code", "dev", False), (Claude_Code_Server, "codex-mcp-client", "2.1.336", False),
     (Codex_Server, "codex-mcp-client", "0.163.0", True), (Codex_Server, "codex-mcp-client", "0.162.9", False),
-    (Codex_Server, "claude-code", "2.1.316", False)])
+    (Codex_Server, "claude-code", "2.1.336", False)])
 def test_the_client_info_check(server_class, name, version, served, era):
     """CONSTRUCT_INTERACTION §8; MODULE_STRUCTURE §4.6: every request is
     checked, its `clientInfo` — the name against the one the subclass
@@ -526,7 +527,7 @@ def test_the_codex_sandbox_check(tmp_path, policy, era):
     async def scenario():
         bodies = Bodies()
         async with serving(free_port(), bodies.tools(), server_class=Codex_Server) as (server, serve):
-            server.configure(tmp_path)
+            server.configure(tmp_path, Guidance())
             accepting = hold_accepting(server)
             async with client(server.url, era, info(Codex_Server), announcing=False) as session:
                 url = hook_url(server.url)
@@ -1022,7 +1023,7 @@ def test_codex_compaction_hooks_clear_the_named_threads_set_and_are_answered_not
         bodies = Bodies()
         async with serving(free_port(), bodies.tools(), server_class=Codex_Server) as (server, serve), \
                 client(server.url, era, info(Codex_Server), announcing=False) as session:
-            server.configure(tmp_path)
+            server.configure(tmp_path, Guidance())
             url = hook_url(server.url)
             for call_id, thread in (("c1", CX_SESSION), ("c2", CX_SUBAGENT)):
                 await post_hook(url, codex("echo", call_id, None if thread == CX_SESSION else thread))
@@ -1285,7 +1286,7 @@ def test_codex_s_stop_and_interruption_are_judged_end_to_end(tmp_path, era):
         bodies = Bodies()
         async with serving(free_port(), bodies.tools(), server_class=Codex_Server) as (server, serve), \
                 client(server.url, era, info(Codex_Server), announcing=False) as session:
-            server.configure(tmp_path)
+            server.configure(tmp_path, Guidance())
             url = hook_url(server.url)
             for call_id, thread in (("c1", CX_SESSION), ("c2", CX_SUBAGENT)):
                 await post_hook(url, codex("echo", call_id, None if thread == CX_SESSION else thread))
@@ -1377,7 +1378,7 @@ def test_a_codex_announcement_without_agent_type_is_an_announcement(tmp_path, er
         bodies = Bodies()
         async with serving(free_port(), bodies.tools(), server_class=Codex_Server) as (server, serve), \
                 client(server.url, era, info(Codex_Server), announcing=False) as session:
-            server.configure(tmp_path)
+            server.configure(tmp_path, Guidance())
             payload = {k: v for k, v in codex("echo", "c1", CX_SUBAGENT).items() if k != "agent_type"}
             r = await post_hook(hook_url(server.url), payload)
             assert r.status_code == 200 and answers()[-1] == ("announcement", 200)
@@ -1420,7 +1421,7 @@ def test_an_unannounced_call_ends_the_conversation_on_codex(tmp_path, case, era)
         bodies = Bodies()
         async with serving(free_port(), bodies.tools(), server_class=Codex_Server) as (server, serve), \
                 client(server.url, era, info(Codex_Server), announcing=False) as session:
-            server.configure(tmp_path)
+            server.configure(tmp_path, Guidance())
             url = hook_url(server.url)
             meta = codex_meta("c9", CX_SESSION, tmp_path)
             if case == "no thread id":

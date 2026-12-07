@@ -19,12 +19,14 @@ import json
 import os
 import re
 import shlex
+import shutil
 import socket
+import stat
 import sys
 import time
 from collections import deque
-from collections.abc import Callable, Coroutine, Iterable, Mapping
-from contextlib import AsyncExitStack
+from collections.abc import Callable, Coroutine, Iterable, Iterator, Mapping
+from contextlib import AsyncExitStack, contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -42,10 +44,11 @@ from mcp.server.transport_security import TransportSecurityMiddleware, Transport
 
 from .compile import _create, _is_folder
 from .exceptions import TAT_DisasterError, TAT_Error, TAT_InternalError, TAT_StartupError
-from .guard import ALLOW
+from .guard import ALLOW, CLIENT_FILE_NAMES
 from .jobs import Agent, blocked_reason, deliver, standing, standings, waiting
 from .log import Judged, Learned_From, Log, current_agent, current_call
 from .model import CannotUseWorkingDirectory, Forest, JSON_Schema
+from .plugin import Guidance
 
 HOST = "127.0.0.1"
 PATH = "/mcp"
@@ -138,22 +141,66 @@ def sandbox_is_the_profile(policy: Any, working_directory: Path) -> bool:
         return False
 
 
-def _replaced(directory: Path, name: str, text: str) -> None:
-    """`text` as the file `name` below `directory`, which is made when
-    absent; below it, whatever is not a directory and stands at the name or
-    at a directory on its way — a symbolic link included — is removed first,
-    never written through; a directory at the name stays, and the write
-    fails, as compile's does (COMPILATION.md §2)."""
-    directory.mkdir(exist_ok=True)
-    *folders, file = Path(name).parts
+def _reached(directory: Path, name: str, make: bool) -> Path:
+    """The path of `name` below `directory`, reached through real folders
+    only (CLIENT_HOOKS.md §5): whatever is not a folder on the way — a
+    symbolic link included — is unlinked, never followed, and a folder then
+    missing is made when `make`."""
     path = directory
-    for folder in folders:
+    for folder in Path(name).parts[:-1]:
         path /= folder
         if not _is_folder(path):
             path.unlink(missing_ok=True)
-            path.mkdir()
-    (path / file).unlink(missing_ok=True)
-    _create(path / file, text)
+            if make:
+                path.mkdir()
+    return path / Path(name).name
+
+
+def _replaced(directory: Path, name: str, content: str | bytes, mode: int) -> None:
+    """`content` as the file `name` below `directory`, which is made when
+    absent: what stands at the name, a symbolic link or a file, is removed
+    first, never written through; a directory at the name stays, and the
+    write fails, as compile's does (COMPILATION.md §2)."""
+    directory.mkdir(exist_ok=True)
+    path = _reached(directory, name, make=True)
+    path.unlink(missing_ok=True)
+    _create(path, content, mode)
+
+
+def _removed(directory: Path, name: str) -> None:
+    """Whatever stands at `name` below `directory` removed: a symbolic link
+    or a file unlinked, a folder removed whole, no link inside it
+    followed; `directory` itself is followed, as `_replaced` follows it."""
+    if not directory.is_dir():
+        return
+    path = _reached(directory, name, make=False)
+    if _is_folder(path):
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+
+
+@contextmanager
+def _writing(path: Path) -> Iterator[None]:
+    """An `OSError` within made the `TAT_StartupError` of a path `configure`
+    cannot write (MODULE_STRUCTURE §4.6)."""
+    try:
+        yield
+    except OSError as e:
+        raise TAT_StartupError(f"TAT cannot write {path}: {e.strerror}") from e
+
+
+def _skill_files(directory: Path) -> Iterable[tuple[Path, os.stat_result]]:
+    """Each regular file below a skill's directory, links followed, with
+    what the file system says of it; an error is raised."""
+    def refused(e: OSError) -> NoReturn:
+        raise e
+    for folder, folders, files in os.walk(directory, onerror=refused, followlinks=True):
+        folders.sort()
+        for file in sorted(files):
+            status = (Path(folder) / file).stat()
+            if stat.S_ISREG(status.st_mode):
+                yield Path(folder) / file, status
 
 
 class _App(Server):
@@ -524,6 +571,8 @@ class TAT_Server:
     announcement_answer: ClassVar[Any]
     interrupting_tool: ClassVar[str]        # the parent's tool that stops a subagent (CONSTRUCT_INTERACTION §7)
     experimental: ClassVar[dict[str, dict[str, Any]]] = {}     # declared in the server's capabilities
+    skills_directory: ClassVar[str]         # where the client reads the agent directory's skills
+    written_whole: ClassVar[tuple[str, ...]]    # removed at every launch before the files are written
 
     def __init__(self, ending: Ending, sock: socket.socket, tools: list[Tool], agents: dict[str, Agent]):
         self.ending = ending
@@ -571,28 +620,48 @@ class TAT_Server:
         self._uvicorn = uvicorn.Server(config)
         self._uvicorn.lifespan = config.lifespan_class(config)   # `serve` would set it; nothing else does
 
-    def configure(self, working_directory: Path) -> None:
-        """The client's files, written whole into the agent directory, and
-        the scripts its hooks run into `.tat/` (CLIENT_HOOKS.md); called
-        with the port bound, so `url` is final, before the server accepts
-        (MODULE_STRUCTURE §4.6).  Each file replaces
-        whatever stands at its name; one that cannot be written is a
-        `TAT_StartupError`."""
+    def configure(self, working_directory: Path, guidance: Guidance) -> None:
+        """The client's files, the guidance among them, written whole into the
+        agent directory, and the scripts its hooks run into `.tat/`
+        (CLIENT_HOOKS.md); called with the port bound, so `url` is final,
+        before the server accepts (MODULE_STRUCTURE §4.6).  The skills'
+        files are read first; then what a launch writes whole is removed,
+        and a symbolic link at a name of the files of the agent clients
+        unlinked; then each file replaces whatever stands at its name.  A
+        file that cannot be read, or written, is a `TAT_StartupError`."""
         self._working_directory = working_directory
-        files = {(AGENTS, name): text for name, text in self._client_files(working_directory).items()}
-        files |= {(DOT_TAT, script): (Path(__file__).parent / script).read_text(encoding="utf-8")
+        agents = working_directory / AGENTS
+        skills: dict[str, tuple[bytes, int]] = {}
+        try:
+            for name, source in guidance.skills.items():
+                for path, status in _skill_files(source):
+                    skills[f"{self.skills_directory}/{name}/{path.relative_to(source).as_posix()}"] = (
+                        path.read_bytes(), 0o777 if status.st_mode & stat.S_IXUSR else 0o666)
+        except OSError as e:
+            raise TAT_StartupError(f"TAT cannot read {e.filename}: {e.strerror}") from e
+        for name in self.written_whole:
+            with _writing(agents / name):
+                _removed(agents, name)
+        for name in CLIENT_FILE_NAMES:
+            with _writing(agents / name):
+                if (agents / name).is_symlink():
+                    (agents / name).unlink()
+        instructions = "\n\n".join(guidance.instructions)
+        files = {(AGENTS, name): (text, 0o666)
+                 for name, text in self._client_files(working_directory, instructions).items()}
+        files |= {(AGENTS, name): file for name, file in skills.items()}
+        files |= {(DOT_TAT, script): ((Path(__file__).parent / script).read_text(encoding="utf-8"), 0o666)
                   for script in ("hook.py", "guard.py")}
-        for (directory, name), text in files.items():
-            try:
-                _replaced(working_directory / directory, name, text)
-            except OSError as e:
-                raise TAT_StartupError(
-                    f"TAT cannot write {working_directory / directory / name}: {e.strerror}") from e
+        for (directory, name), (content, mode) in files.items():
+            with _writing(working_directory / directory / name):
+                _replaced(working_directory / directory, name, content, mode)
         self.ending.log.conversation.configured(files=[f"{directory}/{name}" for directory, name in files])
 
-    def _client_files(self, working_directory: Path) -> dict[str, str]:
-        """The client's files, by name within the agent directory, each the
-        text its format's one encoder gives (MODULE_STRUCTURE §4.6)."""
+    def _client_files(self, working_directory: Path, instructions: str) -> dict[str, str]:
+        """The client's files but the skills, by name within the agent
+        directory: a JSON or TOML file the text its format's one encoder
+        gives, the instructions file the texts as given (MODULE_STRUCTURE
+        §4.6); `instructions` is the joined text, empty when there is none."""
         raise NotImplementedError
 
     @staticmethod
@@ -1099,10 +1168,13 @@ class Claude_Code_Server(TAT_Server):
     guarding that reading."""
     name = "claude-code"
     client_name = "claude-code"
-    measured_version = "2.1.316"
+    measured_version = "2.1.336"
     call_key = "claudecode/toolUseId"
     announcement_answer = ALLOW             # the grant, without which Claude Code refuses the call under -p
     interrupting_tool = "TaskStop"          # the parent's tool that stops a subagent (CONSTRUCT_INTERACTION §7)
+    instructions_file = ".claude/rules/TAT.md"
+    skills_directory = ".claude/skills"
+    written_whole = (instructions_file, skills_directory)
     main_identity = "main"                  # LOGGING.md §3
     boundary_wait: ClassVar[float] = 10.0   # seconds a `PostCompact` and its boundary may lie apart (the second check)
     boundary_poll: ClassVar[float] = 0.25   # seconds between the readings while a hook waits
@@ -1351,9 +1423,11 @@ class Claude_Code_Server(TAT_Server):
             except OSError:
                 continue
 
-    def _client_files(self, working_directory: Path) -> dict[str, str]:
+    def _client_files(self, working_directory: Path, instructions: str) -> dict[str, str]:
         """CLIENT_HOOKS.md §2: the server entry; the environment, the
-        permissions and sandbox settings of §5, and the hooks."""
+        permissions and sandbox settings of §5, and the hooks; the
+        instructions."""
+        agents = agent_directory(working_directory)
         def hook(script: str, matcher: str | None = None) -> dict[str, Any]:
             return self._hook(working_directory, script, matcher)
         settings = {
@@ -1364,7 +1438,8 @@ class Claude_Code_Server(TAT_Server):
                             "blockReadsOutsideWorkingDirectories": True},
             "sandbox": {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False,
                         "network": {"allowAllUnixSockets": True, "allowedDomains": ["*"]},
-                        "filesystem": {"denyRead": [str(working_directory), "/run"]}},
+                        "filesystem": {"denyRead": [str(working_directory), "/run"],
+                                       "denyWrite": [str(agents / name) for name in CLIENT_FILE_NAMES]}},
             "hooks": {
                 "PreToolUse": [hook("hook.py", TOOL_PREFIX + ".*"), hook("hook.py", self.interrupting_tool),
                                hook("guard.py", "Write|Edit|NotebookEdit|MultiEdit"),
@@ -1375,7 +1450,9 @@ class Claude_Code_Server(TAT_Server):
                 "WorktreeCreate": [hook("guard.py")]}}
         return {".mcp.json": _json({"mcpServers": {SERVER_NAME: {"type": "http", "url": self.url,
                                                                  "timeout": 43_200_000}}}),
-                ".claude/settings.json": _json(settings)}
+                ".claude/settings.json": _json(settings),
+                # the empty frontmatter block, which Claude Code drops, so no text is read as one
+                **({self.instructions_file: "---\n---\n" + instructions} if instructions else {})}
 
 
 class Codex_Server(TAT_Server):
@@ -1386,6 +1463,8 @@ class Codex_Server(TAT_Server):
     announcement_answer = None              # Codex rejects a bare `allow`; nothing is needed
     interrupting_tool = "collaborationinterrupt_agent"
     experimental = {SANDBOX_STATE: {}}      # under which Codex sends the policy in force with every call
+    skills_directory = ".codex/skills"
+    written_whole = (skills_directory,)
 
     def _main_identity(self, payload: dict[str, Any]) -> str | None:
         return _text(payload.get("session_id"))     # the main conversation's own thread id
@@ -1433,18 +1512,23 @@ class Codex_Server(TAT_Server):
                          "Codex's sandbox is not the one TAT configured",
                          request.client, request.protocol_version, meta=request.meta)
 
-    def _client_files(self, working_directory: Path) -> dict[str, str]:
-        """CLIENT_HOOKS.md §3: the configuration with the permission profile
-        of §5, TAT's tools given to the model as direct model tools, and the
-        server entry; the hooks."""
+    def _client_files(self, working_directory: Path, instructions: str) -> dict[str, str]:
+        """CLIENT_HOOKS.md §3: the configuration with the instructions, for
+        the main thread and for every subagent, the permission profile of §5,
+        TAT's tools given to the model as direct model tools, and the server
+        entry; the hooks."""
         resolver = resolver_entry(RESOLV_CONF)
         config = [
             "check_for_update_on_startup = false",
             'default_permissions = "tat-agent"',
+            *([f"developer_instructions = {toml_string(instructions)}"] if instructions else []),
             "",
             "[features]",
-            "multi_agent_v2 = true",
             "code_mode_only_strict_3p_tools = false",
+            "",
+            "[features.multi_agent_v2]",
+            "enabled = true",
+            *([f"subagent_developer_instructions = {toml_string(instructions)}"] if instructions else []),
             "",
             "[features.code_mode]",
             f"direct_only_tool_namespaces = [{toml_string(TOOL_NAMESPACE)}]",
@@ -1456,6 +1540,7 @@ class Codex_Server(TAT_Server):
             "",
             '[permissions.tat-agent.filesystem.":workspace_roots"]',
             '"." = "write"',
+            *(f'{toml_string(name)} = "read"' for name in CLIENT_FILE_NAMES),
             "",
             "[permissions.tat-agent.network]",
             "enabled = true",

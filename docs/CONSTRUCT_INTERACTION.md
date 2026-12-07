@@ -948,7 +948,7 @@ The client's version is read where the client states it: the
 session; on 2026-07-28 in each request's envelope, where it is optional.
 Every request that reaches TAT is checked: the subclass compares the
 leading dotted numbers of that `version` with the version its facts were
-measured on — Claude Code 2.1.316, Codex 0.163.0, raised with every
+measured on — Claude Code 2.1.336, Codex 0.163.0, raised with every
 round of measurement — and the `name` with the client `-c` chose; the
 first request that passes sets the conversation's client, recorded once.
 A version that is lower, or cannot be read, a name that is another
@@ -971,10 +971,12 @@ configured refuses the client the same way, with
 conversation — a name or version failing the check, no `clientInfo`,
 Codex's sandbox, the transcript (below) — `tools/list` lists no tool,
 and every tool call is answered the ending's line for it (RENDER_BASELINES
-§4). `configure(working_directory)`
-writes that client's files whole into the agent directory, and the
-scripts the hooks run into `.tat/` — CLIENT_HOOKS.md §2 and §3 list the
-files, §5 what in them keeps the agents inside the agent directory. Of
+§4). `configure(working_directory, guidance)`
+writes that client's files whole into the agent directory, the guidance
+the plugins and the framework register among them (PLUGIN_SYSTEM §1),
+and the scripts the hooks run into `.tat/` — CLIENT_HOOKS.md §2 and §3
+list the files, §5 what in them keeps the agents inside the agent
+directory. Of
 the hooks, the conversation's are the stop hooks (§7); on Codex
 `SessionStart`, `PreCompact` and `PostCompact` (CLIENT_HOOKS.md §3); the
 parent's `PreToolUse` on `TaskStop` (Claude Code) or
@@ -993,8 +995,8 @@ calling `Agent`.
 A **compaction event** is TAT learning that an agent's context was
 replaced; it clears that agent's seen set (§6), and nothing more: TAT
 pushes no briefing, the agent reads one itself with `recall` and no id
-(PRINT.md §5, RECALL.md), told to by a skill of its own after a
-compaction. Every compaction is detected, but for one exception below,
+(PRINT.md §5, RECALL.md), told to by the framework's own guidance
+(PLUGIN_SYSTEM §1) after a compaction. Every compaction is detected, but for one exception below,
 on both clients and for subagents as much as for the main conversation
 (AGENT_CLIENTS_MEASURED.md):
 - On Codex, `PreCompact` and `PostCompact` fire for every thread that

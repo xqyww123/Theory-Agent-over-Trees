@@ -73,8 +73,56 @@ forest builds on that session. The declaration is a module-level call
 `TAT_import(<theory name>)`, the name in the `imports` field's qualified
 shape, registered at import as a compile hook is, into a registry of its
 own, swept the same way, and returned by `load` for the listed packages
-beside the hooks. How `Theory` adds them to a theory that imports no
-theory of the forest is node_classes/SESSION_AND_THEORY.md §2.
+beside the hooks, each theory once. How `Theory` adds them to a theory
+that imports no theory of the forest is node_classes/SESSION_AND_THEORY.md §2.
+
+A package may also give the agents guidance beyond the descriptions in
+its schemas and the sentences of its refusals, through two module-level
+calls registered the same way, each entry with its module:
+
+- `TAT_instructions(text)`: a Markdown text every agent of a
+  conversation listing the package has in its context from its first
+  request on, and again after a compaction. A package may call it any
+  number of times; the framework sets no length.
+- `TAT_skill(directory)`: a skill, a longer reference of which every
+  agent always has the name and a description and reads the body when
+  it needs it. `directory` holds `SKILL.md` — a frontmatter block, the
+  lines between a first line `---` and the next, with `name` and
+  `description` and no `---` inside a line, where Claude Code ends the
+  block, then the body — and beside it whatever files the body
+  refers to, the format both clients read. The skill's name is the
+  directory's name, and the frontmatter gives the same `name`; the call
+  returns it, so a message of the plugin names the skill without
+  spelling it twice. A message that names a skill says the name and
+  nothing of how to read it: each client's own list tells its model
+  that. The directory is kept as an absolute path and read at every
+  launch, so a package ships it as package data.
+
+A conversation's guidance is the framework's own — what the framework's
+modules register through the same two calls, `FRAMEWORK_GUIDANCE_MODULES`
+in `plugin.py`, selected for every conversation — then that of its
+listed packages, in registration order, each text once; the skills by
+name. The client's server subclass writes it into the agent directory in
+the client's own form at every launch (CLIENT_HOOKS.md §2, §3).
+
+What an author must know of the clients (measured,
+ai-artifacts/AGENT_CLIENTS_MEASURED.md):
+
+- Claude Code trims an instruction text at both ends, deletes an HTML
+  comment standing on a line of its own, and adds the file an `@<path>`
+  outside code names, when that file exists. Its agents `Explore` and
+  `Plan` have the skills and not the instructions.
+- A skill's description is cut at 1,536 characters on Claude Code and at
+  1,024 on Codex; the list of skills has 1% of the context window on
+  Claude Code and 2% on Codex, shared with the client's and the user's
+  own skills.
+- A skill's frontmatter is read as strict YAML: a value holding `: `, or
+  opening with an indicator character such as `*`, `#` or `&`, is
+  quoted, and so is one holding ` #`, where an unquoted value ends
+  without a word.
+- A skill is not named like a skill of the user's own or one bundled
+  with a client: on Claude Code the user's replaces TAT's, and TAT's
+  replaces a bundled one; on Codex both are listed.
 
 A package that fails to import — a syntax error, a registration check
 below — fails the conversation start: a plugin's bug is never skipped
@@ -394,6 +442,19 @@ At assembly, once every class is known:
 TAT's test suite validates the assembled schema again, with `jsonschema`,
 against the classes TAT ships.
 
+The guidance (§1) is checked at each call. `TAT_instructions`: the text
+is a string with something other than white space in it.
+`TAT_skill`: the directory exists and holds a file `SKILL.md` in UTF-8;
+the file opens with a frontmatter block that holds no `---` inside a
+line and that `yaml.safe_load` reads as a mapping; its `name` is a string equal to the directory's name, of
+lowercase letters and digits in words joined by `-`, at most 64
+characters; its `description` is a string with something other than
+white space in it; no earlier registration holds that name. A decoding
+or parsing error is refused with the parser's message. These are the
+checks both clients' own tools hold a skill to, read strictly, so that
+neither client lists the skill under another name or drops it without a
+word; nothing checks how long a text is.
+
 A compile hook (§1) is checked at registration too: a plain function of
 one positional argument, neither a coroutine nor a generator. A compile runs on a forest
 loaded from the database and never evaluated, every instant status
@@ -413,6 +474,9 @@ creating each file afresh, and never touches a `.thy` or the ROOT
 
 Registration, the kind table, assembly and the argument schema grammar
 live in `plugin.py` (MODULE_STRUCTURE §4.4); `edit`'s schema file is
-`isabelle_theory_agent/tools/edit.jsonc`. `jsonschema` and
-`jsoncomment` (which reads the `.jsonc` files, as in AoA) are dependencies
-of the package.
+`isabelle_theory_agent/tools/edit.jsonc`. `jsonschema`, `jsoncomment`
+(which reads the `.jsonc` files, as in AoA) and PyYAML (which reads a
+skill's frontmatter) are dependencies of the package. A skill's
+directory is package data of the package registering it, named in its
+`pyproject.toml`, or an installed package refuses every conversation at
+`TAT_skill`.

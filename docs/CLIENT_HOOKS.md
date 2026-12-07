@@ -4,7 +4,7 @@ Status: decided (2026-09-30, with CONSTRUCT_INTERACTION.md §7 and §8).
 The client facts these files rest on are measured in
 ai-artifacts/AGENT_CLIENTS_MEASURED.md, each on the version named
 there, not every one on the versions TAT requires. TAT requires of the
-client that connects at least Claude Code 2.1.316 or Codex 0.163.0,
+client that connects at least Claude Code 2.1.336 or Codex 0.163.0,
 read from the `clientInfo` of each of its requests
 (CONSTRUCT_INTERACTION §8).
 
@@ -17,11 +17,14 @@ which it makes when absent, and the scripts the hooks run into
 `<working directory>/.tat/` — `configure`, MODULE_STRUCTURE §4.6 — and
 overwrites them at every launch, replacing a symbolic link or a file an
 agent left at their names rather than writing through it, a directory
-there refused (MODULE_STRUCTURE §4.6), and touching nothing else in
-`.tat/`: the
+there refused but where a launch writes whole — the instructions file
+and the skills directory, removed first (MODULE_STRUCTURE §4.6) — and
+touching nothing else in `.tat/`: the
 MCP server entry, the hooks below,
-and the client's settings, which also keep the agents inside the agent
-directory (§5). `isabelle TAT_new` writes none of them. The client is
+the client's settings, which also keep the agents inside the agent
+directory (§5), and the guidance the plugins and the framework register
+(PLUGIN_SYSTEM §1) — the instructions every agent has in its context
+and the skills. `isabelle TAT_new` writes none of them. The client is
 started in the agent directory, by `isabelle TAT` or by hand, where its
 project-level files are read.
 The two scripts are Python, standard library only, run under the
@@ -191,7 +194,9 @@ on in those two cases.
   "permissions": { "allow": ["Bash"], "deny": ["EnterWorktree"], "blockReadsOutsideWorkingDirectories": true },
   "sandbox": { "enabled": true, "failIfUnavailable": true, "allowUnsandboxedCommands": false,
                "network": { "allowAllUnixSockets": true, "allowedDomains": ["*"] },
-               "filesystem": { "denyRead": ["<working directory>", "/run"] } },
+               "filesystem": { "denyRead": ["<working directory>", "/run"],
+                               "denyWrite": ["<agent directory>/.mcp.json", "<agent directory>/.claude",
+                                             "<agent directory>/.codex", "<agent directory>/.agents"] } },
   "hooks": {
     "PreToolUse":   [ { "matcher": "mcp__TAT__.*", "hooks": [ { "type": "command", "timeout": 10, "command": "'<python>' -I '<working directory>/.tat/hook.py'" } ] },
                       { "matcher": "TaskStop",     "hooks": [ { "type": "command", "timeout": 10, "command": "'<python>' -I '<working directory>/.tat/hook.py'" } ] },
@@ -203,18 +208,40 @@ on in those two cases.
     "WorktreeCreate": [ { "hooks": [ { "type": "command", "timeout": 10, "command": "'<python>' -I '<working directory>/.tat/guard.py'" } ] } ] } }
 ```
 
-`<python>` is the interpreter TAT's Python side runs under.
+`<python>` is the interpreter TAT's Python side runs under; `<agent
+directory>` is the canonical path of `<working directory>/TAT.agents`.
 
 The project settings load only when Claude Code starts in the agent
 directory; the stall watchdog is left as it is.
+
+The instructions are `.claude/rules/TAT.md`: an empty frontmatter block,
+the two lines `---`, then the registered texts as given, a blank line
+between two, the framework's first; with no instructions there is no
+such file. Claude Code reads a rules file's frontmatter from its first
+line `---` to the next `---`, even one inside a line, and drops it; the
+empty block is what it drops, so no text is taken for one. Claude Code
+gives the text to the main conversation in its first request and to
+every subagent but `Explore` and `Plan`, and reads the file again after
+a compaction. It trims the text at both ends, deletes an HTML comment
+standing on a line of its own, and adds as a block of its own the file
+that an `@<path>` outside code names, when that file exists. Each agent
+has the line `Contents of <agent directory>/.claude/rules/TAT.md
+(project instructions, checked into the codebase):` before the text.
+
+The skills are `.claude/skills/<name>/`, each a copy of the skill's
+registered directory: every agent, `Explore` and `Plan` too, has each
+skill's name and description, and calls the `Skill` tool with the name
+for its body. A skill of the user's own of the same name, in
+`~/.claude/skills`, takes the place of TAT's with no notice, and so does
+TAT's of a skill bundled with Claude Code.
 
 ## 3. Codex
 
 `.codex/config.toml` carries the server entry, `TAT`, with the URL,
 `tool_timeout_sec` 43200, `tool_input_schema_max_bytes` 1000000 and
 `default_tools_approval_mode = "approve"`;
-`check_for_update_on_startup = false`; `features.multi_agent_v2 =
-true`, under which alone the interruption tool is named
+`check_for_update_on_startup = false`; `features.multi_agent_v2.enabled
+= true`, under which alone the interruption tool is named
 `collaborationinterrupt_agent`; `features.code_mode_only_strict_3p_tools
 = false` and `features.code_mode.direct_only_tool_namespaces =
 ["mcp__TAT"]`; and the permission profile of §5. `.codex/hooks.json`
@@ -263,8 +290,10 @@ check_for_update_on_startup = false
 default_permissions = "tat-agent"
 
 [features]
-multi_agent_v2 = true
 code_mode_only_strict_3p_tools = false
+
+[features.multi_agent_v2]
+enabled = true
 
 [features.code_mode]
 direct_only_tool_namespaces = ["mcp__TAT"]
@@ -276,6 +305,10 @@ direct_only_tool_namespaces = ["mcp__TAT"]
 
 [permissions.tat-agent.filesystem.":workspace_roots"]
 "." = "write"
+".mcp.json" = "read"
+".claude" = "read"
+".codex" = "read"
+".agents" = "read"
 
 [permissions.tat-agent.network]
 enabled = true
@@ -321,6 +354,27 @@ what that rendering recorded. A compaction that fails runs `PreCompact`
 alone, and the thread's set is then cleared for nothing. Nothing a compaction hook
 answers reaches the model, and TAT answers all three hooks with nothing;
 the agent reads the briefing itself, `recall` with no id (PRINT.md §5).
+
+The instructions are `developer_instructions` in `config.toml`, before
+its first table — the registered texts joined as in §2, one TOML string —
+and the same string again as `subagent_developer_instructions` in
+`[features.multi_agent_v2]`; with no instructions neither key is
+written. Codex gives the main thread and every subagent the text as a
+developer message in its first request, and rebuilds it after a
+compaction. TAT's value takes the place of the user's own
+`developer_instructions`, in `~/.codex/config.toml` or a profile, and the
+second key that of the user's `subagent_developer_instructions`. A `-c
+developer_instructions=…` the user gives at launch takes the place of
+TAT's, and so does an agent role of the user's whose file gives
+`developer_instructions`, in the subagents spawned with that role — a
+role named `default` in a subagent spawned with no role and no history.
+With no instructions the user's own values are in force; the user's
+`AGENTS.md` loads beside them either way.
+
+The skills are `.codex/skills/<name>/`, as on Claude Code: every thread
+has each skill's name and description and the path of its `SKILL.md`,
+and reads the file with its shell. A skill of the user's own of the same
+name is listed beside TAT's, unmarked.
 
 On Codex a blocked stop's reason reaches the model XML-escaped and cut at
 about 10 KB; the reason carries no message, so nothing of substance is
@@ -413,22 +467,19 @@ tool's arguments (`file_path`, `notebook_path`) must be absolute, as
 Claude Code hands it over, and is made canonical by `os.path.realpath`
 — `..` removed, symbolic links resolved, dangling ones too, a file that
 does not exist yet through its nearest existing ancestor; when the
-canonical path lies inside the canonical agent directory and is neither
-`.mcp.json` nor under `.claude/` there, the answer is `allow`, and
-otherwise `deny` with one of two reasons:
+canonical path lies inside the canonical agent directory and is none of
+the files of the agent clients there, nor below one, the answer is
+`allow`, and otherwise `deny` with one of two reasons:
 
 ```
 TAT allows writing only inside <agent directory>.
-TAT does not allow changing the agent client's own files.
+TAT does not allow changing the files of the agent clients.
 ```
 
 The rule reads nothing else — not the permission mode, not the agent.
 The `allow` is what lets a write inside the agent directory through in
 the `default`, `acceptEdits`, `auto` and `bypassPermissions` modes, and
-the `deny` holds in each of them and against any allow rule. The
-client's own files are refused because Claude Code reloads its settings
-while a session runs: an agent that could write them could switch the
-sandbox off.
+the `deny` holds in each of them and against any allow rule.
 
 Git worktrees are refused because Claude Code makes one itself, outside
 the sandbox, in the git repository around the agent directory.
@@ -453,7 +504,8 @@ TAT does not allow git worktrees. Start the subagent without worktree isolation.
 `default_permissions` selects: read of the system directories
 (`:minimal` — on Linux `/bin`, `/sbin`, `/usr`, `/etc`, `/lib`, `/lib64`,
 `/nix/store`, `/run/current-system/sw`), write of the agent directory
-(`:workspace_roots`), the
+(`:workspace_roots`), read alone of the files of the agent clients in
+it, the
 network on, and nothing else — Codex's sandbox starts from an empty
 filesystem, so nothing of the working directory, the user's files or
 the host's `/tmp` is visible inside. The working directory is also
@@ -477,6 +529,25 @@ every tool call, in either MCP era, and a call whose policy is not the
 profile's — the profile's is recognised by its `deny` entry on the
 working directory, and a call without the key is not the profile's —
 refuses the client, ending the conversation (CONSTRUCT_INTERACTION §8).
+
+**The files of the agent clients.** One list in `guard.py` — `.mcp.json`,
+`.claude`, `.codex` and `.agents` in the agent directory — names what
+belongs to a client there: its settings, the instructions and the skills
+(§2, §3). Whichever client a conversation starts, its agents change none
+of them, in any permission mode: on Claude Code the guard's rule for the
+file tools and `sandbox.filesystem.denyWrite`, naming each by the
+canonical agent directory's path, for the shell; on Codex the profile's
+`"read"` entries under `":workspace_roots"`, for the shell and
+`apply_patch`. Claude Code reloads its settings while a session runs, so
+an agent that could write them could switch the sandbox off; and a file
+one client's agent writes among the other client's is in force at that
+client's next launch. The rest of the agent directory stays writable.
+At every launch `configure` unlinks a symbolic link standing at a name of
+the list, never following it: under the `"read"` entries Codex refuses
+to start when a path they name is a symbolic link. Every name
+`configure` writes or removes in the agent directory is reached through
+real folders only: whatever is not a folder on the way is unlinked,
+never followed (MODULE_STRUCTURE §4.6).
 
 Accepted as they are:
 
@@ -521,6 +592,19 @@ Accepted as they are:
   the write land outside the agent directory.
 - A guard script that cannot start — its interpreter gone — lets every
   write through; a worktree is still refused.
+- On Claude Code the agents `Explore` and `Plan` have the skills and not
+  the instructions (§2).
+- On Codex, where there are instructions, the user's own
+  `developer_instructions` and `subagent_developer_instructions` are not
+  in force; a `-c developer_instructions=…` at launch, and an agent role
+  of the user's that gives `developer_instructions`, replace TAT's (§3).
+- A skill's body that an agent read is gone after a compaction, on
+  Claude Code but its first 5,000 tokens; the agent reads it again.
+- A skill of the user's own named like one of TAT's replaces it on
+  Claude Code and is listed beside it on Codex (§2, §3).
+- An agent can add text of its own beside the instructions, in files the
+  list of the files of the agent clients does not name: the agent
+  directory's `CLAUDE.md` on Claude Code, `AGENTS.md` on Codex.
 - The scripts exist only while `.tat/` does. A user who removes it while
   a client runs makes the interpreter exit 2 at every hook, which both
   clients read as a block: of every write, every subagent launch, every
@@ -537,6 +621,13 @@ Accepted as they are:
   program that starts its sandbox, and by the next client — the
   loader's documented behaviour, not measured.
 
-Both sandboxes leave empty directories behind: Codex a `.git/` and an
-`.agents/` in the agent directory, Claude Code a `.git/config.worktree`
-file and a `.claude/.cc-writes/` in a git repository that encloses it.
+Both sandboxes leave empty files and directories behind. Codex leaves a
+`.git/`, an `.agents/` and an `.aws/` in the agent directory, and an
+empty read-only file at `.claude` and at `.mcp.json` when either is
+absent as a command runs, which the next Claude Code launch replaces.
+Claude Code leaves an empty `.claude/.cc-writes/` in the agent directory
+after any shell command, made outside its sandbox, and another at the
+root of a git repository that encloses the agent directory; inside a
+`.git/` — the enclosing repository's, or one Codex left in the agent
+directory — it leaves empty entries of its own: a `config.worktree`
+file, `info/`, `branches/`, `worktrees/` and their like.

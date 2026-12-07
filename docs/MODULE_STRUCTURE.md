@@ -463,9 +463,9 @@ isabelle_theory_agent/
   store.py             Forest_Store and Node_Rows: the working directory's database (ARCHITECTURE §4.1)
   log.py               Log: a conversation's or a compile's log (LOGGING.md)
   hook.py              the conversation's hooks' script, copied into the working directory's .tat/ by configure (CLIENT_HOOKS.md §1)
-  guard.py             the guard script that keeps Claude Code's agents in the agent directory, copied likewise (CLIENT_HOOKS.md §5)
+  guard.py             the guard script that keeps Claude Code's agents in the agent directory, copied likewise, and the list of the files of the agent clients the server classes read (CLIENT_HOOKS.md §5)
   isabelle_driver.py   typed calls to the ML side's callbacks; IsaTerm in, IsaTerm out for Isabelle text
-  plugin.py            loading node classes and their table; the input layer's repair of a tool call's strings; the argument schema grammar
+  plugin.py            loading node classes and their table, and the compile hooks, imports and guidance the packages register; the input layer's repair of a tool call's strings; the argument schema grammar
   std/                 the Python half of the plugin Isabelle_Std (§4.5): common.py, what its classes share — With_Proof_Obligations and under it Proof_Obligation with Proof_Job and Proof_Check, text_line (the text line), the shared $defs and their writers, Lifting_Closing (the StdBlock whose ending closes a type's Lifting setup), the compile hook for AoA's proof stores (node_classes/COMMON.md; COMPILATION.md §5) — then one module per node class, named after it, with the class's document under node_classes/ (INDEX.md); statement.py, the statement's schema definitions, Statement, its reader, its check and the proposition Theorem prints under recall, shared by Theorem and Locale, and the reader and the check of a for_any list, shared with Inductive
   mcp.py               the tools, recall
   mcp_server.py        the Streamable HTTP MCP server and its tool boundary, which delivers an agent's mailbox; TAT_Server and its two client subclasses (CONSTRUCT_INTERACTION §8)
@@ -1252,12 +1252,18 @@ Imports every package in the list `launch_TAT` or `compile_TAT` received
 `@TAT_node` fills a process-wide registry as classes register, and
 `@TAT_compile_hook` a registry of its own, `compile_hooks`, in
 registration order, as module-level functions of one argument, the
-forest root, register (COMPILATION.md §5); the sweep at the start of
-`load` clears both registries of entries whose module is gone, and
-`load` returns, in `Loaded`, this conversation's kind table — the
-framework's two classes and the listed packages' — the assembled `edit`
-schema from it (PLUGIN_SYSTEM §1), and the compile hooks the listed
-packages define. The loader checks a hook is a plain function of one
+forest root, register (COMPILATION.md §5); `TAT_import`,
+`TAT_instructions` and `TAT_skill` fill three more, `imports`,
+`instructions` and `skills`, each entry with the module that registered
+it; the sweep at the start of `load` clears every registry of entries
+whose module is gone, and `load` returns, in `Loaded`, this
+conversation's kind table — the framework's two classes and the listed
+packages' — the assembled `edit` schema from it (PLUGIN_SYSTEM §1), the
+compile hooks and the imports the listed packages define, and
+`Loaded.guidance`, a `Guidance`: the instructions and the skills of the
+modules `FRAMEWORK_GUIDANCE_MODULES` names, a module under one counting,
+then the listed packages'. Each theory and each text is selected once,
+at its first registration. The loader checks a hook is a plain function of one
 positional argument, neither a coroutine nor a generator. The forest keeps
 the table (§4.1). What the loader
 checks at registration and at assembly, and how it completes the `edit`
@@ -1615,7 +1621,7 @@ built, the one a call is held to, `$ref`s intact (CLIENT_HOOKS.md §3).
 The server has one path beside `/mcp`: `POST /hook`, to which the
 conversation's hooks post their payloads (CLIENT_HOOKS.md §1). `TAT_Server` has
 one subclass per client, `claude-code` and `codex` (CONSTRUCT_INTERACTION
-§8), which implements `configure` (the client's files), `launch_arguments`
+§8), which implements `configure` (the client's files, the guidance among them), `launch_arguments`
 (what the launcher gives the client before the user's arguments,
 CLIENT_HOOKS.md §3), `agent_of_call`
 (the calling `Agent` of a tool call, from the `PreToolUse` announcement
@@ -1734,12 +1740,15 @@ managers, the two procedures sharing the first two:
    bound being a `TAT_StartupError`, `TAT cannot serve on
    127.0.0.1:<port>: <strerror>`; the `TAT_Server` subclass the client's
    name selects, constructed on that socket, from which its port and URL
-   derive; its `configure`, which makes the agent directory,
-   `TAT.agents/`, when it is absent, and writes the client's files into
-   it and the two scripts into `.tat/` (CLIENT_HOOKS.md: the MCP entry
-   with that URL, the settings, the hooks; the Codex subclass also looks
-   up the real path of `/etc/resolv.conf` for its profile), a file it
-   cannot write being a `TAT_StartupError`, `TAT cannot write <path>:
+   derive; its `configure`, given `Loaded.guidance`, which makes the
+   agent directory, `TAT.agents/`, when it is absent, and writes the
+   client's files into it, the guidance among them, and the two scripts
+   into `.tat/` (CLIENT_HOOKS.md: the MCP entry with that URL, the
+   settings, the hooks, the instructions and the skills; the Codex
+   subclass also looks up the real path of `/etc/resolv.conf` for its
+   profile), a file of a skill it cannot read being a
+   `TAT_StartupError`, `TAT cannot read <path>: <strerror>`, and a path
+   it cannot write or remove one with `TAT cannot write <path>:
    <strerror>`; the server accepting; the port line of `tat.lock`; the
    round trip `TAT.serving` (§2.6) with the URL, the agent directory's
    canonical path and the client's launch arguments (`launch_arguments`,
@@ -1747,12 +1756,28 @@ managers, the two procedures sharing the first two:
    until the conversation's ending (above), after which the layers exit in
    reverse, the socket with the server's, and the lock is released.
 
-Every file `configure` writes is written from a Python value through its
-format's one encoder — JSON through `json.dumps`, TOML strings through
-one function of TAT's that escapes `"`, `\` and every control character,
-DEL included — and every hook command is built by one function of the
-`TAT_Server` base class, which quotes each path with `shlex.quote`; no
-value reaches a file by string concatenation.
+`configure` works in three steps. It reads every file of the skills,
+before anything has changed; it removes what a launch writes whole — on
+Claude Code `.claude/rules/TAT.md` and `.claude/skills`, on Codex
+`.codex/skills` — and unlinks a symbolic link at a name of the files of
+the agent clients (CLIENT_HOOKS.md §5); it writes its files, each
+replacing what stands at its name. Every name it writes or removes below
+the agent directory is reached through real folders only: whatever is
+not a folder on the way is unlinked, never followed; at the name a
+removal unlinks a link or a file and removes a folder whole, following
+no link inside it, and a write replaces a link or a file and fails on a
+folder.
+
+Every JSON and TOML file `configure` writes is written from a Python
+value through its format's one encoder — JSON through `json.dumps`, TOML
+strings through one function of TAT's that escapes `"`, `\` and every
+control character, DEL included — and every hook command is built by one
+function of the `TAT_Server` base class, which quotes each path with
+`shlex.quote`; no value reaches such a file by string concatenation.
+`.claude/rules/TAT.md` holds an empty frontmatter block and the
+registered texts as given, joined by a blank line; the skills' files and
+the two scripts are copies, a skill's file executable when its source
+is.
 
 **`tat.lock`** is a non-blocking exclusive `flock` on a descriptor the
 procedure keeps open for its whole life, so that the kernel releases it

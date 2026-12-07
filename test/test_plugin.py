@@ -6,6 +6,7 @@ harness against Isabelle's own reading of test/yxml_corpus.py.
 Run: python -m pytest test/test_plugin.py
 """
 
+import importlib
 import json
 import sys
 from typing import Annotated, Literal, NotRequired, Required, TypedDict, get_args, get_type_hints
@@ -34,6 +35,8 @@ SHIPPED = list(M.FRAMEWORK_NODE_CLASSES)
 def fresh_registry(monkeypatch):
     monkeypatch.setattr(plugin, "registry", {})
     monkeypatch.setattr(plugin, "compile_hooks", {})
+    monkeypatch.setattr(plugin, "instructions", [])
+    monkeypatch.setattr(plugin, "skills", [])
     monkeypatch.setattr(M, "FRAMEWORK_NODE_CLASSES", [])
 
 
@@ -1480,12 +1483,151 @@ def test_a_package_declares_the_theories_the_forests_theories_import(monkeypatch
     """PLUGIN_SYSTEM §1: `TAT_import(<session>.<short name>)` at import,
     registered as a compile hook is and returned by `load` for the listed
     packages; a name outside the shape is refused."""
-    monkeypatch.setattr(plugin, "imports", {})
+    monkeypatch.setattr(plugin, "imports", [])
     plugin.TAT_import("Minilang_AoA.Minilang_AoA")
-    assert plugin.imports == {"Minilang_AoA.Minilang_AoA": __name__}
+    assert plugin.imports == [(__name__, "Minilang_AoA.Minilang_AoA")]
     for bad in ("Minilang_AoA", "S..A", 'S."A"', ""):
         with pytest.raises(CannotLoadPlugin, match="is not a theory name of the shape"):
             plugin.TAT_import(bad)
+
+
+def a_skill(directory, name, frontmatter=None, body="The body.\n"):
+    """A skill's directory `directory/name` holding `SKILL.md`, with
+    `frontmatter` or one naming it and describing it."""
+    (directory / name).mkdir(parents=True)
+    if frontmatter is None:
+        frontmatter = f"name: {name}\ndescription: What {name} is for.\n"
+    (directory / name / "SKILL.md").write_text(f"---\n{frontmatter}---\n{body}")
+    return directory / name
+
+
+def test_guidance_is_registered_at_import_and_selected_by_load(tmp_path, monkeypatch):
+    """PLUGIN_SYSTEM §1: `TAT_instructions` and `TAT_skill` at import, each
+    entry with its module; `load` selects the framework's own first, a
+    submodule's included, then the listed packages', each text and theory
+    once at its first registration, and sweeps what a failed import left."""
+    def module(*lines):
+        return "from isabelle_theory_agent import plugin\n" + "".join(line + "\n" for line in lines)
+    skills = tmp_path / "skills"
+    for name in ("fw", "alpha", "gamma", "half"):
+        a_skill(skills, name)
+    framework = tmp_path / "tat_framework_guidance"
+    framework.mkdir()
+    (framework / "__init__.py").write_text(module("plugin.TAT_instructions('F1')", "from . import sub"))
+    (framework / "sub.py").write_text(module("plugin.TAT_instructions('F2')", "plugin.TAT_skill('skills/fw')"))
+    pkg = tmp_path / "guided_tat_pkg"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text(module(
+        "plugin.TAT_instructions('A')", "from . import more", "ALPHA = plugin.TAT_skill('skills/alpha')"))
+    (pkg / "more.py").write_text(module("plugin.TAT_instructions('B')", "plugin.TAT_import('S.T')"))
+    (tmp_path / "other_guided_pkg.py").write_text(module(
+        "plugin.TAT_instructions('C')", "plugin.TAT_instructions('A')",
+        "plugin.TAT_import('S.T')", "plugin.TAT_import('S.T')", "plugin.TAT_skill('skills/gamma')"))
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.chdir(tmp_path)                                     # a relative directory, kept absolute
+    for name in ("tat_framework_guidance", "tat_framework_guidance.sub", "guided_tat_pkg",
+                 "guided_tat_pkg.more", "other_guided_pkg", "halfguided_pkg"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    monkeypatch.setattr(plugin, "imports", [])
+    monkeypatch.setattr(plugin, "FRAMEWORK_GUIDANCE_MODULES", ("tat_framework_guidance",))
+    monkeypatch.setattr(M, "FRAMEWORK_NODE_CLASSES", [Sec])
+    fw, alpha, gamma, half_skill = (skills / name for name in ("fw", "alpha", "gamma", "half"))
+
+    importlib.import_module("other_guided_pkg")                     # registered before the framework's
+    loaded = plugin.load(["guided_tat_pkg"])
+    assert loaded.guidance == plugin.Guidance(("F1", "F2", "A", "B"), {"fw": fw, "alpha": alpha})
+    assert loaded.imports == ("S.T",) and sys.modules["guided_tat_pkg"].ALPHA == "alpha"
+    other = plugin.load(["other_guided_pkg"])
+    assert other.guidance == plugin.Guidance(("F1", "F2", "C", "A"), {"fw": fw, "gamma": gamma})
+    assert other.imports == ("S.T",)                                # declared by a later module too
+    both = plugin.load(["guided_tat_pkg", "other_guided_pkg"])
+    assert both.guidance == plugin.Guidance(("F1", "F2", "C", "A", "B"), {"fw": fw, "gamma": gamma, "alpha": alpha})
+    assert list(both.guidance.skills) == ["fw", "gamma", "alpha"] and both.imports == ("S.T",)
+    assert plugin.load([]).guidance == plugin.Guidance(("F1", "F2"), {"fw": fw})
+    assert [text for _, text in plugin.instructions] == ["C", "A", "F1", "F2", "A", "B"]   # each registration
+
+    half = tmp_path / "halfguided_pkg.py"
+    half.write_text(module("plugin.TAT_instructions('H')", "plugin.TAT_skill('skills/half')",
+                           "plugin.TAT_import('S.U')", "raise RuntimeError('broken')"))
+    with pytest.raises(CannotLoadPlugin):
+        plugin.load(["halfguided_pkg"])
+    half.write_text(module("plugin.TAT_instructions('H')", "plugin.TAT_skill('skills/half')",
+                           "# mended"))                             # another size: no stale bytecode
+    mended = plugin.load(["halfguided_pkg"])
+    assert mended.guidance == plugin.Guidance(("F1", "F2", "H"), {"fw": fw, "half": half_skill})
+    assert mended.imports == () and [text for _, text in plugin.instructions].count("H") == 1
+
+
+def test_a_registration_of_guidance_is_checked(tmp_path):
+    """PLUGIN_SYSTEM §5: each refusal of `TAT_instructions` and `TAT_skill`
+    is a `CannotLoadPlugin` naming the module, and registers nothing; what
+    both clients' own tools accept passes."""
+    def refused(call, argument, reason):
+        with pytest.raises(CannotLoadPlugin, match=reason) as e:
+            call(argument)
+        assert e.value.package == __name__
+    for text in (None, 3, "", " \n\t"):
+        refused(plugin.TAT_instructions, text, "instructions are a string with something other than white space")
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    (skills / "a-file").write_text("")
+    (skills / "empty").mkdir()
+    refused(plugin.TAT_skill, skills / "absent", "is not a directory")
+    refused(plugin.TAT_skill, skills / "a-file", "is not a directory")
+    refused(plugin.TAT_skill, skills / "empty", "holds no file SKILL.md")
+    (skills / "latin").mkdir()
+    (skills / "latin" / "SKILL.md").write_bytes(b"---\nname: latin\ndescription: caf\xe9\n---\n")
+    refused(plugin.TAT_skill, skills / "latin", "is not UTF-8")
+    (skills / "marked").mkdir()
+    (skills / "marked" / "SKILL.md").write_bytes("﻿---\nname: marked\ndescription: d\n---\n".encode())
+    refused(plugin.TAT_skill, skills / "marked", "does not open with a frontmatter block")
+    unopened = a_skill(skills, "unopened")
+    (unopened / "SKILL.md").write_text("A body alone.\n")
+    refused(plugin.TAT_skill, unopened, "does not open with a frontmatter block")
+    unclosed = a_skill(skills, "unclosed")
+    (unclosed / "SKILL.md").write_text("---\nname: unclosed\ndescription: d\n")
+    refused(plugin.TAT_skill, unclosed, "does not open with a frontmatter block")
+    for name, frontmatter, reason in (
+            ("unparsed", "name: [unparsed\n", "does not parse"),
+            ("dashed", "name: dashed\ndescription: A --- B\n", "holds `---` inside it, where Claude Code ends"),
+            ("quoted-dashed", 'name: quoted-dashed\ndescription: "A --- B"\n', "holds `---` inside it"),
+            ("spaced", "name: spaced\n--- \ndescription: d\n", "holds `---` inside it"),
+            ("listed", "- name\n- description\n", "is not a mapping"),
+            ("nameless", "description: d\n", "gives no `name` equal to the directory's, `nameless`"),
+            ("misnamed", "name: other\ndescription: d\n", "gives no `name` equal to the directory's"),
+            ("undescribed", "name: undescribed\n", "gives no `description`"),
+            ("empty-described", "name: empty-described\ndescription: ''\n", "gives no `description`"),
+            ("blank-described", "name: blank-described\ndescription: '  '\n", "gives no `description`"),
+            ("aliased", "name: aliased\ndescription: *x\n", "does not parse"),
+            ("commented", "name: commented\ndescription: #x\n", "gives no `description`"),
+            ("escaped", 'name: escaped\ndescription: "a \\< b"\n', "does not parse"),
+            ("typed", "name: typed\ndescription: x :: 'a\n", "does not parse"),
+            ("Upper", "name: Upper\ndescription: d\n", "is not lowercase letters and digits"),
+            ("under_score", "name: under_score\ndescription: d\n", "is not lowercase letters and digits"),
+            ("double--dash", "name: double--dash\ndescription: d\n", "is not lowercase letters and digits"),
+            ("-led", "name: -led\ndescription: d\n", "is not lowercase letters and digits"),
+            ("a" * 65, f"name: {'a' * 65}\ndescription: d\n", "is not lowercase letters and digits")):
+        refused(plugin.TAT_skill, a_skill(skills, name, frontmatter), reason)
+    assert plugin.instructions == [] and plugin.skills == []
+
+    accepted = {"quoted": "name: 'quoted'\ndescription: d\n",
+                "folded": "name: folded\ndescription: >\n  folded\n  text\n",
+                "next-line": "name: next-line\ndescription:\n  on the next line\n",
+                "typed-quoted": "name: typed-quoted\ndescription: \"x :: 'a\"\n",
+                "a" * 64: f"name: {'a' * 64}\ndescription: d\n"}
+    for name, frontmatter in accepted.items():
+        assert plugin.TAT_skill(a_skill(skills, name, frontmatter)) == name
+    crlf = skills / "crlf"
+    crlf.mkdir()
+    (crlf / "SKILL.md").write_bytes(b"---\r\nname: crlf\r\ndescription: d\r\n---\r\nThe body.\r\n")
+    assert plugin.TAT_skill(crlf) == "crlf"
+    assert plugin.TAT_skill(a_skill(skills, "ruled", body="Before.\n---\nAfter a rule.\n")) == "ruled"
+    refused(plugin.TAT_skill, crlf, "a skill named `crlf` is registered already, by " + __name__)
+    elsewhere = {"__name__": "another_tat_module", "plugin": plugin, "directory": a_skill(tmp_path, "crlf")}
+    with pytest.raises(CannotLoadPlugin, match="registered already, by " + __name__) as e:
+        exec("plugin.TAT_skill(directory)", elsewhere)
+    assert e.value.package == "another_tat_module"
+    assert [name for _, name, _ in plugin.skills] == [*accepted, "crlf", "ruled"]
 
 
 def test_json_null_is_an_arm_of_an_any_of_and_nothing_else():

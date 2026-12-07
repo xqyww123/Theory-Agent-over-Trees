@@ -7,10 +7,12 @@ of a submitted construct, each against its schema (MODULE_STRUCTURE
 declare.
 
 Importing a plugin's package is what registers its classes, into the
-process-wide `registry`; `load` imports every package `launch_TAT`
-received, after the framework's own classes, and selects this
-conversation's kind table from the registry (MODULE_STRUCTURE §4.4), so a
-second conversation in the process registers nothing again.  Every check
+process-wide `registry`, and its compile hooks, imports and guidance, into
+registries of their own; `load` imports every package `launch_TAT`
+received, after the framework's own classes and guidance, and selects
+this conversation's kind table and the rest from the registries
+(MODULE_STRUCTURE §4.4), so a second conversation in the process
+registers nothing again.  Every check
 failure is a `CannotLoadPlugin` (EXCEPTIONS.md §1): a plugin's bug fails
 the conversation start.
 """
@@ -21,11 +23,12 @@ import copy
 import importlib
 import inspect
 import itertools
+import os
 import re
 import sys
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import UnionType
 from typing import (
@@ -34,6 +37,7 @@ from typing import (
 
 import jsoncomment
 import jsonschema
+import yaml
 
 from . import model
 from .jobs import Construction_Job, Evaluation_Job
@@ -46,8 +50,9 @@ from .store import CONSTRUCT_FRAMEWORK_FIELDS, FRAMEWORK_FIELDS
 
 
 class CannotLoadPlugin(TAT_StartupError):
-    """A package would not import, or a node class failed a check of
-    PLUGIN_SYSTEM §5; `node_class` is None when no class is named."""
+    """A package would not import, or a node class or a registration failed
+    a check of PLUGIN_SYSTEM §5; `node_class` is None when no class is
+    named."""
 
     def __init__(self, package: str | None, node_class: str | None, reason: str):
         where = (f"{package}.{node_class}" if node_class
@@ -72,6 +77,7 @@ _EDIT_SCHEMA = Path(__file__).parent / "tools" / "edit.jsonc"
 
 
 _N = TypeVar("_N", bound=Node)
+_R = TypeVar("_R", bound=tuple[Any, ...])     # a registry's entry, its module first
 
 
 def TAT_node(cls: type[_N]) -> type[_N]:
@@ -114,20 +120,98 @@ def TAT_compile_hook(hook: Compile_Hook) -> Compile_Hook:
     return hook
 
 
-# The theories the plugins declare the forest's theories import besides
-# what the agent wrote (PLUGIN_SYSTEM §1), each to the module declaring
-# it; like `registry`, kept while that module is in `sys.modules`.
-imports: dict[str, str] = {}
+# What the module-level calls below register (PLUGIN_SYSTEM §1), each
+# entry with the module that registered it; like `registry`, an entry is
+# kept while that module is in `sys.modules`.
+imports: list[tuple[str, str]] = []                 # the theories the forest's theories import besides the agent's
+instructions: list[tuple[str, str]] = []            # texts every agent has in its context
+skills: list[tuple[str, str, Path]] = []            # a skill's name and directory
+
+# The framework's modules that register its own guidance, selected for
+# every conversation (PLUGIN_SYSTEM §1); none before its first text.
+FRAMEWORK_GUIDANCE_MODULES: tuple[str, ...] = ()
+
+SKILL_NAME = re.compile(r"(?=.{1,64}\Z)[a-z0-9]+(?:-[a-z0-9]+)*")   # both clients' own tools' shape
+
+
+def _registering_module() -> str:
+    """The module whose top level called the registration calling this."""
+    return str(sys._getframe(2).f_globals.get("__name__"))
 
 
 def TAT_import(theory: str) -> None:
     """Module-level call: declare a theory the forest's theories import, in
     the `imports` field's qualified shape, `<session>.<short name>`
     (PLUGIN_SYSTEM §1; node_classes/SESSION_AND_THEORY.md §2)."""
-    module = sys._getframe(1).f_globals.get("__name__")
+    module = _registering_module()
     if "." not in theory or not model.is_theory_name_item(theory):
         raise CannotLoadPlugin(module, None, f"`{theory}` is not a theory name of the shape `<session>.<short name>`")
-    imports[theory] = str(module)
+    imports.append((module, theory))
+
+
+def TAT_instructions(text: str) -> None:
+    """Module-level call: a Markdown text every agent of a conversation
+    listing the package has in its context (PLUGIN_SYSTEM §1)."""
+    module = _registering_module()
+    if not isinstance(text, str) or not text.strip():
+        raise CannotLoadPlugin(module, None, "instructions are a string with something other than white space in it")
+    instructions.append((module, text))
+
+
+def TAT_skill(directory: str | os.PathLike[str]) -> str:
+    """Module-level call: a skill, the directory holding its `SKILL.md`
+    and the files beside it in the clients' common format, checked as
+    PLUGIN_SYSTEM §5 says; the skill's name, its directory's."""
+    module = _registering_module()
+    skill_directory = Path(directory).absolute()
+    def refuse(reason: str) -> CannotLoadPlugin:
+        return CannotLoadPlugin(module, None, reason)
+    if not skill_directory.is_dir():
+        raise refuse(f"the skill directory {skill_directory} is not a directory")
+    file = skill_directory / "SKILL.md"
+    try:
+        text = file.read_bytes().decode("utf-8")
+    except FileNotFoundError:
+        raise refuse(f"the skill directory {skill_directory} holds no file SKILL.md") from None
+    except OSError as e:
+        raise refuse(f"cannot read {file}: {e.strerror}") from e
+    except UnicodeDecodeError as e:
+        raise refuse(f"{file} is not UTF-8: {e}") from e
+    lines = re.split(r"\r?\n", text)
+    if lines[0] != "---" or "---" not in lines[1:]:
+        raise refuse(f"{file} does not open with a frontmatter block, the lines between a line `---` and the next")
+    block = lines[1:lines.index("---", 1)]
+    if any("---" in line for line in block):
+        raise refuse(f"the frontmatter of {file} holds `---` inside it, where Claude Code ends the frontmatter")
+    try:
+        frontmatter = yaml.safe_load("\n".join(block))
+    except yaml.YAMLError as e:
+        raise refuse(f"the frontmatter of {file} does not parse: {e}") from e
+    if not isinstance(frontmatter, dict):
+        raise refuse(f"the frontmatter of {file} is not a mapping")
+    name = skill_directory.name
+    if not SKILL_NAME.fullmatch(name):
+        raise refuse(f"the skill name `{name}`, its directory's, is not lowercase letters and digits "
+                     f"in words joined by `-`, at most 64 characters")
+    if frontmatter.get("name") != name:
+        raise refuse(f"the frontmatter of {file} gives no `name` equal to the directory's, `{name}`")
+    description = frontmatter.get("description")
+    if not isinstance(description, str) or not description.strip():
+        raise refuse(f"the frontmatter of {file} gives no `description` with something other than white space")
+    for earlier, registered, _ in skills:
+        if registered == name:
+            raise refuse(f"a skill named `{name}` is registered already, by {earlier}")
+    skills.append((module, name, skill_directory))
+    return name
+
+
+@dataclass(frozen=True)
+class Guidance:
+    """What a conversation's agents are told beside the schemas and the
+    refusals (PLUGIN_SYSTEM §1): the instructions, in order, and the
+    skills, by name, each to its directory."""
+    instructions: tuple[str, ...] = ()
+    skills: Mapping[str, Path] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -145,25 +229,30 @@ class Loaded:
     construction_job_classes: tuple[type[Construction_Job], ...] = ()
     evaluation_job_classes: tuple[type[Evaluation_Job], ...] = ()
     imports: tuple[str, ...] = ()             # the theories the listed packages declare (PLUGIN_SYSTEM §1)
+    guidance: Guidance = Guidance()           # the framework's own, then the listed packages'
 
 
 def load(python_packages: list[str]) -> Loaded:
-    """Register the framework's classes unless an earlier load did, import
-    every package — importing registers, and a package the process holds
-    already registers nothing again — then select this conversation's
-    classes: the framework's, and those defined in a listed package or a
-    module under it."""
+    """Register the framework's classes and guidance unless an earlier
+    load did, import every package — importing registers, and a package
+    the process holds already registers nothing again — then select this
+    conversation's classes and guidance: the framework's, and those
+    defined in a listed package or a module under it; each theory and each
+    text once, at its first registration."""
     # a module a failed import dropped from sys.modules re-executes below;
     # what it registered before it failed goes with it
     for cls in [c for c in registry if c.__module__ not in sys.modules]:
         del registry[cls]
     for hook in [h for h in compile_hooks if h.__module__ not in sys.modules]:
         del compile_hooks[hook]
-    for theory in [t for t, module in imports.items() if module not in sys.modules]:
-        del imports[theory]
+    imports[:] = [r for r in imports if r[0] in sys.modules]
+    instructions[:] = [r for r in instructions if r[0] in sys.modules]
+    skills[:] = [r for r in skills if r[0] in sys.modules]
     for cls in model.FRAMEWORK_NODE_CLASSES:
         if cls not in registry:
             TAT_node(cls)
+    for module in FRAMEWORK_GUIDANCE_MODULES:
+        importlib.import_module(module)
     for package in python_packages:
         try:
             importlib.import_module(package)
@@ -173,11 +262,17 @@ def load(python_packages: list[str]) -> Loaded:
             raise CannotLoadPlugin(package, None, f"{type(e).__name__}: {e}") from e
     classes = [cls for cls in registry
                if cls in model.FRAMEWORK_NODE_CLASSES or _defined_in(cls, python_packages)]
+    def selected(registrations: list[_R], *selections: list[str]) -> list[_R]:
+        """The entries of the modules of each selection in turn."""
+        return [r for packages in selections for r in registrations if _module_in(r[0], packages)]
+    framework = list(FRAMEWORK_GUIDANCE_MODULES)
     return Loaded({kind: cls for cls in classes for kind in registry[cls]}, edit_schema(classes),
                   tuple(h for h in compile_hooks if _defined_in(h, python_packages)),
                   _job_classes(classes, lambda cls: cls.construction_job_class),
                   _job_classes(classes, lambda cls: cls.evaluation_job_class),
-                  tuple(t for t, module in imports.items() if _module_in(module, python_packages)))
+                  tuple(dict.fromkeys(theory for _, theory in selected(imports, python_packages))),
+                  Guidance(tuple(dict.fromkeys(text for _, text in selected(instructions, framework, python_packages))),
+                           {name: directory for _, name, directory in selected(skills, framework, python_packages)}))
 
 
 def _job_classes(classes: list[type[Node]], named_by: Callable[[type[Node]], Any]) -> tuple[Any, ...]:

@@ -97,16 +97,18 @@ def test_a_write_is_allowed_inside_the_agent_directory_and_refused_outside(worki
             deny(outside), b"", 0), path
 
 
-def test_the_clients_own_files_are_refused(working_directory):
-    """`.mcp.json` and `.claude/` in the agent directory; a name that only
-    begins like `.claude` is a file like any other."""
+def test_the_files_of_the_agent_clients_are_refused(working_directory):
+    """`.mcp.json`, `.claude`, `.codex` and `.agents` in the agent directory,
+    and whatever lies below each; a name that only begins like one is a
+    file like any other."""
     agents = working_directory / "TAT.agents"
-    for path in (agents / ".mcp.json", agents / ".claude", agents / ".claude" / "settings.json",
-                 agents / ".claude" / "deep" / "x"):
-        assert guard(working_directory, pre_tool_use("Edit", {"file_path": str(path)})) == (
-            deny(CLIENTS_FILES), b"", 0), path
-    assert guard(working_directory, pre_tool_use("Edit", {"file_path": str(agents / ".claudex")})) == (
-        ALLOW, b"", 0)
+    for name in (".mcp.json", ".claude", ".codex", ".agents"):
+        for path in (agents / name, agents / name / "settings.json", agents / name / "deep" / "x"):
+            assert guard(working_directory, pre_tool_use("Edit", {"file_path": str(path)})) == (
+                deny(CLIENTS_FILES), b"", 0), path
+    for name in (".claudex", ".codex.md", "notes/.agents"):
+        assert guard(working_directory, pre_tool_use("Edit", {"file_path": str(agents / name)})) == (
+            ALLOW, b"", 0), name
 
 
 def test_a_launch_with_worktree_isolation_is_refused_and_any_other_left_undecided(working_directory):
