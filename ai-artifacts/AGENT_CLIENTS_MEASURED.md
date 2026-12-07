@@ -575,12 +575,86 @@ evidence. Every private login was refreshed from `~/.codex/auth.json`.
   all three calls announced and served, the empty node's line shown after
   the first two.
 - *measured* (`codex_schema/capture.py`) — under the `.codex/` files TAT
-  writes, Codex's model is shown `edit` with every kind, no `unknown`, each
-  `children` as `"GivenLater"` with its class's description, and no
-  unrecognised-setting warning. `mcp_servers.<name>.tool_input_schema_max_bytes`
-  raised also lifts the rendered declaration's 16,000-character bound: a
-  31 KB schema rendered whole, 25,470 characters
-  (`codex_schema/stub_big.py`, `run_codex_big.sh`).
+  wrote then, in a code-mode-only session with the Codex view
+  (`CODEX_SCHEMA_PLAN.md` §3), Codex's model is shown `edit`
+  with every kind, no `unknown`, each `children` as `"GivenLater"` with its
+  class's description, and no unrecognised-setting warning.
+  `mcp_servers.<name>.tool_input_schema_max_bytes` raised also lifts the
+  rendered declaration's 16,000-character bound: a 31 KB schema rendered
+  whole, 25,470 characters (`codex_schema/stub_big.py`, `run_codex_big.sh`).
+
+### Direct model tools (codex-cli 0.163.0 and 0.174.0, 2026-12-04 to 2026-12-07)
+
+Every model of the catalog but `gpt-5.5` makes its session
+code-mode-only: MCP tools are reached only from `exec`, as nested tools
+of `exec`. `[features.code_mode] direct_only_tool_namespaces` names
+namespaces whose tools Codex gives the model as direct model tools
+instead. Probes, captures and the real-model runs: `probes/codex_direct_mode/`;
+the plan, `CODEX_DIRECT_MODE_PLAN.md`.
+
+- *measured* (fake model, `probes/codex_direct_mode/descriptions/`) — in a
+  code-mode-only session the TypeScript declaration carries a
+  `description` only as a comment above a field, a description of two
+  lines as two comment lines; one on an `anyOf` arm, object or not, on an
+  array's `items`, or at the top of the tool's schema is left out; an
+  object's fields are written in alphabetical order. Byte-identical on
+  0.163.0 and 0.174.0.
+- *measured* (fake model, the real `Codex_Server`, `server163/`,
+  `server174/`, and for the bare object `after/`) — with
+  `direct_only_tool_namespaces = ["mcp__TAT"]` in the
+  agent directory's `.codex/config.toml`, both versions give `edit` in the
+  first request as a function tool under the namespace `mcp__TAT`, not
+  behind a tool search, its JSON schema whole: 22 `$defs` entries, 36
+  `$ref`s, every description. Codex rewrites three things: a `const`
+  becomes `{"type": "string", "enum": [v]}`, a bare `{"type": "object"}`
+  gains `"properties": {}`, and the keys of every `properties` and `$defs`
+  are sorted. Without `tool_input_schema_max_bytes` raised, the schema is
+  compacted to 353 bytes.
+- *measured* (fake model, TAT's own files unmodified, `after/`) — all
+  nine of TAT's tools are direct model tools in the first request, `edit`
+  18,189 bytes; each class's `children` an `anyOf` of its array and
+  `"GivenLater"`. A nested `edit`, a `GivenLater` and an `append` are each
+  announced, served and built; a subagent's direct call likewise, named
+  the subagent's; the parent's `collaborationinterrupt_agent` against a
+  subagent with a TAT call working is refused, the reason reaching the
+  parent; a direct call of 330 s is served, and with `tool_timeout_sec`
+  20 a 40-second call fails at 20 s. The same on 0.163.0 and 0.174.0.
+- *measured* (fake model, `review/strict/`) — a user's `[features]
+  code_mode_only_strict_3p_tools = true` in `$CODEX_HOME/config.toml`
+  undoes the namespace setting on both versions, with a warning to the
+  user only that a feature under development is on; the agent
+  directory's `code_mode_only_strict_3p_tools = false` outranks it.
+- *measured* (fake model, `review/message/`) — a parent's message to a
+  subagent waiting on a 75-second MCP call reaches it at 38 s with the
+  tool nested in `exec` (the script's first yield) and at 82 s with
+  direct model tools (after the call's output), on 0.163.0, and at 82 s
+  with direct model tools on 0.174.0.
+- *measured* (fake model, 0.163.0) — a subagent's direct call passes the
+  sandbox check. A call from an `exec` script carries `_meta.callId`
+  `exec-<uuid>`, a direct call the backend's `call_…` id; neither form is
+  documented.
+- *measured* (real models, the session "TAT concept", 0.174.0, a ChatGPT
+  login, effort low, `exp/`) — the backend accepts the assembled schema
+  with its recursion; nested calls to 5 levels below a theory and 34
+  constructs in one call; `PreToolUse` announced every call (175 of 175
+  with direct model tools); every direct call served under
+  `default_tools_approval_mode = "approve"`; a subagent's direct nested
+  call accepted, `SubagentStop` reached; two compactions run on OpenAI's
+  servers in the middle of a turn, with no TAT call between `PreCompact`
+  and `PostCompact` (`q4_compact_B_g62sol_r1`). With TAT's own files, one
+  request carried all nine tools as direct model tools and was accepted;
+  the model's nested `edit`, `recall` and `check_construct` were announced
+  and served (`nine/fake/`, `nine/real1/`).
+- *source* (0.163.0) — a direct call's output reaches the model behind
+  `Wall time: N seconds\nOutput:`, cut at 10,000 tokens and a fifth for
+  the catalog's models (`core/src/tools/context.rs:185-214`,
+  `core/src/tools/handlers/mcp.rs:236-240`), which the model cannot raise;
+  an `exec` script's output is cut at 10,000 tokens unless the model
+  raises it (`core/src/unified_exec/mod.rs:74`). A thread takes its next
+  step, and compacts in the middle of a turn, only once its calls have
+  returned (`core/src/session/turn.rs:3280-3289`). The server's
+  `tool_timeout_sec` holds for both kinds of tool
+  (`codex-mcp/src/binding.rs:389`).
 
 ## Both clients: a tool argument declared as a bare object (*measured* 2026-09-27)
 
@@ -774,7 +848,8 @@ embedded JSON schema:
   calls carry a different one. Not measured: a late `isError` result, a
   result after the subagent finished, the TUI and app-server, other
   models. Probe: `ai-artifacts/probes/late_result_after_followup_codex/`.
-- *measured* 2026-09-30 (0.156.1, `gpt-6-luna`) — **MCP tools are reachable
+- *measured* 2026-09-30 (0.156.1, `gpt-6-luna`; a fact of MCP tools as
+  nested tools of `exec`, see "Direct model tools") — **MCP tools are reachable
   only through code mode**: every subagent MCP call ran inside the model's
   `exec` JavaScript cell (`code_mode.broker.invoke_tool`). With `--disable
   code_mode_host`, `exec` answers "code-mode host is disabled" and no
@@ -829,7 +904,8 @@ embedded JSON schema:
   arguments). Researched for the design and not adopted; ruling and
   probes: `ai-artifacts/review/CODEX_PATH_MAPPING_RULING.md`,
   `ai-artifacts/probes/codex_path_mapping_*`.
-- *measured* 2026-09-30 (0.156.1) — **`send_message` to a subagent
+- *measured* 2026-09-30 (0.156.1; a fact of MCP tools as nested tools of
+  `exec`, see "Direct model tools") — **`send_message` to a subagent
   blocked in a long MCP call is appended to its context** (an
   `agent_message`, `trigger_turn: false`) **at the next yield of its
   code-mode `exec` or `wait` call**, while the MCP call is still open,
@@ -971,7 +1047,8 @@ Claude Code, other channels measured on the way:
 
 Codex (0.156.1):
 
-- *measured*: the model makes every MCP call from inside a code-mode
+- *measured* (a fact of MCP tools as nested tools of `exec`, see "Direct
+  model tools"): the model makes every MCP call from inside a code-mode
   cell (112 of 112 calls in the logs); a call's `_meta.windowId` is the
   window current when its cell started, not when the call is made. A
   call can be open across a compaction of its own thread (4 of 101

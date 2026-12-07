@@ -215,14 +215,28 @@ directory; the stall watchdog is left as it is.
 `default_tools_approval_mode = "approve"`;
 `check_for_update_on_startup = false`; `features.multi_agent_v2 =
 true`, under which alone the interruption tool is named
-`collaborationinterrupt_agent`; and the permission profile of §5.
-`.codex/hooks.json` carries the hooks.
-Codex renders each tool's schema for its model as a TypeScript
-declaration: above `tool_input_schema_max_bytes` bytes of JSON (default
-5,000) it compacts the schema first, and past 32 `$ref` expansions, a
-fixed bound, it writes `unknown`. So the setting is raised, and Codex is
-shown `edit`'s schema without recursion or references
-(`Codex_Server.advertised_schema`, PLUGIN_SYSTEM §4).
+`collaborationinterrupt_agent`; `features.code_mode_only_strict_3p_tools
+= false` and `features.code_mode.direct_only_tool_namespaces =
+["mcp__TAT"]`; and the permission profile of §5. `.codex/hooks.json`
+carries the hooks.
+Every model of Codex's catalog but `gpt-5.5` makes its session a
+code-mode-only session: the model reaches an MCP server's tools only
+from a script it has Codex run, through Codex's tool `exec`, and reads
+each tool's schema
+as a TypeScript declaration Codex renders, writing `unknown` past 32
+`$ref` expansions, a fixed bound. `direct_only_tool_namespaces` names the
+namespace of TAT's tools, which Codex then gives the model as direct
+model tools instead: function tools of the request, each with its JSON
+schema whole — for `edit`, the assembled schema Claude Code is shown
+(PLUGIN_SYSTEM §4). A `code_mode_only_strict_3p_tools = true` in the
+user's own configuration would undo it; TAT's file, which outranks the
+user's, sets it false. Above `tool_input_schema_max_bytes` bytes of JSON
+(default 5,000) Codex compacts a tool's schema, the tool direct or nested
+in `exec`, so the bound is raised. What outranks TAT's file — a `-c` the
+user gives after TAT's arguments, an administrator's managed
+configuration — can still make TAT's tools nested tools of `exec`, most
+of `edit`'s classes then `unknown` to the model; TAT serves the calls
+either way.
 The announcement identifies the caller by the call's `_meta.threadId`
 (the same value as `_meta["x-codex-turn-metadata"].thread_id`), paired
 with the call through `tool_use_id` = `_meta.callId`; a hook payload
@@ -250,6 +264,10 @@ default_permissions = "tat-agent"
 
 [features]
 multi_agent_v2 = true
+code_mode_only_strict_3p_tools = false
+
+[features.code_mode]
+direct_only_tool_namespaces = ["mcp__TAT"]
 
 [permissions.tat-agent.filesystem]
 ":minimal" = "read"
@@ -292,13 +310,15 @@ main conversation and each subagent, with `agent_id` naming a subagent
 conversation only. A thread that is no spawned subagent — a `/review`
 thread — carries no `agent_id`: its compaction is taken for the main
 conversation's, and its own set, should it call TAT, is never cleared.
-TAT clears the thread's seen set at both compaction hooks. On Codex the model calls TAT's tools from a script it has Codex
-run, and such a call can end while the thread's summary is being
-written, between the two hooks, its result delivered into the new
-context: cleared at `PreCompact`, the set is empty for that rendering;
-cleared again at `PostCompact`, it forgets what that rendering
-recorded. A compaction that fails runs `PreCompact` alone, and the
-thread's set is then cleared for nothing. Nothing a compaction hook
+TAT clears the thread's seen set at both compaction hooks. A direct
+model tool's call has returned before its thread compacts; a call made
+from an `exec` script — where TAT's tools are when something outranking
+TAT's file undoes `direct_only_tool_namespaces` — can end while the
+thread's summary is being written, between the two hooks, its result
+delivered into the new context: cleared at `PreCompact`, the set is
+empty for that rendering; cleared again at `PostCompact`, it forgets
+what that rendering recorded. A compaction that fails runs `PreCompact`
+alone, and the thread's set is then cleared for nothing. Nothing a compaction hook
 answers reaches the model, and TAT answers all three hooks with nothing;
 the agent reads the briefing itself, `recall` with no id (PRINT.md §5).
 
@@ -314,10 +334,10 @@ is ARCHITECTURE §9's, so TAT registers no `SessionEnd` hook. The client behavio
 that bypass every hook — Escape, Claude Code's stall watchdog and
 `maxTurns`, a session ended with a subagent running, SIGINT — are
 accepted as they are (CONSTRUCT_INTERACTION §1). So is a result held
-back on Codex: the script through which the model calls TAT's tools can
-keep a result and print it to the model only after the thread has
-compacted, or never. TAT rendered it before any hook told of that
-compaction, so what it left out as already shown may be gone from the
+back on Codex when TAT's tools are nested tools of `exec` (§3): the
+script through which the model then calls them can keep a result and
+print it to the model only after the thread has compacted, or never.
+TAT rendered it before any hook told of that compaction, so what it left out as already shown may be gone from the
 context it arrives in. A rewind of the
 conversation — Claude Code's rewind menu restoring the conversation to
 an earlier prompt, or Esc Esc to edit an earlier prompt and send it

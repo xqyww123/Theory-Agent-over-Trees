@@ -105,6 +105,32 @@ class Sec(Persisted, M.StdBlock):
     async def _eval_beginning_opr(self): return True
 
 
+class Part_Layout(TypedDict):                 # fields named `children` below the class's top, ordinary fields
+    children: list[str]
+
+
+class Part_RawAST(TypedDict):
+    layout: Part_Layout
+    frame: NotRequired[Part_Layout]
+
+
+class Part(Persisted, M.StdBlock):
+    construct_schema = {
+        "type": "object",
+        "properties": {
+            "kind": {"const": "part"},
+            "layout": {"$ref": "#/$defs/Layout"},
+            "frame": {"type": "object", "properties": {"children": {"type": "array", "items": {"type": "string"}}},
+                      "required": ["children"], "additionalProperties": False},
+            "children": {"type": "array", "items": {"$ref": "#/$defs/Construct"}, "description": "The part's sections"},
+        },
+        "required": ["kind", "layout"], "additionalProperties": False,
+        "$defs": {"Layout": {"type": "object", "properties": {"children": {"type": "array", "items": {"type": "string"}}},
+                             "required": ["children"], "additionalProperties": False}}}
+    argument_schema = Part_RawAST
+    async def _eval_beginning_opr(self): return True
+
+
 class Empty(TypedDict):
     pass
 
@@ -1091,19 +1117,35 @@ async def test_the_input_layer_reads_as_isabelle_does(harness, tmp_path):
 
 # --- assembly ----------------------------------------------------------------
 
-def test_assembly_hoists_defs_builds_the_union_and_changes_nothing_else():
-    plugin.TAT_node(Thm)
-    plugin.TAT_node(Sec)
-    defs = plugin.assemble([Thm, Sec])
-    assert list(defs) == ["Thm", "Sec", "Statement", "Construct"]
+def test_assembly_hoists_defs_offers_given_later_and_builds_the_union():
+    """PLUGIN_SYSTEM §4: each class under its name, its `$defs` hoisted, its
+    top-level `children` an `anyOf` of its array and `GivenLater`, the
+    description on the `anyOf`; a field named `children` below a class's
+    top level is an ordinary field; nothing else changes, and the class's
+    own declaration shares nothing with the result."""
+    for cls in (Thm, Sec, Part):
+        plugin.TAT_node(cls)
+    defs = plugin.assemble([Thm, Sec, Part])
+    assert list(defs) == ["Thm", "Sec", "Part", "Statement", "Layout", "Construct"]
     assert defs["Thm"] == {k: v for k, v in Thm.construct_schema.items() if k != "$defs"}
-    assert defs["Sec"] == Sec.construct_schema
+    given_later = {"type": "string", "enum": ["GivenLater"]}
+    constructs = {"type": "array", "items": {"$ref": "#/$defs/Construct"}}
+    assert defs["Sec"] == {**Sec.construct_schema, "properties": {
+        **Sec.construct_schema["properties"], "children": {"anyOf": [constructs, given_later]}}}
+    assert defs["Part"] == {
+        **{k: v for k, v in Part.construct_schema.items() if k != "$defs"},
+        "properties": {**Part.construct_schema["properties"],
+                       "children": {"description": "The part's sections", "anyOf": [constructs, given_later]}}}
     assert defs["Statement"] == STATEMENT["Statement"]
-    assert defs["Construct"] == {"anyOf": [{"$ref": "#/$defs/Thm"}, {"$ref": "#/$defs/Sec"}]}
+    assert defs["Layout"] == Part.construct_schema["$defs"]["Layout"]
+    assert defs["Construct"] == {"anyOf": [{"$ref": "#/$defs/Thm"}, {"$ref": "#/$defs/Sec"}, {"$ref": "#/$defs/Part"}]}
     # the class's declaration is untouched and shares nothing with the result
     assert "$defs" in Thm.construct_schema
+    assert Sec.construct_schema["properties"]["children"] == constructs
     defs["Thm"]["properties"]["tags"]["items"]["type"] = "number"
+    defs["Part"]["properties"]["children"]["anyOf"][0]["items"]["$ref"] = "#/$defs/Thm"
     assert Thm.construct_schema["properties"]["tags"]["items"]["type"] == "string"
+    assert Part.construct_schema["properties"]["children"]["items"] == {"$ref": "#/$defs/Construct"}
 
 
 def test_shared_defs_must_be_equal():
@@ -1198,68 +1240,32 @@ def test_a_construct_of_every_shipped_kind_validates(monkeypatch):
             validator.validate(envelope(construct))
 
 
-def test_given_later_inlined_marks_children_and_inlines_every_ref():
-    """PLUGIN_SYSTEM §4: each class's top-level `children` takes
-    `GivenLater` alone, its description kept; every `$ref` is inlined, the
-    site's keys over the entry's, the entries' own descriptions kept; a
-    field named `children` inside an entry is an ordinary field."""
-    schema = {"type": "object", "properties": {"constructs": {"type": "array", "items": {"$ref": "#/$defs/Construct"}}},
-              "$defs": {
-                  "A": {"type": "object", "properties": {
-                      "kind": {"const": "a"},
-                      "children": {"type": "array", "items": {"$ref": "#/$defs/Construct"}, "description": "A's parts"},
-                      "syntax": {"$ref": "#/$defs/M", "description": "site"}}},
-                  "B": {"type": "object", "properties": {
-                      "kind": {"const": "b"},
-                      "children": {"type": "array", "items": {"$ref": "#/$defs/A"}}}},
-                  "M": {"description": "M's own", "anyOf": [{"$ref": "#/$defs/X", "description": "arm"},
-                                                            {"type": "string"}]},
-                  "X": {"type": "object", "properties": {"y": {"$ref": "#/$defs/Y"}, "children": {"type": "string"}}},
-                  "Y": {"type": "string", "description": "Y's own"},
-                  "Construct": {"anyOf": [{"$ref": "#/$defs/A"}, {"$ref": "#/$defs/B"}]}}}
-    a = {"type": "object", "properties": {
-        "kind": {"const": "a"},
-        "children": {"type": "string", "enum": ["GivenLater"], "description": "A's parts"},
-        "syntax": {"description": "site", "anyOf": [
-            {"type": "object", "description": "arm",
-             "properties": {"y": {"type": "string", "description": "Y's own"}, "children": {"type": "string"}}},
-            {"type": "string"}]}}}
-    b = {"type": "object", "properties": {"kind": {"const": "b"},
-                                          "children": {"type": "string", "enum": ["GivenLater"]}}}
-    before = json.dumps(schema)
-    assert plugin.given_later_inlined(schema) == {
-        "type": "object", "properties": {"constructs": {"type": "array", "items": {"anyOf": [a, b]}}}}
-    assert json.dumps(schema) == before                # the argument untouched
-    plain = {"type": "object", "properties": {"s": {"type": "string"}}}
-    assert plugin.given_later_inlined(plain) is plain
-
-
 # The classes TAT's package registers, loaded before the fixture above
 # empties the registry for each test: their `edit` schema and their table.
 STD_LOADED = plugin.load(["isabelle_theory_agent.std"])
 STD_EDIT_SCHEMA = STD_LOADED.edit_schema
 
 
-def test_the_view_without_recursion_admits_what_the_server_accepts():
-    """PLUGIN_SYSTEM §4: over the classes TAT ships, the view holds no
-    `$ref` and no `$defs`, is a well-formed schema, admits every example and
-    every example of a class declaring `children` with `GivenLater` there,
-    and refuses nested children; it stays far under the bound Codex is
-    given (CLIENT_HOOKS.md §3)."""
+def test_the_assembled_schema_admits_what_the_server_accepts():
+    """MCP_SPECIFICATION §3.1: over the classes TAT ships, the assembled
+    schema admits every example, bare, as given and, on a class declaring
+    `children`, with a child its `items` admit and with `GivenLater` there;
+    it refuses `GivenLater` elsewhere and a misspelt one in its place; it
+    stays far under the bound Codex is given (CLIENT_HOOKS.md §3)."""
     from test_common import EXAMPLES
-    view = plugin.given_later_inlined(STD_EDIT_SCHEMA)
-    text = json.dumps(view, separators=(",", ":"))
-    assert "$ref" not in text and "$defs" not in text
-    jsonschema.Draft202012Validator.check_schema(view)
+    text = json.dumps(STD_EDIT_SCHEMA, separators=(",", ":"))
     assert len(text.encode()) < CODEX_SCHEMA_MAX_BYTES // 10
-    validator = jsonschema.Draft202012Validator(view)
-    nested = SHIPPED_EXAMPLES["theory"]
+    validator = jsonschema.Draft202012Validator(STD_EDIT_SCHEMA)
+    child = {"Session": SHIPPED_EXAMPLES["theory"]}       # what Session's `items` admit; the others take any construct
     for example in [*SHIPPED_EXAMPLES.values(), *EXAMPLES.values()]:
         bare = {k: v for k, v in example.items() if k != "children"}
         validator.validate(envelope(bare))
-        if "children" in STD_LOADED.kinds[example["kind"]].construct_schema["properties"]:   # the classes declaring it
+        validator.validate(envelope(example))
+        cls = STD_LOADED.kinds[example["kind"]]
+        if "children" in cls.construct_schema["properties"]:   # the classes declaring it
+            validator.validate(envelope({**bare, "children": [child.get(cls.__name__, EXAMPLES["text"])]}))
             validator.validate(envelope({**bare, "children": plugin.GIVEN_LATER}))
-            assert not validator.is_valid(envelope({**bare, "children": [nested]}))
+            assert not validator.is_valid(envelope({**bare, "children": "Givenlater"}))
         else:
             assert not validator.is_valid(envelope({**bare, "children": plugin.GIVEN_LATER}))
 

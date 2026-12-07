@@ -1376,10 +1376,7 @@ class's `gen` (§4.2); the declaration types `gen`'s `raw`, and the
 agreement check (PLUGIN_SYSTEM §5) — comparing values, fields and arms
 as sets, since an annotation does not reliably keep its order: typing's
 cache hands one union's arms, or one `Literal`'s values, to an equal
-one written in another order — is what makes the two one object. A
-client may be shown a schema that differs from the one a call is held
-to only inside the constructs, and admits nothing the server refuses
-(§4.6).
+one written in another order — is what makes the two one object.
 
 ### 4.5 The plugin `Isabelle_Std`
 
@@ -1611,14 +1608,9 @@ exits — writing the `ended` record once everything has unwound, so that
 no caller orders it — and `launch_TAT` leaves.
 
 `mcp_server.py` is also where
-the assembled `edit` schema reaches the client (PLUGIN_SYSTEM §4).
-`TAT_Server.advertised_schema` gives each tool's schema as `tools/list`
-shows it: the assembled one, `$ref`s intact, by default; for Codex,
-whose rendering for its model bounds `$ref` expansions (CLIENT_HOOKS.md
-§3), `plugin.given_later_inlined`'s, a finite inlining that recursion
-only at `children` (PLUGIN_SYSTEM §3) makes possible. A call is held to
-the assembled schema either way; the shown one differs only inside the
-constructs, and every construct it admits is one the server accepts.
+the assembled `edit` schema reaches the client (PLUGIN_SYSTEM §4):
+`tools/list` shows every client each tool's schema as the tool was
+built, the one a call is held to, `$ref`s intact (CLIENT_HOOKS.md §3).
 
 The server has one path beside `/mcp`: `POST /hook`, to which the
 conversation's hooks post their payloads (CLIENT_HOOKS.md §1). `TAT_Server` has

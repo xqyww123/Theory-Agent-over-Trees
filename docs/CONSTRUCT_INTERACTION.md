@@ -69,8 +69,10 @@ what the agent sees, and how an agent is kept from leaving work behind.
   Code's internal agents — queries it runs on a copy of a conversation
   for its own purposes, such as the prompt suggestion after a turn — are
   not agents of the conversation (§8).
-- On Codex the model calls TAT's tools from a script it has Codex run,
-  and the script decides when the model sees a result. A result the
+- On Codex, when something outranking TAT's file makes TAT's tools
+  nested tools of Codex's `exec` (CLIENT_HOOKS.md §3), the model
+  calls them from a script it has Codex run, and the script decides when
+  the model sees a result. A result the
   script prints only after its thread has compacted, or never, was
   rendered before TAT could know of that compaction: what it left out
   as already shown may be gone from the context it arrives in. This is
@@ -920,11 +922,11 @@ This agent cannot be interrupted: it may still have work in `TAT`.
 Send it a message asking it to finish its work in `TAT` and exit, then wait for it.
 ```
 
-A message to a busy subagent arrives when its current call returns
-(Claude Code) or at its next step, within about half a minute (Codex);
-the subagent then finishes and stops through the stop hook, work and
-messages settled. Whether the parent follows the advice is the
-model's; the denial holds either way.
+A message to a busy subagent arrives at its next step, which a subagent
+waiting on a TAT call takes when the call returns; the subagent then
+finishes and stops through the stop hook, work and messages settled.
+Whether the parent follows the advice is the model's; the denial holds
+either way.
 
 No code path of TAT's learns that an agent left with a job running;
 should a client ever report it, the reaction is `TAT_InternalError`

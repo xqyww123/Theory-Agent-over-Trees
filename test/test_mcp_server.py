@@ -24,8 +24,7 @@ import stand_ins
 from baselines import DOCS, fenced_blocks, fenced_lines
 from harness import (
     cancelling, claude_code, client, free_port, hook_url, post_2026_07_28, post_hook, text_of, transcript)
-from isabelle_theory_agent import log, mcp, mcp_server, plugin, toplevel
-from isabelle_theory_agent.mcp import EDIT_DESCRIPTION
+from isabelle_theory_agent import log, mcp, mcp_server, toplevel
 from isabelle_theory_agent.exceptions import (
     NodeNotFound, TAT_DisasterError, TAT_InternalError, TAT_StartupError)
 from isabelle_theory_agent.jobs import Agent, Message, post
@@ -692,19 +691,16 @@ def test_a_clients_cancellation_leaves_the_body_to_finish(tool, era):
     run(scenario)
 
 
-def test_codex_is_shown_the_schema_without_recursion_and_claude_code_the_assembled_one():
-    """PLUGIN_SYSTEM §4: each server holds its tools with the schema its
-    client is shown; the body, which checks a call against the assembled
-    schema, is the same."""
-    schema = plugin.load(["isabelle_theory_agent.std"]).edit_schema
-
+def test_every_client_is_shown_the_tool_its_calls_are_held_to():
+    """MODULE_STRUCTURE §4.6: each server holds each tool as given, the
+    schema its client is shown the one a call is checked against."""
     async def body(agent, arguments):
         return ""
-    tool = Tool("edit", EDIT_DESCRIPTION, schema, body, False)
-    for server_class, shown in ((Claude_Code_Server, schema), (Codex_Server, plugin.given_later_inlined(schema))):
+    tool = Tool("t", "A tool", {"type": "object", "properties": {}}, body, False)
+    for server_class in (Claude_Code_Server, Codex_Server):
         with _bind(0) as sock:
             server = server_class(stand_ins.ending(), sock, [tool], {})
-        assert server._tools["edit"].input_schema == shown and server._tools["edit"].run is body
+        assert server._tools["t"] is tool
 
 
 def test_an_empty_tool_list_and_an_unknown_tool(era):

@@ -195,9 +195,10 @@ meant to override: `_unfinished` and `_carries_job_from` on the node, `_states_i
 ## 3. The construct schema
 
 `construct_schema` is a Python `dict` holding the whole JSON schema of the
-class's construct. The loader places it under `#/$defs/<class name>`,
-hoisting its `$defs` to the top level (§4) and changing nothing else: it
-invents no key and rewrites no schema of the class's own.
+class's construct. The loader places a copy of it under
+`#/$defs/<class name>`, hoisting its `$defs` to the top level and writing
+its top-level `children`, where declared, as an `anyOf` of its array and
+`GivenLater` (§4), and changes nothing else.
 
 ```python
 @TAT_node
@@ -252,7 +253,12 @@ After every package is imported, the loader builds the `$defs` of the
   order — the order `UnknownKind` lists kinds in (EXCEPTIONS.md §3) — less
   its `$defs`, which the next item hoists; every `$ref` resolves at the
   document root, so the nested copy would be dead weight sent on every
-  call;
+  call. Its top-level `children`, where declared, becomes an `anyOf` of
+  two arms, the declared array and `{"type": "string", "enum":
+  ["GivenLater"]}`, the declared `description` on the `anyOf`: every
+  client is shown the value the server takes in place of the list
+  (MCP_SPECIFICATION §3.1). The check of a construct reads the class's
+  own `construct_schema` (MODULE_STRUCTURE §4.2);
 - every class's `$defs`, merged by name at the top level (§5);
 - `#/$defs/Construct`: `{"anyOf": [{"$ref": "#/$defs/Theory"}, {"$ref":
   "#/$defs/Theorem"}, ...]}` over the class entries, in the same order.
@@ -261,14 +267,7 @@ After every package is imported, the loader builds the `$defs` of the
 `load` fills a copy of it for the conversation it is starting.
 
 The assembled schema keeps its references. The loader never inlines a
-`$ref`. A client that cannot take recursion is shown, by its MCP server
-(MODULE_STRUCTURE §4.6), the schema `given_later_inlined` derives: each
-class's top-level `children` declared becomes `{"type": "string",
-"enum": ["GivenLater"]}`, its `description` kept and its `items`, with
-any description on them, gone; then every `$ref` is inlined, the site's
-own keys over the entry's, and `$defs` dropped. Recursion only at
-`children` (§3) makes the result finite. The server accepts what that
-schema admits (MCP_SPECIFICATION §3.1).
+`$ref`. Every client is shown it as it is (MODULE_STRUCTURE §4.6).
 
 ## 5. What the loader checks
 

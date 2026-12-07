@@ -1252,9 +1252,11 @@ def _is_bare_object(schema: Any) -> bool:
 
 def assemble(classes: list[type[Node]]) -> dict[str, JSON_Schema]:
     """The `$defs` of the `edit` schema (PLUGIN_SYSTEM §4): each class under
-    its name, less its own `$defs`, which are merged at the top level; then
-    `Construct`, the union of the classes.  References are kept, never
-    inlined."""
+    its name, less its own `$defs`, which are merged at the top level, and
+    its top-level `children`, where declared, an `anyOf` of the class's
+    array and `GIVEN_LATER`, the description on the `anyOf`
+    (MCP_SPECIFICATION §3.1); then `Construct`, the union of the classes.
+    References are kept, never inlined."""
     names = {c.__name__ for c in classes}
     reserved = names | {CONSTRUCT}
     defs: dict[str, JSON_Schema] = {}
@@ -1277,6 +1279,12 @@ def assemble(classes: list[type[Node]]) -> dict[str, JSON_Schema]:
                 raise _refuse(cls, f"defines `$defs` `{name}` differently from"
                                    f" {shared[name][0].__name__}")
             shared.setdefault(name, (cls, definition))
+        properties = schema["properties"]
+        if "children" in properties:
+            array = properties["children"]
+            description = array.pop("description", None)
+            properties["children"] = {**({"description": description} if description is not None else {}),
+                                      "anyOf": [array, {"type": "string", "enum": [GIVEN_LATER]}]}
         defs[cls.__name__] = schema
     for name, (_, definition) in shared.items():
         defs[name] = definition
@@ -1292,32 +1300,3 @@ def _refs(x: Any) -> list[str]:
     if isinstance(x, list):
         return [r for v in x for r in _refs(v)]
     return []
-
-
-def given_later_inlined(schema: JSON_Schema) -> JSON_Schema:
-    """`schema` as a client that cannot take recursion is shown it
-    (PLUGIN_SYSTEM §4): the top-level `children` of every class in
-    `Construct` takes `GIVEN_LATER` alone, its description kept, and every
-    `$ref` is inlined, the site's own keys over the entry; then no cycle is
-    left (PLUGIN_SYSTEM §3).  A schema without `$defs` is returned as is."""
-    if "$defs" not in schema:
-        return schema
-    schema = copy.deepcopy(schema)
-    defs = schema.pop("$defs")
-    for arm in defs[CONSTRUCT]["anyOf"]:
-        properties = defs[_def_name(arm["$ref"])]["properties"]
-        if "children" in properties:
-            children = properties["children"]
-            del children["items"]
-            children.update(type="string", enum=[GIVEN_LATER])
-
-    def inline(x: Any) -> Any:
-        if isinstance(x, dict):
-            if "$ref" in x:
-                site = {k: v for k, v in x.items() if k != "$ref"}
-                return {**inline(defs[_def_name(x["$ref"])]), **site}
-            return {k: inline(v) for k, v in x.items()}
-        if isinstance(x, list):
-            return [inline(v) for v in x]
-        return x
-    return inline(schema)

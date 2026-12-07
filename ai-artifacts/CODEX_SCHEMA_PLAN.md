@@ -5,6 +5,11 @@ after a two-turn adversarial review, the owner's rulings on its three open
 points, and a focused re-review that cleared it to start (2026-10-16).
 Implemented 2026-10-16 (TAT 4ffab5d); §6's two checks passed, results in
 `AGENT_CLIENTS_MEASURED.md` ("Re-measured on codex-cli 0.163.0").
+Its Codex view — decisions 2, 4 and 6, §3 — and the clause "no
+`code_mode` setting" of decision 5 are replaced by `CODEX_DIRECT_MODE_PLAN.md`
+(2026-12-07): Codex is given TAT's tools as direct model tools with the
+assembled schema, which shows `GivenLater` beside each `children` array.
+Decisions 1, 3 and 7 to 9, and the rest of 5, stand.
 
 ## 0. The problem
 
