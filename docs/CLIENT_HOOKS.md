@@ -468,7 +468,7 @@ Claude Code hands it over, and is made canonical by `os.path.realpath`
 — `..` removed, symbolic links resolved, dangling ones too, a file that
 does not exist yet through its nearest existing ancestor; when the
 canonical path lies inside the canonical agent directory and is none of
-the files of the agent clients there, nor below one, the answer is
+the files of the agent clients there (below), nor below one, the answer is
 `allow`, and otherwise `deny` with one of two reasons:
 
 ```
