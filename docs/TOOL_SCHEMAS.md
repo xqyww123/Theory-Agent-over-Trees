@@ -14,7 +14,10 @@ no `anyOf`, no `minimum`; `edit`'s is completed at start from the loaded
 node classes (PLUGIN_SYSTEM.md §4), and so are the descriptions of
 `construct`, of `check_construct` and of `evaluate_to`'s `checks`, from
 the loaded job classes' titles (CONSTRUCT_INTERACTION §5). Ids resolve as
-MCP_SPECIFICATION §2.1.
+MCP_SPECIFICATION §2.1. Claude Code gives the model a tool's name, its
+description and every string of its schema in their NFKC form, so each is
+written in characters NFKC leaves as they are: `⟹`, `∀`, `∈`, `‹ ›`, not
+`²`, `ℕ`, `𝔄` or `…` (AGENT_CLIENTS_MEASURED.md).
 
 A **construct** is what the agent submits to become a node: a JSON object
 whose `kind` names the node class and whose other fields are that class's
@@ -23,7 +26,7 @@ contents in `children`, a list of constructs.
 
 ## 1. `edit` *(decided 2026-09-04; `auto_construct` 2026-10-01)*
 
-Tool description: `Edit Isabelle theory constructs. In every field written in English, surround every Isabelle/HOL term with ‹ ›, e.g. ‹n²›. The rest of such a field is LaTeX: % and $ are LaTeX special characters.`
+Tool description: `Edit Isabelle theory constructs. In every field written in English, surround every Isabelle/HOL term with ‹ ›, e.g. ‹x ∈ A›. The rest of such a field is LaTeX: % and $ are LaTeX special characters.`
 
 ```jsonc
 {

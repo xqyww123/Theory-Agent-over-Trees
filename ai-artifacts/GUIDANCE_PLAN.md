@@ -160,9 +160,11 @@ reads the frontmatter with `yaml.safe_load` and checks the same shape.
 
 **Channels this plan does not use**, each for what was measured:
 
-- MCP's `instructions`: on Claude Code cut at 4,096 characters unless an
-  environment variable raises it, and absent from each subagent's first
-  request; on Codex not among the model's first messages.
+- MCP's `instructions`: on Claude Code cut at 4,096 UTF-16 code units
+  unless an environment variable raises it, absent from each subagent's
+  first request, and an agent can call TAT's tools without it; on Codex,
+  with TAT's direct model tools, the description of the namespace
+  `mcp__TAT` (`MCP_INSTRUCTIONS_PLAN.md`, shelved).
 - A hook's `additionalContext`: at most about 10,000 characters on either
   client, and gone after a compaction.
 - MCP prompts: neither client's model can use them. MCP resources and a

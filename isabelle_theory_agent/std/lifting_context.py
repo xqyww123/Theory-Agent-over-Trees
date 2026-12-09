@@ -50,7 +50,7 @@ class LiftingContext(Lifting_Block):
         "description": "opens the Lifting setup of one or more subtypes (by `typedef`) or quotient types (such as fset)"
                        " again, so that lift_definition and the `transfer` tactic are available, working through the"
                        " representation of the types (the lists under fset); in Isabelle code, context includes"
-                       " fset.lifting begin … end",
+                       " fset.lifting begin ... end",
         "properties": {
             "kind": {"const": "lifting_context"},
             "name": {"type": "string", "description": "the name used in the node's id"},

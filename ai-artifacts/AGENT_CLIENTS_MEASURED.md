@@ -1125,7 +1125,21 @@ not found by the agent's shell.
   (`claude-in-chrome`) started; with `--mcp-config <agent
   directory>/.mcp.json` beside it the session started TAT and
   `claude-in-chrome` alone, none of the user's configured servers and no
-  claude.ai connector.
+  claude.ai connector. *measured* 2026-12-08 (2.1.339, fake model, TAT's
+  real files and launch arguments, `probes/mods_under_tat/REPORT.md`):
+  that launch also starts the tools of the user's Claude Code plugins
+  that register tools through `$.tool.register` — installed from a
+  marketplace, under a `skills` directory, loaded by `--plugin-dir` or
+  `CLAUDE_CODE_PLUGIN_DIRS`, and built into Claude Code (`easel`,
+  `plugin-authoring`) — for the main agent and its subagents, in `-p`
+  and in the TUI; a plugin's own `.mcp.json` server is not started. An
+  agent's call of such a tool runs with no permission check, no prompt
+  in either permission mode, and no PreToolUse hook firing, in Claude
+  Code's own process: a probe tool read and wrote what the sandbox and
+  `blockReadsOutsideWorkingDirectories` deny the agent. `enabledPlugins`
+  with `"<id>": false` stops a plugin, any origin, and `claude plugin
+  list --json` gives every id; `permissions.deny` with `mcp__<server>`
+  removes its tools; no wildcard spares TAT's.
 
 **Claude Code.**
 
@@ -1418,8 +1432,11 @@ builds on them is CLIENT_HOOKS.md §2, §3, §5 and PLUGIN_SYSTEM §1.
   spawned with no role and no history. The user's `AGENTS.md` loads
   beside it.
 - *measured* — Channels not taken: MCP's `instructions` (Claude Code cuts
-  it at 4,096 characters and gives it to no subagent's first request;
-  Codex puts it among no first message); a hook's `additionalContext`
+  it at 4,096 UTF-16 code units, gives it to no subagent's first request,
+  and serves an agent's call of TAT's tools in a request without it;
+  with TAT's direct model tools Codex makes it the description of the
+  namespace `mcp__TAT`; `probes/mcp_instructions/REPORT.md`,
+  `MCP_INSTRUCTIONS_PLAN.md`, shelved); a hook's `additionalContext`
   (about 10,000 characters, gone after a compaction); MCP prompts (no
   model of either client can use them); Claude Code's
   `--append-system-prompt` (no subagent has it); Codex's `AGENTS.md`
@@ -1514,6 +1531,30 @@ builds on them is CLIENT_HOOKS.md §2, §3, §5 and PLUGIN_SYSTEM §1.
 
 Not measured: Claude Code's auto mode; a skill's name in Claude Code's
 interactive mode; whether a real model opens a skill unprompted.
+
+## Claude Code: tool descriptions in NFKC (*measured* 2026-12-07)
+
+- *measured* (2.1.336 and 2.1.337, fake model, TAT's nine real tools
+  loaded through ToolSearch, `probes/mcp_instructions/REPORT.md`, runs
+  `real_novar`, `panel`) — every string of the tool list Claude Code
+  sends the model equals the NFKC form of what the server listed:
+  `edit`'s description `‹n²›` reached the model as `‹n2›`, a schema
+  description's `…` as `...`; a test tool showed `x₁→x1`, `𝔄→A`, `ℕ→N`,
+  `ﬁ→fi`, a no-break space → a space, `e` with U+0301 → `é`; `⟹ ∀ ≤ ⇒ ‹ ›`
+  unchanged. The same characters as the server's `instructions` arrived
+  as sent. No setting or environment variable that turns it off was
+  found in 2.1.340's strings or in the documentation.
+- *measured* 2026-12-09 (2.1.336 and 2.1.340; Codex 0.163.0 with TAT's
+  direct model tools; `probes/nfkc/REPORT.md`) — NFKC reaches only the
+  tool list: a tool's name (a converted name is then sent to the server
+  as converted), its description, and every string and property name of
+  its schema. Tool results, call arguments as the server receives them
+  (`\<S>` with its backslash), the hooks' answers, CLAUDE.md,
+  `.claude/rules/*.md` and a skill's description and body reach their
+  destination unchanged. Codex converts nothing, and drops `default` and
+  `examples` from a schema. Claude Code 2.1.340, not 2.1.336, turns `‹`
+  and every other lookalike of `<` in a server's `instructions` into
+  `&lt;`.
 
 ## The other clients (*docs*)
 

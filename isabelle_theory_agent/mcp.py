@@ -28,7 +28,7 @@ WAIT_AT_LEAST = 3
 WAIT_AT_MOST = 12 * 3600 - 60
 NO_JOB = "No job is running."     # `check_construct`'s one-line body when nothing stands (CONSTRUCT_INTERACTION §5)
 EDIT_DESCRIPTION = ("Edit Isabelle theory constructs. In every field written in English, surround every Isabelle/HOL"
-                    " term with ‹ ›, e.g. ‹n²›. The rest of such a field is LaTeX: % and $ are LaTeX special characters.")
+                    " term with ‹ ›, e.g. ‹x ∈ A›. The rest of such a field is LaTeX: % and $ are LaTeX special characters.")
 
 _TOOLS = Path(__file__).parent / "tools"
 

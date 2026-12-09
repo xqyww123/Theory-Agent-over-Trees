@@ -561,13 +561,20 @@ Accepted as they are:
   agents whatever it reaches; one that reads files by their paths shows
   them the working directory, and one that writes files writes where
   the agents direct it. Claude Code, started with `--strict-mcp-config`
-  (§2), starts TAT and its browser extension's server alone; Codex starts
-  besides TAT the MCP servers of the user's own configuration and
-  account, `codex_apps` among them (measured 2026-10-13, Claude Code
-  2.1.296 and Codex 0.156.1, AGENT_CLIENTS_MEASURED.md). A user who
-  wants the working directory neither read nor written by the agents on
-  Codex removes every such server from Codex's configuration; the
-  account's `codex_apps`, which that configuration does not list, stays.
+  (§2), starts besides TAT its browser extension's server and the tools
+  of the user's Claude Code plugins that register tools, those built
+  into Claude Code, such as `easel`, among them; an agent calls such a
+  tool with no permission check and no hook of TAT's seeing the call,
+  and the tool runs in Claude Code's own process. Codex starts besides
+  TAT the MCP servers of the user's own configuration and account,
+  `codex_apps` among them (measured 2026-10-13, Claude Code 2.1.296 and
+  Codex 0.156.1, and 2026-12-08, Claude Code 2.1.339,
+  AGENT_CLIENTS_MEASURED.md). A user who wants the working directory
+  neither read nor written by the agents turns those plugins off on
+  Claude Code, each by `"<id>": false` in `enabledPlugins`, the ids
+  `claude plugin list` gives, and removes every such server from Codex's
+  configuration; the account's `codex_apps`, which that configuration
+  does not list, stays.
 - A service of the machine that an agent's shell can reach is the
   agent's to use: over the network, TAT's own port included, and on
   Claude Code through a Unix socket outside `/run` — a tmux server's or

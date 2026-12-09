@@ -9,6 +9,7 @@ Run: python -m pytest test/test_plugin.py
 import importlib
 import json
 import sys
+import unicodedata
 from typing import Annotated, Literal, NotRequired, Required, TypedDict, get_args, get_type_hints
 
 import jsonschema
@@ -18,7 +19,7 @@ import yxml_corpus
 from ml_process import ml_process, ml_string
 from yxml_corpus import FRAMED, POSITION_CASES, X, Y, element, positioned
 
-from isabelle_theory_agent import jobs, model as M, plugin
+from isabelle_theory_agent import jobs, mcp, model as M, plugin
 from isabelle_theory_agent.exceptions import (
     InvalidField, MissingField, TAT_InternalError, TAT_StartupError, UnexpectedField)
 from isabelle_theory_agent.model import NON_EMPTY
@@ -1271,6 +1272,27 @@ def test_the_assembled_schema_admits_what_the_server_accepts():
             assert not validator.is_valid(envelope({**bare, "children": "Givenlater"}))
         else:
             assert not validator.is_valid(envelope({**bare, "children": plugin.GIVEN_LATER}))
+
+
+def test_what_the_tools_advertise_is_unchanged_by_nfkc():
+    """TOOL_SCHEMAS.md: Claude Code gives the model a tool's name, its
+    description and every string of its schema in NFKC form; over the
+    classes TAT ships, each of them is its own NFKC form."""
+    import std_forest
+    from test_session_theory import Forest_Under_Test
+    def strings(value):
+        if isinstance(value, str):
+            yield value
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                yield key
+                yield from strings(item)
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                yield from strings(item)
+    tools = mcp.tools(Forest_Under_Test(kinds=std_forest.KINDS), STD_LOADED)
+    assert [s for tool in tools for s in strings([tool.name, tool.description, tool.input_schema])
+            if unicodedata.normalize("NFKC", s) != s] == []
 
 
 def a_leaf_module(name, kind):
