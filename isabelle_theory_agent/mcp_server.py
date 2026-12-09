@@ -1190,8 +1190,10 @@ class Claude_Code_Server(TAT_Server):
     def launch_arguments(agent_directory: Path) -> list[str]:
         """CLIENT_HOOKS.md §2: the MCP servers of the agent directory's
         `.mcp.json` alone — TAT — and none of the user's own; the strict
-        flag ignores every configuration but `--mcp-config`'s."""
-        return ["--strict-mcp-config", "--mcp-config", str(agent_directory / ".mcp.json")]
+        flag ignores every configuration but `--mcp-config`'s, whose path
+        is joined to it by `=`, so that no argument of the user's that
+        follows is read as another file."""
+        return ["--strict-mcp-config", f"--mcp-config={agent_directory / '.mcp.json'}"]
 
     def _main_identity(self, payload: dict[str, Any]) -> str:
         return self.main_identity

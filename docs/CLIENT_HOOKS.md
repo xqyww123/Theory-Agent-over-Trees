@@ -94,11 +94,14 @@ and no agent can reach (§5).
 `.mcp.json` carries the server entry, `TAT`, with TAT's URL and the
 twelve-hour tool limit; `.claude/settings.json` the environment, the
 hooks, and the permissions and sandbox settings of §5. Claude Code is
-started with `--strict-mcp-config --mcp-config <agent
+started with `--strict-mcp-config --mcp-config=<agent
 directory>/.mcp.json`, the arguments it is given at its launch before
 the user's own (MODULE_STRUCTURE §4.6): it starts the MCP servers of that
 file alone — TAT — and none of the user's own configuration, which the
-strict flag ignores along with the project's own `.mcp.json`.
+strict flag ignores along with the project's own `.mcp.json`. The path
+is joined to its option by `=`: `--mcp-config` takes every argument up to
+the next option as a file, so a prompt the user gives after a separate
+path would be read as a second file, and Claude Code would exit.
 `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0` keeps a long
 `check_construct` from being moved to the background;
 `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP=0` switches off Claude Code's ceiling on

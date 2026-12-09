@@ -190,19 +190,17 @@ interruption away.
 
 `GivenLater` stays (D4): the server accepts `children: "GivenLater"` from
 every client where the class declares `children` and takes the construct
-as one without `children`, and `append`'s part of `edit`'s `action`
-description stays, for every client:
+as one without `children`. `append`'s part of `edit`'s `action`
+description no longer names it, for every client (the owner, 2026-12-09,
+to the session "TAT concept": 「直接把 `(the way to give children marked
+`GivenLater`)` 这段删除」):
 
 ```
-append: add the constructs at the end of the target's children (the way to give children marked `GivenLater`)
+append: add the constructs at the end of the target's children
 ```
 
-Every client's schema shows the value (D5). Today only the Codex view
-shows it, as the one value of `children`; the assembled schema has
-`children` an array, and the `append` sentence names a value no schema
-shows — in the experiment a model given direct model tools reported:
-"How a child is marked GivenLater is not stated." So `assemble` writes
-each class's top-level `children` declared as an `anyOf` of two arms,
+Every client's schema shows the value (D5): `assemble` writes each
+class's top-level `children` declared as an `anyOf` of two arms,
 the class's array and the value, the class's description kept on the
 `anyOf`:
 

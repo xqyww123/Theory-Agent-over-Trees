@@ -49,7 +49,8 @@ def url() -> str:
     """TAT's URL from the file the client reads: the one Claude Code's
     `--mcp-config` names, Codex's `.codex/config.toml`."""
     if Path(sys.argv[0]).name == "claude":
-        servers = json.loads(Path(sys.argv[sys.argv.index("--mcp-config") + 1]).read_text())["mcpServers"]
+        [config] = [a.removeprefix("--mcp-config=") for a in sys.argv if a.startswith("--mcp-config=")]
+        servers = json.loads(Path(config).read_text())["mcpServers"]
     else:
         servers = tomllib.loads(Path(".codex/config.toml").read_text())["mcp_servers"]
     (server,) = servers.values()

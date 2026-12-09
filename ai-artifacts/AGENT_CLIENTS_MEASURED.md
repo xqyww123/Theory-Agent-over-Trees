@@ -1139,7 +1139,15 @@ not found by the agent's shell.
   `blockReadsOutsideWorkingDirectories` deny the agent. `enabledPlugins`
   with `"<id>": false` stops a plugin, any origin, and `claude plugin
   list --json` gives every id; `permissions.deny` with `mcp__<server>`
-  removes its tools; no wildcard spares TAT's.
+  removes its tools; no wildcard spares TAT's. *measured* 2026-12-09
+  (2.1.336 and 2.1.340, fake model, TAT's real files,
+  `probes/launch_forms/`): with `--strict-mcp-config --mcp-config
+  <path>`, a prompt given next is read as a second file and Claude Code
+  exits 1 ("MCP config file not found"); with `--mcp-config=<path>` a
+  prompt, `--model …` with a prompt, `-p` with a prompt, nothing,
+  `--continue`, and a second `--mcp-config <file>` of the user's all keep
+  their meaning, TAT connected and no user-scope server started; after
+  `--`, a user's `--model` became the prompt and was otherwise dropped.
 
 **Claude Code.**
 

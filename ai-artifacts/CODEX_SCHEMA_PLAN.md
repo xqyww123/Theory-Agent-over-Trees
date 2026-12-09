@@ -80,12 +80,15 @@ and is not affected.
    There are no Isabelle sessions yet. Call `edit` with action `append` and target_id `Sessions` to declare one.
    ```
 
-9. `edit`'s `action` description, `append` part, for every client
-   (approved wording):
+9. `edit`'s `action` description, `append` part, for every client:
 
    ```
-   append: add the constructs at the end of the target's children (the way to give children marked `GivenLater`)
+   append: add the constructs at the end of the target's children
    ```
+
+   The owner approved a parenthesis naming `GivenLater` on 2026-10-16
+   and had it deleted on 2026-12-09, to the session "TAT concept":
+   「直接把 `(the way to give children marked `GivenLater`)` 这段删除」.
 
 ## 2. Recursion only at `children` (`plugin.py`)
 

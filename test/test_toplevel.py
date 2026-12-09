@@ -68,8 +68,8 @@ def test_a_conversation_serves_until_the_host_cancels_it_and_releases_the_lock(t
         assert connection.calls == [
             ("TAT.log_directory", str(log_directory.absolute())),
             ("TAT.serving", (f"http://{HOST}:{port}/mcp", str((tmp_path / "TAT.agents").resolve()),
-                             ["--strict-mcp-config", "--mcp-config",
-                              str((tmp_path / "TAT.agents").resolve() / ".mcp.json")]))]
+                             ["--strict-mcp-config",
+                              f"--mcp-config={(tmp_path / 'TAT.agents').resolve() / '.mcp.json'}"]))]
         assert connection.lock == f"{os.getpid()}\n{port}\n"
         records = stand_ins.records("conversation", log_directory)
         assert [r["event"] for r in records] == [

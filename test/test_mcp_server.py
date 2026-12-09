@@ -1276,7 +1276,7 @@ def test_the_launch_arguments_are_the_documented_ones(working_directory):
     assert tomllib.loads(given_trust) == documented([trust], {"<agent directory>": str(directory)}, tomllib.loads) \
         == {"projects": {str(directory): {"trust_level": "trusted"}}}
     assert Claude_Code_Server.launch_arguments(directory) == [
-        "--strict-mcp-config", "--mcp-config", str(directory / ".mcp.json")]
+        "--strict-mcp-config", f"--mcp-config={directory / '.mcp.json'}"]
 
 
 def test_the_resolvers_entry_is_its_real_path_outside_minimal(tmp_path):
