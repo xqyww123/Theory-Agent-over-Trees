@@ -1460,7 +1460,7 @@ class Claude_Code_Server(TAT_Server):
 class Codex_Server(TAT_Server):
     name = "codex"
     client_name = "codex-mcp-client"
-    measured_version = "0.163.0"
+    measured_version = "0.174.0"
     call_key = "callId"
     announcement_answer = None              # Codex rejects a bare `allow`; nothing is needed
     interrupting_tool = "collaborationinterrupt_agent"

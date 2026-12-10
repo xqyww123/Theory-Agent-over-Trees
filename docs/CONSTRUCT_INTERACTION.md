@@ -948,7 +948,7 @@ The client's version is read where the client states it: the
 session; on 2026-07-28 in each request's envelope, where it is optional.
 Every request that reaches TAT is checked: the subclass compares the
 leading dotted numbers of that `version` with the version its facts were
-measured on — Claude Code 2.1.336, Codex 0.163.0, raised with every
+measured on — Claude Code 2.1.336, Codex 0.174.0, raised with every
 round of measurement — and the `name` with the client `-c` chose; the
 first request that passes sets the conversation's client, recorded once.
 A version that is lower, or cannot be read, a name that is another

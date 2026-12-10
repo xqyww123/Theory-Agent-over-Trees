@@ -4,7 +4,7 @@ Status: decided (2026-09-30, with CONSTRUCT_INTERACTION.md §7 and §8).
 The client facts these files rest on are measured in
 ai-artifacts/AGENT_CLIENTS_MEASURED.md, each on the version named
 there, not every one on the versions TAT requires. TAT requires of the
-client that connects at least Claude Code 2.1.336 or Codex 0.163.0,
+client that connects at least Claude Code 2.1.336 or Codex 0.174.0,
 read from the `clientInfo` of each of its requests
 (CONSTRUCT_INTERACTION §8).
 
@@ -541,7 +541,8 @@ of them, in any permission mode: on Claude Code the guard's rule for the
 file tools and `sandbox.filesystem.denyWrite`, naming each by the
 canonical agent directory's path, for the shell; on Codex the profile's
 `"read"` entries under `":workspace_roots"`, for the shell and
-`apply_patch`. Claude Code reloads its settings while a session runs, so
+`apply_patch`, except that in the TUI Codex asks the user to approve an
+`apply_patch` there and writes it when the user does. Claude Code reloads its settings while a session runs, so
 an agent that could write them could switch the sandbox off; and a file
 one client's agent writes among the other client's is in force at that
 client's next launch. The rest of the agent directory stays writable.
@@ -631,13 +632,11 @@ Accepted as they are:
   program that starts its sandbox, and by the next client — the
   loader's documented behaviour, not measured.
 
-Both sandboxes leave empty files and directories behind. Codex leaves a
-`.git/`, an `.agents/` and an `.aws/` in the agent directory, and an
-empty read-only file at `.claude` and at `.mcp.json` when either is
-absent as a command runs, which the next Claude Code launch replaces.
-Claude Code leaves an empty `.claude/.cc-writes/` in the agent directory
-after any shell command, made outside its sandbox, and another at the
-root of a git repository that encloses the agent directory; inside a
-`.git/` — the enclosing repository's, or one Codex left in the agent
-directory — it leaves empty entries of its own: a `config.worktree`
-file, `info/`, `branches/`, `worktrees/` and their like.
+Claude Code's sandbox leaves empty files and directories behind: an
+empty `.claude/.cc-writes/` in the agent directory after any shell
+command, made outside its sandbox, and another at the root of a git
+repository that encloses the agent directory; inside that repository's
+`.git/` it leaves empty entries of its own: a `config.worktree` file,
+`info/`, `branches/`, `worktrees/` and their like. Codex's leaves
+nothing in the agent directory, only a directory of its own under its
+temporary directory.

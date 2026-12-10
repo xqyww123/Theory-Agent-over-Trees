@@ -583,6 +583,57 @@ evidence. Every private login was refreshed from `~/.codex/auth.json`.
   rendered declaration's 16,000-character bound: a 31 KB schema rendered
   whole, 25,470 characters (`codex_schema/stub_big.py`, `run_codex_big.sh`).
 
+### Re-measured on codex-cli 0.174.0 and 0.175.0 (2026-12-10)
+
+TAT's floor became 0.174.0: on 0.163.0 a user's `-c` or `--config`
+after a subcommand (`exec`, `resume`, `fork`, `review`) drops TAT's
+`-c projects=…` trust, since clap keeps only the deepest level's values
+of a global argument, and the agent directory's configuration and hooks
+are not loaded; 0.174.0 collects every level's `-c`
+(`probes/codex_subcommands/REPORT.md`). Every fact of the section above
+and of "Both clients: guidance channels" was re-run with fake models on
+TAT's real `Codex_Server` (`probes/codex_floor_0174/`, runs
+`<case>_<version>/summary.txt`).
+
+- *measured* — holds on both: `PreToolUse` before every TAT call, main
+  and subagent, exec and TUI; no hook without the flag; `clientInfo`
+  `codex-mcp-client` with the version; `_meta` `callId`, `threadId`,
+  `sessionId` and `codex/sandbox-state-meta` (with an identical
+  `codex/sandbox-state`) on every call, `sandbox_is_the_profile` true for
+  TAT's profile alone; Ctrl-C's `SessionEnd` and MCP `DELETE`; a blocked
+  `Stop`/`SubagentStop`; `collaborationinterrupt_agent` and its deny;
+  `multi_agent_v2` off by default; `PreCompact`/`PostCompact`,
+  `SessionStart` with its sources and TAT's matcher; `exec resume` and
+  `exec fork` under TAT's files; GivenLater, nested `edit`, `append`;
+  the nine direct model tools, byte-identical requests on both; the user's
+  `code_mode_only_strict_3p_tools` outranked; `developer_instructions`
+  and its precedence; skills; the four names refused to the shell and
+  `apply_patch`; the working directory invisible to the shell.
+- *measured* — changed: `codex exec` runs with approval `on-request`
+  (0.163.0: `never`) and prints a warning that the thread asks a human
+  for approval; a refused patch or `rm -f` now reads "approval request
+  failed". An interruption that bypasses the hooks (Escape, quitting)
+  now cancels an in-flight direct MCP call with
+  `notifications/cancelled`; 0.163.0 read the result and dropped it.
+  Codex's sandbox no longer leaves `.git/`, `.agents/`, `.aws/` or empty
+  files in the agent directory, only
+  `codex-bwrap-synthetic-mount-targets-<uid>` under its temporary
+  directory.
+- *measured* — on every version (0.163.0, 0.174.0, 0.175.0): in the TUI,
+  an agent's `apply_patch` to `.codex/config.toml` asks the user, and is
+  written when the user approves.
+- *docs* — 0.175.0's help marks `-c` "Deprecated. Override a legacy
+  configuration key"; it still works and prints no warning, and TAT's
+  trust depends on it.
+- *measured* — a Codex binary outside the `:minimal` folders (a copy
+  under `/tmp`) makes every sandboxed shell command fail with
+  `bwrap: execvp …/codex: No such file`, on every version; a user's
+  Codex installed under `/home` was not tried.
+
+Not re-run: the real-model run of `codex_given_later_e2e`; the
+`tool_timeout_sec` control; the schema byte bounds; network checks
+beyond DNS; the TUI precedence checks.
+
 ### Direct model tools (codex-cli 0.163.0 and 0.174.0, 2026-12-04 to 2026-12-07)
 
 Every model of the catalog but `gpt-5.5` makes its session
