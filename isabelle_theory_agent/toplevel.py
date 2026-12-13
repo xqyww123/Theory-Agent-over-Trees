@@ -154,7 +154,8 @@ async def served(python_packages: list[str], working_directory: str, port: int, 
     async with conversation(python_packages, working_directory, connection, port, client, bound
                             ) as (forest, loaded, announce):
         with _bind(port) as sock:           # the port is TAT's from here on: the files name its URL
-            server = SERVERS[client](forest.conversation.ending, sock, mcp.tools(forest, loaded),
+            server = SERVERS[client](forest.conversation.ending, sock,
+                                     mcp.tools(forest, loaded, SERVERS[client].advertised_schema),
                                      forest.conversation.agents)
             server.configure(forest.conversation.working_directory, loaded.guidance)
             async with server:

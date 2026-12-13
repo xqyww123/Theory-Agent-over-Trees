@@ -36,7 +36,7 @@ from isabelle_theory_agent.exceptions import (
     AmbiguousId, BadAnswer, ConstructNotSupported, ConstructOwnedByAnother, HoldsNoChildren, InvalidField,
     MalformedRawAST, MissingField, MoveBesideItself, MoveIntoOwnSubtree, NodeNotFound, NoQuestionPending,
     ProtectedNode, RawASTError, TAT_Error, TAT_InternalError, UnexpectedField)
-from isabelle_theory_agent.mcp_server import With_Trailer
+from isabelle_theory_agent.mcp_server import Codex_Server, With_Trailer
 from isabelle_theory_agent.model import EMPTY_NODE, NOT_EVALUATED
 from test_model import CANNOT_EVALUATE, READY
 
@@ -247,6 +247,22 @@ def test_recall_s_description_and_schema_are_recall_md_s():
     recall, _ = fenced_blocks(RECALL, "3.")
     assert [tools["recall"].description] == stated(RECALL, "Tool description")
     assert tools["recall"].input_schema == jsoncomment.JsonComment().loads("\n".join(recall))
+
+
+def test_codex_is_shown_given_later_alone_and_a_list_is_still_accepted():
+    """PLUGIN_SYSTEM §4, MCP_SPECIFICATION §3.1: `edit` built with Codex's
+    `advertised_schema` offers `GivenLater` alone as a block's `children`,
+    and takes a construct with a list there and one with `GivenLater`."""
+    f = forest()
+    add(f, Block(f, slot(), "Theory"))
+    schema = {**EDIT_SCHEMA, "$defs": plugin.assemble([T, Block])}
+    edit = {t.name: t for t in mcp.tools(f, plugin.Loaded(KINDS, schema), Codex_Server.advertised_schema)}["edit"]
+    assert edit.input_schema["$defs"]["Block"]["properties"]["children"] == plugin.GIVEN_LATER_ARM
+    for construct in (block("S", t("u")), {**block("R"), "children": plugin.GIVEN_LATER}):
+        assert call(edit, action="append", target_id="block_Theory", constructs=[construct],
+                    evaluate=False)[0].startswith("Done")
+    [theory] = f.sub_nodes
+    assert names(theory) == ["S", "R"] and names(theory.sub_nodes[0]) == ["u"] and names(theory.sub_nodes[1]) == []
 
 
 def test_a_tool_renders_for_the_agent_that_called_it():

@@ -1152,6 +1152,27 @@ def test_assembly_hoists_defs_offers_given_later_and_builds_the_union():
     assert Part.construct_schema["properties"]["children"]["items"] == {"$ref": "#/$defs/Construct"}
 
 
+def test_codex_is_shown_given_later_alone_at_each_class_s_children():
+    """PLUGIN_SYSTEM §4: `given_later_only` turns the top-level `children`
+    of each class `Construct` names into `GivenLater` alone, the
+    description kept; `Part`'s `frame.children` and its definition
+    `Layout` stay as they are; no cycle is left; its input is untouched."""
+    for cls in (Thm, Sec, Part):
+        plugin.TAT_node(cls)
+    schema = {"type": "object", "$defs": plugin.assemble([Thm, Sec, Part])}
+    before = json.loads(json.dumps(schema))
+    shown = plugin.given_later_only(schema)
+    assert schema == before
+    defs = before["$defs"]
+    defs["Sec"]["properties"]["children"] = plugin.GIVEN_LATER_ARM
+    defs["Part"]["properties"]["children"] = {"description": "The part's sections", **plugin.GIVEN_LATER_ARM}
+    assert shown == before
+    def reached(name, seen=()):
+        refs = {plugin._def_name(r) for r in plugin._refs(shown["$defs"][name])}
+        return refs | {n for r in refs - set(seen) for n in reached(r, (*seen, name))}
+    assert [name for name in shown["$defs"] if name in reached(name)] == []
+
+
 def test_shared_defs_must_be_equal():
     plugin.TAT_node(Thm)
     other = leaf_schema(["other"], {"s": {"$ref": "#/$defs/Statement"}}, required=["s"],
@@ -1293,6 +1314,34 @@ def test_what_the_tools_advertise_is_unchanged_by_nfkc():
     tools = mcp.tools(Forest_Under_Test(kinds=std_forest.KINDS), STD_LOADED)
     assert [s for tool in tools for s in strings([tool.name, tool.description, tool.input_schema])
             if unicodedata.normalize("NFKC", s) != s] == []
+
+
+def test_a_definition_a_text_names_carries_its_name_in_its_description():
+    """PLUGIN_SYSTEM §3: wherever a text TAT ships for the agent — a tool's
+    description, any description of its schema, an instruction, a skill's
+    files — names a `$defs` definition in a code span, that definition's
+    own description ends with the name in parentheses: Codex's model is
+    never shown a `$defs` name (CLIENT_HOOKS.md §3)."""
+    import re
+    import std_forest
+    from test_descriptions import descriptions
+    from test_session_theory import Forest_Under_Test
+    tools = mcp.tools(Forest_Under_Test(kinds=std_forest.KINDS), STD_LOADED)
+    skill_texts = [path.read_text(encoding="utf-8") for directory in STD_LOADED.guidance.skills.values()
+                   for path in sorted(directory.rglob("*")) if path.is_file()]
+    texts = [*(tool.description for tool in tools), *(d for tool in tools for d in descriptions(tool.input_schema)),
+             *STD_LOADED.guidance.instructions, *skill_texts]
+    defs = STD_EDIT_SCHEMA["$defs"]
+    named = {span for text in texts for span in re.findall(r"`([^`]*)`", text) if span in defs}
+    assert [name for name in sorted(named)
+            if not defs[name].get("description", "").endswith(f"({name})")] == []
+
+
+def test_isabelle_std_tells_every_agent_to_annotate_literal_numbers():
+    """MODULE_STRUCTURE §4.5: the plugin's one general instruction
+    (PLUGIN_SYSTEM §1)."""
+    assert STD_LOADED.guidance.instructions == (
+        "In every Isabelle/HOL term, annotate each literal number with its type, e.g. `n + (1::nat)`.",)
 
 
 def a_leaf_module(name, kind):

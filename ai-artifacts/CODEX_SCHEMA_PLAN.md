@@ -6,10 +6,13 @@ points, and a focused re-review that cleared it to start (2026-10-16).
 Implemented 2026-10-16 (TAT 4ffab5d); §6's two checks passed, results in
 `AGENT_CLIENTS_MEASURED.md` ("Re-measured on codex-cli 0.163.0").
 Its Codex view — decisions 2, 4 and 6, §3 — and the clause "no
-`code_mode` setting" of decision 5 are replaced by `CODEX_DIRECT_MODE_PLAN.md`
-(2026-12-07): Codex is given TAT's tools as direct model tools with the
-assembled schema, which shows `GivenLater` beside each `children` array.
-Decisions 1, 3 and 7 to 9, and the rest of 5, stand.
+`code_mode` setting" of decision 5 were replaced by `CODEX_DIRECT_MODE_PLAN.md`
+(2026-12-07): Codex is given TAT's tools as direct model tools. Since
+`CODEX_CHILDREN_AND_DEF_NAMES_PLAN.md` (2026-12-13), decisions 2 and 4
+stand again in its form — Codex is shown each class's `children` as
+`GivenLater` alone, through `Codex_Server.advertised_schema` — while
+decision 6 and the inlining of every `$ref` stay replaced. Decisions 1, 3
+and 7 to 9, and the rest of 5, stand.
 
 ## 0. The problem
 

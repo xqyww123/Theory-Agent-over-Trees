@@ -72,6 +72,7 @@ registry: dict[type[Node], list[str]] = {}
 
 CONSTRUCT = "Construct"                        # the union's reserved `$defs` name
 GIVEN_LATER = "GivenLater"                     # `children` given in later calls (MCP_SPECIFICATION §3.1)
+GIVEN_LATER_ARM = {"type": "string", "enum": [GIVEN_LATER]}   # its arm beside a class's `children` array
 _REF = re.compile(r"^#/\$defs/([^/]+)$")
 _EDIT_SCHEMA = Path(__file__).parent / "tools" / "edit.jsonc"
 
@@ -1379,12 +1380,27 @@ def assemble(classes: list[type[Node]]) -> dict[str, JSON_Schema]:
             array = properties["children"]
             description = array.pop("description", None)
             properties["children"] = {**({"description": description} if description is not None else {}),
-                                      "anyOf": [array, {"type": "string", "enum": [GIVEN_LATER]}]}
+                                      "anyOf": [array, copy.deepcopy(GIVEN_LATER_ARM)]}
         defs[cls.__name__] = schema
     for name, (_, definition) in shared.items():
         defs[name] = definition
     defs[CONSTRUCT] = {"anyOf": [{"$ref": f"#/$defs/{c.__name__}"} for c in classes]}
     return defs
+
+
+def given_later_only(schema: JSON_Schema) -> JSON_Schema:
+    """`edit`'s assembled schema as Codex is shown it (PLUGIN_SYSTEM §4):
+    a copy in which each class `Construct` names takes `GIVEN_LATER_ARM`
+    alone as its top-level `children`, the description kept, so that no
+    cycle is left (recursion happens only there, §3)."""
+    schema = copy.deepcopy(schema)
+    defs = schema["$defs"]
+    for arm in defs[CONSTRUCT]["anyOf"]:
+        children = defs[_def_name(arm["$ref"])]["properties"].get("children")
+        if children is not None:
+            del children["anyOf"]
+            children.update(copy.deepcopy(GIVEN_LATER_ARM))
+    return schema
 
 
 def _refs(x: Any) -> list[str]:

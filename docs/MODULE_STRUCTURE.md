@@ -1428,7 +1428,10 @@ that AoA's theory is not loaded from source at every launch;
 The plugin declares the import `TAT_Std.TAT_Std` for the forest's
 theories (PLUGIN_SYSTEM §1; node_classes/SESSION_AND_THEORY.md §2), so a
 forest's ROOT names the session `TAT_Std` and a finished forest builds on
-it.
+it. Its package registers one instruction (PLUGIN_SYSTEM §1), beside the
+term fields' description, which says the same (`common.TERM_DESCRIPTION`):
+``In every Isabelle/HOL term, annotate each literal number with its
+type, e.g. `n + (1::nat)`.``
 
 `Theorem` is its first class. The two job classes are
 `Proof_Obligation`'s (node_classes/COMMON.md §3): `Proof_Job`, the
@@ -1450,8 +1453,8 @@ and the tool boundary in `mcp_server.py` (below) makes the result: the
 body's text, then the caller's undelivered messages — `jobs.deliver`
 takes the mailbox — then the trailer, made once the messages are taken
 (CONSTRUCT_INTERACTION §5); the future `query` tool
-(MCP_SPECIFICATION §1.1) lands here too. `tools(forest, loaded)` builds all
-nine tools — `edit`, `move`, `delete` (TOOL_SCHEMAS.md), `recall`
+(MCP_SPECIFICATION §1.1) lands here too. `tools(forest, loaded, shown)`
+builds all nine tools — `edit`, `move`, `delete` (TOOL_SCHEMAS.md), `recall`
 (RECALL.md §3), `evaluate_to`, and `construct`, `cancel_construct`,
 `check_construct` and `answer` (CONSTRUCT_INTERACTION §5), the last four
 only when a loaded class names the job class each needs
@@ -1468,8 +1471,9 @@ the call once more, against the schema with the pending question's in
 the bare `answer` property's place (CONSTRUCT_INTERACTION §5);
 `read_only` is MCP's `readOnlyHint`, true for `recall` and
 `check_construct`, which change no node and no job; the schemas
-come from `tools/*.jsonc`, `edit`'s the assembled one of
-`Loaded.edit_schema`, and the descriptions of `construct`, of `check_construct` and of
+come from `tools/*.jsonc`, `edit`'s `shown(Loaded.edit_schema)`, `shown`
+being the client's `advertised_schema` (PLUGIN_SYSTEM §4), the identity
+by default, and the descriptions of `construct`, of `check_construct` and of
 `evaluate_to`'s `checks` are completed at start from the loaded job
 classes' titles. A forest-changing
 tool's entry then holds the forest's lock across the change, the
@@ -1614,9 +1618,12 @@ exits — writing the `ended` record once everything has unwound, so that
 no caller orders it — and `launch_TAT` leaves.
 
 `mcp_server.py` is also where
-the assembled `edit` schema reaches the client (PLUGIN_SYSTEM §4):
-`tools/list` shows every client each tool's schema as the tool was
-built, the one a call is held to, `$ref`s intact (CLIENT_HOOKS.md §3).
+the assembled `edit` schema reaches the client (PLUGIN_SYSTEM §4): each
+server subclass's static `advertised_schema` gives the form its client is
+shown — Codex's each class's `children` offering `GivenLater` alone — and
+`toplevel.served` builds `edit` with it; `tools/list` shows every client
+each tool's schema as the tool was built, the one a call is held to,
+`$ref`s intact (CLIENT_HOOKS.md §3).
 
 The server has one path beside `/mcp`: `POST /hook`, to which the
 conversation's hooks post their payloads (CLIENT_HOOKS.md §1). `TAT_Server` has

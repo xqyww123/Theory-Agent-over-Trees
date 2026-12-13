@@ -17,7 +17,8 @@ the loaded job classes' titles (CONSTRUCT_INTERACTION §5). Ids resolve as
 MCP_SPECIFICATION §2.1. Claude Code gives the model a tool's name, its
 description and every string of its schema in their NFKC form, so each is
 written in characters NFKC leaves as they are: `⟹`, `∀`, `∈`, `‹ ›`, not
-`²`, `ℕ`, `𝔄` or `…` (AGENT_CLIENTS_MEASURED.md).
+`²`, `ℕ`, `𝔄` or `…` (AGENT_CLIENTS_MEASURED.md). A text naming a `$defs`
+definition follows PLUGIN_SYSTEM.md §3's rule on such names.
 
 A **construct** is what the agent submits to become a node: a JSON object
 whose `kind` names the node class and whose other fields are that class's

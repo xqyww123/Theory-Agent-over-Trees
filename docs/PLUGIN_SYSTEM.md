@@ -123,6 +123,8 @@ ai-artifacts/AGENT_CLIENTS_MEASURED.md):
 - A skill is not named like a skill of the user's own or one bundled
   with a client: on Claude Code the user's replaces TAT's, and TAT's
   replaces a bundled one; on Codex both are listed.
+- A guidance text that names a `$defs` definition follows §3's rule on
+  such names.
 
 A package that fails to import — a syntax error, a registration check
 below — fails the conversation start: a plugin's bug is never skipped
@@ -286,7 +288,13 @@ class Theorem(Proof_Obligation, Leaf):
 - Every `description` is agent-facing text. For a class TAT ships, it is
   approved wording, kept in the class's document under `docs/node_classes/`
   beside its field table; for a class delivered separately, it is its
-  author's.
+  author's. A text the agent is shown that names a `$defs` definition in a
+  code span requires that definition's own `description` to end with the
+  name in parentheses, as `specifies a structure of a concept
+  (StructureSpec)`: Codex's model is never shown a `$defs` name, only each
+  definition expanded where it is used, with its own description
+  (CLIENT_HOOKS.md §3). `test_plugin.py` holds the shipped tools and
+  guidance to it.
 
 The class is written in Python rather than as a JSON string because the
 loader works on the structure — merging `$defs`, checking references — and
@@ -303,8 +311,8 @@ After every package is imported, the loader builds the `$defs` of the
   document root, so the nested copy would be dead weight sent on every
   call. Its top-level `children`, where declared, becomes an `anyOf` of
   two arms, the declared array and `{"type": "string", "enum":
-  ["GivenLater"]}`, the declared `description` on the `anyOf`: every
-  client is shown the value the server takes in place of the list
+  ["GivenLater"]}`, the declared `description` on the `anyOf`, so that
+  the client is shown the value the server takes in place of the list
   (MCP_SPECIFICATION §3.1). The check of a construct reads the class's
   own `construct_schema` (MODULE_STRUCTURE §4.2);
 - every class's `$defs`, merged by name at the top level (§5);
@@ -315,7 +323,15 @@ After every package is imported, the loader builds the `$defs` of the
 `load` fills a copy of it for the conversation it is starting.
 
 The assembled schema keeps its references. The loader never inlines a
-`$ref`. Every client is shown it as it is (MODULE_STRUCTURE §4.6).
+`$ref`. Claude Code is shown it as it is. Codex is shown it with the
+top-level `children` of each class `Construct` names offering
+`GivenLater` alone, the description kept (`plugin.given_later_only`,
+`Codex_Server.advertised_schema`): in the assembled schema the model
+behind Codex would be shown the recursive `Construct` inside a class as
+`any` (CLIENT_HOOKS.md §3); on Codex a node's children therefore come in
+later calls, and a list there is still accepted.
+The client's schema is applied before the tools are built, so it is the
+one a call is checked against (MODULE_STRUCTURE §4.6).
 
 ## 5. What the loader checks
 

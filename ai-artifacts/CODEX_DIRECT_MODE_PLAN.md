@@ -3,6 +3,12 @@
 Rev 3, 2026-12-07 (UTC), the session "TAT framework". Reviewed
 (workflow wf_65f9210b-d60) and re-reviewed (wf_c2b4b56e-f66); this
 revision answers the re-review, after which implementation may start.
+Implemented (5b73c9c). What Codex is shown of each class's `children`,
+and with it `advertised_schema`, is replaced by
+`CODEX_CHILDREN_AND_DEF_NAMES_PLAN.md` (2026-12-13): §0's lines on every
+client being shown the assembled schema and on nesting, §3's second
+bullet, §4's sentence that every client's schema admits what the server
+accepts, §6's removal of `advertised_schema`, and the first half of C1.
 
 ## 0. What this plan does
 

@@ -220,8 +220,9 @@ field's name is the same for every class. In place of the list, the
 value `GivenLater` says the contents come in later calls: where the
 class declares `children`, a construct carrying it is taken as one
 without `children`, an amend's replacement included; anywhere else it
-is refused as any `children` is. Every client's schema offers it beside
-the list (PLUGIN_SYSTEM §4).
+is refused as any `children` is. Claude Code's schema offers it beside
+the list; Codex's offers it alone, and a list is accepted there all the
+same (PLUGIN_SYSTEM §4).
 
 **Adding** — `append`, `insert_before` and `insert_after` (TOOL_SCHEMAS.md
 §1) — links the constructs, in order, at the destination.

@@ -21,7 +21,7 @@ import pytest
 import stand_ins
 from baselines import DOCS, fenced_blocks
 from harness import free_port
-from isabelle_theory_agent import edit, plugin, toplevel
+from isabelle_theory_agent import edit, model, plugin, toplevel
 from isabelle_theory_agent.exceptions import TAT_DisasterError, TAT_StartupError
 from isabelle_theory_agent.mcp_server import HOST, Claude_Code_Server, Codex_Server
 
@@ -121,9 +121,11 @@ def test_a_conversation_serves_until_the_host_cancels_it_and_releases_the_lock(t
 
 def test_the_client_selects_the_server_and_the_bound_is_read(tmp_path):
     """MODULE_STRUCTURE §4.6: the client's name selects the `TAT_Server`
-    subclass and is recorded in `start`; `TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS`
-    is taken empty, as no bound, or as a positive integer, and any other
-    text refuses the start before the directory is touched."""
+    subclass and is recorded in `start`; `edit` is built with the schema
+    the class's `advertised_schema` gives (PLUGIN_SYSTEM §4);
+    `TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS` is taken empty, as no bound, or
+    as a positive integer, and any other text refuses the start before the
+    directory is touched."""
     async def scenario():
         for client, server_class, text, bound in (("claude-code", Claude_Code_Server, "", None),
                                                   ("codex", Codex_Server, "3", 3)):
@@ -133,6 +135,13 @@ def test_the_client_selects_the_server_and_the_bound_is_read(tmp_path):
             async with toplevel.served([], str(directory), free_port(), client, text,
                                        cast(Any, connection)) as (forest, _, server):
                 assert type(server) is server_class
+                defs = server._tools["edit"].input_schema["$defs"]
+                for cls in (model.Session, model.Theory):
+                    declared = dict(cls.construct_schema["properties"]["children"])
+                    description = declared.pop("description")
+                    shown = plugin.GIVEN_LATER_ARM if client == "codex" else \
+                        {"anyOf": [declared, plugin.GIVEN_LATER_ARM]}
+                    assert defs[cls.__name__]["properties"]["children"] == {"description": description, **shown}
                 assert forest.conversation.max_concurrent_construction_jobs == bound
                 [log_directory] = log_directories(directory)
                 assert stand_ins.records("conversation", log_directory)[0]["data"]["client"] == client

@@ -41,7 +41,8 @@ def _schema(tool: str) -> JSON_Schema:
 _ACTION_POSITION = {"append": "into", "insert_before": "before", "insert_after": "after"}
 
 
-def tools(forest: Forest, loaded: Loaded) -> list[Tool]:
+def tools(forest: Forest, loaded: Loaded,
+          shown: Callable[[JSON_Schema], JSON_Schema] = lambda schema: schema) -> list[Tool]:
     """`edit`, `move` and `delete` (TOOL_SCHEMAS.md): each holds the
     forest's lock across the change, the evaluation the call asks for and
     the quickview, names the refused operation on a `TAT_Error` the change
@@ -51,7 +52,9 @@ def tools(forest: Forest, loaded: Loaded) -> list[Tool]:
     `recall` (RECALL.md), which renders the node in `Recall`, or the
     briefing when no node is named, under no lock.  Every rendering is
     for the calling agent; every call is checked against its tool's
-    schema before the entry runs (`_tool`)."""
+    schema before the entry runs (`_tool`), `edit`'s being
+    `shown(loaded.edit_schema)`, `shown` the client's `advertised_schema`
+    (PLUGIN_SYSTEM §4)."""
 
     async def run_edit(agent: Agent, arguments: dict[str, Any]) -> str | With_Trailer:
         action, target_id = arguments["action"], arguments["target_id"]
@@ -233,7 +236,7 @@ def tools(forest: Forest, loaded: Loaded) -> list[Tool]:
         construct_tools.append(_tool("answer", "Answer the question a construction job asked you",
                                      answer_schema, run_answer, read_only=False))
 
-    return [_tool("edit", EDIT_DESCRIPTION, loaded.edit_schema, run_edit, read_only=False),
+    return [_tool("edit", EDIT_DESCRIPTION, shown(loaded.edit_schema), run_edit, read_only=False),
             _tool("move", "Move an Isabelle theory construct", _schema("move"), run_move,
                   read_only=False),
             _tool("delete", "Delete an Isabelle theory construct", _schema("delete"), run_delete,

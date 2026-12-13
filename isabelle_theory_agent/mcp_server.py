@@ -48,7 +48,7 @@ from .guard import ALLOW, CLIENT_FILE_NAMES
 from .jobs import Agent, blocked_reason, deliver, standing, standings, waiting
 from .log import Judged, Learned_From, Log, current_agent, current_call
 from .model import CannotUseWorkingDirectory, Forest, JSON_Schema
-from .plugin import Guidance
+from .plugin import Guidance, given_later_only
 
 HOST = "127.0.0.1"
 PATH = "/mcp"
@@ -671,6 +671,14 @@ class TAT_Server:
         canonical path (CLIENT_HOOKS.md §3); static: nothing of the server's
         goes into them."""
         raise NotImplementedError
+
+    @staticmethod
+    def advertised_schema(schema: JSON_Schema) -> JSON_Schema:
+        """`edit`'s assembled schema as this client is shown it, applied
+        before the tools are built (`mcp.tools`), so that what a call is
+        checked against is what the client shows (PLUGIN_SYSTEM §4): as
+        assembled by default."""
+        return schema
 
     def _input_schema(self, name: str) -> JSON_Schema | None:
         """The schema `tools/list` shows for the tool `name`, None for a
@@ -1561,6 +1569,13 @@ class Codex_Server(TAT_Server):
             "SessionStart": [self._hook(working_directory, "hook.py", CONTEXT_REPLACED)],
             "PreCompact": [hook], "PostCompact": [hook]}}
         return {".codex/config.toml": "\n".join(config), ".codex/hooks.json": _json(hooks)}
+
+    @staticmethod
+    def advertised_schema(schema: JSON_Schema) -> JSON_Schema:
+        """The model behind Codex reads a nested `children` item as `any`
+        (CLIENT_HOOKS.md §3), so each class's `children` offers `GivenLater`
+        alone; a list is still accepted."""
+        return given_later_only(schema)
 
     @staticmethod
     def launch_arguments(agent_directory: Path) -> list[str]:

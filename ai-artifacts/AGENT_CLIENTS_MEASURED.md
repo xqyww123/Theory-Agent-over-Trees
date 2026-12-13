@@ -655,7 +655,7 @@ the plan, `CODEX_DIRECT_MODE_PLAN.md`.
   `direct_only_tool_namespaces = ["mcp__TAT"]` in the
   agent directory's `.codex/config.toml`, both versions give `edit` in the
   first request as a function tool under the namespace `mcp__TAT`, not
-  behind a tool search, its JSON schema whole: 22 `$defs` entries, 36
+  behind a tool search, its JSON schema whole, with `"strict": false`: 22 `$defs` entries, 36
   `$ref`s, every description. Codex rewrites three things: a `const`
   becomes `{"type": "string", "enum": [v]}`, a bare `{"type": "object"}`
   gains `"properties": {}`, and the keys of every `properties` and `$defs`
@@ -696,6 +696,20 @@ the plan, `CODEX_DIRECT_MODE_PLAN.md`.
   request carried all nine tools as direct model tools and was accepted;
   the model's nested `edit`, `recall` and `check_construct` were announced
   and served (`nine/fake/`, `nine/real1/`).
+- *measured* (real model gpt-6.2-sol, 0.175.0, effort low, 2026-12-10,
+  `probes/codex_schema_real/`) — the request carries `edit`'s JSON schema
+  whole with `"strict": false`, which 0.175.0 hard-codes for MCP tools
+  (`codex-rs/tools/src/responses_api.rs`). The model does not read that
+  JSON: asked to copy out its declaration (15 copies), it gives
+  TypeScript-like text rendered by OpenAI's server — descriptions as `//`
+  comments, on classes, fields and `anyOf` arms; optional fields as
+  `name?:`; `minItems` as a comment; enums and `const` as literal unions;
+  every non-recursive `$ref` expanded in place with the definition's own
+  description; the recursive `Construct` inside a class's `children` as
+  `any // $ref: "#/$defs/Construct"`; `additionalProperties` and every
+  `$defs` name never shown. 36 items, one per kind, per `children` arm
+  and per `Mixfix`/`TypeMixfix` arm, were each accepted on the first
+  `edit` call, the 7 nested constructs well formed despite the `any`.
 - *source* (0.163.0) — a direct call's output reaches the model behind
   `Wall time: N seconds\nOutput:`, cut at 10,000 tokens and a fifth for
   the catalog's models (`core/src/tools/context.rs:185-214`,
@@ -706,6 +720,20 @@ the plan, `CODEX_DIRECT_MODE_PLAN.md`.
   returned (`core/src/session/turn.rs:3280-3289`). The server's
   `tool_timeout_sec` holds for both kinds of tool
   (`codex-mcp/src/binding.rs:389`).
+
+## Both clients: a definition shared by `$ref` (*measured* 2026-12-11)
+
+Real models, Codex 0.175.0 with gpt-6.2-sol and Claude Code 2.1.345 with
+claude-opus-5-5 under `ENABLE_TOOL_SEARCH=false`; `probes/ref_tokens/`.
+`edit` was served with its shared definitions `$ref`ed (TAT's assembled
+schema) and with each copied in place, nothing else changed.
+
+- Codex: the model's input tokens are the same (20,112 both), and a
+  17-token sentence added inside `Mixfix`, used at four places, cost 68:
+  the server expands each `$ref` before the model reads it, so sharing
+  saves nothing.
+- Claude Code: 37,674 shared, 39,923 copied; sharing saves 2,249 input
+  tokens on every request that carries the tool list.
 
 ## Both clients: a tool argument declared as a bare object (*measured* 2026-09-27)
 

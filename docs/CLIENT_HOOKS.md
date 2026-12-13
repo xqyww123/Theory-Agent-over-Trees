@@ -257,8 +257,17 @@ as a TypeScript declaration Codex renders, writing `unknown` past 32
 `$ref` expansions, a fixed bound. `direct_only_tool_namespaces` names the
 namespace of TAT's tools, which Codex then gives the model as direct
 model tools instead: function tools of the request, each with its JSON
-schema whole — for `edit`, the assembled schema Claude Code is shown
-(PLUGIN_SYSTEM §4). A `code_mode_only_strict_3p_tools = true` in the
+schema whole — for `edit`, the assembled schema with each class's
+`children` offering `GivenLater` alone (PLUGIN_SYSTEM §4), with `strict`
+false, so the model's arguments are not held to it. The model does not
+read that JSON: OpenAI's server renders it as TypeScript-like text, each
+description a comment, each `$ref` expanded where it is used with the
+definition's own description, and neither `additionalProperties` nor a
+`$defs` name shown. A recursive `$ref` is shown as `any`, so in the
+assembled schema the items of a class's `children` would have no visible
+shape; Codex's schema has no recursive `$ref`
+(ai-artifacts/AGENT_CLIENTS_MEASURED.md). A
+`code_mode_only_strict_3p_tools = true` in the
 user's own configuration would undo it; TAT's file, which outranks the
 user's, sets it false. Above `tool_input_schema_max_bytes` bytes of JSON
 (default 5,000) Codex compacts a tool's schema, the tool direct or nested

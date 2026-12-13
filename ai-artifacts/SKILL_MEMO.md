@@ -39,3 +39,13 @@ guidance says each of them is not decided.
 - In a folder the user has not trusted, Claude Code in its default mode
   refuses a shell command it cannot analyse — one with a subshell, or
   `…; echo $?` — and the agent rewrites it as a simple command.
+
+## Settled — other
+
+- **Numerals carry their type**, as one line of a general instruction of
+  `Isabelle_Std`, beside the term fields' descriptions, which state it
+  too (`TERM_DESCRIPTION`): approved by the owner in the session "TAT
+  concept" (its CONCEPT_NODE_PLAN.md D46, 2026-12-09) and made the
+  framework's general guidance (2026-12-13, 「就写“literal numbers 必须有
+  类型”」). Registered by `isabelle_theory_agent/std/__init__.py`
+  (MODULE_STRUCTURE §4.5).
