@@ -199,7 +199,7 @@ Usage: isabelle TAT_new [OPTIONS] WORKING_DIRECTORY
               val cut = text.lastIndexOf('\n')
               if (cut < 0) offsets
               else {
-                val complete = text.substring(0, cut + 1)
+                val complete = text.substring(0, cut + 1).nn
                 for (line <- Library.split_lines(complete) if line.nonEmpty) warning(name, line)
                 offsets + (name -> (offset + Bytes(complete).size))
               }
@@ -246,9 +246,9 @@ Usage: isabelle TAT_new [OPTIONS] WORKING_DIRECTORY
 
   def find_on_path(command: String): JPath =
     Library.space_explode(':', Isabelle_System.getenv("PATH")).iterator
-      .map(entry => JPath.of(entry, command))
+      .map(entry => JPath.of(entry, command).nn)
       .find(path => Files.isRegularFile(path) && Files.isExecutable(path))
-      .map(_.toAbsolutePath)
+      .map(_.toAbsolutePath.nn)
       .getOrElse(error("TAT cannot find " + command + " on the path"))
 
   // the client isabelle TAT starts: its executable, and the user's arguments
@@ -271,7 +271,7 @@ Usage: isabelle TAT_new [OPTIONS] WORKING_DIRECTORY
   // the JDK, which reads to the end -- procfs reports the file's size as 0,
   // and Isabelle's File.read reads that many bytes
   private def foreground(): Boolean =
-    Exn.capture(Files.readString(JPath.of("/proc/self/stat"))) match {
+    Exn.capture(Files.readString(JPath.of("/proc/self/stat")).nn) match {
       case Exn.Res(Proc_Stat(_, _, pgrp, _, _, tpgid)) => tpgid != "-1" && pgrp == tpgid
       case _ => false
     }
@@ -281,12 +281,12 @@ Usage: isabelle TAT_new [OPTIONS] WORKING_DIRECTORY
   private def stty(args: List[String]): Option[String] =
     Exn.capture {
       val builder =
-        isabelle.setup.Environment.process_builder(("stty" :: args).asJava, null, null, false)
+        isabelle.setup.Environment.process_builder(("stty" :: args).asJava, null, null, false).nn
       builder.redirectInput(ProcessBuilder.Redirect.INHERIT)
       builder.redirectError(ProcessBuilder.Redirect.DISCARD)
-      val process = builder.start()
-      val output = File.read_stream(process.getInputStream)
-      if (process.waitFor() == 0) Some(output.trim) else None
+      val process = builder.start().nn
+      val output = File.read_stream(process.getInputStream.nn)
+      if (process.waitFor() == 0) Some(output.trim.nn) else None
     } match {
       case Exn.Res(mode) => mode
       case Exn.Exn(_) => None
@@ -333,13 +333,13 @@ Usage: isabelle TAT_new [OPTIONS] WORKING_DIRECTORY
     def terminate(): Unit = terminated
 
     private def descendants(): List[ProcessHandle] =
-      Exn.capture(process.descendants().toList.asScala.toList) match {
+      Exn.capture(process.descendants().nn.toList.nn.asScala.toList) match {
         case Exn.Res(processes) => processes
         case Exn.Exn(_) => Nil
       }
 
     private lazy val terminated: Unit =
-      Isabelle_Thread.try_uninterruptible {
+      Isabelle_Thread.perhaps_uninterruptible {
         if (process.isAlive) {
           val before = descendants()
           process.destroy()
@@ -433,9 +433,9 @@ Usage: isabelle TAT_new [OPTIONS] WORKING_DIRECTORY
     // (docs/EVALUATOR_DESIGN.md §2): a session declared there is refused,
     // so that no file under it can be found by its session name
     val session_directories =
-      session_background.sessions_structure.session_directories.toList.sortBy(_._1.getPath)
+      session_background.sessions_structure.session_directories.toList.sortBy(_._1.getPath.nn)
     for ((file, name) <- session_directories) {
-      if (File.relative_path(dir.canonical, File.path(file)).isDefined) {
+      if (File.get_relative_path(dir.canonical, File.path(file)).isDefined) {
         error("Isabelle session " + name + " is declared under the working directory " +
           dir.implode + "; TAT never loads theories from there")
       }
@@ -454,7 +454,9 @@ Usage: isabelle TAT_new [OPTIONS] WORKING_DIRECTORY
     val session =
       new Session {
         override def session_options: Options = tat_options
-        override val resources: Resources = new Resources(session_background)
+        override def interactive: Boolean = false
+        override val resources: Resources =
+          new Resources(session_background, session_background, Logger.none)
       }
 
     val state = Synchronized(Launch_State())
@@ -476,13 +478,13 @@ Usage: isabelle TAT_new [OPTIONS] WORKING_DIRECTORY
       val builder =
         isabelle.setup.Environment.process_builder(
           (c.executable.toString :: launch_arguments ::: c.args).asJava,
-          new JFile(agent_directory), null, false)
+          new JFile(agent_directory), null, false).nn
       builder.inheritIO()
-      Exn.capture(builder.start()) match {
+      Exn.capture(builder.start().nn) match {
         case Exn.Res(process) =>
           // on an executor, never in this thread, which holds the lock that
           // is recording the client: `finish` under it would be overwritten
-          process.onExit().thenRunAsync(() => finish(process.exitValue(), Nil))
+          process.onExit().nn.thenRunAsync(() => finish(process.exitValue(), Nil))
           st.copy(client = Some(new Started_Client(process, saved_mode)))
         case Exn.Exn(exn) =>
           st.ended(Process_Result.RC.failure,
@@ -559,7 +561,7 @@ Usage: isabelle TAT_new [OPTIONS] WORKING_DIRECTORY
           use_prelude = List(File.platform_path(boot)),
           eval_main = Command_Line.ML_tool(List("Isabelle_Process.init_build ()")))
 
-      POSIX_Interrupt.handler {
+      Exn.Interrupt.signal_handler {
         // while a client exists the terminal's interrupt is the client's
         val terminate =
           state.change_result(st =>

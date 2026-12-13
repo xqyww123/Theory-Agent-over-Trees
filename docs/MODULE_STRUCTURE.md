@@ -1877,7 +1877,7 @@ exiting `2` — the lookup `TAT_mcp` and `TAT` share — in order:
    before anything is built or started, the refusal of a launch whose
    layout has a session directory equal to or under the working
    directory, both as canonical paths and compared on path elements
-   (`File.relative_path`), with `Isabelle session <name> is declared under
+   (`File.get_relative_path`), with `Isabelle session <name> is declared under
    the working directory <path>; TAT never loads theories from there`,
    exiting `2`: no theory is ever loaded from under the working directory
    (EVALUATOR_DESIGN §2), and the layout is fixed for the life of the
