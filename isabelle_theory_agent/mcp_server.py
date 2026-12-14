@@ -26,7 +26,7 @@ import sys
 import time
 from collections import deque
 from collections.abc import Callable, Coroutine, Iterable, Iterator, Mapping
-from contextlib import AsyncExitStack, contextmanager
+from contextlib import AsyncExitStack, contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -44,7 +44,7 @@ from mcp.server.transport_security import TransportSecurityMiddleware, Transport
 
 from .compile import _create, _is_folder
 from .exceptions import TAT_DisasterError, TAT_Error, TAT_InternalError, TAT_StartupError
-from .guard import ALLOW, CLIENT_FILE_NAMES
+from .guard import ALLOW, CLIENT_FILE_NAMES, CLIENT_FOLDER_NAMES
 from .jobs import Agent, blocked_reason, deliver, standing, standings, waiting
 from .log import Judged, Learned_From, Log, current_agent, current_call
 from .model import CannotUseWorkingDirectory, Forest, JSON_Schema
@@ -647,9 +647,10 @@ class TAT_Server:
         agent directory, and the scripts its hooks run into `.tat/`
         (CLIENT_HOOKS.md); called with the port bound, so `url` is final,
         before the server accepts (MODULE_STRUCTURE §4.6).  The skills'
-        files are read first; then what a launch writes whole is removed,
-        and a symbolic link at a name of the files of the agent clients
-        unlinked; then each file replaces whatever stands at its name.  A
+        files are read first; then what a launch writes whole is removed;
+        then each file replaces whatever stands at its name; then each name
+        of the files of the agent clients stands as itself: a symbolic link
+        there unlinked, a name missing made, empty (CLIENT_HOOKS.md §5).  A
         file that cannot be read, or written, is a `TAT_StartupError`."""
         self._working_directory = working_directory
         agents = working_directory / AGENTS
@@ -664,10 +665,6 @@ class TAT_Server:
         for name in self.written_whole:
             with _writing(agents / name):
                 _removed(agents, name)
-        for name in CLIENT_FILE_NAMES:
-            with _writing(agents / name):
-                if (agents / name).is_symlink():
-                    (agents / name).unlink()
         instructions = "\n\n".join(guidance.instructions)
         files = {(AGENTS, name): (text, 0o666)
                  for name, text in self._client_files(working_directory, instructions).items()}
@@ -677,6 +674,17 @@ class TAT_Server:
         for (directory, name), (content, mode) in files.items():
             with _writing(working_directory / directory / name):
                 _replaced(working_directory / directory, name, content, mode)
+        for name in CLIENT_FILE_NAMES:
+            # anything but a link left as it is; Codex refuses a link and
+            # races on a missing path under its "read" entries
+            path = agents / name
+            with _writing(path), suppress(FileExistsError):
+                if path.is_symlink():
+                    path.unlink()
+                if name in CLIENT_FOLDER_NAMES:
+                    path.mkdir()
+                else:
+                    _create(path, b"")
         self.ending.log.conversation.configured(files=[f"{directory}/{name}" for directory, name in files])
 
     def _client_files(self, working_directory: Path, instructions: str) -> dict[str, str]:

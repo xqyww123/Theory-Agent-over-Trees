@@ -581,9 +581,14 @@ canonical agent directory's path, for the shell; on Codex the profile's
 an agent that could write them could switch the sandbox off; and a file
 one client's agent writes among the other client's is in force at that
 client's next launch. The rest of the agent directory stays writable.
-At every launch `configure` unlinks a symbolic link standing at a name of
-the list, never following it: under the `"read"` entries Codex refuses
-to start when a path they name is a symbolic link. Every name
+At every launch, once its files are written, `configure` unlinks a
+symbolic link standing at a name of the list, never following it, and
+makes each name then missing — an empty `.mcp.json`, an empty folder for
+the others: under the `"read"` entries Codex refuses to start when a
+path they name is a symbolic link, and its sandbox races between
+concurrent commands on an entry naming a missing path (a placeholder it
+creates and deletes on the host), failing commands, subagent spawns and
+starts. Every name
 `configure` writes or removes in the agent directory is reached through
 real folders only: whatever is not a folder on the way is unlinked,
 never followed (MODULE_STRUCTURE §4.6).

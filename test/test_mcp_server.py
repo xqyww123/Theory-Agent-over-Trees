@@ -29,7 +29,7 @@ from harness import (
 from isabelle_theory_agent import log, mcp, mcp_server, toplevel
 from isabelle_theory_agent.exceptions import (
     NodeNotFound, TAT_DisasterError, TAT_InternalError, TAT_StartupError)
-from isabelle_theory_agent.guard import CLIENT_FILE_NAMES
+from isabelle_theory_agent.guard import CLIENT_FILE_NAMES, CLIENT_FOLDER_NAMES
 from isabelle_theory_agent.jobs import Agent, Message, post
 from isabelle_theory_agent.mcp_server import (
     AGENTS, DOT_TAT, HOST, Claude_Code_Server, Codex_Server, TAT_Server, Tool, With_Trailer, _bind,
@@ -927,10 +927,10 @@ def configured(server_class: type[TAT_Server], working_directory: Path, monkeypa
 
 def test_configure_writes_claude_codes_files_and_the_scripts(working_directory, monkeypatch):
     """The two files of CLIENT_HOOKS §2 as the document shows them, the
-    placeholders filled; the two scripts into `.tat/`, where the log and a
-    file of the user's are left alone and a stale script is overwritten;
-    the `configured` record; a later launch rewrites the files and leaves
-    the agents' own alone."""
+    placeholders filled; `.codex` and `.agents` made, empty (§5); the two
+    scripts into `.tat/`, where the log and a file of the user's are left
+    alone and a stale script is overwritten; the `configured` record; a
+    later launch rewrites the files and leaves the agents' own alone."""
     (working_directory / DOT_TAT / "log").mkdir(parents=True)
     (working_directory / DOT_TAT / "mine").write_text("the user's")
     (working_directory / DOT_TAT / "hook.py").write_text("stale")
@@ -942,6 +942,7 @@ def test_configure_writes_claude_codes_files_and_the_scripts(working_directory, 
     mcp_json, settings = fenced_blocks(DOCS / "CLIENT_HOOKS.md", "2.")
     assert written(agents / ".mcp.json") == documented(mcp_json, placeholders)
     assert written(agents / ".claude" / "settings.json") == documented(settings, placeholders)
+    assert [list((agents / name).iterdir()) for name in (".codex", ".agents")] == [[], []]
     # the command as written: `shlex`'s quoting of each token
     [command] = {hook["command"] for group in json.loads((agents / ".claude" / "settings.json").read_text())
                  ["hooks"].values() for entry in group for hook in entry["hooks"] if "guard" in hook["command"]}
@@ -1145,10 +1146,11 @@ def test_a_skill_file_configure_cannot_read_is_a_startup_error(
 def test_configure_reaches_every_name_through_real_folders_only(tmp_path, working_directory, monkeypatch):
     """CLIENT_HOOKS §5: a link left at `.claude` or `.codex` is unlinked,
     never followed, with skills and without, with instructions and without:
-    what the user's folders hold stays; so is the empty read-only file
-    Codex leaves at `.claude`; a symbolic link at a name of the files of
+    what the user's folders hold stays; so is an empty read-only file at
+    `.claude`; a symbolic link at a name of the files of
     the agent clients, a dangling one among them, is unlinked by either
-    client's launch."""
+    client's launch, and every name then stands, `.mcp.json` a file and
+    the others folders."""
     users = tmp_path / "users"
     for path in (".claude/skills/mine/SKILL.md", ".claude/rules/TAT.md", ".codex/skills/mine/SKILL.md"):
         (users / path).parent.mkdir(parents=True, exist_ok=True)
@@ -1177,13 +1179,14 @@ def test_configure_reaches_every_name_through_real_folders_only(tmp_path, workin
         assert (agents / ".claude" / "settings.json").is_file()
         assert (agents / ".claude" / "skills" / "alpha" / "SKILL.md").is_file() == bool(guidance.skills)
 
-    for server_class, written_by_it in ((Claude_Code_Server, {".mcp.json", ".claude"}), (Codex_Server, {".codex"})):
+    for server_class in (Claude_Code_Server, Codex_Server):
         for name in CLIENT_FILE_NAMES:
             cleared(agents / name).symlink_to(users / name if name in (".claude", ".codex") else tmp_path / "nowhere")
         configured(server_class, working_directory, monkeypatch)
         for name in CLIENT_FILE_NAMES:
             assert not (agents / name).is_symlink(), (server_class.name, name)
-            assert (agents / name).exists() == (name in written_by_it), (server_class.name, name)
+            assert (agents / name).is_dir() if name in CLIENT_FOLDER_NAMES else (agents / name).is_file(), \
+                (server_class.name, name)
     assert len([p for p in users.rglob("*") if p.is_file()]) == 3
 
 
@@ -1223,6 +1226,42 @@ def test_what_configure_cannot_remove_is_a_startup_error_naming_its_path(
         locked.chmod(0o755)
 
 
+@pytest.mark.parametrize("server_class, planted", [
+    (Claude_Code_Server, {".codex/notes": "the user's", ".agents": "a file"}),
+    (Codex_Server, {".mcp.json": "{}", ".claude/notes": "the user's", ".agents": "a file"}),
+    (Codex_Server, {".claude": "a file"})])
+def test_configure_leaves_a_name_of_the_clients_files_that_stands(
+        working_directory, monkeypatch, server_class, planted):
+    """CLIENT_HOOKS §5, MODULE_STRUCTURE §4.6: a name of the files of the
+    agent clients that the client does not write, standing as anything but
+    a link — a file with
+    content, a folder with a file, a plain file at a folder's name — is
+    left as it is."""
+    agents = working_directory / AGENTS
+    for path, text in planted.items():
+        (agents / path).parent.mkdir(parents=True, exist_ok=True)
+        (agents / path).write_text(text)
+    configured(server_class, working_directory, monkeypatch)
+    assert {path: (agents / path).read_text() for path in planted} == planted
+
+
+def test_a_name_configure_cannot_make_is_a_startup_error(working_directory, monkeypatch):
+    """CLIENT_HOOKS §5, MODULE_STRUCTURE §4.6: once the files are written,
+    a name of the files of the agent clients that cannot be made refuses
+    the launch with its path."""
+    agents = working_directory / AGENTS
+    (agents / ".codex").mkdir(parents=True)
+    agents.chmod(0o555)
+    try:
+        with pytest.raises(TAT_StartupError) as refused:
+            configured(Codex_Server, working_directory, monkeypatch)
+        assert str(refused.value) == f"TAT cannot write {agents / '.mcp.json'}: Permission denied"
+        assert (agents / ".codex" / "config.toml").is_file()
+        assert stand_ins.records("conversation") == []
+    finally:
+        agents.chmod(0o755)
+
+
 @pytest.mark.parametrize("planted, reason", [(AGENTS, "File exists"), (f"{AGENTS}/.mcp.json/", "Is a directory")],
                          ids=["a file at the agent directory", "a directory at a file's name"])
 def test_a_file_configure_cannot_write_is_a_startup_error(working_directory, monkeypatch, planted, reason):
@@ -1241,9 +1280,11 @@ def test_a_file_configure_cannot_write_is_a_startup_error(working_directory, mon
 @pytest.mark.parametrize("resolver_outside_minimal", [True, False])
 def test_configure_writes_codexs_files(tmp_path, working_directory, monkeypatch, resolver_outside_minimal):
     """The two files of CLIENT_HOOKS §3 as the document shows them, on a
-    working directory without `.tat/` yet; the profile's read entry for the
-    resolver's real path when that lies outside `:minimal` — a path with
-    `"` and `\\` in it, escaped — no such line otherwise (§5)."""
+    working directory without `.tat/` yet, the table of `<tool>` written
+    for the one tool, its name quoted; `.claude` and `.agents` made, empty
+    folders, and `.mcp.json` an empty file (§5); the profile's read entry
+    for the resolver's real path when that lies outside `:minimal` — a
+    path with `"` and `\\` in it, escaped — no such line otherwise (§5)."""
     resolv_conf = tmp_path / "etc" / "resolv.conf"
     resolv_conf.parent.mkdir()
     if resolver_outside_minimal:
@@ -1262,6 +1303,9 @@ def test_configure_writes_codexs_files(tmp_path, working_directory, monkeypatch,
     expected = [line for line in config if resolver_outside_minimal or RESOLVER not in line]
     assert written(codex / "config.toml", tomllib.loads) == documented(expected, placeholders, tomllib.loads)
     assert written(codex / "hooks.json") == documented(hooks, placeholders)
+    agents = working_directory / AGENTS
+    assert [list((agents / name).iterdir()) for name in (".claude", ".agents")] == [[], []]
+    assert (agents / ".mcp.json").read_bytes() == b""
     for script in ("hook.py", "guard.py"):
         assert (working_directory / DOT_TAT / script).read_bytes() == (PACKAGE / script).read_bytes()
     [record] = stand_ins.records("conversation")

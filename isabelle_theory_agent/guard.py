@@ -14,8 +14,11 @@ import sys
 WRITE_TOOLS = {"Write", "Edit", "NotebookEdit", "MultiEdit"}
 LAUNCH_TOOLS = {"Agent", "Task"}
 # the files of the agent clients in the agent directory, which no agent of
-# either client changes (CLIENT_HOOKS.md §5); the server classes read it here
-CLIENT_FILE_NAMES = (".mcp.json", ".claude", ".codex", ".agents")
+# either client changes (CLIENT_HOOKS.md §5); the server classes read them
+# here, and `configure` makes each missing one: an empty `.mcp.json`, an
+# empty folder for the others
+CLIENT_FOLDER_NAMES = (".claude", ".codex", ".agents")
+CLIENT_FILE_NAMES = (".mcp.json", *CLIENT_FOLDER_NAMES)
 CLIENTS_FILES = "TAT does not allow changing the files of the agent clients."
 WORKTREES = "TAT does not allow git worktrees. Start the subagent without worktree isolation."
 ALLOW = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}}

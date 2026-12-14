@@ -781,6 +781,40 @@ Codex:
 - A subagent's call, the TUI and `exec` share these boundaries; no earlier
   output was changed over later requests or a resumed turn.
 
+## Codex: a missing path under a `"read"` entry (*measured* 2026-12-13)
+
+Codex 0.175.0 and 0.174.0, fake models, on this host (Ubuntu, bubblewrap
+0.9.0); Codex's source, tag rust-v0.175.0
+(`linux-sandbox/src/bwrap.rs`, `linux_run_main.rs`); the profile as
+`configure` writes it; `probes/codex_missing_client_paths/`.
+
+- For a `"read"` entry whose path is missing, each sandboxed launch puts
+  an empty placeholder file on the host at the path (bwrap
+  `--ro-bind-data`; the agent directory is mounted writable) and deletes
+  it when it ends; a run with the race once left it behind, empty, mode
+  0444 (`race_read_vis_174_1`, 0.174.0). A launch starting meanwhile takes the placeholder for
+  a real file, binds the host path, and fails when the first launch
+  deletes it ("Can't find source path", "Can't get type of source").
+  Codex tolerates the race only for the names it protects itself
+  (`.git`, `.agents`, `.codex`, `.aws`), so in a directory where only
+  Codex has run `.claude` and `.mcp.json` trigger it.
+- Concurrent shell commands fail on both versions, in most batches of 24
+  (0.175.0: 1 to 18 failed; 0.174.0: 0 to 21). On 0.175.0 the lookup of
+  AGENTS.md goes through the sandbox and its failure is fatal: a subagent
+  spawn overlapping other launches failed 3 of 8 times, a main-session
+  start about once in 30. On 0.174.0 no spawn (6) and no start (10)
+  failed. `apply_patch` never failed (0 of 36).
+- With `.claude/`, `.agents/` and an empty `.mcp.json` made beforehand,
+  as `configure` does, nothing failed: on 0.175.0, 72 concurrent
+  commands, concurrent patches, three spawn races and 10 starts, and 20
+  more starts with `.agents/` absent; on 0.174.0, 72 concurrent commands
+  and one spawn race. On both versions neither the main thread nor a
+  subagent could change `.claude`, `.mcp.json`, `.codex` or `.agents`.
+- `"deny"` in place of `"read"` on the two names still raced (3 of 84)
+  and left empty files on the host; entries only for existing paths, or
+  deny globs, lost the protection while the paths were missing; an entry
+  below a missing folder (`.claude/settings.json`) races worse.
+
 ## Both clients: a tool argument declared as a bare object (*measured* 2026-09-27)
 
 A tool `answer` declared with `answer: {"type": "object"}` (no
@@ -1635,9 +1669,11 @@ builds on them is CLIENT_HOOKS.md §2, §3, §5 and PLUGIN_SYSTEM §1.
   `":workspace_roots"` the shell and `apply_patch` are refused on each,
   present or absent, and ordinary writes succeed. A symbolic link at a
   name so given refuses Codex's start (`cannot enforce sandbox read-only
-  path … because it crosses writable symlink`); for an absent one a
-  command leaves an empty regular file of mode 0444 at the name, a mount
-  point Codex does not remove. *source*: codex-rs/linux-sandbox/src/bwrap.rs.
+  path … because it crosses writable symlink`); on 0.163.0, for an absent
+  one a command leaves an empty regular file of mode 0444 at the name, a
+  mount point Codex does not remove; on 0.174.0 and later see "Codex: a
+  missing path under a `"read"` entry". *source*:
+  codex-rs/linux-sandbox/src/bwrap.rs.
 - *measured* — Without that protection an agent of one client writes the
   other's files, in force at its next launch: `.codex/agents/default.toml`
   takes TAT's instructions from Codex subagents spawned with no role and

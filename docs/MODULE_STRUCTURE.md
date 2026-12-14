@@ -1771,12 +1771,14 @@ managers, the two procedures sharing the first two:
    until the conversation's ending (above), after which the layers exit in
    reverse, the socket with the server's, and the lock is released.
 
-`configure` works in three steps. It reads every file of the skills,
+`configure` works in four steps. It reads every file of the skills,
 before anything has changed; it removes what a launch writes whole — on
 Claude Code `.claude/rules/TAT.md` and `.claude/skills`, on Codex
-`.codex/skills` — and unlinks a symbolic link at a name of the files of
-the agent clients (CLIENT_HOOKS.md §5); it writes its files, each
-replacing what stands at its name. Every name it writes or removes below
+`.codex/skills`; it writes its files, each replacing what stands at its
+name; and at each name of the files of the agent clients it unlinks a
+symbolic link and makes the name when missing, an empty `.mcp.json` or
+an empty folder, leaving anything else there as it is (CLIENT_HOOKS.md
+§5). Every name it writes or removes below
 the agent directory is reached through real folders only: whatever is
 not a folder on the way is unlinked, never followed; at the name a
 removal unlinks a link or a file and removes a folder whole, following
