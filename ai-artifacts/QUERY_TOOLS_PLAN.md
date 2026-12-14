@@ -1,6 +1,6 @@
 # `concept_rules`, and the tools that ask Isabelle about a location: design
 
-Status: designed with the owner; rev 6, 2026-12-13. Nothing is in code; not committed.
+Status: designed with the owner; rev 8, 2026-12-14.
 Reviewed three times on 2026-12-13 (ai-artifacts/review/concept_rules_design_2026-12-13/, never
 committed): rev 2 whole, where no ruling of §2 was found broken and whose findings are answered in
 D15 to D17, §3.2, §3.3, §3.5, §3.6, §6, F5, F6 and F12; then D15 and D17 at rev 3, whose findings are
@@ -8,13 +8,17 @@ answered in the callback's steps of §3.5, in §3.6 and in F12; then those answe
 concern was raised. The third judge: the design is ready to be implemented once the four things of
 §3.8 exist, and no further review of it is required.
 Not seen by that review: `location` last in the schema and the body's names, both following the
-framework's plan (O4), and F3's limits.
-In the working tree since 2026-12-13 (D18), not committed: `docs/CONCEPT_RULES.md`,
-`isabelle_theory_agent/std/concept_rules.py` (what the tool is registered with, the answer's types,
-the layout; the plugin does not import it), `test/test_concept_rules.py`. The body and the callback
-wait for the four things of §3.8. These three files were reviewed on 2026-12-13
-(ai-artifacts/review/concept_rules_code_2026-12-13/, never committed): every agent-visible text
-found as approved; six concerns, all fixed, none the owner's; no re-review required.
+framework's plan (O4), F3's limits, and the wording of D19.
+Written ahead (D18) and committed in TAT 08f4477 on the owner's word of 2026-12-14
+(「批准提交」): `docs/CONCEPT_RULES.md`, `isabelle_theory_agent/std/concept_rules.py` (what the tool
+is registered with, the answer's types, the layout; the plugin does not import it),
+`test/test_concept_rules.py` (17 cases without Isabelle). These three files were reviewed on
+2026-12-13 (ai-artifacts/review/concept_rules_code_2026-12-13/, never committed): every
+agent-visible text found as approved; six concerns, all fixed, none the owner's; no re-review
+required.
+What comes next: the body, the callback with the printer of a rule, the tests with Isabelle and the
+body's own tests, then their code review (D14). Each waits for the four things of §3.8; this
+session writes the part a thing unblocks once it exists, and waits until then.
 Maintained by the session "TAT query", a fork of the session "TAT attribute" made on 2026-12-11.
 
 Marks. **Decided**: the owner's ruling, with their words and the time (UTC, read in the transcript,
@@ -26,9 +30,9 @@ owner approved it.
 ## 1. What it is
 
 `concept_rules` is a tool of TAT: the agent names a place in a theory and one or more propositions,
-and for each proposition TAT lists the reasoning rules about concepts that Isabelle would use on it,
+and for each proposition TAT lists the concept rules that Isabelle would use on it,
 the backward rules that apply to it as a goal and the forward rules that act on it as a fact. An agent
-asks before it marks a lemma `reasoning_rule` (ATTRIBUTE_PLAN.md), to see what is there, and when a
+asks before it marks a lemma `concept_rule` (ATTRIBUTE_PLAN.md), to see what is there, and when a
 proof construction fails on a concept fact, to see by which rules Isabelle could have it.
 
 It is one of three tools that ask Isabelle about the state at a place in a theory. They name the place
@@ -37,7 +41,7 @@ in one way (D5, D6) and share what §5 asks of the framework.
 | Tool | Answers | Designed in |
 | --- | --- | --- |
 | `query` | a semantic search over what is visible there, with the lookup of an entity by its exact name | `contrib/Semantic_Embedding/ai-artifacts/CONCEPT_SEARCH_PLAN.md` §8, the session "semantic concept" |
-| `concept_rules` | the reasoning rules about concepts that apply to a proposition | this document, §3 |
+| `concept_rules` | the concept rules that apply to a proposition | this document, §3 |
 | the notation table | what each concept notation stands for there | another session, to be named by the owner (§4) |
 
 ## 2. Decided
@@ -115,8 +119,8 @@ in one way (D5, D6) and share what §5 asks of the framework.
 - **D11. The refusals.** 2026-12-12 15:32:19: 「批准」, of four sentences; one of them, for a state not
   written, was replaced on 2026-12-13 (D6). The sentences: §3.4.
 - **D12. Two descriptions.** The object `location` in `concept_rules`, 15:34:33 「可以」:
-  `The position at which the rules are looked up.` The tool's: `List the reasoning rules about concepts
-  that apply to a proposition.`; the owner refused a rewording for several propositions (15:34:33:
+  `The position at which the rules are looked up.` The tool's: `List the concept rules that apply to a
+  proposition.` (D19); the owner refused a rewording for several propositions (15:34:33:
   「纯粹多余，the agent 自己看到了输出就明白了」), and this session keeps the sentence and told them so.
 - **D13. The framework's part goes to the session "TAT framework".** 2026-12-13 08:52:15: 「交给 TAT
   framework agent 吧」. What it is: §5.
@@ -125,7 +129,7 @@ in one way (D5, D6) and share what §5 asks of the framework.
   「可以」.
 - **D15. A proposition with premises is answered as a rule, under a warning.** The review found that
   such a proposition (`group G ⟹ group (center G)`, as `recall`, the guide and this tool print a rule)
-  drew `No reasoning rule applies.` without a reason.
+  drew `No concept rule applies.` without a reason.
   - 2026-12-13 09:55:58: 「我建议是 warning + 把它当作一个子目标来读」.
   - Backward rules are looked up for its conclusion, forward rules for its first premise alone; the
     other premises are not asked about. 10:55:18, to that question: 「1. 是」.
@@ -152,12 +156,16 @@ in one way (D5, D6) and share what §5 asks of the framework.
 - **D18. What is written before the four things of §3.8 exist.** 2026-12-13 15:17:06: 「现在可以先写
   不依赖别人的三样」: the specification `docs/CONCEPT_RULES.md`; the schema and the layout; their tests
   without Isabelle. The module is one the plugin does not load yet.
+- **D19. The tool's texts say "concept rule", as the mark `concept_rule` does.** 2026-12-14 10:05:39:
+  「可以」, of this session's proposal after the mark was renamed (ATTRIBUTE_PLAN.md D21): the
+  description `List the concept rules that apply to a proposition.` and the line
+  `No concept rule applies.`
 
 ## 3. `concept_rules`
 
 ### 3.1 The schema
 
-Tool description: `List the reasoning rules about concepts that apply to a proposition.`
+Tool description: `List the concept rules that apply to a proposition.`
 
 ```jsonc
 {
@@ -221,7 +229,7 @@ A call:
   `?x` and `_` the list is exactly what the package's search does on that goal (D9). So `group G`
   lists a rule concluding `group X` and not one concluding `group (center H)`; `group ?G` lists both.
 - The head of a statement that is asked about must be a constant. A misspelt predicate would be a
-  variable, fit nothing and answer `No reasoning rule applies.` without a reason; a pattern variable
+  variable, fit nothing and answer `No concept rule applies.` without a reason; a pattern variable
   at the head would fit every rule.
 - A rule is a theorem a user declared or the package made, registered in the theory. What a block
   holds because a fact was activated or taken apart there, its own assumption `group 𝒮` among it, is
@@ -275,7 +283,7 @@ Forward rule:
 - The warning of D15 is the section's next line, printed where the proposition has a premise.
 - A section has up to two groups, `Backward rule:` or `Backward rules:`, then `Forward rule:` or
   `Forward rules:`, the number computed from the rules of the group that apply. A group without a rule
-  is not printed. A section without a rule is the line `No reasoning rule applies.`, after the warning
+  is not printed. A section without a rule is the line `No concept rule applies.`, after the warning
   where there is one.
 - A rule's line is `name: statement`, or the statement alone for a rule without a name (D16), indented
   by two spaces. The name is written as Isabelle writes that fact's name at the location.
@@ -313,8 +321,8 @@ Approved (D6, D11), the first two the whole call's, the last two a proposition's
   conclusion or the first premise of a proposition with premises too.
 
 With `evaluate` true, an evaluation that leaves the location's state unwritten is no refusal: the
-framework reports where it stopped, as a successful result, and the tool gives no answer (§5;
-QUERY_FRAMEWORK_PLAN.md §2.2).
+framework answers, as a successful result, `Evaluation stopped at <id>.` and the trailer, and the tool
+gives no answer (§5; QUERY_FRAMEWORK_PLAN.md §1, §2.2).
 
 ### 3.5 How it is built
 
@@ -413,7 +421,7 @@ Without Isabelle, on the fake wire of the plugin's tests (`test_session_theory.t
 
 - the description and the schema equal the document's;
 - the layout: one proposition and several; each header in the singular and the plural; a group left
-  out; `No reasoning rule applies.`; exactly 40 and more than 40; a rule with and without a name;
+  out; `No concept rule applies.`; exactly 40 and more than 40; a rule with and without a name;
 - the warning: with rules under it, with none, above a head that is no constant, in a section of
   several, and absent for a proposition without premises;
 - the seen set: a named rule abridged in a later section and in a later call; a rule without a name
@@ -425,7 +433,7 @@ Without Isabelle, on the fake wire of the plugin's tests (`test_session_theory.t
 
 With Isabelle (`std_conversation`), on a helper theory `test/TAT_Concept_Rules_Helper.thy` that
 declares a few concepts and rules with the package's own attributes, so that the cases do not wait for
-the `reasoning_rule` mark:
+the `concept_rule` mark:
 
 - a backward rule by its conclusion, and one through an entailment between two concepts of one type;
 - a forward rule by its first premise on a relation fact; the items of an activation list on a concept
@@ -467,12 +475,12 @@ the `reasoning_rule` mark:
 The owner's order is the design, its review, the code, the code's review (D14). The code waits for
 four things, none of them this session's:
 
-| What | Whose | State on 2026-12-13 |
+| What | Whose | State on 2026-12-14 |
 | --- | --- | --- |
-| TAT's ML on Isabelle2026: no evaluation and no Isabelle-backed test runs before it | ISABELLE2026_PORT_PLAN.md | a plan under review |
-| The `Concept` class's base: `TAT_Std` imports `Concept.Concept` | the session "TAT concept" | designed, not in code |
-| The framework's part (§5) | the session "TAT framework" | its plan (rev 2) reviewed, not in code |
-| The package's functions (§6) | the session concept B1 | meaning and signature agreed; built after its current work |
+| TAT's ML on Isabelle2026: no evaluation and no Isabelle-backed test runs before it | ISABELLE2026_PORT_PLAN.md | the plan under review; `tat.scala` alone ported (TAT eb3f765) |
+| The `Concept` class's base: `TAT_Std` imports `Concept.Concept` | the session "TAT concept" | designed; `TAT_Std` imports `Minilang_AoA` alone |
+| The framework's part (§5) | the session "TAT framework" | its plan (rev 2) reviewed, its questions to the owner decided; not in code, waiting for Isabelle_RPC's changes in the plan of "semantic concept" and for the configuration plan |
+| The package's functions (§6) | the session concept B1 | meaning and signature agreed; not in `contrib/concept` |
 
 What needs none of them is written ahead (D18), in a module the plugin does not load yet: the
 specification, the schema, the layout with its seen keys behind a small interface, and their tests
@@ -584,11 +592,13 @@ evaluates and takes no lock (MCP_SPECIFICATION.md §5, MODULE_STRUCTURE.md §4.2
   D6 and §3.4, and answers a failing item of `queries` as §3.4 does. It was told on 2026-12-13 that a
   rule's statement is printed by `Variable.import_vars` (D17), for its own printing of theorems.
 - **"TAT attribute"**: its plan points here for the lookup (its D14, O10). A `recall` of a `lemma`
-  prints the marks as the agent wrote them and not what `reasoning_rule` became (its D18), so this
+  prints the marks as the agent wrote them and not what `concept_rule` became (its D18), so this
   tool alone tells the agent which way a marked lemma acts. Which attribute TAT wrote for a lemma is
   recorded on the node (its D19); the lemma is listed as that attribute makes it act. The function
   that prints a rule is shared with its duplicate check and renames by D17; its approved sentences
-  stand where the check prints in the context at the lemma's place.
+  stand where the check prints in the context at the lemma's place. It was told on 2026-12-13 that
+  the function takes the package's rule record and not a theorem alone (§3.5 step 5), its O10
+  saying otherwise; correcting O10 is its own.
 
 ## 7. Open
 

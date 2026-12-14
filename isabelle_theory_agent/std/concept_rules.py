@@ -1,9 +1,9 @@
 """`concept_rules`, the tool of the plugin `Isabelle_Std` that lists the
-reasoning rules about concepts applying to a proposition
-(CONCEPT_RULES.md): what the tool is registered with (§2), the callback's
-answer as the layout takes it (§5), and the layout (§3).  The plugin does
-not import this module yet: the body that registers the tool waits for
-the framework's tool registration and for the callback (§5)."""
+concept rules that apply to a proposition (CONCEPT_RULES.md): what the
+tool is registered with (§2), the callback's answer as the layout takes
+it (§5), and the layout (§3).  The plugin does not import this module
+yet: the body that registers the tool waits for the framework's tool
+registration and for the callback (§5)."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from ..model import INDENT, JSON_Schema
 from .common import normalised
 
 NAME = "concept_rules"
-DESCRIPTION = "List the reasoning rules about concepts that apply to a proposition."
+DESCRIPTION = "List the concept rules that apply to a proposition."
 # the description of the property `location`, which the framework adds to the schema (§2)
 LOCATION_DESCRIPTION = "The position at which the rules are looked up."
 SCHEMA: JSON_Schema = {
@@ -32,7 +32,7 @@ SCHEMA: JSON_Schema = {
 AT_MOST = 40                # the rules of a group the callback is asked for (§3)
 
 RULE_GIVEN = "You should provide a proposition but provided a rule."
-NO_RULE = "No reasoning rule applies."
+NO_RULE = "No concept rule applies."
 UNREADABLE = "The proposition cannot be read here:"
 
 

@@ -1,6 +1,6 @@
-# The reasoning rules about concepts: `concept_rules`
+# The concept rules that apply to a proposition: `concept_rules`
 
-Status: decided (2026-12-12 and 2026-12-13). In code: what the tool is
+Status: decided (2026-12-12 to 2026-12-14). In code: what the tool is
 registered with and the layout (§5). Not built: the body and the
 callback, which wait for the framework's registration of a plugin's tool
 and its reading at a location (ai-artifacts/QUERY_FRAMEWORK_PLAN.md), for
@@ -8,12 +8,12 @@ and its reading at a location (ai-artifacts/QUERY_FRAMEWORK_PLAN.md), for
 D10), and for the concept package's two functions
 (ai-artifacts/QUERY_TOOLS_PLAN.md §6).
 
-`concept_rules` lists, for each proposition of a call, the reasoning
-rules about concepts that Isabelle would use on it at a place in a
-theory: the backward rules that apply to it as a goal, and the forward
-rules that act on it as a fact. An agent asks before it declares a lemma
-a reasoning rule, to see what is there, and when a proof construction
-fails on a concept fact, to see by which rules Isabelle could have it.
+`concept_rules` lists, for each proposition of a call, the concept rules
+that Isabelle would use on it at a place in a theory: the backward rules
+that apply to it as a goal, and the forward rules that act on it as a
+fact. An agent asks before it marks a lemma `concept_rule`, to see what
+is there, and when a proof construction fails on a concept fact, to see
+by which rules Isabelle could have it.
 
 ## 1. Which rules a proposition lists
 
@@ -56,7 +56,7 @@ fails on a concept fact, to see by which rules Isabelle could have it.
 
 ## 2. The call
 
-Tool description: `List the reasoning rules about concepts that apply to a proposition.`
+Tool description: `List the concept rules that apply to a proposition.`
 
 ```jsonc
 {
@@ -147,7 +147,7 @@ The lines not shown above:
 ```
   shown earlier: center_comm, quot_comm
   and 12 more
-No reasoning rule applies.
+No concept rule applies.
 ```
 
 - With several propositions each section opens with `proposition: ` and
@@ -160,7 +160,7 @@ No reasoning rule applies.
   header is `Backward rule:` or `Forward rule:` when exactly one rule of
   that direction applies, `Backward rules:` or `Forward rules:` when
   more do. A group without a rule is not printed; a section without a
-  rule is the line `No reasoning rule applies.`, after the warning where
+  rule is the line `No concept rule applies.`, after the warning where
   there is one.
 - A rule's line is `name: statement`, or the statement alone for a rule
   without a name, indented by one level.
@@ -307,7 +307,7 @@ state:
    the attribute `no_vars`. Both become text as `TAT_Theorem.term_text`
    makes a term. One function, of a context and a rule as the package
    gives it (its theorem and its recorded name), prints its name and its
-   statement; the duplicate check of a lemma declared a reasoning rule
+   statement; the duplicate check of a lemma marked `concept_rule`
    prints rules with it (ai-artifacts/ATTRIBUTE_PLAN.md O10).
 
 **The layout**, `concept_rules.layout`, is a function of the
