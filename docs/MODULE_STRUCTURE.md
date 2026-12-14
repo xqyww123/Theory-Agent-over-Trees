@@ -1501,7 +1501,8 @@ answers `Forest.render(node, Recall)` alone; with no id it answers
 `mcp_server.py` builds the server: one Streamable HTTP server on
 `127.0.0.1:<port>`, one endpoint `/mcp`, a low-level `mcp.server.Server`
 from the Python `mcp` SDK, listing each tool with its description, its
-schema and its `readOnlyHint` (MCP_SPECIFICATION §5) — TAT's own
+schema, its `readOnlyHint` (MCP_SPECIFICATION §5) and the client's
+`_meta`, its class's `tool_meta` (CLIENT_HOOKS.md §2) — TAT's own
 transport code, with no dependency on Isa-Mini; two lessons from AoA's
 (`contrib/Isa-Mini/IsaMini/AoA/mcp_http_server.py`): the session manager's
 lifetime stays inside one asyncio task, and — unlike that file, which
@@ -1624,6 +1625,13 @@ shown — Codex's each class's `children` offering `GivenLater` alone — and
 `toplevel.served` builds `edit` with it; `tools/list` shows every client
 each tool's schema as the tool was built, the one a call is held to,
 `$ref`s intact (CLIENT_HOOKS.md §3).
+
+Each server subclass also defines `over_limit`, the client's own measure
+of a result and its limit (CLIENT_HOOKS.md §2, §3): after the `result`
+record, the text about to be sent — the body's, the messages and the
+trailer composed — is measured, and when the client would not pass it
+to the model whole a `result_over_limit` warning is written (LOGGING.md
+§4); the text is sent as it is.
 
 The server has one path beside `/mcp`: `POST /hook`, to which the
 conversation's hooks post their payloads (CLIENT_HOOKS.md §1). `TAT_Server` has

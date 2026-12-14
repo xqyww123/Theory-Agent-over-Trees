@@ -735,6 +735,52 @@ schema) and with each copied in place, nothing else changed.
 - Claude Code: 37,674 shared, 39,923 copied; sharing saves 2,249 input
   tokens on every request that carries the tool list.
 
+## Both clients: the limits on a tool result (*measured* 2026-12-13)
+
+Claude Code 2.1.345 (2.1.346 the same) and Codex 0.175.0, fake models
+with request capture, and real runs with claude-haiku-5-5 (3) and
+gpt-6.2-sol (1); Codex's rules also from its source, tag rust-v0.175.0;
+`probes/tool_output_limits/`.
+
+Claude Code:
+- A successful result arrives whole while its length, in UTF-16 code
+  units summed over its text blocks, is at most 50,000. A longer one is
+  saved to a file under the session's `tool-results/`, and the model is
+  given a `<persisted-output>` block with the path and the first 2,000
+  units.
+- `MAX_MCP_OUTPUT_TOKENS` (default 25,000) counts floor((units + 2) / 4)
+  per block and is checked first; text within 50,000 units never exceeds
+  25,000, so raising it changes nothing for text. Set in the agent
+  directory's `.claude/settings.json` it takes effect under TAT's launch.
+- A tool's `_meta["anthropic/maxResultSizeChars"]: N` in `tools/list`
+  makes the limit min(N, 500,000), and the token check is then skipped
+  for text: 200,000 whole, 200,001 saved; a real run agreed. Confirmed
+  under TAT's own `Claude_Code_Server`, which serves 128,000, from the
+  main conversation and from a subagent: 128,000 whole, 128,001 saved.
+- An `isError` result, its blocks joined and its trailing white space
+  removed, is cut when longer than 11,024 units — the first 5,000, a line
+  `... [K characters truncated] ...`, the last 5,000 — whatever the
+  limit, `_meta` included.
+- A subagent's call, the TUI and `-p` share these boundaries; no earlier
+  result was changed over about ten later requests.
+
+Codex:
+- The output is a header, `Wall time: {secs:.4} seconds\nOutput:`, then
+  one item per text block; each item costs ceil(UTF-8 bytes / 4)
+  estimated tokens, the header 9 under 10,000 s (10 from then on, by
+  the source). The budget is ceil(1.2 × L), L the catalog's 10,000 for
+  every model, so one block arrives whole up to 47,964 bytes.
+- A longer block is cut in the middle, the head and tail kept, an error
+  result alike; nothing is saved. History recording applies the budget a
+  second time, so the count of left-out tokens the model reads is wrong.
+- `[mcp_servers.TAT.tools.<tool>] output_token_limit = N` sets L for
+  that tool and wins over the top-level `tool_output_token_limit` and the
+  model's limit, smaller or larger: 20,000 gives 95,964 / 95,965 bytes.
+  Confirmed under TAT's own `Codex_Server` files with 32,000, from the
+  main thread and from a subagent: 153,564 bytes whole, 153,565 cut.
+- A subagent's call, the TUI and `exec` share these boundaries; no earlier
+  output was changed over later requests or a resumed turn.
+
 ## Both clients: a tool argument declared as a bare object (*measured* 2026-09-27)
 
 A tool `answer` declared with `answer: {"type": "object"}` (no

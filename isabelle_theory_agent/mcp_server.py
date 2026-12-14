@@ -59,6 +59,12 @@ TOOL_PREFIX = TOOL_NAMESPACE + "__"     # a TAT tool's name as the client sees i
 # Codex's bound on a tool schema's bytes, the tool direct or nested in
 # `exec`; generous beside `edit`'s (CLIENT_HOOKS.md §3)
 CODEX_SCHEMA_MAX_BYTES = 1_000_000
+# Claude Code's limit on a tool's successful result, in UTF-16 code units (CLIENT_HOOKS.md §2)
+CLAUDE_CODE_RESULT_MAX_UNITS = 128_000
+# Claude Code cuts an error result longer than this, its trailing white space removed (CLIENT_HOOKS.md §2)
+CLAUDE_CODE_ERROR_MAX_UNITS = 11_024
+# the `output_token_limit` TAT sets for each of its tools on Codex, in estimated tokens (CLIENT_HOOKS.md §3)
+CODEX_OUTPUT_TOKEN_LIMIT = 32_000
 
 # A call no `PreToolUse` announced (CONSTRUCT_INTERACTION §8): the client's
 # hooks do not reach TAT; the `unannounced` record's message, never shown.
@@ -266,6 +272,21 @@ class Tool:
     input_schema: JSON_Schema
     run: Body
     read_only: bool
+
+
+@dataclass(frozen=True)
+class Over:
+    """A result its client would not pass to the model whole, in the
+    client's own measure (`TAT_Server.over_limit`): the measure, the limit
+    it exceeds, and their unit."""
+    measure: int
+    limit: int
+    unit: str
+
+    def message(self, tool: str, is_error: bool) -> str:
+        """The `result_over_limit` record's sentence (LOGGING.md §4)."""
+        return (f"The {'error result' if is_error else 'result'} of {tool} is {self.measure:,} {self.unit}, "
+                f"over the client's limit of {self.limit:,}; the client does not pass it to the model whole.")
 
 
 def connection_went(ended_by: BaseException) -> bool:
@@ -573,6 +594,7 @@ class TAT_Server:
     experimental: ClassVar[dict[str, dict[str, Any]]] = {}     # declared in the server's capabilities
     skills_directory: ClassVar[str]         # where the client reads the agent directory's skills
     written_whole: ClassVar[tuple[str, ...]]    # removed at every launch before the files are written
+    tool_meta: ClassVar[dict[str, Any] | None] = None   # every listed tool's `_meta`
 
     def __init__(self, ending: Ending, sock: socket.socket, tools: list[Tool], agents: dict[str, Agent]):
         self.ending = ending
@@ -679,6 +701,13 @@ class TAT_Server:
         checked against is what the client shows (PLUGIN_SYSTEM §4): as
         assembled by default."""
         return schema
+
+    @staticmethod
+    def over_limit(text: str, is_error: bool, duration: float) -> Over | None:
+        """The client's own measure of a result whose call took `duration`
+        seconds: an `Over` when the client would not pass the text to the
+        model whole, None when it would (CLIENT_HOOKS.md §2, §3)."""
+        raise NotImplementedError
 
     def _input_schema(self, name: str) -> JSON_Schema | None:
         """The schema `tools/list` shows for the tool `name`, None for a
@@ -1068,7 +1097,7 @@ class TAT_Server:
             return types.ListToolsResult(tools=[])     # no tool is listed once a client is refused
         return types.ListToolsResult(tools=[
             types.Tool(name=tool.name, description=tool.description, input_schema=tool.input_schema,
-                       annotations=types.ToolAnnotations(read_only_hint=tool.read_only))
+                       annotations=types.ToolAnnotations(read_only_hint=tool.read_only), meta=self.tool_meta)
             for tool in self._tools.values()])
 
     async def _call_tool(self, context: ServerRequestContext,
@@ -1076,7 +1105,9 @@ class TAT_Server:
         """Every call writes `call`, then exactly one of `result`,
         `given_up` and `while_ending` (LOGGING.md §4), each carrying the
         call's id and its agent (§3), both set before `call` is written —
-        the id so that a `while_ending` carries it too.  The client's
+        the id so that a `while_ending` carries it too; after a `result`,
+        a `result_over_limit` when the client would not pass the text
+        sent to the model whole, the text sent all the same.  The client's
         checks come first, their records belonging to no call.  A call no
         announcement named ends the conversation (CONSTRUCT_INTERACTION
         §8).  The SDK runs each request in a task of its own, so the two
@@ -1129,7 +1160,12 @@ class TAT_Server:
         messages, trailer = delivered
         log.result(tool=name, is_error=result.is_error, text=result.text, messages=messages,
                    trailer=trailer, class_=result.class_, duration=duration)
-        return _call_tool_result(_composed(result.text, messages, trailer), result.is_error)
+        text = _composed(result.text, messages, trailer)
+        over = self.over_limit(text, result.is_error, duration)
+        if over is not None:
+            log.result_over_limit(tool=name, is_error=result.is_error, measure=over.measure, limit=over.limit,
+                                  unit=over.unit, message=over.message(name, result.is_error))
+        return _call_tool_result(text, result.is_error)
 
     def _result_of(self, name: str, body: asyncio.Task[tuple[str, Trailer | None]]) -> Result | None:
         """What the body did decides (MODULE_STRUCTURE §4.6): its text, with
@@ -1176,13 +1212,14 @@ class Claude_Code_Server(TAT_Server):
     guarding that reading."""
     name = "claude-code"
     client_name = "claude-code"
-    measured_version = "2.1.336"
+    measured_version = "2.1.345"
     call_key = "claudecode/toolUseId"
     announcement_answer = ALLOW             # the grant, without which Claude Code refuses the call under -p
     interrupting_tool = "TaskStop"          # the parent's tool that stops a subagent (CONSTRUCT_INTERACTION §7)
     instructions_file = ".claude/rules/TAT.md"
     skills_directory = ".claude/skills"
     written_whole = (instructions_file, skills_directory)
+    tool_meta = {"anthropic/maxResultSizeChars": CLAUDE_CODE_RESULT_MAX_UNITS}
     main_identity = "main"                  # LOGGING.md §3
     boundary_wait: ClassVar[float] = 10.0   # seconds a `PostCompact` and its boundary may lie apart (the second check)
     boundary_poll: ClassVar[float] = 0.25   # seconds between the readings while a hook waits
@@ -1202,6 +1239,16 @@ class Claude_Code_Server(TAT_Server):
         is joined to it by `=`, so that no argument of the user's that
         follows is read as another file."""
         return ["--strict-mcp-config", f"--mcp-config={agent_directory / '.mcp.json'}"]
+
+    @staticmethod
+    def over_limit(text: str, is_error: bool, duration: float) -> Over | None:
+        """CLIENT_HOOKS.md §2: a result longer than the limit `tool_meta`
+        sets is saved to a file, and an error result longer than its own
+        limit, its trailing white space removed, is cut; in UTF-16 code
+        units, the duration playing no part."""
+        units, limit = ((_utf16_units(text.rstrip()), CLAUDE_CODE_ERROR_MAX_UNITS) if is_error
+                        else (_utf16_units(text), CLAUDE_CODE_RESULT_MAX_UNITS))
+        return Over(units, limit, "UTF-16 code units") if units > limit else None
 
     def _main_identity(self, payload: dict[str, Any]) -> str:
         return self.main_identity
@@ -1468,7 +1515,7 @@ class Claude_Code_Server(TAT_Server):
 class Codex_Server(TAT_Server):
     name = "codex"
     client_name = "codex-mcp-client"
-    measured_version = "0.174.0"
+    measured_version = "0.175.0"
     call_key = "callId"
     announcement_answer = None              # Codex rejects a bare `allow`; nothing is needed
     interrupting_tool = "collaborationinterrupt_agent"
@@ -1525,8 +1572,8 @@ class Codex_Server(TAT_Server):
     def _client_files(self, working_directory: Path, instructions: str) -> dict[str, str]:
         """CLIENT_HOOKS.md §3: the configuration with the instructions, for
         the main thread and for every subagent, the permission profile of §5,
-        TAT's tools given to the model as direct model tools, and the server
-        entry; the hooks."""
+        TAT's tools given to the model as direct model tools, the server
+        entry, and each tool's output limit; the hooks."""
         resolver = resolver_entry(RESOLV_CONF)
         config = [
             "check_for_update_on_startup = false",
@@ -1560,7 +1607,10 @@ class Codex_Server(TAT_Server):
             "tool_timeout_sec = 43200",
             f"tool_input_schema_max_bytes = {CODEX_SCHEMA_MAX_BYTES}",
             'default_tools_approval_mode = "approve"',
-            ""]
+            "",
+            *(line for name in self._tools
+              for line in (f"[mcp_servers.{SERVER_NAME}.tools.{toml_string(name)}]",
+                           f"output_token_limit = {CODEX_OUTPUT_TOKEN_LIMIT}", ""))]
         hook = self._hook(working_directory, "hook.py")
         hooks = {"hooks": {
             "PreToolUse": [self._hook(working_directory, "hook.py", TOOL_PREFIX + ".*"),
@@ -1576,6 +1626,17 @@ class Codex_Server(TAT_Server):
         (CLIENT_HOOKS.md §3), so each class's `children` offers `GivenLater`
         alone; a list is still accepted."""
         return given_later_only(schema)
+
+    @staticmethod
+    def over_limit(text: str, is_error: bool, duration: float) -> Over | None:
+        """CLIENT_HOOKS.md §3: the header Codex puts before the text and the
+        text each cost a quarter of their UTF-8 bytes, rounded up, against
+        a budget of 1.2 times the tool's `output_token_limit`, rounded up;
+        an error result alike."""
+        header = f"Wall time: {duration:.4f} seconds\nOutput:"
+        measure = _estimated_tokens(header) + _estimated_tokens(text)
+        budget = -(-6 * CODEX_OUTPUT_TOKEN_LIMIT // 5)
+        return Over(measure, budget, "estimated tokens") if measure > budget else None
 
     @staticmethod
     def launch_arguments(agent_directory: Path) -> list[str]:
@@ -1667,6 +1728,17 @@ def _composed(text: str, messages: list[str], trailer: str | None) -> str:
         if part:
             text = text.rstrip("\n") + "\n\n" + part if text else part
     return text
+
+
+def _utf16_units(text: str) -> int:
+    """The text's length as Claude Code counts it."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2   # a lone surrogate is one unit
+
+
+def _estimated_tokens(text: str) -> int:
+    """The text's estimated tokens as Codex counts them: a quarter of its
+    UTF-8 bytes, rounded up."""
+    return -(-len(text.encode(errors="surrogatepass")) // 4)
 
 
 def _call_tool_result(text: str, is_error: bool) -> types.CallToolResult:

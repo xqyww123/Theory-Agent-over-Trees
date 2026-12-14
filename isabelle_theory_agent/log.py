@@ -100,10 +100,14 @@ def _event(level: Level) -> Callable[[Callable[Concatenate[Any, P], None]],
     """Declares an event method: its name is the event, its keyword
     parameters are the record's fields (a `**` parameter's entries among
     them; a parameter named `class_` for the field `class`, PEP 8's way
-    around a keyword), `level` the record's level; the body is never run."""
+    around a keyword), `level` the record's level; the body is never run.
+    A `warning` or `error` event declares `message`, which is mirrored
+    (§3): one without it is refused where it is declared."""
     def declare(signature_of: Callable[Concatenate[Any, P], None]) -> Callable[Concatenate[Any, P], None]:
         signature = inspect.signature(signature_of)
         parameters = {name: p for name, p in signature.parameters.items() if name != "self"}
+        if level in _MIRRORED and "message" not in parameters:
+            raise TypeError(f"the {level} event `{signature_of.__name__}` declares no `message`")
         # each declared parameter's field, then the `**` parameter's entries as they are
         fields = {name: name.removesuffix("_") for name, p in parameters.items() if p.kind is not p.VAR_KEYWORD}
         var_keyword = [name for name, p in parameters.items() if p.kind is p.VAR_KEYWORD]
@@ -201,6 +205,10 @@ class _Tool(_Category):
 
     @_event("error")
     def unannounced(self, *, tool: str, _meta: Any, message: str) -> None: ...
+
+    @_event("warning")
+    def result_over_limit(self, *, tool: str, is_error: bool, measure: int, limit: int, unit: str,
+                          message: str) -> None: ...
 
     @_event("info")
     def while_ending(self, *, tool: str) -> None: ...

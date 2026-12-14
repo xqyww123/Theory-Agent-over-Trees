@@ -17,6 +17,7 @@ import pytest
 import stand_ins
 from baselines import DOCS, event_tables
 from Isabelle_RPC_Host.unicode import IsaTerm
+from isabelle_theory_agent import log as tat_log
 from isabelle_theory_agent.log import current_agent, current_call
 
 TS = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$")
@@ -85,6 +86,17 @@ def test_every_event_method_writes_one_record_into_its_category(log):
             assert list(record) == ["ts", "category", "event", "level", "data"]
         assert len(stand_ins.records(category)) == len(declared)
     assert sorted(f.name for f in log.directory.iterdir()) == sorted(f"{c}.jsonl" for c in TABLES)
+
+
+@pytest.mark.parametrize("level", ["warning", "error"])
+def test_a_mirrored_event_without_a_message_is_refused_where_it_is_declared(level):
+    """§3: a `warning` or `error` record's `message` is mirrored, so an
+    event of either level that declares none fails at its declaration,
+    not in the call that writes it; an `info` event needs none."""
+    def event(self, *, tool: str) -> None: ...
+    with pytest.raises(TypeError, match=f"the {level} event `event` declares no `message`"):
+        tat_log._event(level)(event)
+    tat_log._event("info")(event)
 
 
 def test_a_field_whose_value_is_none_is_absent(log):

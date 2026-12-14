@@ -6,6 +6,7 @@ HTTP client.  Run: python -m pytest test/test_mcp_server.py
 
 import asyncio
 import json
+import logging
 import os
 import shlex
 import shutil
@@ -905,13 +906,21 @@ def working_directory(tmp_path: Path) -> Path:
     return path
 
 
+async def _no_body(agent, arguments):
+    return ""
+
+
+# a tool whose name a TOML key must quote, for the files that name each tool
+A_TOOL = Tool("a.tool", "A tool", SCHEMA, _no_body, read_only=False)
+
+
 def configured(server_class: type[TAT_Server], working_directory: Path, monkeypatch,
-               guidance: Guidance = Guidance()) -> TAT_Server:
+               guidance: Guidance = Guidance(), tools: list[Tool] = [A_TOOL]) -> TAT_Server:
     """`configure` under an interpreter whose path holds a space and both
     quotes, on a socket closed at once: the files alone are under test."""
     monkeypatch.setattr(sys, "executable", '/opt/my "python\'s"/bin/python3')
     with _bind(0) as sock:
-        server = server_class(stand_ins.ending(), sock, [], {})
+        server = server_class(stand_ins.ending(), sock, tools, {})
         server.configure(working_directory, guidance)
     return server
 
@@ -1247,7 +1256,7 @@ def test_configure_writes_codexs_files(tmp_path, working_directory, monkeypatch,
     monkeypatch.setattr(mcp_server, "RESOLV_CONF", str(resolv_conf))
     server = configured(Codex_Server, working_directory, monkeypatch)
     codex = working_directory / AGENTS / ".codex"
-    placeholders = {"<port>": str(server.port), "<python>": sys.executable,
+    placeholders = {"<port>": str(server.port), "<python>": sys.executable, "<tool>": A_TOOL.name,
                     "<working directory>": str(working_directory), RESOLVER: str(target.resolve())}
     config, hooks, _ = fenced_blocks(DOCS / "CLIENT_HOOKS.md", "3.")
     expected = [line for line in config if resolver_outside_minimal or RESOLVER not in line]
@@ -1257,6 +1266,59 @@ def test_configure_writes_codexs_files(tmp_path, working_directory, monkeypatch,
         assert (working_directory / DOT_TAT / script).read_bytes() == (PACKAGE / script).read_bytes()
     [record] = stand_ins.records("conversation")
     assert record["data"]["files"][:2] == [f"{AGENTS}/.codex/config.toml", f"{AGENTS}/.codex/hooks.json"]
+
+
+def test_codex_is_given_an_output_limit_for_every_tool(working_directory, monkeypatch):
+    """CLIENT_HOOKS §3: one table per tool the server holds, keyed by its
+    name, each with `output_token_limit = 32000` alone."""
+    tools = Bodies().tools()
+    configured(Codex_Server, working_directory, monkeypatch, tools=tools)
+    config = tomllib.loads((working_directory / AGENTS / ".codex" / "config.toml").read_text())
+    assert config["mcp_servers"]["TAT"]["tools"] == {t.name: {"output_token_limit": 32000} for t in tools}
+
+
+def test_each_client_lists_every_tool_with_its_meta(era):
+    """CLIENT_HOOKS §2: Claude Code is shown every tool with
+    `anthropic/maxResultSizeChars` 128000 in its `_meta`; Codex none."""
+    async def scenario():
+        for server_class, meta in ((Claude_Code_Server, {"anthropic/maxResultSizeChars": 128000}),
+                                   (Codex_Server, None)):
+            info = types.Implementation(name=server_class.client_name, version=server_class.measured_version)
+            async with serving(free_port(), Bodies().tools(), server_class) as (server, _), \
+                    client(server.url, era, info) as session:
+                listed = (await session.list_tools()).tools
+                assert len(listed) > 1 and [t.meta for t in listed] == [meta] * len(listed)
+    run(scenario)
+
+
+A, SYMBOL, TWO_UNITS = "a", "⟹", "𝔄"     # one UTF-8 byte; three UTF-8 bytes; two UTF-16 units
+CLAUDE_UNITS, CODEX_TOKENS = "UTF-16 code units", "estimated tokens"
+
+
+@pytest.mark.parametrize("text, is_error, over", [
+    (A * 128_000, False, None), (A * 128_001, False, (128_001, 128_000, CLAUDE_UNITS)),
+    (A * 128_000 + "\n", False, (128_001, 128_000, CLAUDE_UNITS)),
+    (A * 127_998 + TWO_UNITS, False, None), (A * 127_999 + TWO_UNITS, False, (128_001, 128_000, CLAUDE_UNITS)),
+    (A * 11_024, True, None), (A * 11_025, True, (11_025, 11_024, CLAUDE_UNITS)),
+    (A * 11_024 + " \n\n\t ", True, None)])
+def test_claude_codes_measure_of_a_result(text, is_error, over):
+    """CLIENT_HOOKS §2: a result over 128,000 UTF-16 code units, an error
+    result over 11,024 once its trailing white space is removed."""
+    found = Claude_Code_Server.over_limit(text, is_error, 0.5)
+    assert (found and (found.measure, found.limit, found.unit)) == over
+
+
+@pytest.mark.parametrize("text, duration, over", [
+    (A * 153_564, 0.5, None), (A * 153_565, 0.5, (38_401, 38_400, CODEX_TOKENS)),
+    (A * 153_561 + SYMBOL, 0.5, None), (A * 153_562 + SYMBOL, 0.5, (38_401, 38_400, CODEX_TOKENS)),
+    (A * 153_560, 10_000.0, None), (A * 153_561, 10_000.0, (38_401, 38_400, CODEX_TOKENS))])
+@pytest.mark.parametrize("is_error", [False, True])
+def test_codexs_measure_of_a_result(text, duration, over, is_error):
+    """CLIENT_HOOKS §3: the header and the text each a quarter of their
+    UTF-8 bytes, rounded up — the header 9 under 10,000 s, 10 from then
+    on — against 1.2 × 32,000; an error result alike."""
+    found = Codex_Server.over_limit(text, is_error, duration)
+    assert (found and (found.measure, found.limit, found.unit)) == over
 
 
 def test_the_launch_arguments_are_the_documented_ones(working_directory):
@@ -1394,6 +1456,33 @@ def test_a_calls_strings_are_repaired_and_checked_inside_its_body(era):
             records = stand_ins.records("tool")
             assert [r["data"]["arguments"] for r in records if r["event"] == "call"] == [{"text": framed}, {"text": held}]
             assert [r["data"].get("class") for r in records if r["event"] == "result"] == [None, "InvalidField"]
+    run(scenario)
+
+
+def test_a_result_over_the_clients_limit_is_logged_and_sent_whole(caplog, era):
+    """MODULE_STRUCTURE §4.6, LOGGING §4: what is measured is the text sent
+    — here a short `TAT_Error` with a waiting message of 11,100 units after
+    it, an error result Claude Code would cut —; one `result_over_limit`
+    follows the `result`, mirrored at WARNING, and the text is sent whole.
+    A successful result as long, under the limit of every result, writes
+    none."""
+    async def scenario():
+        async with serving(free_port(), Bodies().tools()) as (server, _), client(server.url, era) as session:
+            await session.call_tool("echo", {"text": "e" * 11_100})
+            message = "m" * 11_100
+            post(server.ending.log, Message(server.agents["main"], message, interrupts=False))
+            refused = await session.call_tool("refused", {})
+        sent = str(NodeNotFound("theory_X", [])) + "\n\n" + message
+        assert refused.is_error and text_of(refused) == sent
+        warning = (f"The error result of refused is {len(sent):,} UTF-16 code units, over the client's "
+                   "limit of 11,024; the client does not pass it to the model whole.")
+        records = [(r["event"], r["level"], r["data"]) for r in stand_ins.records("tool")]
+        assert [event for event, _, _ in records][-2:] == ["result", "result_over_limit"]
+        assert [(level, data) for event, level, data in records if event == "result_over_limit"] == [
+            ("warning", {"tool": "refused", "is_error": True, "measure": len(sent), "limit": 11_024,
+                         "unit": "UTF-16 code units", "message": warning})]
+        assert [r.getMessage() for r in caplog.records
+                if r.name == stand_ins.LOGGER and r.levelno == logging.WARNING] == [warning]
     run(scenario)
 
 

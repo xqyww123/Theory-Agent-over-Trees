@@ -9,6 +9,9 @@ and with it `advertised_schema`, is replaced by
 client being shown the assembled schema and on nesting, §3's second
 bullet, §4's sentence that every client's schema admits what the server
 accepts, §6's removal of `advertised_schema`, and the first half of C1.
+The clients' limits on a tool's output are replaced by
+`TOOL_OUTPUT_LIMITS_PLAN.md` (2026-12-13): §0's last bullet, §2's clause
+that TAT does not set `output_token_limit`, and C5.
 
 ## 0. What this plan does
 

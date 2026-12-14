@@ -343,12 +343,12 @@ def test_the_path_answers_503_while_ending_and_500_on_a_bug_and_ignores_other_ho
 
 
 @pytest.mark.parametrize("server_class, name, version, served", [
-    (Claude_Code_Server, "claude-code", "2.1.336", True), (Claude_Code_Server, "claude-code", "2.1.340", True),
+    (Claude_Code_Server, "claude-code", "2.1.345", True), (Claude_Code_Server, "claude-code", "2.1.346", True),
     (Claude_Code_Server, "claude-code", "3.0.0-beta", True),
-    (Claude_Code_Server, "claude-code", "2.1.335", False), (Claude_Code_Server, "claude-code", "2.1", False),
-    (Claude_Code_Server, "claude-code", "dev", False), (Claude_Code_Server, "codex-mcp-client", "2.1.336", False),
-    (Codex_Server, "codex-mcp-client", "0.174.0", True), (Codex_Server, "codex-mcp-client", "0.173.9", False),
-    (Codex_Server, "claude-code", "2.1.336", False)])
+    (Claude_Code_Server, "claude-code", "2.1.344", False), (Claude_Code_Server, "claude-code", "2.1", False),
+    (Claude_Code_Server, "claude-code", "dev", False), (Claude_Code_Server, "codex-mcp-client", "2.1.345", False),
+    (Codex_Server, "codex-mcp-client", "0.175.0", True), (Codex_Server, "codex-mcp-client", "0.174.9", False),
+    (Codex_Server, "claude-code", "2.1.345", False)])
 def test_the_client_info_check(server_class, name, version, served, era):
     """CONSTRUCT_INTERACTION §8; MODULE_STRUCTURE §4.6: every request is
     checked, its `clientInfo` — the name against the one the subclass

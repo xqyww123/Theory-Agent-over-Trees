@@ -4,7 +4,7 @@ Status: decided (2026-09-30, with CONSTRUCT_INTERACTION.md §7 and §8).
 The client facts these files rest on are measured in
 ai-artifacts/AGENT_CLIENTS_MEASURED.md, each on the version named
 there, not every one on the versions TAT requires. TAT requires of the
-client that connects at least Claude Code 2.1.336 or Codex 0.174.0,
+client that connects at least Claude Code 2.1.345 or Codex 0.175.0,
 read from the `clientInfo` of each of its requests
 (CONSTRUCT_INTERACTION §8).
 
@@ -113,6 +113,18 @@ for the main conversation, paired with the call through `tool_use_id`;
 `shell_id` field — and TAT does not read it: the refusal judges every
 agent but the caller and the main conversation (CONSTRUCT_INTERACTION
 §7).
+
+A tool result reaches the model whole while its length in UTF-16 code
+units is at most the tool's limit; a longer one is saved to a file, and
+the model is given the file's path and the first 2,000 units. The limit
+is 50,000 units unless the tool's `_meta` in `tools/list` carries
+`"anthropic/maxResultSizeChars": N`, which makes it N up to 500,000;
+TAT gives every tool 128,000. The `_meta` also makes Claude Code skip,
+for text, its token check against `MAX_MCP_OUTPUT_TOKENS`. An error
+result is cut
+whatever the limit when, its trailing white space removed, it is longer
+than 11,024 units: the model reads the first 5,000, a line counting
+what was left out, and the last 5,000.
 
 No compaction hook of Claude Code's — `PreCompact`, `SessionStart` with
 `compact`, `PostCompact` — names the agent that compacted (measured, AGENT_CLIENTS_MEASURED.md). TAT registers `PostCompact` alone, answered with nothing and read for nothing but its `transcript_path`, the session it belongs to (the second check below), and detects an agent's compaction at that agent's next announcement, from the agent's
@@ -242,7 +254,9 @@ TAT's of a skill bundled with Claude Code.
 
 `.codex/config.toml` carries the server entry, `TAT`, with the URL,
 `tool_timeout_sec` 43200, `tool_input_schema_max_bytes` 1000000 and
-`default_tools_approval_mode = "approve"`;
+`default_tools_approval_mode = "approve"`, and below it a table for each
+tool TAT lists, its name a quoted key, with `output_token_limit =
+32000`;
 `check_for_update_on_startup = false`; `features.multi_agent_v2.enabled
 = true`, under which alone the interruption tool is named
 `collaborationinterrupt_agent`; `features.code_mode_only_strict_3p_tools
@@ -276,6 +290,14 @@ user gives after TAT's arguments, an administrator's managed
 configuration — can still make TAT's tools nested tools of `exec`, most
 of `edit`'s classes then `unknown` to the model; TAT serves the calls
 either way.
+A tool's output reaches the model behind a header, `Wall time: <seconds,
+four decimals> seconds\nOutput:`; header and text each count a quarter
+of their UTF-8 bytes, rounded up, as estimated tokens, against a budget
+of 1.2 times the tool's `output_token_limit`, rounded up — 10,000 by
+default, a budget of 12,000; 32,000 for each of TAT's tools, a budget of
+38,400. An output over the budget, an error result alike, is cut in the
+middle, its beginning and end kept, and the count of what was left out
+that the model reads is wrong, as Codex cuts twice.
 The announcement identifies the caller by the call's `_meta.threadId`
 (the same value as `_meta["x-codex-turn-metadata"].thread_id`), paired
 with the call through `tool_use_id` = `_meta.callId`; a hook payload
@@ -295,7 +317,8 @@ block below, one argument per line, as the client receives them — and
 no sandbox option is (§5). The trust is given under `<agent directory>`,
 the canonical path of `<working directory>/TAT.agents`, symbolic links
 resolved, which is also the directory the client is started in;
-`<working directory>` is the absolute path as given.
+`<working directory>` is the absolute path as given; the table with
+`<tool>` stands once for each tool's name.
 
 ```toml
 check_for_update_on_startup = false
@@ -330,6 +353,9 @@ url = "http://127.0.0.1:<port>/mcp"
 tool_timeout_sec = 43200
 tool_input_schema_max_bytes = 1000000
 default_tools_approval_mode = "approve"
+
+[mcp_servers.TAT.tools."<tool>"]
+output_token_limit = 32000
 ```
 
 ```json
