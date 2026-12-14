@@ -442,8 +442,8 @@ file (ARCHITECTURE §6.1). Otherwise the callback answers no messages
 and the three records, `_eval_opr` stores them and returns `Ready` with
 no messages: an open obligation is no notice; the mark and the owing
 line under it say what the node owes (§7). At theory level these are the steps the hand-written
-text takes; inside a `Context` or `Locale` the definition is made in
-that context, as ARCHITECTURE §2 promises.
+text takes; inside a `Context` or a concept's block the definition is
+made in that context, as ARCHITECTURE §2 promises.
 
 ## 7. The jobs and the mark
 

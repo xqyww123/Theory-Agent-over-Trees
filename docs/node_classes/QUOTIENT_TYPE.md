@@ -155,8 +155,8 @@ text.
 through `TYPE_MIXFIX_DEFS` (COMMON.md §4).
 
 What stands inside the block: any node but a type definition, which the
-block refuses at any depth (COMMON.md §1, §6), and a `locale`, which
-refuses to stand in it (LOCALE.md §6). The type's Lifting setup is open
+block refuses at any depth (COMMON.md §1, §6), and a `concept`, which
+refuses to stand in it (CONCEPT.md §6). The type's Lifting setup is open
 inside the block
 and closed at its end (§6), so a `LiftDefinition` on the type stands
 here or inside a `LiftingContext`, which opens the setup again
@@ -485,10 +485,9 @@ declares already taken, `Duplicate constant declaration
 package cannot make, which a `Typedef` turns into its notice and a
 `QuotientType` does not, the setup being the command's own work and not
 a step after it. At theory level these
-are the steps the hand-written text takes; inside a `Context` or
-`Locale` the definition is made in that context — the type and the two
-functions global all the same; inside a `Locale`, its Lifting setup
-as LOCALE.md §6 says.
+are the steps the hand-written text takes; inside a `Context` the
+definition is made in that context — the type and the two functions
+global all the same. A concept's block refuses it (COMMON.md §1).
 
 A failure anywhere is `Proof_Obligation`'s (COMMON.md §3): `goal_state`
 is emptied and no state is written into the beginning's resulting slot,

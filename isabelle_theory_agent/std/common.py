@@ -17,6 +17,7 @@ and the theory the plugin declares the forest's theories import
 
 from __future__ import annotations
 
+import json
 import re
 from abc import abstractmethod
 from collections.abc import Callable, Iterable, Sequence
@@ -59,7 +60,7 @@ def english_cartouche(english: str, lead: tuple[str, Sequence[str]] | None = Non
     cartouche, joined by ` and `, then `. `; `english` through `latex_of`,
     in the `unicode` spelling (`pretty_unicode`); a period when the authored text ends without `.`, `!` or `?`,
     appended after the translation; `›` — the `text` line's text, and a
-    `Locale` axiom's formal comment (LOCALE.md §5).  The names are checked
+    concept's axiom's formal comment (CONCEPT.md §5).  The names are checked
     identifiers, so their cartouches are safe as they stand."""
     head = "" if lead is None else f"{lead[0]} " + " and ".join(f"‹{n}›" for n in lead[1]) + ". "
     period = "." if english and english[-1] not in ".!?" else ""
@@ -71,10 +72,10 @@ def text_line(english: str, lead: tuple[str, Sequence[str]] | None = None) -> st
     return f"text {english_cartouche(english, lead)}"
 
 
-# The two descriptions `STATEMENT_DEFS`, `LOCALE_INSTANCE_DEFS` and `VARIABLE_WITH_SYNTAX_DEFS` share (§4; THEOREM.md §3
-# their home)
-TERM_DESCRIPTION = "Isabelle/HOL term with all literal numbers annotated with types"
-TYPE_DESCRIPTION = 'An Isabelle type expression. Leave empty ("") if unsure'
+# The term's description, `STATEMENT_DEFS`' and `Inductive`'s, and the type's, `Variable`'s (§4; THEOREM.md §3 their
+# home)
+TERM_DESCRIPTION = "Isabelle/HOL term with literal numbers annotated with types"
+TYPE_DESCRIPTION = 'An Isabelle/HOL type. Leave empty ("") if unsure'
 
 
 # --- the texts and the names (§5)
@@ -120,14 +121,134 @@ def check_not_bound_twice(name: IsaTerm | str, field: str, earlier: Iterable[Isa
 
 def check_dotted_name(name: IsaTerm, field: str, earlier: Iterable[IsaTerm], noun: str) -> None:
     """§4's check of a name that is an Isabelle identifier or identifiers
-    joined by dots — a `Locale`'s `imports[].locale`, a `LiftingContext`'s
-    `types` entry —: `InvalidField` unless each part on its `ascii` is an
-    identifier not ending with an underscore (§5), and not among
-    `earlier`; `noun` is what the name names, `locale` or `type`."""
+    joined by dots — a `LiftingContext`'s `types` entry, the path of a
+    concept's `where` entry —: `InvalidField` unless each part on its
+    `ascii` is an identifier not ending with an underscore (§5), and not
+    among `earlier`; `noun` is what the name names, `type` or
+    `component`."""
     if not all(is_identifier(part) and not part.endswith("_") for part in name.ascii.split(".")):
         raise InvalidField(field, f"must be a {noun}'s name: an Isabelle identifier, or identifiers joined by dots,"
                                   f" each of which {ID_NAME_TEXT}")
     check_not_bound_twice(name, field, earlier)
+
+
+# --- the structure mark in a term the agent submits (§4)
+
+_MARK = re.compile(r"⟦\s*structure\s*(⟧|:)")
+# A binder: one of these symbols or words, or what every dotted binder shares, a name or `)` and then a `.`
+# that no name continues (`∀x. `, `{x. `, `εx. `, `λ(a, b). `; not `Group.group`, `{1..n}`, `1.5`)
+_BINDER = re.compile(r"[∀∃∄λ⋀∑∏⋃⋂%]|\b(?:ALL|EX|THE|SOME|LEAST|GREATEST|case|let)\b|[\w')]\.(?![\w'.])")
+_NAME = re.compile(r"[\w'.]+")
+
+
+def concept_predicate(type_text: str) -> str | None:
+    """A concept's predicate as a type written for it names it: the type
+    constructor written last, `comm_group` of `'a comm_group`; None where
+    the text ends with no name."""
+    m = re.search(r"[\w'.]+$", type_text)
+    return m.group() if m is not None else None
+
+
+def _name_ending_at(text: str, end: int) -> int | None:
+    """Where the name that ends at `end`, whitespace before `end` skipped,
+    starts; None where none ends there."""
+    i = end
+    while i > 0 and text[i - 1].isspace():
+        i -= 1
+    j = i
+    while j > 0 and _NAME.fullmatch(text[j - 1]):
+        j -= 1
+    return j if j < i and text[j].isalpha() else None
+
+
+def _argument_ending_at(text: str, end: int) -> tuple[str, int] | None:
+    """The argument that ends at `end`, whitespace skipped: a name, or a
+    parenthesised term given with the parentheses; and where it starts."""
+    i = end
+    while i > 0 and text[i - 1].isspace():
+        i -= 1
+    if i > 0 and text[i - 1] == ")":
+        depth = 0
+        for j in range(i - 1, -1, -1):
+            depth += {")": 1, "(": -1}.get(text[j], 0)
+            if depth == 0:
+                return text[j:i], j
+        return None
+    j = _name_ending_at(text, i)
+    return (text[j:i], j) if j is not None else None
+
+
+def _structure_and_type(argument: str) -> tuple[str, str | None]:
+    """A marked application's argument as the structure, a type written on
+    it taken off: `(G :: T)` gives `G` and `T`, `(quotient N)` gives
+    `quotient N`."""
+    if not argument.startswith("("):
+        return argument, None
+    inner, depth = argument[1:-1], 0
+    for k, c in enumerate(inner):
+        depth += {"(": 1, ")": -1}.get(c, 0)
+        if depth == 0 and inner.startswith("::", k):
+            return inner[:k].strip(), inner[k + 2:].strip()
+    return inner.strip(), None
+
+
+def _marked_application(text: str, mark: re.Match[str]) -> tuple[str, str | None, int] | None:
+    """The structure and the concept a mark gives (§4), and where its
+    application starts: the predicate and its one argument right before
+    `⟦structure⟧`, or alone after `structure:`, with nothing before the
+    predicate that it could be an argument of; the concept only from a type
+    written on the structure whose constructor is the predicate's name.
+    None where it cannot be read, a binder standing earlier included."""
+    if _BINDER.search(text[:mark.start()]):
+        return None
+    if mark.group(1) == "⟧":
+        argument = _argument_ending_at(text, mark.start())
+        if argument is None:
+            return None
+        start = _name_ending_at(text, argument[1])
+        if start is None:
+            return None
+        k = start
+        while k > 0 and text[k - 1].isspace():
+            k -= 1
+        if k > 0 and (_NAME.fullmatch(text[k - 1]) or text[k - 1] in ")]}"):
+            return None
+        predicate, written = text[start:argument[1]].strip(), argument[0]
+    else:
+        close = text.find("⟧", mark.end())
+        m = re.fullmatch(r"\s*([\w'.]+)\s+(\([^⟧]*\)|[\w'.]+)\s*", text[mark.end():close if close >= 0 else None])
+        if m is None or not m.group(1)[0].isalpha():
+            return None
+        predicate, written, start = m.group(1), m.group(2), mark.start()
+    structure, type_ = _structure_and_type(written)
+    concept = type_ if type_ is not None and concept_predicate(type_) == predicate else None
+    return structure, concept, start
+
+
+def check_structure_marks(term: IsaTerm, field: str, place: Literal["premise", "statement", "elsewhere"]) -> None:
+    """§4's refusal of a term that writes the structure mark, in either
+    spelling, with the remedy for where it stands: a premise's `term` that
+    is the marked application alone, a statement's other terms, a term
+    where no statement is.  What the remedy holds is read from the text,
+    `...` for what cannot be."""
+    text = pretty_unicode(term.ascii)          # either spelling of the mark, `\<lbrakk>structure` too
+    mark = _MARK.search(text)
+    if mark is None:
+        return
+    read = _marked_application(text, mark)
+    structure, concept = (read[0], read[1]) if read is not None else (None, None)
+
+    def value(v: str | None) -> str:
+        return json.dumps(v, ensure_ascii=False) if v is not None else "..."
+    premise = '{"structure": ' + value(structure) + ', "concept": ' + value(concept) + "}"
+    if place == "elsewhere":
+        remedy = f"write the subscript, e.g. `x *⇘{structure if structure is not None else '...'}⇙ y`"
+    elif place == "premise" and read is not None and mark.group(1) == "⟧" and \
+            text[:read[2]].strip() == "" and text[mark.end():].strip() == "":
+        remedy = f"give this premise as `{premise}`"
+    else:
+        remedy = f"add a premise `{premise}`"
+    raise InvalidField(field, f"must not use `⟦structure⟧`: {remedy}")
 
 
 # --- the shared `$defs` (§4)
@@ -166,14 +287,6 @@ _TEMPLATE_ARM: JSON_Schema = {
     "required": ["form", "template"], "additionalProperties": False,
 }
 
-# The arm the two unions share: no annotation, the same as leaving the field out everywhere but on a `Locale`'s
-# parameter (§4; LOCALE.md §2)
-_NO_SYNTAX_ARM: JSON_Schema = {
-    "type": "object", "description": "no syntax",
-    "properties": {"form": {"type": "string", "enum": ["NoSyntax"]}},
-    "required": ["form"], "additionalProperties": False,
-}
-
 MIXFIX_DEFS: dict[str, JSON_Schema] = {
     "Mixfix": {
         "description": "Isabelle's mixfix annotation",
@@ -187,7 +300,6 @@ MIXFIX_DEFS: dict[str, JSON_Schema] = {
              "required": ["form", "symbol", "priority"], "additionalProperties": False},
             {**_TEMPLATE_ARM,
              "description": 'a template with one _ per argument, as in ("⟨_, _⟩") or ("_ ! _" [100, 101] 100)'},
-            _NO_SYNTAX_ARM,
         ],
     },
 }
@@ -198,46 +310,7 @@ TYPE_MIXFIX_DEFS: dict[str, JSON_Schema] = {
         "anyOf": [
             {**_INFIX_ARM, "description": 'an infix type constructor. Example: (infixr "+" 10)'},
             {**_TEMPLATE_ARM, "description": 'a template with one _ per type parameter. Example: ("_⇩⊥" [21] 21)'},
-            _NO_SYNTAX_ARM,
         ],
-    },
-}
-
-LOCALE_INSTANCE_DEFS: dict[str, JSON_Schema] = {
-    "LocaleInstance": {
-        "type": "object",
-        "properties": {
-            "locale": {"type": "string", "description": "the name of the locale"},
-            "qualifier": {"type": "string",
-                          "description": "when two imports are the same locale or declare the same constant or type,"
-                                         " use prefixes to qualify them in separate name spaces: the prefix M renames"
-                                         " the import's element name as M.name"},
-            "instantiations": {
-                "type": "array",
-                "items": {"type": "object",
-                          "properties": {
-                              "name": {"type": "string", "description": "the parameter's name"},
-                              "term": {"type": "string", "description": TERM_DESCRIPTION}},
-                          "required": ["name", "term"], "additionalProperties": False},
-                "description": "one instantiation for each parameter of the imported locale. Example: the carrier of"
-                               " the monoid is instantiated to the carrier of the group. For a parameter defined by a"
-                               " `defines` clause (rare), write `_`"},
-        },
-        "required": ["locale", "instantiations"],
-        "additionalProperties": False,
-    },
-}
-
-VARIABLE_WITH_SYNTAX_DEFS: dict[str, JSON_Schema] = {
-    "VariableWithSyntax": {
-        "type": "object",
-        "properties": {
-            "name": {"type": "string"},
-            "type": {"type": "string", "description": TYPE_DESCRIPTION},
-            "syntax": {"$ref": "#/$defs/Mixfix"},
-        },
-        "required": ["name"],
-        "additionalProperties": False,
     },
 }
 
@@ -280,23 +353,8 @@ class Template_RawAST(TypedDict):
     priority: NotRequired[int]
 
 
-class NoSyntax_RawAST(TypedDict):
-    form: Literal["NoSyntax"]
-
-
-Mixfix_RawAST = Infix_RawAST | Binder_RawAST | Template_RawAST | NoSyntax_RawAST
-TypeMixfix_RawAST = Infix_RawAST | Template_RawAST | NoSyntax_RawAST
-
-
-class Instantiation_RawAST(TypedDict):
-    name: str
-    term: str
-
-
-class LocaleInstance_RawAST(TypedDict):
-    locale: str
-    qualifier: NotRequired[str]
-    instantiations: list[Instantiation_RawAST]
+Mixfix_RawAST = Infix_RawAST | Binder_RawAST | Template_RawAST
+TypeMixfix_RawAST = Infix_RawAST | Template_RawAST
 
 
 class VariableWithSyntax_RawAST(TypedDict):
@@ -439,25 +497,16 @@ Mixfix = Infix | Binder | Template           # as a node holds an annotation; it
 TypeMixfix = Infix | Template
 
 
-@dataclass(frozen=True)
-class NoSyntax:
-    """The arm `NoSyntax` as a `Variable_With_Syntax` holds it (§4): the
-    authored word for no annotation, told apart from `syntax` left out,
-    which on a `Locale`'s parameter may take an import's (LOCALE.md §2)."""
-
-    def image(self) -> dict[str, Any]:
-        return {"form": "NoSyntax"}
-
-
 @overload
 def mixfix_of(raw: TypeMixfix_RawAST) -> TypeMixfix | None: ...
 @overload
 def mixfix_of(raw: Mixfix_RawAST) -> Mixfix | None: ...
 def mixfix_of(raw: Mixfix_RawAST) -> Mixfix | None:
     """The construct's annotation as the node holds it, the symbol or
-    template normalised for newlines and tabs alone, the arm `NoSyntax`
-    none (§4); a stored image is read back through it too."""
-    if raw["form"] == "NoSyntax":
+    template normalised for newlines and tabs alone (§4); a stored image is
+    read back through it too, a stored `{"form": "NoSyntax"}`, a form the
+    schema no longer has, as none."""
+    if cast(str, raw["form"]) == "NoSyntax":
         return None
     if raw["form"] == "mixfix":
         return Template(IsaTerm.from_agent(layout_normalised(raw["template"])),
@@ -491,19 +540,6 @@ def mixfix_wire(syntax: Mixfix | None) -> str | None:
     return None if syntax is None else ascii_of_unicode(mixfix_text(syntax))
 
 
-def mixfix_of_wire(wire: tuple[str, str, list[int] | None, int | None] | None) -> Mixfix | None:
-    """`TAT_Mixfix.arm_of`'s answer read back (§4): None for none; else the
-    arm — its form, its symbol or template in `ascii`, its priorities when
-    sent — built with `IsaTerm.from_isabelle` and read by `mixfix_of`."""
-    if wire is None:
-        return None
-    form, text, argument_priorities, priority = wire
-    raw = {"form": form, "template" if form == "mixfix" else "symbol": IsaTerm.from_isabelle(text).unicode,
-           **({"argument_priorities": argument_priorities} if argument_priorities is not None else {}),
-           **({"priority": priority} if priority is not None else {})}
-    return mixfix_of(cast(Mixfix_RawAST, raw))
-
-
 def type_head_text(parameters: Sequence[Type_Parameter], name: str, syntax: TypeMixfix | None,
                    write: Callable[[str | IsaTerm], str]) -> str:
     """§4's writer of a type's head, as the commands write it: the type
@@ -514,20 +550,19 @@ def type_head_text(parameters: Sequence[Type_Parameter], name: str, syntax: Type
                                   mixfix_text(syntax) if syntax is not None else "")))
 
 
-# --- a variable with an optional annotation (§4): a `Locale`'s parameter, a constant a class defines
+# --- a constant with an optional annotation (§4), as a class defines it
 
 @dataclass(frozen=True)
 class Variable_With_Syntax:
-    """`VariableWithSyntax` as the node holds it (§4): the name, the type or
-    none, and the annotation — a `Mixfix`, `NoSyntax` when the authored
-    `syntax` is that form, or None when `syntax` is left out."""
+    """A `Constant` as the node holds it (§4): the name, the type or none,
+    and the annotation, a `Mixfix` or None when `syntax` is left out."""
     name: IsaTerm
     type: IsaTerm | None
-    syntax: Mixfix | NoSyntax | None
+    syntax: Mixfix | None
 
     def image(self) -> dict[str, Any]:
         """The store's row, the construct's shape in the `unicode` spelling:
-        no `syntax` key for none, `{"form": "NoSyntax"}` for `NoSyntax`."""
+        no `syntax` key for none."""
         return {"name": self.name.unicode,
                 **({"type": self.type.unicode} if self.type is not None else {}),
                 **({"syntax": self.syntax.image()} if self.syntax is not None else {})}
@@ -537,17 +572,13 @@ class Variable_With_Syntax:
         """The construct's variable, its texts normalised, and a stored image
         read back; the name's grammar is the class's to check."""
         type_ = normalised(raw.get("type", ""))
-        syntax: Mixfix | NoSyntax | None = None
-        if "syntax" in raw:
-            syntax = NoSyntax() if raw["syntax"]["form"] == "NoSyntax" else mixfix_of(raw["syntax"])
-        return cls(IsaTerm.from_agent(normalised(raw["name"])), IsaTerm.from_agent(type_) if type_ else None, syntax)
+        return cls(IsaTerm.from_agent(normalised(raw["name"])), IsaTerm.from_agent(type_) if type_ else None,
+                   mixfix_of(raw["syntax"]) if "syntax" in raw else None)
 
     def wire(self) -> tuple[str, str | None, str | None]:
         """The variable as `TAT_Mixfix.fixes` reads it: the name and the type
-        in `ascii`, the annotation as `mixfix_wire` sends it — None for
-        `NoSyntax` and none alike."""
-        return (self.name.ascii, self.type.ascii if self.type is not None else None,
-                mixfix_wire(self.syntax) if not isinstance(self.syntax, NoSyntax) else None)
+        in `ascii`, the annotation as `mixfix_wire` sends it."""
+        return (self.name.ascii, self.type.ascii if self.type is not None else None, mixfix_wire(self.syntax))
 
 
 def constants_of(raw: Sequence[VariableWithSyntax_RawAST]) -> tuple[Variable_With_Syntax, ...]:
@@ -564,82 +595,13 @@ def constants_of(raw: Sequence[VariableWithSyntax_RawAST]) -> tuple[Variable_Wit
 
 def fixes_text(variables: Sequence[Variable_With_Syntax], write: Callable[[str | IsaTerm], str]) -> str:
     """§4's writer: the variables joined by ` and `, each its name, its type
-    after `::` and its annotation by `mixfix_text`, nothing for `NoSyntax`;
-    the name and the type through `write` — `f :: "'a ⇒ 'a ⇒ 'a" (infixl
-    "⊗" 70)` with `print_name`."""
+    after `::` and its annotation by `mixfix_text`; the name and the type
+    through `write` — `f :: "'a ⇒ 'a ⇒ 'a" (infixl "⊗" 70)` with
+    `print_name`."""
     return " and ".join(" ".join(filter(None, (
         write(v.name), f":: {write(v.type)}" if v.type is not None else "",
-        mixfix_text(v.syntax) if v.syntax is not None and not isinstance(v.syntax, NoSyntax) else "")))
+        mixfix_text(v.syntax) if v.syntax is not None else "")))
         for v in variables)
-
-
-# --- a locale instance (§4): a locale a `Locale` extends, every parameter instantiated
-
-@dataclass(frozen=True)
-class Instantiation:
-    name: IsaTerm
-    term: IsaTerm
-
-
-@dataclass(frozen=True)
-class Locale_Instance:
-    """`LocaleInstance` as the node holds it (§4): the locale's name, the
-    qualifier or none, and the instantiations in their order."""
-    locale: IsaTerm
-    qualifier: IsaTerm | None
-    instantiations: tuple[Instantiation, ...]
-
-    def image(self) -> dict[str, Any]:
-        """The store's row, the construct's shape in the `unicode` spelling."""
-        return {"locale": self.locale.unicode,
-                **({"qualifier": self.qualifier.unicode} if self.qualifier is not None else {}),
-                "instantiations": [{"name": i.name.unicode, "term": i.term.unicode} for i in self.instantiations]}
-
-    @classmethod
-    def of_image(cls, raw: LocaleInstance_RawAST) -> Locale_Instance:
-        """§4's reader, of the construct's instance and of a stored image
-        alike: every piece normalised, judging nothing."""
-        return cls(IsaTerm.from_agent(normalised(raw["locale"])),
-                   IsaTerm.from_agent(normalised(raw["qualifier"])) if "qualifier" in raw else None,
-                   tuple(Instantiation(IsaTerm.from_agent(normalised(i["name"])),
-                                       IsaTerm.from_agent(normalised(i["term"])))
-                         for i in raw["instantiations"]))
-
-    def wire(self) -> tuple[str, str | None, list[tuple[str, str]]]:
-        """The instance as the ML reads it: every piece in `ascii`."""
-        return (self.locale.ascii, self.qualifier.ascii if self.qualifier is not None else None,
-                [(i.name.ascii, i.term.ascii) for i in self.instantiations])
-
-
-def check_locale_instance(instance: Locale_Instance, path: str) -> None:
-    """§4's check of an instance, under the class's `path` of the field:
-    the locale's name by `check_dotted_name` under the noun `locale`; the
-    qualifier, when given, an Isabelle identifier; each instantiation's
-    name an identifier not ending with an underscore, no two the same."""
-    check_dotted_name(instance.locale, f"{path}.locale", (), "locale")
-    if instance.qualifier is not None:
-        check_identifier(instance.qualifier, f"{path}.qualifier", (), in_term=False)
-    for i, instantiation in enumerate(instance.instantiations):
-        check_identifier(instantiation.name, f"{path}.instantiations[{i}].name",
-                         [x.name for x in instance.instantiations[:i]], in_term=True)
-
-
-def locale_instance_text(instance: Locale_Instance, write: Callable[[str | IsaTerm], str]) -> str:
-    """§4's writer, an instance as a locale expression writes it: the
-    qualifier and a colon when given; the locale's name, bare when it has
-    a dot (one token to Isabelle's lexer); `where` and the instantiations
-    joined by ` and `, each `name = term`, the instantiation `_` bare —
-    every other piece through `write`: `S: semigroup where f = f`,
-    `padic_integers where Zp = _ and p = p`."""
-    parts = []
-    if instance.qualifier is not None:
-        parts.append(write(instance.qualifier) + ":")
-    parts.append(instance.locale.unicode if "." in instance.locale.ascii else write(instance.locale))
-    if instance.instantiations:
-        parts.append("where " + " and ".join(
-            f"{write(i.name)} = {'_' if i.term.ascii == '_' else write(i.term)}"
-            for i in instance.instantiations))
-    return " ".join(parts)
 
 
 # --- the Rep and the Abs function names of a type (§4): the reader, the check, the defaults and the `morphisms`

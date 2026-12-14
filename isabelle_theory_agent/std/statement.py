@@ -1,15 +1,13 @@
 """The statement (node_classes/THEOREM.md §2, §3; COMMON.md §4): the schema
 definitions `Variable`, which `Inductive` takes alone for a rule's
-`for_any`, and `LongStatement`, TAT's copy of AoA's
-(contrib/Isa-Mini/IsaMini/AoA/tools/cc_edit.jsonc) with the descriptions
-of THEOREM.md §3, which every class stating something shares, so that the
-`edit` schema merges one definition (PLUGIN_SYSTEM §5); the argument
-declarations a `gen` reads them through; `Statement`, what a node keeps
-of one, with its reader, which judges nothing, and its check under the
-field's path — `statement` for a `Theorem`, `assumes[i].statement` for
-a `Locale`'s axiom —; the reader and the check of a `for_any` list,
-which `Inductive` shares; and the proposition `Theorem` prints under
-`recall`."""
+`for_any`, and `Statement`, which every class stating something shares, so
+that the `edit` schema merges one definition (PLUGIN_SYSTEM §5); the
+argument declarations a `gen` reads them through; `Statement`, what a node
+keeps of one, with its reader, which judges nothing, and its check under
+the field's path — `statement` for a `Theorem`, `assumes[i].statement` for
+a concept's axiom —; the reader and the check of a `for_any` list, which
+`Inductive` shares; the names a lemma gives the premises of the second
+form; and the proposition `recall` prints."""
 
 from __future__ import annotations
 
@@ -17,10 +15,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Any, NotRequired, TypedDict
 
-from Isabelle_RPC_Host.unicode import IsaTerm
+from Isabelle_RPC_Host.unicode import IsaTerm, is_identifier
 
 from ..model import JSON_Schema
-from .common import TERM_DESCRIPTION, TYPE_DESCRIPTION, check_identifier, normalised
+from .common import (
+    TERM_DESCRIPTION, TYPE_DESCRIPTION, check_identifier, check_structure_marks, concept_predicate, normalised)
 
 VARIABLE_DEFS: dict[str, JSON_Schema] = {
     "Variable": {
@@ -36,20 +35,25 @@ VARIABLE_DEFS: dict[str, JSON_Schema] = {
 
 STATEMENT_DEFS: dict[str, JSON_Schema] = {
     **VARIABLE_DEFS,
-    "LongStatement": {
+    "Statement": {
         "type": "object",
         "properties": {
             "english": {"type": "string", "description": "the statement in English"},
             "for_any": {"type": "array", "items": {"$ref": "#/$defs/Variable"},
                         "description": "universally quantified variables to fix"},
-            "premises": {"type": "array",
-                         "items": {"type": "object",
-                                   "properties": {"name": {"type": "string",
-                                                           "description": "binding name for the premise"},
-                                                  "term": {"type": "string", "description": TERM_DESCRIPTION}},
-                                   "required": ["name", "term"],
-                                   "additionalProperties": False},
-                         "description": "named premises to assume"},
+            "premises": {"type": "array", "items": {"anyOf": [
+                {"type": "object",
+                 "properties": {"name": {"type": "string"},
+                                "term": {"type": "string", "description": TERM_DESCRIPTION}},
+                 "required": ["term"], "additionalProperties": False},
+                {"type": "object",
+                 "description": "assumes that a structure belongs to a concept and activates its"
+                                " concept-parameterized syntax",
+                 "properties": {"name": {"type": "string"},
+                                "structure": {"type": "string", "description": "an Isabelle/HOL term"},
+                                "concept": {"type": "string", "description": "with its type arguments, e.g. `'a group`"}},
+                 "required": ["structure", "concept"], "additionalProperties": False},
+            ]}},
             "conclusion": {"type": "string", "description": TERM_DESCRIPTION},
         },
         "required": ["english", "conclusion"],
@@ -66,14 +70,20 @@ class Variable_RawAST(TypedDict):
 
 
 class Premise_RawAST(TypedDict):
-    name: str
+    name: NotRequired[str]
     term: str
 
 
-class LongStatement_RawAST(TypedDict):
+class Structure_Premise_RawAST(TypedDict):
+    name: NotRequired[str]
+    structure: str
+    concept: str
+
+
+class Statement_RawAST(TypedDict):
     english: str
     for_any: NotRequired[list[Variable_RawAST]]
-    premises: NotRequired[list[Premise_RawAST]]
+    premises: NotRequired[list[Premise_RawAST | Structure_Premise_RawAST]]
     conclusion: str
 
 
@@ -95,54 +105,133 @@ class Variable:
 
 @dataclass(frozen=True)
 class Premise:
-    name: IsaTerm
+    """A premise of the ordinary form (THEOREM.md §2): its name, None when
+    left out, and its term."""
+    name: IsaTerm | None
     term: IsaTerm
+
+    def image(self) -> dict[str, Any]:
+        return {**({"name": self.name.unicode} if self.name is not None else {}), "term": self.term.unicode}
+
+
+@dataclass(frozen=True)
+class Structure_Premise:
+    """A premise of the second form (THEOREM.md §2): its name, None when
+    left out, the structure and the concept, each as written."""
+    name: IsaTerm | None
+    structure: IsaTerm
+    concept: IsaTerm
+
+    def predicate(self) -> str:
+        """The concept's predicate, the name of the type constructor written
+        last in `concept`, `comm_group` of `'a comm_group`; the whole text
+        where none is written last, which Isabelle refuses."""
+        return concept_predicate(self.concept.unicode) or self.concept.unicode
+
+    def proposition(self) -> IsaTerm:
+        """What the premise states: the predicate of the structure held to
+        the type written in `concept`, `comm_group (G :: 'a comm_group)`."""
+        return IsaTerm.from_agent(f"{self.predicate()} ({self.structure.unicode} :: {self.concept.unicode})")
+
+    def marked(self) -> str:
+        """The proposition with the mark after it, as a lemma's, an axiom's
+        and a rule's proposition print it (THEOREM.md §8)."""
+        return f"{self.proposition().unicode} ⟦structure⟧"
+
+    def image(self) -> dict[str, Any]:
+        return {**({"name": self.name.unicode} if self.name is not None else {}),
+                "structure": self.structure.unicode, "concept": self.concept.unicode}
+
+
+Any_Premise = Premise | Structure_Premise
 
 
 @dataclass(frozen=True)
 class Statement:
-    """A `LongStatement` as the node holds it (THEOREM.md §2): every piece
-    of Isabelle text an `IsaTerm`, normalised by its reader."""
+    """A `Statement` as the node holds it (THEOREM.md §2): every piece of
+    Isabelle text an `IsaTerm`, normalised by its reader."""
     english: str
     for_any: tuple[Variable, ...]
-    premises: tuple[Premise, ...]
+    premises: tuple[Any_Premise, ...]
     conclusion: IsaTerm
+
+    def structure_premises(self) -> tuple[Structure_Premise, ...]:
+        """The premises of the second form, in their order."""
+        return tuple(p for p in self.premises if isinstance(p, Structure_Premise))
+
+    def premise_names(self) -> tuple[IsaTerm | None, ...]:
+        """The name each premise is written with in a lemma (THEOREM.md §5):
+        the written one; for a premise of the second form without one, the
+        first of its base, the base with `1`, with `2`, … that no other
+        premise holds, written or made before it — the base the predicate's
+        last part, then `_` and the structure where the structure is one
+        identifier, `comm_group_G`; None for an ordinary premise without
+        one."""
+        taken = {p.name.ascii for p in self.premises if p.name is not None}
+        names: list[IsaTerm | None] = []
+        for p in self.premises:
+            if p.name is not None or isinstance(p, Premise):
+                names.append(p.name)
+                continue
+            base = IsaTerm.from_agent(p.predicate().rsplit(".", 1)[-1]).ascii
+            if is_identifier(p.structure.ascii):
+                base += "_" + p.structure.ascii
+            name, index = base, 0
+            while name in taken:
+                index += 1
+                name = f"{base}{index}"
+            taken.add(name)
+            names.append(IsaTerm.from_agent(name))
+        return tuple(names)
 
     def structure(self) -> Any:
         """The statement as structure, each `IsaTerm` as its `ascii`:
-        `Theorem`'s `goal_structure()` (THEOREM.md §4, §6), `english` aside."""
+        `Theorem`'s `goal_structure()` (THEOREM.md §4, §6), `english` aside —
+        each premise its name as `premise_names` gives it or None, its
+        proposition, and whether it is of the second form."""
         return ([v.wire() for v in self.for_any],
-                [(p.name.ascii, p.term.ascii) for p in self.premises],
+                [(n.ascii if n is not None else None,
+                  (p.proposition() if isinstance(p, Structure_Premise) else p.term).ascii,
+                  isinstance(p, Structure_Premise))
+                 for n, p in zip(self.premise_names(), self.premises)],
                 self.conclusion.ascii)
 
     def proposition(self) -> str:
         """The whole statement in Isabelle's meta form (THEOREM.md §8): one
         `⋀` per variable, `::T` when typed, one `⟹` per premise, names
-        dropped, a part holding `⋀` or `⟹` itself in parentheses."""
+        dropped, a premise of the second form with its mark, a part holding
+        `⋀` or `⟹` itself in parentheses."""
         def part(term: IsaTerm) -> str:
             text = term.unicode
             return f"({text})" if any(s in text for s in _RULE_SYMBOLS) else text
         binders = "".join(f"⋀{v.name.unicode}{'::' + v.type.unicode if v.type is not None else ''}. "
                           for v in self.for_any)
-        return binders + " ⟹ ".join([*(part(p.term) for p in self.premises), part(self.conclusion)])
+        premises = [p.marked() if isinstance(p, Structure_Premise) else part(p.term) for p in self.premises]
+        return binders + " ⟹ ".join([*premises, part(self.conclusion)])
 
     def image(self) -> dict[str, Any]:
         """The store's row, in the `unicode` spelling (THEOREM.md §2)."""
         return {"english": self.english,
                 "for_any": [v.image() for v in self.for_any],
-                "premises": [{"name": p.name.unicode, "term": p.term.unicode} for p in self.premises],
+                "premises": [p.image() for p in self.premises],
                 "conclusion": self.conclusion.unicode}
 
     @classmethod
-    def of_image(cls, image: LongStatement_RawAST) -> Statement:
+    def of_image(cls, image: Statement_RawAST) -> Statement:
         """The reader of a statement, the construct's or a stored image's:
         its Isabelle texts normalised, `for_any` by `variables_of`, a list
-        left out empty; `english` as given, which `statement_of` normalises
-        for a construct.  Judges nothing."""
+        left out empty, a premise told by its `term`; `english` as given,
+        which `statement_of` normalises for a construct.  Judges nothing."""
+        def text(raw: str) -> IsaTerm:
+            return IsaTerm.from_agent(normalised(raw))
+
+        def premise(raw: Premise_RawAST | Structure_Premise_RawAST) -> Any_Premise:
+            name = text(raw["name"]) if "name" in raw else None
+            if "term" in raw:
+                return Premise(name, text(raw["term"]))
+            return Structure_Premise(name, text(raw["structure"]), text(raw["concept"]))
         return cls(image["english"], variables_of(image.get("for_any", [])),
-                   tuple(Premise(IsaTerm.from_agent(normalised(p["name"])), IsaTerm.from_agent(normalised(p["term"])))
-                         for p in image.get("premises", [])),
-                   IsaTerm.from_agent(normalised(image["conclusion"])))
+                   tuple(premise(p) for p in image.get("premises", [])), text(image["conclusion"]))
 
 
 def variables_of(raw: Sequence[Variable_RawAST]) -> tuple[Variable, ...]:
@@ -163,7 +252,7 @@ def check_variables(variables: Sequence[Variable], path: str) -> None:
         check_identifier(v.name, f"{path}.for_any[{j}].name", [x.name for x in variables[:j]], in_term=True)
 
 
-def statement_of(raw: LongStatement_RawAST) -> Statement:
+def statement_of(raw: Statement_RawAST) -> Statement:
     """The construct's statement as the node holds it (THEOREM.md §2): read
     by `Statement.of_image`, its `english` normalised.  Judges nothing."""
     return replace(Statement.of_image(raw), english=normalised(raw["english"]))
@@ -171,9 +260,15 @@ def statement_of(raw: LongStatement_RawAST) -> Statement:
 
 def check_statement(statement: Statement, path: str) -> None:
     """THEOREM.md §4's check of a statement under the field's `path`: its
-    `for_any` by `check_variables`, then every premise's name an Isabelle
-    identifier, which may end with an underscore, no two the same."""
+    `for_any` by `check_variables`; every written premise name an Isabelle
+    identifier, which may end with an underscore, no two the same; then no
+    term writing the structure mark (COMMON.md §4), the premises' terms in
+    order, then the conclusion."""
     check_variables(statement.for_any, path)
+    written = [(i, p.name) for i, p in enumerate(statement.premises) if p.name is not None]
+    for k, (i, name) in enumerate(written):
+        check_identifier(name, f"{path}.premises[{i}].name", [n for _, n in written[:k]], in_term=False)
     for i, p in enumerate(statement.premises):
-        check_identifier(p.name, f"{path}.premises[{i}].name", [x.name for x in statement.premises[:i]],
-                         in_term=False)
+        if isinstance(p, Premise):
+            check_structure_marks(p.term, f"{path}.premises[{i}].term", "premise")
+    check_structure_marks(statement.conclusion, f"{path}.conclusion", "statement")

@@ -2,8 +2,7 @@
 
 A mixfix annotation as the plugin writes it (docs/node_classes/COMMON.md §4), read
 with Isabelle's own parser of the annotation, Parse.mixfix, under the context's
-keywords: what the file carries is what the command receives; and its converse,
-the construct's arm of an annotation Isabelle holds.
+keywords: what the file carries is what the command receives.
 *)
 
 signature TAT_MIXFIX =
@@ -22,11 +21,6 @@ sig
     (*the variables as `Variable_With_Syntax`'s wire sends them -- each its name,
       its type or none, its annotation text or none -- as the commands take
       them, the annotation read under the context's keywords*)
-  val arm_of : mixfix -> (string * string * int list option * int option) option
-    (*the construct's arm of an annotation: its form, its symbol or template, a
-      template's argument priorities when there are any and its priority when
-      not the default; NONE for NoSyn and for the forms `MIXFIX_DEFS` leaves out
-      -- a structure, a binder whose body priority differs from its own*)
 end
 
 structure TAT_Mixfix : TAT_MIXFIX =
@@ -51,14 +45,5 @@ fun read _ NONE = NoSyn
 
 fun fixes ctxt variables =
   map (fn (name, typ, syntax) => (Binding.name name, typ, read ctxt syntax)) variables
-
-fun arm_of NoSyn = NONE
-  | arm_of (Mixfix (sy, ps, p, _)) =
-      SOME ("mixfix", Input.string_of sy, if null ps then NONE else SOME ps, if p = 1000 then NONE else SOME p)
-  | arm_of (Infix (sy, p, _)) = SOME ("infix", Input.string_of sy, NONE, SOME p)
-  | arm_of (Infixl (sy, p, _)) = SOME ("infixl", Input.string_of sy, NONE, SOME p)
-  | arm_of (Infixr (sy, p, _)) = SOME ("infixr", Input.string_of sy, NONE, SOME p)
-  | arm_of (Binder (sy, p, q, _)) = if p = q then SOME ("binder", Input.string_of sy, NONE, SOME p) else NONE
-  | arm_of (Structure _) = NONE
 
 end

@@ -119,7 +119,7 @@ and a class under whose line a keyed line can stand answers its own —
 (node_classes/SECTION_AND_TEXT.md §8),
 `Lifting_Closing` and `LiftingContext` `lifting context`
 (node_classes/COMMON.md §6, node_classes/LIFTING_CONTEXT.md §8),
-`Locale` `locale context` (node_classes/LOCALE.md §8). The header is
+`Concept` `concept context` (node_classes/CONCEPT.md §8). The header is
 written only where the children would be (the table below): never under
 a leaf, a node in `Out_Focus` or one at `Recall`'s last depth, and
 never under a node answering `None`, whose children follow directly. A line

@@ -140,9 +140,9 @@ def test_invalid_field():
     check(InvalidField(field="english", reason="cannot hold Isabelle's internal markup (U+0005 or U+0006)"),
           "The field `english` cannot hold Isabelle's internal markup (U+0005 or U+0006).")
     check(InvalidField(field="types[0].constructors[1].syntax.form",
-                       reason="must be one of `infix`, `infixl`, `infixr`, `binder`, `mixfix`, `NoSyntax`"),
+                       reason="must be one of `infix`, `infixl`, `infixr`, `binder`, `mixfix`"),
           "The field `types[0].constructors[1].syntax.form` must be one of `infix`, `infixl`, `infixr`,"
-          " `binder`, `mixfix`, `NoSyntax`.")
+          " `binder`, `mixfix`.")
 
 
 def test_unexpected_field():
@@ -195,7 +195,7 @@ def test_invalid_name():
           " letter and continues with letters, digits, underscores and"
           " interior hyphens, and does not end with a hyphen or an"
           " underscore.")
-    # The fact name's, the type name's, the constant name's and the locale name's grammars share one text.
+    # The fact name's, the type name's, the constant name's and the concept name's grammars share one text.
     check(InvalidName("rev-length", "fact name"),
           "`rev-length` is not a valid fact name: a fact name starts with a letter and continues with"
           " letters, digits, underscores and primes ('), and does not end with an underscore.")
@@ -205,8 +205,8 @@ def test_invalid_name():
     check(InvalidName("dl-rev", "constant name"),
           "`dl-rev` is not a valid constant name: a constant name starts with a letter and continues with"
           " letters, digits, underscores and primes ('), and does not end with an underscore.")
-    check(InvalidName("idempotent-semigroup", "locale name"),
-          "`idempotent-semigroup` is not a valid locale name: a locale name starts with a letter and continues with"
+    check(InvalidName("ordered-group", "concept name"),
+          "`ordered-group` is not a valid concept name: a concept name starts with a letter and continues with"
           " letters, digits, underscores and primes ('), and does not end with an underscore.")
 
 def test_duplicate_theory_short_name():

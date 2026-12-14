@@ -2,7 +2,8 @@
 
 Status: the list, fixed 2026-10-04; every class its row marks unspecified
 is design to come. Revised 2026-10-31: `Inductive`'s obligation, with
-its `monos` (INDUCTIVE.md §6).
+its `monos` (INDUCTIVE.md §6). Revised 2026-12-14: `Concept` in place of
+`Locale`, `Interpretation` and `Sublocale` (CONCEPT.md).
 
 The plugin `Isabelle_Std` (MODULE_STRUCTURE §4.5) carries the node
 classes of Isabelle's standard commands. This document is the list of
@@ -32,13 +33,11 @@ COMMON.md.
 | --- | --- | --- | --- | --- |
 | `Section` | `chapter`, `section`, `subsection`, `subsubsection`, `paragraph`, `subparagraph` | `StdBlock`, beginning only | none | SECTION_AND_TEXT.md |
 | `Text` | `text` | `Leaf` | none | SECTION_AND_TEXT.md |
-| `Locale` | `light_locale`, the locale command of the light locale component (contrib/light_locale), with its block | `StdBlock`, beginning and ending | none | LOCALE.md |
+| `Concept` | `concept`, the command of the concept mechanism (contrib/concept), with its block | `StdBlock`, beginning and ending | none | CONCEPT.md |
 | `Context` | `context` | `StdBlock`, beginning and ending | none | not yet; its id properties are open (MCP_SPECIFICATION §6) |
 | `LiftingContext` | `context includes t.lifting … begin … end`, which opens the Lifting setup of one or more types again; its ending emits `lifting_update` and `lifting_forget` for each type it opened | `StdBlock`, beginning and ending | none | LIFTING_CONTEXT.md |
 | `TypeClass` | `class` | `StdBlock`, beginning and ending | none | not yet |
 | `Instantiation` | `instantiation`, whose ending emits `instance`; whether a lone `instance` is a kind of it is decided with it | `StdBlock`, beginning and ending | the class axioms, on the ending | not yet |
-| `Interpretation` | `interpretation`, `global_interpretation` | `Leaf` | the locale's assumptions | not yet |
-| `Sublocale` | `sublocale` | `Leaf` | the locale's assumptions | not yet |
 | `Datatype` | `datatype`, `codatatype` | `Leaf` | none | DATATYPE.md |
 | `Record` | `record` | `Leaf` | none | RECORD.md |
 | `Typedef` | `typedef`, which carves a new type out of a non-empty subset of an existing type, `Rep` and `Abs` mapping between the two, with `setup_lifting` after its proof | `StdBlock`, beginning and ending | the set is non-empty, on the beginning | TYPEDEF.md |
@@ -59,12 +58,7 @@ designed: `termination`, which `Define` emits
 (ARCHITECTURE §2.2); `setup_lifting`, which `Typedef` emits
 (TYPEDEF.md §5); `lifting_update` and `lifting_forget`, which
 `Typedef`'s and `QuotientType`'s endings emit (TYPEDEF.md §5,
-QUOTIENT_TYPE.md §5) and `LiftingContext`'s (LIFTING_CONTEXT.md §5);
-and `set_implicit_structure`, the light locale's command, with `Context`
-and `Instantiation`: a block at the theory level may carry it, a block
-inside a locale's never, and a `class` has no implicit structure —
-`Locale` leaves it out, the header element `implicit_structure`
-standing for it (LOCALE.md §2).
+QUOTIENT_TYPE.md §5) and `LiftingContext`'s (LIFTING_CONTEXT.md §5).
 
 ## 3. Not in the plugin
 
@@ -85,8 +79,10 @@ Every command inside a proof, since a tree holds no proof (ARCHITECTURE
   `schematic_goal`.
 - **Raw LaTeX**: `text_raw`, which bypasses the document markup; a
   tree's passages are `Text`s (SECTION_AND_TEXT.md).
-- **Replaced by the light locale**: `locale`, whose place `Locale`
-  fills with `light_locale` (LOCALE.md).
+- **Replaced by the concept mechanism**: `locale`, whose place `Concept`
+  fills with `concept` (CONCEPT.md); `interpretation`,
+  `global_interpretation` and `sublocale`, whose counterparts are the
+  mechanism's `concept_instance` and `import_concept`.
 - **Of narrower use**: `subclass`, `overloading`, `specification`,
   `bundle`, `open_bundle`, `unbundle`, `named_theorems`,
   `adhoc_overloading`, `no_adhoc_overloading`, `alias`, `type_alias`,

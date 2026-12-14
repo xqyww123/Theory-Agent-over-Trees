@@ -37,7 +37,11 @@ the classes that define, `_check()` and `_unfinished` by `owes_proof()`,
 the construction and check loops `TAT_Proof_Obligation` exports, the
 setup holding a built task; §5's reserved trailing underscore and
 `monos` among the recorded choices, decided again when it no longer
-works; implemented the same day, `Locale`'s part not implemented.
+works; implemented the same day, `Locale`'s part not implemented;
+revised 2026-12-14 with the `Concept` design (CONCEPT.md), which takes
+`Locale`'s place: §1's entries, §2's formal comment of an axiom, §4's
+`LocaleInstance`, `VariableWithSyntax`, the arm `NoSyntax` and
+`TAT_Mixfix.arm_of` gone.
 
 The plugin `Isabelle_Std` (MODULE_STRUCTURE §4.5) carries the node
 classes of Isabelle's standard commands (INDEX.md). What they share is
@@ -64,9 +68,11 @@ and every class deriving from it:
 
 | class | may stand under, inside its theory |
 | --- | --- |
-| `Theorem`, `Define`, `Inductive`, `LiftDefinition`, `LiftingContext` | `Section`, `Typedef`, `QuotientType`, `LiftingContext`, `Locale` |
-| `Datatype`, `Typedef`, `Record`, `QuotientType` | `Section`, `Locale` |
-| `Locale` | `Section` |
+| `Theorem`, `Define`, `Inductive` | `Section`, `Typedef`, `QuotientType`, `LiftingContext`, `Concept` |
+| `LiftDefinition`, `LiftingContext` | `Section`, `Typedef`, `QuotientType`, `LiftingContext` |
+| `Datatype`, `Record` | `Section`, `Concept` |
+| `Typedef`, `QuotientType` | `Section` |
+| `Concept` | `Section` |
 | `Section`, `Text` | `StdBlock` |
 
 Any other place is refused by the placement check, at evaluation
@@ -84,9 +90,11 @@ home:
 - `Lifting_Closing`'s `cannot_hold` (§6), after `Lifting_Block`'s answer,
   refuses every descendant with §6's sentence while its
   `refuses_children()` is true.
-- `Locale`'s `cannot_stand_under` (LOCALE.md §6) refuses every ancestor
-  but the theory and a `Section`: a `Lifting_Block` with `Move it out.`
-  and LOCALE.md §6's sentence, any other with `Move it out.`.
+- `Concept`'s `cannot_stand_under` (CONCEPT.md §6) refuses every
+  ancestor but the theory and a `Section` with `Move it out.`.
+- `Concept`'s `cannot_hold` (CONCEPT.md §6) refuses a `Typedef`, a
+  `QuotientType`, a `LiftingContext` and a `LiftDefinition` at any depth
+  with `Move it out.`.
 - `Section`'s `cannot_hold` (SECTION_AND_TEXT.md §6) refuses a heading of
   the same or a higher level than its own at any depth, with
   SECTION_AND_TEXT.md §6's remedy.
@@ -122,8 +130,8 @@ translation when the authored text ends without `.`, `!` or `?`
 (COMPILATION.md §3). A class may put a lead before it: `Theorem` writes
 the kind capitalised and the name, `Lemma ‹rev_length›.` (THEOREM.md
 §5); `Datatype` writes none (DATATYPE.md §5).
-A `Locale`'s axiom carries its statement's `english` as a formal
-comment, `―` before `english_cartouche`'s text (LOCALE.md §5).
+A concept's axiom carries its statement's `english` as a formal
+comment, `―` before `english_cartouche`'s text (CONCEPT.md §5).
 Evaluation never runs the `text` command. Under
 `recall` a class prints `english` at the depths its own table names
 (PRINT.md §3).
@@ -168,8 +176,7 @@ framework's (CONSTRUCT_INTERACTION §3.1) when the node owes a proof and
 `goal_structure()` and `message()`, are enforced. `Theorem` and `LiftDefinition` derive from
 `Proof_Obligation` (THEOREM.md, LIFT_DEFINITION.md), `Typedef` and
 `QuotientType` from `Beginning_Proof_Obligation` (TYPEDEF.md,
-QUOTIENT_TYPE.md); `Interpretation` and `Sublocale` are expected to derive from
-it, each confirming it in its own document; `Instantiation`, whose goal
+QUOTIENT_TYPE.md); `Instantiation`, whose goal
 opens on a `StdBlock`'s ending, decides in its own document how it
 discharges its own, and extends `Proof_Obligation` then, if it uses it,
 with a subclass whose goal opens on the ending.
@@ -580,12 +587,12 @@ stores no row of its own: `proof` and the check are the framework's
 A structure several classes use is defined once and merged by name
 (PLUGIN_SYSTEM §4–§5): `VARIABLE_DEFS` and `STATEMENT_DEFS` in
 `std/statement.py`, which also holds `Statement`, what a node keeps of a
-statement, shared by `Theorem` and `Locale`: its reader
+statement, shared by `Theorem` and `Concept`: its reader
 `Statement.of_image`, of the construct and the stored image alike, which
 judges nothing — `statement_of(raw)` normalises a construct's `english`
 on top of it —; its check `check_statement(statement, path)` under the
 field's path, `statement` for a `Theorem`, `assumes[i].statement` for a
-`Locale`'s axiom; and the proposition `Theorem` prints under `recall`.
+concept's axiom; and the proposition `Theorem` prints under `recall`.
 Beside it, `variables_of(raw)` reads a `for_any` list into `Variable`s,
 each name and type normalised, and judges nothing, and
 `check_variables(variables, path)` judges the `Variable`s — each name by
@@ -593,20 +600,18 @@ each name and type normalised, and judges nothing, and
 THEOREM.md §4's sentences under `path.for_any[j].name`. `Statement`'s
 reader uses the one and its check the other; `Inductive.gen` uses the
 reader, and `Inductive`'s field check the check, under
-`inductive_rules[i]` (THEOREM.md, INDUCTIVE.md); the other six here, in
+`inductive_rules[i]` (THEOREM.md, INDUCTIVE.md); the other four here, in
 `common.py`. A class's `$defs`
 spreads only the definitions its schema reaches (PLUGIN_SYSTEM §5).
 
 | definition | holds | used by |
 | --- | --- | --- |
 | `VARIABLE_DEFS` | `Variable` (THEOREM.md §2) | `Inductive` for a rule's `for_any` |
-| `STATEMENT_DEFS` | `VARIABLE_DEFS`'s `Variable`, `LongStatement` (THEOREM.md §2) | `Theorem`; `Locale` for its axioms |
-| `TYPE_PARAMETER_DEFS` | `TypeParameter` | `Datatype`, `Record`, `Typedef` |
+| `STATEMENT_DEFS` | `VARIABLE_DEFS`'s `Variable`, `Statement` (THEOREM.md §2) | `Theorem`; `Concept` for its axioms |
+| `TYPE_PARAMETER_DEFS` | `TypeParameter` | `Datatype`, `Record`, `Typedef`, `Concept` |
 | `TYPE_MIXFIX_DEFS` | `TypeMixfix` | `Typedef`, `QuotientType`, and `Datatype` for a type's syntax |
-| `MIXFIX_DEFS` | `Mixfix` | `Datatype` for a constructor's syntax, `Define`, `Inductive`, `LiftDefinition` and `Notation` for a constant's, and `Locale` for a parameter's |
-| `LOCALE_INSTANCE_DEFS` | `LocaleInstance` | `Locale`; `Interpretation` and `Sublocale` expected |
-| `VARIABLE_WITH_SYNTAX_DEFS` | `VariableWithSyntax` | `Locale` |
-| `CONSTANT_DEFS` | `Constant` | `Define`, `Inductive` |
+| `MIXFIX_DEFS` | `Mixfix` | `Datatype` for a constructor's syntax, `Define`, `Inductive`, `LiftDefinition`, `Concept` and `Notation` for a constant's |
+| `CONSTANT_DEFS` | `Constant` | `Define`, `Inductive`, `Concept` |
 
 `QuotientType`'s parameters take no sort (`Parse.type_args`): type
 variables written bare, read by `type_variables_of`, judged by the
@@ -686,11 +691,7 @@ empty `sort` is no sort.
           "template":            { "type": "string" },
           "argument_priorities": { "type": "array", "items": { "type": "integer" }, "description": "one per _; 0 when left out" },
           "priority":            { "type": "integer", "description": "the result's; 1000 when left out" } },
-        "required": ["form", "template"], "additionalProperties": false },
-      { "type": "object", "description": "no syntax",
-        "properties": {
-          "form":     { "type": "string", "enum": ["NoSyntax"] } },
-        "required": ["form"], "additionalProperties": false }
+        "required": ["form", "template"], "additionalProperties": false }
     ]
   }
 }
@@ -717,11 +718,7 @@ declaration`, mixfix.ML `syn_ext_types`):
           "template":            { "type": "string" },
           "argument_priorities": { "type": "array", "items": { "type": "integer" }, "description": "one per _; 0 when left out" },
           "priority":            { "type": "integer", "description": "the result's; 1000 when left out" } },
-        "required": ["form", "template"], "additionalProperties": false },
-      { "type": "object", "description": "no syntax",
-        "properties": {
-          "form":     { "type": "string", "enum": ["NoSyntax"] } },
-        "required": ["form"], "additionalProperties": false }
+        "required": ["form", "template"], "additionalProperties": false }
     ]
   }
 }
@@ -729,11 +726,9 @@ declaration`, mixfix.ML `syn_ext_types`):
 
 `Mixfix` and `TypeMixfix` are unions told apart by `form`, which
 `check_call` judges against the construct schema (MODULE_STRUCTURE
-§4.4). The form `NoSyntax`, one arm shared by the two unions, is no
-annotation: `mixfix_of` reads it as none, and nothing is written for
-it. It is the same as leaving the field out everywhere but on a
-`Locale`'s parameter, where a field left out may take an imported
-parameter's annotation (LOCALE.md §2). `symbol` and `template` are `IsaTerm`s, normalised at `gen` for
+§4.4). No annotation is the field left out; `mixfix_of` reads a stored
+`{"form": "NoSyntax"}`, a form the unions no longer have, as none.
+`symbol` and `template` are `IsaTerm`s, normalised at `gen` for
 newlines and tabs alone, since runs of spaces in a template are layout;
 no `gen` refuses one. Whether a priority lies within 0 and 1000,
 whether there are more argument priorities than the template has
@@ -775,18 +770,17 @@ Isabelle-backed tests of `Typedef` (`'a poly` on `zero`) and
 `QuotientType` (`'a fract` on `idom`) pin.
 
 Helpers of `common.py` with no definition of their own
-(QUOTIENT_TYPE.md §4–§5; LOCALE.md §4). `check_dotted_name(name, field,
+(QUOTIENT_TYPE.md §4–§5; LIFTING_CONTEXT.md §4). `check_dotted_name(name, field,
 earlier, noun)`, in `check_identifier`'s shape, judges one name the node
 holds that is an Isabelle identifier or identifiers joined by dots —
 each part on its `ascii` an identifier (§5) not ending with an
 underscore —, not among the `earlier` ones; the
-noun is what the name names, `locale` for a `Locale_Instance`'s
-`locale` (LOCALE.md §4), `type` for a `LiftingContext`'s `types` entry
-(LIFTING_CONTEXT.md §4); its one `InvalidField` sentence, pinned here
-under both nouns:
+noun is what the name names, `type` for a `LiftingContext`'s `types` entry
+(LIFTING_CONTEXT.md §4), `component` for the path of a concept's `where`
+entry (CONCEPT.md §4, where its sentence is pinned); its one
+`InvalidField` sentence, pinned here under the noun `type`:
 
 ```
-The field `imports[0].locale` must be a locale's name: an Isabelle identifier, or identifiers joined by dots, each of which starts with a letter and continues with letters, digits, underscores and primes ('), and does not end with an underscore.
 The field `types[0]` must be a type's name: an Isabelle identifier, or identifiers joined by dots, each of which starts with a letter and continues with letters, digits, underscores and primes ('), and does not end with an underscore.
 ```
 
@@ -834,13 +828,13 @@ The field `type_parameters[1]` declares `'b`, but it is not used.
 
 The unused-variable check, its term-variable twin: a variable a
 `for_any` list declares must occur free in its own proposition — a
-`Theorem`'s `statement.for_any` in the statement, a `Locale` axiom's
+`Theorem`'s `statement.for_any` in the statement, a concept's axiom's
 `assumes[i].statement.for_any` in that axiom, an `Inductive` rule's
 `inductive_rules[i].for_any` in that rule —, in a premise or the
 conclusion; an occurrence only under the agent's own `⋀x.` or `λx.`
 binds another variable and does not count. Isabelle reads such a
 variable and drops it silently. The check needs Isabelle's parse of the
-proposition, so it runs at evaluation, in each class's ML (THEOREM.md §6, LOCALE.md §6,
+proposition, so it runs at evaluation, in each class's ML (THEOREM.md §6, CONCEPT.md §6,
 INDUCTIVE.md §6), and refuses the run: one message for the node, written
 by `unused_sentence` of TAT_Theorem.ML — one group per list holding an
 unused variable, in field order, each "the field `<path>.for_any`
@@ -857,112 +851,45 @@ The field `inductive_rules[0].for_any` declares `x` `y`, and the field `inductiv
 The field `assumes[1].statement.for_any` declares `z`, and the field `assumes[3].statement.for_any` declares `z`, but they are not used.
 ```
 
-`LOCALE_INSTANCE_DEFS` — a locale instance, a locale a `Locale`
-extends with every parameter instantiated (LOCALE.md §2):
-
-```jsonc
-{
-  "LocaleInstance": {
-    "type": "object",
-    "properties": {
-      "locale":         { "type": "string", "description": "the name of the locale" },
-      "qualifier":      { "type": "string", "description": "when two imports are the same locale or declare the same constant or type, use prefixes to qualify them in separate name spaces: the prefix M renames the import's element name as M.name" },
-      "instantiations": { "type": "array",
-        "items": { "type": "object",
-                   "properties": {
-                     "name": { "type": "string", "description": "the parameter's name" },
-                     "term": { "type": "string", "description": "Isabelle/HOL term with all literal numbers annotated with types" } },
-                   "required": ["name", "term"], "additionalProperties": false },
-        "description": "one instantiation for each parameter of the imported locale. Example: the carrier of the monoid is instantiated to the carrier of the group. For a parameter defined by a `defines` clause (rare), write `_`" }
-    },
-    "required": ["locale", "instantiations"],
-    "additionalProperties": false
-  }
-}
-```
-
-An instantiation is an inline object of `LocaleInstance`, used
-nowhere else; its `term` carries the term description and
-`VariableWithSyntax.type` the type description that `common.py` holds
-as constants and `STATEMENT_DEFS` takes too, THEOREM.md §3 their home;
-`statement.py` builds on `common.py`, never the reverse. `common.py`
-holds `Locale_Instance`, what the node keeps of an instance; its wire,
-the locale's name, the qualifier or none, and the instantiations in
-their order, each its name and its term, every piece as its `ascii`;
-its reader, its check and its writer. The reader,
-`Locale_Instance.of_image`, reads the construct's instance or a stored
-image, every piece normalised, and judges nothing. The check,
-`check_locale_instance(instance, path)`, judges, under the class's path
-of the field: the locale's name by `check_dotted_name` under the noun
-`locale` (above); the qualifier, when given, an Isabelle identifier;
-each instantiation's name an Isabelle identifier not ending with an
-underscore, no two the same, refused with the type parameters'
-`repeats` sentence above under its own path. Its own sentences, pinned
-here:
+The structure mark in a term the agent submits:
+`check_structure_marks(term, field, place)` refuses a term that writes
+the mark, on its text and in either spelling, `⟦structure` and
+`\<lbrakk>structure` — the mark on a proposition, `C K ⟦structure⟧`,
+and the annotation of a term, `t ⟦structure: C K⟧` alike —, so that
+every premise of the second form (THEOREM.md §2) is one every check of
+TAT sees. `place` says where the term stands: `premise` for a premise's
+`term`, `statement` for a statement's conclusion, `elsewhere` for a term
+where no statement is, such as a `where` entry's `term` or `Typedef`'s
+`set`. Under `premise` the first sentence is given when the term is the
+marked application and nothing else, the second otherwise; under
+`statement` the second; under `elsewhere` the third. Its three
+sentences, pinned here:
 
 ```
-The field `imports[0].qualifier` must be an Isabelle identifier: it starts with a letter and continues with letters, digits, underscores and primes ('), and does not end with an underscore.
-The field `imports[0].instantiations[1].name` must be an Isabelle identifier: it starts with a letter and continues with letters, digits, underscores and primes ('), and does not end with an underscore.
+The field `statement.premises[0].term` must not use `⟦structure⟧`: give this premise as `{"structure": "G", "concept": "'a comm_group"}`.
+The field `statement.conclusion` must not use `⟦structure⟧`: add a premise `{"structure": "G", "concept": "'a group"}`.
+The field `components[0].where[0].term` must not use `⟦structure⟧`: write the subscript, e.g. `x *⇘G⇙ y`.
 ```
 
-The writer, `locale_instance_text(instance, write)`, writes an instance
-as a locale expression writes it: the qualifier through `write` and a
-colon when given; the locale's name through `write`, bare when it has a
-dot, Isabelle's lexer reading `Group.monoid` as one token (§6); then
-`where` and the instantiations in their order joined by ` and `, each
-the parameter's name through `write`, `=` and the term through `write`,
-the instantiation `_` bare — `S: semigroup where f = f`, `padic_integers
-where Zp = _ and p = p`, and with the `print_name` of a theory whose
-keywords include `is` and `open`, `"is": A where "open" = m` —; the name alone when
-there is no instantiation. `Interpretation` and `Sublocale` are expected to take
-`LocaleInstance`, each confirming it in its own document, which settles
-how it instantiates a parameter the locale defines: the `_` of the
-`instantiations` description is the light locale header's alone.
+What the remedy holds is read from the text, and `...` stands for what
+cannot be read: `{"structure": "G", "concept": ...}`, `{"structure":
+..., "concept": ...}`, `x *⇘...⇙ y`.
 
-`VARIABLE_WITH_SYNTAX_DEFS` — a variable with an optional mixfix
-annotation, a `Locale`'s parameter (LOCALE.md §2):
-
-```jsonc
-{
-  "VariableWithSyntax": {
-    "type": "object",
-    "properties": {
-      "name":   { "type": "string" },
-      "type":   { "type": "string", "description": "An Isabelle type expression. Leave empty (\"\") if unsure" },
-      "syntax": { "$ref": "#/$defs/Mixfix" }
-    },
-    "required": ["name"],
-    "additionalProperties": false
-  }
-}
-```
-
-`VariableWithSyntax` is `VARIABLE_DEFS`'s `Variable` with the
-annotation, its `type` carrying `Variable.type`'s description.
-`common.py` holds `Variable_With_Syntax`, what the node keeps of one —
-its name an `IsaTerm`, its type an optional `IsaTerm`, and its
-annotation one of three values: a `Mixfix`; `NoSyntax`, when the
-authored `syntax` is that form; or none, when `syntax` is left out.
-Its reader takes an absent key to none, the arm `NoSyntax` to
-`NoSyntax` and any other arm through `mixfix_of`; its store image keeps
-`{"form": "NoSyntax"}` and has no key for none. Its wire is the name
-and type in `ascii` and the annotation as `mixfix_wire` sends it, none
-for both `NoSyntax` and none. Its writer, `fixes_text(variables,
-write)`: the variables joined by ` and `, each its name, its type after
-`::` and its annotation through `mixfix_text`, nothing for `NoSyntax`,
-each piece of Isabelle text through `write` — `f :: "'a ⇒ 'a ⇒ 'a"
-(infixl "⊗" 70)` with the module-level `print_name`, which `Locale`'s
-recall passes. The ML half reads the wire with `TAT_Mixfix.fixes`
-(`Isabelle_Std/ML/TAT_Mixfix.ML`), which every class keeping
-`Variable_With_Syntax` shares;
-its converse, `TAT_Mixfix.arm_of`, takes Isabelle's `mixfix` to the
-construct's arm in `ascii` or none — none for `NoSyn` and for the
-forms `MIXFIX_DEFS` leaves out, a template's default priorities
-dropped —, which `mixfix_of_wire` reads through `mixfix_of`, each
-symbol or template built with `IsaTerm.from_isabelle`;
-`TAT_Mixfix.read` of `mixfix_wire` of the arm is `Mixfix.equal` to the
-original, which test_common pins for every form of `MIXFIX_DEFS`
-against Isabelle (LOCALE.md §6).
+- The structure is read when what stands right before the mark, or
+  alone after `structure:`, is one identifier and then one identifier or
+  one parenthesised term, with nothing before it that it could be an
+  argument of. A type written on it, `(G :: T)`, is taken off: `group
+  (quotient N) ⟦structure⟧` gives `quotient N`.
+- The structure is not read when a binder stands earlier in the term,
+  since it may be bound there: `∀H. group H ⟦structure⟧ ⟶ P H`.
+- The concept is read only from a type written on the structure whose
+  type constructor is the predicate's name: `comm_group (G :: 'a
+  comm_group) ⟦structure⟧` gives `'a comm_group`; `comm_group G
+  ⟦structure⟧` and `comm_group (G :: 'a group) ⟦structure⟧` give `...`.
+  The first is what `recall` prints (THEOREM.md §8), so an agent that
+  copied a line gets the whole object.
+- The object is made by the JSON encoder, a quote or a backslash of the
+  text escaped; the operator of the third sentence is always `*`.
 
 `CONSTANT_DEFS` — a constant a class defines, with an optional type and
 an optional mixfix annotation (DEFINE.md §2, INDUCTIVE.md §2):
@@ -982,11 +909,23 @@ an optional mixfix annotation (DEFINE.md §2, INDUCTIVE.md §2):
 }
 ```
 
-`Constant` has `VariableWithSyntax`'s shape and its own description of
-`type`: a constant is defined, a `Locale`'s parameter is fixed. What
-the node keeps of one is `Variable_With_Syntax`, with its wire and its
-writer `fixes_text` (above): the file passes the theory's `print_name`,
-the recall the stored text bare (DEFINE.md §5, §8; INDUCTIVE.md §5, §8).
+`common.py` holds `Variable_With_Syntax`, what the node keeps of a
+`Constant` — its name an `IsaTerm`, its type an optional `IsaTerm`, and
+its annotation a `Mixfix`, or none when `syntax` is left out. Its reader
+takes an absent key to none and an arm through `mixfix_of`; its store
+image has no key for none. Its wire is the name and type in `ascii` and
+the annotation as `mixfix_wire` sends it. Its writer,
+`fixes_text(variables, write)`: the variables joined by ` and `, each
+its name, its type after `::` and its annotation through `mixfix_text`,
+each piece of Isabelle text through `write` — `f :: "'a ⇒ 'a ⇒ 'a"
+(infixl "⊗" 70)` with the module-level `print_name`; the file passes the
+theory's `print_name`, the recall the stored text bare (DEFINE.md §5,
+§8; INDUCTIVE.md §5, §8). The ML half reads the wire with
+`TAT_Mixfix.fixes` (`Isabelle_Std/ML/TAT_Mixfix.ML`), which every class
+keeping `Variable_With_Syntax` shares. The term and the type
+descriptions are constants of `common.py` that `STATEMENT_DEFS` takes,
+THEOREM.md §3 their home; `statement.py` builds on `common.py`, never
+the reverse.
 `common.py`'s `constants_of(raw)` reads the construct's list and judges
 only each name's grammar, the id grammar without hyphens (`InvalidName`
 with `grammar` = `constant name`, §5), since the node's name is computed
@@ -1016,7 +955,7 @@ names read, under `constants[i].name`: the field check of `Define`
   parameter's name is a type variable,
   shown in its refusal by Isabelle's own example, `such as 'a`, since
   it has no grammar text of its own; a `LiftingContext`'s `types` entry
-  and a `Locale`'s `imports[].locale` are an Isabelle identifier or
+  and the path of a concept's `where` entry are an Isabelle identifier or
   identifiers joined by dots, each part judged as one, by
   `check_dotted_name` (§4); `Define`'s and `Inductive`'s constants' names,
   from which each node's name is computed, are in the id grammar too, as `IsaTerm`s, since
@@ -1097,8 +1036,8 @@ names read, under `constants[i].name`: the field check of `Define`
 is open: `Lifting_Closing`, below, and `LiftingContext`
 (LIFTING_CONTEXT.md) derive from it. It answers the children header
 below, and its `cannot_hold` refuses a `Type_Definition` (§1) at any
-depth with `Move it out.` (§1); a `Locale` refuses to stand in it
-(LOCALE.md §6).
+depth with `Move it out.` (§1); a `Concept` refuses to stand in it
+(CONCEPT.md §6).
 
 `Lifting_Closing` is the plugin's `StdBlock` whose ending closes the
 Lifting setup its beginning made: the base of a block whose beginning,
@@ -1192,7 +1131,7 @@ answers the operation's messages: none, and the ending is `Ready`;
 some, and it is `CannotEvaluate` with them, the framework copying the
 ending's input through — in practice a proper interrupt's `Interrupt`
 (MODULE_STRUCTURE §2.5), the bundle being the one the block's beginning
-made. Inside a `Context` or `Locale` the two commands name the bundle as
+made. Inside a `Context` the two commands name the bundle as
 the hand-written text does, `t.lifting`.
 
 **The emission.** While `is_lifting_setup_made()` answers false,

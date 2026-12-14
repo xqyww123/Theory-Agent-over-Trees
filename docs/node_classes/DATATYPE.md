@@ -324,7 +324,7 @@ local theory's keywords through the plugin's `TAT_Mixfix` (COMMON.md
 binding; no selector defaults. The
 result is written into the resulting
 slot: at theory level the same steps as a hand-written definition, and
-inside a `Context` or `Locale` the definition is made in that context.
+inside a `Context` or a concept's block the definition is made in that context.
 A proper interrupt is the definition's error with the one message
 `Interrupt`; a `Bug` and every other interrupt are re-raised; any other
 error is the definition's: no state is written, the callback answers the messages,

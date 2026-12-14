@@ -536,8 +536,8 @@ The error(s) above occurred in definition:
 a name already a constant's, `Duplicate constant declaration
 "X.dl_rev" vs. "X.dl_rev"`. `after_admission`, the
 identity, follows. At theory level
-these are the steps the hand-written text takes; inside a `Context` or
-`Locale` the definition is made in that context, like a `definition`.
+these are the steps the hand-written text takes; inside a `Context` the
+definition is made in that context, like a `definition`.
 
 A failure anywhere is `Proof_Obligation`'s (COMMON.md §3): `goal_state`
 is emptied and no state is written into the resulting slot, the

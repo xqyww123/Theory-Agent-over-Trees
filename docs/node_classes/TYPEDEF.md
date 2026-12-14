@@ -125,8 +125,8 @@ stored text.
 through `TYPE_MIXFIX_DEFS`, both the plugin's (COMMON.md §4).
 
 What stands inside the block: any node but a type definition, which the
-block refuses at any depth (COMMON.md §1, §6), and a `locale`, which
-refuses to stand in it (LOCALE.md §6). The subtype's Lifting setup is
+block refuses at any depth (COMMON.md §1, §6), and a `concept`, which
+refuses to stand in it (CONCEPT.md §6). The subtype's Lifting setup is
 open inside the block and closed at
 its end (§6), so a `LiftDefinition` on the subtype stands here or inside
 a `LiftingContext`, which opens the setup again (LIFTING_CONTEXT.md);
@@ -447,11 +447,11 @@ earlier member of the theory; and a failure of its own
 `define_pcr_cr_eq` (`lifting_setup.ML`). Nothing here depends on this
 list being complete. At theory level these are the steps the
 hand-written text takes; inside a
-`Context` or `Locale` the definition is made in that context — the type
-and the two functions global all the same, and a `set` naming the
-context's parameters refused by Isabelle, `Illegal variables in
-representing set`, like any other failure; inside a `Locale`, its
-Lifting setup as LOCALE.md §6 says.
+`Context` the definition is made in that context — the type and the two
+functions global all the same, and a `set` naming the context's
+parameters refused by Isabelle, `Illegal variables in representing
+set`, like any other failure. A concept's block refuses it (COMMON.md
+§1).
 
 A failure anywhere is `Proof_Obligation`'s (COMMON.md §3): `goal_state`
 is emptied and no state is written into the beginning's resulting slot,

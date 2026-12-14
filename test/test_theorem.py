@@ -47,10 +47,19 @@ def lemma(name, conclusion="length (rev xs) = length xs", english="The length of
         "english": english, "for_any": list(for_any), "premises": list(premises), "conclusion": conclusion}}
 
 
+# §2's second example, the statement of §5's second block
+COMM = {"kind": "lemma", "name": "comm", "statement": {
+    "english": "Multiplication in a commutative group commutes",
+    "for_any": [{"name": "G"}, {"name": "x"}, {"name": "y"}],
+    "premises": [{"structure": "G", "concept": "'a comm_group"},
+                 {"name": "hx", "term": "x ∈ carrier"}, {"term": "y ∈ carrier"}],
+    "conclusion": "x * y = y * x"}}
+
+
 # --- the schema and the descriptions (§2, §3) ------------------------------
 
 def test_the_schema_and_the_descriptions_are_the_documents(monkeypatch):
-    [schema] = fenced_blocks(TH, "2.")[1:2]
+    [schema] = fenced_blocks(TH, "2.")[2:3]
     expected = jsoncomment.JsonComment().loads(
         "\n".join(schema).replace("STATEMENT_DEFS", "{}"))
     expected["$defs"] = statement.STATEMENT_DEFS
@@ -82,7 +91,7 @@ def test_gen_keeps_the_statement_normalised_as_isaterms():
     assert isinstance(p, Proof_Obligation) and p.goal_state is not p.state
     assert p.goal_state in p._states_inside() and p._slots_written_by(None) == (p.goal_state,)
     assert f.id_of(p) == "lemma_rev_length" and p.statement.structure() == (
-        [("xs", "'a list")], [("ne", "xs \\<noteq> []")], "length (rev xs) = length xs")
+        [("xs", "'a list")], [("ne", "xs \\<noteq> []", False)], "length (rev xs) = length xs")
     assert p.goal_structure() == p.statement.structure()                 # COMMON §3; §4, §6
     assert p.message() == ("lemma", "rev_length", *p.goal_structure())
     inv(f)
@@ -136,6 +145,49 @@ def test_the_field_check_refuses_as_section_4_says():
     assert e.field == "statement.for_any[0].name"
     assert x.sub_nodes == []
     inv(f)
+
+
+def test_a_premise_of_the_second_form_is_read_stored_named_and_sent_as_section_2_says():
+    """§2: the two forms told by `term`; `name` optional in both; the
+    predicate the constructor written last; the names a lemma gives (D39 of
+    the concept plan): the base, then the first free index; the image read
+    back; the goal structure as §4 and §6 say."""
+    f, x = forest(COMM)
+    (c,) = x.sub_nodes
+    s = c.statement
+    g, hx, y = s.premises
+    assert isinstance(g, statement.Structure_Premise) and (g.name, g.structure.unicode, g.concept.unicode) == (
+        None, "G", "'a comm_group")
+    assert g.predicate() == "comm_group" and g.proposition().unicode == "comm_group (G :: 'a comm_group)"
+    assert isinstance(y, statement.Premise) and y.name is None and hx.name.unicode == "hx"
+    assert [n.unicode if n is not None else None for n in s.premise_names()] == ["comm_group_G", "hx", None]
+    assert Statement.of_image(s.image()) == s and s.image()["premises"][2] == {"term": "y ∈ carrier"}
+    assert c.goal_structure()[1] == [("comm_group_G", "comm_group (G :: 'a comm_group)", True),
+                                     ("hx", "x \\<in> carrier", False), (None, "y \\<in> carrier", False)]
+    assert s.structure_premises() == (g,)
+
+    def names(*premises):
+        st = statement.statement_of({"english": "e", "premises": list(premises), "conclusion": "True"})
+        return [n.unicode if n is not None else None for n in st.premise_names()]
+    group_g = {"structure": "G", "concept": "'a group"}
+    assert names({"name": "group_G", "term": "P"}, group_g) == ["group_G", "group_G1"]       # the next free index
+    assert names(group_g, group_g, {"name": "group_G1", "term": "P"}) == ["group_G", "group_G2", "group_G1"]
+    assert names({"structure": "quotient N", "concept": "'a group"}) == ["group"]           # no identifier: the base
+    assert names({"structure": "H", "concept": "('a, 'b) Hom.group_hom"}) == ["group_hom_H"]  # the last part
+    assert names({"name": "g", **group_g}) == ["g"]
+
+
+def test_the_field_check_refuses_the_structure_mark_in_a_statement():
+    """§4: an ordinary premise's `term`, then the conclusion, by COMMON
+    §4's check; a premise of the second form is the way to say it."""
+    f, x = forest()
+    e = field_check(f, x, [lemma("p", premises=({"term": "comm_group (G :: 'a comm_group) ⟦structure⟧"},))])
+    assert e.field == "statement.premises[0].term" and str(e).endswith(
+        'give this premise as `{"structure": "G", "concept": "\'a comm_group"}`.')
+    e = field_check(f, x, [lemma("p", conclusion="group G ⟦structure⟧ ⟶ True")])
+    assert e.field == "statement.conclusion" and "add a premise" in str(e)
+    assert field_check(f, x, [COMM]) is None
+    assert x.sub_nodes == []
 
 
 def test_the_identifier_grammar():
@@ -213,6 +265,13 @@ def test_print_fields_writes_the_proposition_and_english_by_depth():
                     (statement.Premise(IsaTerm.from_agent("h"), IsaTerm.from_agent("⋀z. P z ⟹ Q z")),),
                     IsaTerm.from_agent("A \\<Longrightarrow> B"))
     assert two.proposition() == "⋀x. ⋀y::nat. (⋀z. P z ⟹ Q z) ⟹ (A \\<Longrightarrow> B)"
+    # a premise of the second form with its mark (§8's second block)
+    [comm_proposition, comm_english] = fenced_blocks(TH, "8.")[1]
+    g, y = forest(COMM)
+    (c,) = y.sub_nodes
+    out = io.StringIO()
+    c.print_fields(0, out, M.RECALL, 0)
+    assert out.getvalue().splitlines() == [comm_proposition, comm_english]
 
 
 INVALID = M.CannotEvaluate((IsaTerm.from_agent("no"),))
@@ -383,7 +442,7 @@ def test_what_it_prints_with_a_job_is_section_8_s_four_examples():
     over the agent's own words; a node under `recall` whose stored proof failed its
     check, the header alone with a period — the document's blocks
     verbatim."""
-    [_, asking, failed, refuted, bad] = fenced_blocks(TH, "8.")
+    [_, _, asking, failed, refuted, bad] = fenced_blocks(TH, "8.")
     f, x = forest(lemma("rev_length"))
     (p,) = x.sub_nodes
     me = stand_ins.agent(f.conversation)
@@ -405,7 +464,7 @@ def test_what_it_prints_with_a_job_is_section_8_s_four_examples():
 # --- emission (§5) -----------------------------------------------------------
 
 def test_the_emitted_text_is_section_5_s_with_sorry_until_the_proof_is_checked():
-    [lines] = fenced_blocks(TH, "5.")
+    [lines, comm] = fenced_blocks(TH, "5.")
     f, x = forest(lemma("rev_length"))
     (p,) = x.sub_nodes
     x.keywords = frozenset()                                 # recorded by a header run, which emission presupposes
@@ -450,6 +509,10 @@ def test_the_emitted_text_is_section_5_s_with_sorry_until_the_proof_is_checked()
     out = io.StringIO()
     w.print_fields(0, out, M.RECALL, 0)
     assert out.getvalue().splitlines() == ["True ― ‹x₁›", "Sums of n²"]
+    # §5's second block: a premise of the second form, its name made (§2), and one without a name
+    (c,) = insert(f, x, 6, [COMM])
+    x.keywords = frozenset()
+    assert emitted(c)[1:] == expected(*("  " + line for line in comm[:-1]), "    sorry")
 
 
 def test_a_compile_writes_section_5_s_text_and_the_hook_removes_the_proof_stores_of_no_tree(monkeypatch):
@@ -462,7 +525,7 @@ def test_a_compile_writes_section_5_s_text_and_the_hook_removes_the_proof_stores
     not a folder of that name, not a `.proof-cache`, not a name that
     continues `.proof-store` without a dot, not a link's target."""
     assert common.remove_proof_stores_of_no_tree in plugin.compile_hooks         # registered at import
-    [lines] = fenced_blocks(TH, "5.")
+    [lines, _] = fenced_blocks(TH, "5.")
     f = Forest_Under_Test(kinds=KINDS)
     (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [
         lemma("rev_length"), lemma("unchecked"), lemma("unproven")]}, theory("Y", kind="fake_theory"))])

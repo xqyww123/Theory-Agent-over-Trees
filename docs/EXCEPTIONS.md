@@ -237,7 +237,7 @@ TAT_Error                     two framework-written fields: raw_ast_path (§5), 
 │  │                          DuplicateName is [framework]; the theory
 │  │                          name's [Theory.gen]; the session name's
 │  │                          [Session.gen]; the fact, type, constant
-│  │                          and locale names' — a plugin node's own
+│  │                          and concept names' — a plugin node's own
 │  │                          name, the id grammar without hyphens
 │  │                          (node_classes/COMMON.md §5) [the class's
 │  │                          gen]; the seven grammars are

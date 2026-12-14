@@ -347,7 +347,7 @@ class DuplicateName(BadEdit):
 # of `Isabelle_Std` that checks its node's name against it — one text
 # (RENDER_BASELINES §2), which the plugin also renders when it refuses a
 # field that is no Isabelle identifier.
-Id_Name_Grammar = Literal["fact name", "type name", "constant name", "locale name"]
+Id_Name_Grammar = Literal["fact name", "type name", "constant name", "concept name"]
 Grammar = Literal["name", "theory name", "session name", Id_Name_Grammar]
 ID_NAME_TEXT = ("starts with a letter and continues with letters, digits, underscores and primes ('), and"
                 " does not end with an underscore")

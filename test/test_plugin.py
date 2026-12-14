@@ -1337,11 +1337,13 @@ def test_a_definition_a_text_names_carries_its_name_in_its_description():
             if not defs[name].get("description", "").endswith(f"({name})")] == []
 
 
-def test_isabelle_std_tells_every_agent_to_annotate_literal_numbers():
-    """MODULE_STRUCTURE §4.5: the plugin's one general instruction
-    (PLUGIN_SYSTEM §1)."""
+def test_isabelle_std_tells_every_agent_to_annotate_literal_numbers_and_gives_the_concept_guide():
+    """MODULE_STRUCTURE §4.5: the plugin's two instructions (PLUGIN_SYSTEM
+    §1), the general one and the concept guide (node_classes/CONCEPT.md
+    §10)."""
+    from isabelle_theory_agent.std import concept
     assert STD_LOADED.guidance.instructions == (
-        "In every Isabelle/HOL term, annotate each literal number with its type, e.g. `n + (1::nat)`.",)
+        "In every Isabelle/HOL term, annotate each literal number with its type, e.g. `n + (1::nat)`.", concept.GUIDE)
 
 
 def a_leaf_module(name, kind):

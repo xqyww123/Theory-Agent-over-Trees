@@ -175,7 +175,7 @@ external name.
 
 The id is TAT's name for a node: its ancestors' id components and its own,
 joined (§2). The qualified name is Isabelle's name for what the node declares:
-`theory_X.lemma_P` declares `X.P`, and `theory_X.locale_foo.lemma_P` declares
+`theory_X.lemma_P` declares `X.P`, and `theory_X.concept_foo.lemma_P` declares
 `X.foo.P`.
 A `Section` is in the id, being an ancestor, and not in the qualified name,
 being no scope to Isabelle.
@@ -191,7 +191,7 @@ The **id** changes on an amend that changes the node's kind or its name —
 a `Theorem`'s `kind`, a `Datatype`'s type names — and on
 any move except between positions under the same parent; a move can also
 change the printed short form alone, by creating or removing an ambiguity.
-The **qualified name** changes only on a move into or out of a `Locale` or a
+The **qualified name** changes only on a move into or out of a `Concept` or a
 `Context`, or into another tree — the moves after which a statement written
 against a context's assumptions may no longer hold, and references to the
 fact may break.

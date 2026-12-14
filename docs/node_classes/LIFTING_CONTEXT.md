@@ -131,9 +131,9 @@ lifting could not be set up (TYPEDEF.md §6), a type whose
 checks neither: each needs the context where the block stands.
 
 What stands inside the block: any node but a type definition, which the
-block refuses at any depth, and a `locale`, which refuses to stand in
+block refuses at any depth, and a `concept`, which refuses to stand in
 it — the block's children header and its refusal are `Lifting_Block`'s
-(COMMON.md §1, §6; LOCALE.md §6). The opened types' Lifting setups are
+(COMMON.md §1, §6; CONCEPT.md §6). The opened types' Lifting setups are
 open inside
 the block and closed at its end (§6), so a `LiftDefinition` on an
 opened type stands here, as does a `Theorem` about it proved by
@@ -351,7 +351,7 @@ the beginning's failure with its messages — a bundle whose quotient
 Isabelle's sanity check rejects, or one for a type registered with
 another quotient (`lifting_restore`), in practice never. At theory
 level these are the steps the hand-written
-text takes; inside a `Locale` the same (LOCALE.md §6); inside a
+text takes; a concept's block refuses it (COMMON.md §1); inside a
 `Context` that class's to settle when it is designed (INDEX.md).
 
 A refusal anywhere is the beginning's `CannotEvaluate` with its

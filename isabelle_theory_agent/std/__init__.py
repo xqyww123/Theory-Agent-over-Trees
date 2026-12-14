@@ -5,9 +5,10 @@ importing this package registers; and the plugin's general instruction."""
 
 from ..plugin import TAT_instructions
 from . import (
-    common as common, datatype as datatype, define as define, inductive as inductive,
+    common as common, concept as concept, datatype as datatype, define as define, inductive as inductive,
     lift_definition as lift_definition, lifting_context as lifting_context, quotient_type as quotient_type,
     record as record, section as section, text as text, theorem as theorem, typedef as typedef)
 
 # every agent's context, beside the term fields' description, which says it too (`common.TERM_DESCRIPTION`)
 TAT_instructions("In every Isabelle/HOL term, annotate each literal number with its type, e.g. `n + (1::nat)`.")
+TAT_instructions(concept.GUIDE)            # the concept guide (node_classes/CONCEPT.md §10)

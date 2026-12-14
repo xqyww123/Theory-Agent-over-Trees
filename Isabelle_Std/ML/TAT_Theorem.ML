@@ -16,16 +16,24 @@ datatype answer = datatype TAT_Framework.answer
 local open MessagePackBinIO.Pack MessagePackBinIO.Unpack in
 
 (*the statement as the Python class sends it: the kind, the fact's name, the
-  `for_any` variables with their types, the premises, the conclusion -- every
-  term and type in its ascii*)
+  `for_any` variables with their types, the premises -- each its name or none,
+  its proposition, and whether it is of the second form, a structure's -- and
+  the conclusion; every term and type in its ascii*)
 type statement =
-  string * string * (string * string option) list * (string * string) list * string
+  string * string * (string * string option) list * (string option * string * bool) list * string
 
 val unpack_statement =
   unpackTuple5 (unpackString, unpackString,
     unpackList (unpackPair (unpackString, unpackOption unpackString)),
-    unpackList (unpackPair (unpackString, unpackString)),
+    unpackList (unpackTuple3 (unpackOption unpackString, unpackString, unpackBool)),
     unpackString)
+
+(*a premise as `assumes` takes it: a premise of the second form carries the
+  structure mark in its input, as `(structure)` after it does (Parse.propp)*)
+fun premise (name, prop, is_structure) =
+  ((the_default Binding.empty (Option.map Binding.name name), []),
+   [(if is_structure then Syntax.add_structure_mark Position.none (Syntax.implode_input (Input.string prop))
+     else prop, [])])
 
 (*the `lemma` command's own transition in its long form (Pure.thy's `theorem`);
   the kind names the transition alone, Isabelle's kind being Thm.theoremK for
@@ -35,7 +43,7 @@ fun statement_transition ((kind, name, for_any, premises, conclusion) : statemen
   |> Toplevel.local_theory_to_proof' NONE NONE
       (Specification.theorem_cmd true Thm.theoremK NONE (K I) (Binding.name name, []) []
         [Element.Fixes (map (fn (v, T) => (Binding.name v, T, NoSyn)) for_any),
-         Element.Assumes (map (fn (p, t) => ((Binding.name p, []), [(t, [])])) premises)]
+         Element.Assumes (map premise premises)]
         (Element.Shows [(Binding.empty_atts, [(conclusion, [])])]))
 
 (*the free names of the open goal: in the goal and in the premises assumed
@@ -46,8 +54,8 @@ fun goal_frees ctxt0 st =
    in fold Term.add_free_names props [] end
 
 (*§6's undeclared-variable check: the free names that `for_any` does not
-  declare and the input state's context `ctxt0` does not fix (a `Locale`'s
-  parameters inside its block, LOCALE.md §6), which Isabelle fixed by itself;
+  declare and the input state's context `ctxt0` does not fix (a concept's
+  structure inside its block, CONCEPT.md §6), which Isabelle fixed by itself;
   sorted*)
 fun undeclared for_any ctxt0 frees =
   sort_strings (filter_out (Variable.is_fixed ctxt0) (subtract (op =) (map #1 for_any) frees))
@@ -57,7 +65,7 @@ fun undeclared for_any ctxt0 frees =
 fun unused_in frees names = subtract (op =) frees names
 
 (*names joined by `, ` with `last` before the final one, the twin of the
-  framework's `exceptions.series` (LOCALE.md §6)*)
+  framework's `exceptions.series`*)
 fun series _ [one] = one
   | series last names = String.concatWith ", " (take (length names - 1) names) ^ " " ^ last ^ " " ^ List.last names
 
@@ -68,8 +76,8 @@ fun quoted name = "`" ^ name ^ "`"
 fun term_text ctxt t = Protocol_Message.clean_output (Pretty.unformatted_string_of (Syntax.pretty_term ctxt t))
 fun typ_text ctxt T = Protocol_Message.clean_output (Pretty.unformatted_string_of (Syntax.pretty_typ ctxt T))
 
-(*the head of an undeclared-variable sentence, `Theorem`'s and a `Locale`
-  axiom's (§6; LOCALE.md §6): the variables, then the axioms they occur in
+(*the head of an undeclared-variable sentence, `Theorem`'s and a concept's
+  axiom's (§6; CONCEPT.md §6): the variables, then the axioms they occur in
   when any are named, each list by `series`, the nouns in number*)
 fun undeclared_head names axioms =
   "Undeclared variable" ^ (if length names = 1 then " " else "s ") ^ series "and" (map quoted names)

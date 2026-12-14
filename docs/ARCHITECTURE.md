@@ -19,7 +19,7 @@ language. A concept that needs a name gets one here first.
 | --- | --- |
 | **forest** | all working theories, as a set of trees grouped into `Session`s (§2) |
 | **tree** | one Isabelle theory; the root's name is the short name of the theory |
-| **node** | one semantic unit in a tree |
+| **node** | one semantic unit in a tree; a text written for the agent may use the word |
 | **node class** | the kind of a node — `Theorem`, `Define`, … — extensible |
 | **plugin** | a node class as delivered: the Isabelle theory carrying its evaluator and the Python package carrying the rest (§6); TAT's own are always loaded, any other is named by `-P` to `isabelle TAT_new` or `isabelle TAT` (§9) |
 | **segment** | one Isabelle span in an emitted file |
@@ -111,10 +111,10 @@ only**: it emits a heading command and creates no Isabelle scope, so it changes
 nothing about how its children are checked or named. It is a nesting node with a
 beginning command and no ending one (node_classes/SECTION_AND_TEXT.md).
 
-`Context` and `Locale` also contain nodes, and unlike `Section` they carry
+`Context` and `Concept` also contain nodes, and unlike `Section` they carry
 **operational behaviour**: they open an Isabelle context, so their children are
-checked inside it and the facts they declare are qualified by it. `Locale`
-is node_classes/LOCALE.md; `Context` is unspecified (OPEN_QUESTIONS §1); a
+checked inside it and the facts they declare are qualified by it. `Concept`
+is node_classes/CONCEPT.md; `Context` is unspecified (OPEN_QUESTIONS §1); a
 `Theorem`'s evaluation is already one
 transition on its input slot's state, so it is checked inside whatever
 context that state holds (THEOREM.md §6).

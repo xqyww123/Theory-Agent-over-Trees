@@ -120,7 +120,7 @@ The class's construct schema:
         "english":    { "type": "string", "description": "the rule in English" },
         "for_any":    { "type": "array", "items": { "$ref": "#/$defs/Variable" },
                         "description": "universally quantified variables to fix" },
-        "premises":   { "type": "array", "items": { "type": "string", "description": "Isabelle/HOL term with all literal numbers annotated with types" },
+        "premises":   { "type": "array", "items": { "type": "string", "description": "Isabelle/HOL term with literal numbers annotated with types" },
                         "description": "premises to assume" },
         "conclusion": { "type": "string", "description": "an Isabelle/HOL term, which must be an application of one of the predicates. Example: star r x z" }
       },
@@ -137,7 +137,7 @@ The class's construct schema:
 `InductiveRule` is `Inductive`'s own definition; `CONSTANT_DEFS`,
 `VARIABLE_DEFS` and `MIXFIX_DEFS` are COMMON.md §4's. A premise's
 description is `common.py`'s `TERM_DESCRIPTION`, the one
-`LongStatement`'s terms carry. What the node keeps of a rule is
+`Statement`'s terms carry. What the node keeps of a rule is
 `Inductive_Rule`, its `for_any` read by statement.py's `variables_of`
 (COMMON.md §4).
 
@@ -284,7 +284,7 @@ monos myor_def ev_mono_
   an annotation, built where the class calls it.
 - Under each rule, indented four spaces, its `english` as a formal
   comment: `―` before `english_cartouche`'s text (COMMON.md §2), as a
-  `Locale`'s axiom carries its statement's. After the rule, so that no
+  concept's axiom carries its statement's. After the rule, so that no
   comment stands between `|` and a rule's name.
 - After the rules, `monos` and `Monos`'s fact names, the equations'
   first, when there are any; under the empty set no `monos` line, which
@@ -352,7 +352,7 @@ differ there. The *run* is the longest
 run of leading positions whose common variables are all different,
 each a rule's variable — one the rule's closing binds, not one its
 conclusion's own `⋀` binds (counted on the rule's parse) nor one the
-context fixes, such as a `Locale`'s parameter — or a parameter step 1
+context fixes, such as a concept's structure `𝒮` in its block — or a parameter step 1
 fixed. With `fixed_parameters` `None`, the run's variables are the
 parameters: the criterion Isabelle's own check applies to them
 (`inductive.ML`, `dest_predicate`), so Isabelle accepts them on the
@@ -409,8 +409,8 @@ evaluation runs step 2 under the record.
 premises, every binder replaced by a fresh variable named apart from the
 input context, so that every subterm has a type. A *candidate* is a pair of a function and a position from an
 application `h t1 … tn` in them, partial applications included, where
-the head `h` is a constant, or a variable the input context fixes (a
-`Locale`'s parameter), and not one of the predicates; the application's
+the head `h` is a constant, or a variable the input context fixes, and
+not one of the predicates; the application's
 type ends in `bool`; and the argument `ti` mentions a predicate and its
 type ends in `bool`. `h` is taken at its type at that application. A
 `for` parameter of the command, recorded or not, is a variable of the
@@ -509,8 +509,8 @@ Otherwise the callback answers no messages, the parameters it ran, the
 notice's variables and the `monos` record, the same or one decided
 again; `_eval_opr` stores the parameters and the record and returns `Ready` with the notice, or with
 no messages. At theory level these are the steps the hand-written text
-takes; inside a `Context` or `Locale` the definition is made in that
-context.
+takes; inside a `Context` or a concept's block the definition is made in
+that context.
 
 ## 7. The jobs and the mark
 

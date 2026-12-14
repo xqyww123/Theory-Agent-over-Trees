@@ -15,7 +15,7 @@ from ..model import INDENT, RECALL, Leaf, Theory, emit_lines
 from ..plugin import TAT_node
 from .common import Proof_Obligation, require_id_name, text_line
 from .statement import (
-    STATEMENT_DEFS, LongStatement_RawAST, Premise, Statement, Variable, check_statement, statement_of)
+    STATEMENT_DEFS, Any_Premise, Statement, Statement_RawAST, Structure_Premise, Variable, check_statement, statement_of)
 
 KINDS = ("lemma", "theorem", "corollary", "proposition")   # the Isar commands Isabelle treats alike
 
@@ -23,7 +23,7 @@ KINDS = ("lemma", "theorem", "corollary", "proposition")   # the Isar commands I
 class Theorem_RawAST(TypedDict):
     kind: Literal["lemma", "theorem", "corollary", "proposition"]
     name: str
-    statement: LongStatement_RawAST
+    statement: Statement_RawAST
 
 
 @TAT_node
@@ -33,7 +33,7 @@ class Theorem(Proof_Obligation, Leaf):
         "properties": {
             "kind": {"type": "string", "enum": list(KINDS)},
             "name": {"type": "string"},
-            "statement": {"$ref": "#/$defs/LongStatement"},
+            "statement": {"$ref": "#/$defs/Statement"},
         },
         "required": ["kind", "name", "statement"],
         "additionalProperties": False,
@@ -99,22 +99,31 @@ class Theorem(Proof_Obligation, Leaf):
         emit_lines(indent, out, text_line(self.statement.english, (self.kind.capitalize(), [self.name])))
         print_name = self.enclosing(Theory).print_name   # every piece of Isabelle text through it (§5)
         s = self.statement
-        emit_lines(indent, out, long_form(self.kind, self.name, s.for_any, s.premises, s.conclusion, self.proof_text(),
-                                          print_name))
+        emit_lines(indent, out, long_form(self.kind, self.name, s.for_any, tuple(zip(s.premise_names(), s.premises)),
+                                          s.conclusion, self.proof_text(), print_name))
         return indent
 
 
-def long_form(kind: str, name: str | IsaTerm, for_any: Sequence[Variable], premises: Sequence[Premise],
-              conclusion: IsaTerm, proof: str, write: Callable[[str | IsaTerm], str]) -> str:
+def long_form(kind: str, name: str | IsaTerm, for_any: Sequence[Variable],
+              premises: Sequence[tuple[IsaTerm | None, Any_Premise]], conclusion: IsaTerm, proof: str,
+              write: Callable[[str | IsaTerm], str]) -> str:
     """§5's command in its long form, every piece of Isabelle text through
     `write`: the kind and the name, `fixes` and `assumes` when there are
-    any, `shows`, the terminal proof."""
+    any — each premise with the name it is written with, as
+    `Statement.premise_names` gives it, a name and a colon when it has one,
+    a premise of the second form its proposition and `(structure)` —,
+    `shows`, the terminal proof."""
+    def premise(name: IsaTerm | None, p: Any_Premise) -> str:
+        head = f"{write(name)}: " if name is not None else ""
+        if isinstance(p, Structure_Premise):
+            return f"{head}{write(p.proposition())} (structure)"
+        return head + write(p.term)
     lines = [f"{kind} {write(name)}:"]
     if for_any:
         lines.append("  fixes " + " and ".join(
             write(v.name) + (f" :: {write(v.type)}" if v.type is not None else "") for v in for_any))
     if premises:
-        lines.append("  assumes " + " and ".join(f"{write(p.name)}: {write(p.term)}" for p in premises))
+        lines.append("  assumes " + " and ".join(premise(n, p) for n, p in premises))
     lines.append(f"  shows {write(conclusion)}")
     lines.append("  " + proof)
     return "\n".join(lines)

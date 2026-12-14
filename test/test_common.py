@@ -25,14 +25,15 @@ from baselines import DOCS, composed_refusal, fenced_blocks, fenced_lines, table
 from isabelle_theory_agent import edit, isabelle_driver, model as M, plugin
 from isabelle_theory_agent.exceptions import GRAMMARS, InvalidField, InvalidName
 from isabelle_theory_agent.std import (
-    common, datatype, define, inductive, lift_definition, lifting_context, quotient_type, record, section, text, theorem,
-    typedef)
+    common, concept, datatype, define, inductive, lift_definition, lifting_context, quotient_type, record, section, text,
+    theorem, typedef)
 from isabelle_theory_agent.std.common import (
     Binder, Infix, Lifting_Block, Lifting_Closing, Proof_Obligation, Template, Type_Definition, Type_Parameter,
     Variable_With_Syntax, english_cartouche, lifting_closing_text,
     text_line)
 from Isabelle_RPC_Host.unicode import IsaTerm
 from ml_process import BUILD_READER, ROOT, ml_process, ml_string
+from test_concept import ORDERED_GROUP
 from test_datatype import LIST, definition
 from test_define import SUM_UPTO
 from test_inductive import STAR
@@ -60,7 +61,8 @@ EXAMPLES = {**{kind: lemma("p", kind=kind) for kind in theorem.KINDS},
             **{kind: {**STAR, "kind": kind} for kind in inductive.KINDS},
             **{kind: FSET for kind in quotient_type.KINDS},
             **{kind: {"kind": kind, "name": "H", "title": "A heading"} for kind in section.KINDS},
-            **{kind: {"kind": kind, "name": "p", "text": "A passage."} for kind in text.KINDS}}
+            **{kind: {"kind": kind, "name": "p", "text": "A passage."} for kind in text.KINDS},
+            **{kind: ORDERED_GROUP for kind in concept.KINDS}}
 
 
 def marked(text: str | IsaTerm) -> str:
@@ -112,6 +114,8 @@ def test_the_placement_check_answers_section_1_s_table():
 
     def remedy(container_cls, cls):
         if issubclass(container_cls, Lifting_Block) and issubclass(cls, Type_Definition):
+            return move_it_out
+        if issubclass(cls, concept.Concept) or issubclass(container_cls, concept.Concept):   # CONCEPT.md §6
             return move_it_out
         raise AssertionError(f"no remedy known for a {cls.__name__} under a {container_cls.__name__}")
 
@@ -177,7 +181,7 @@ def test_every_registered_class_stores_its_english_as_written():
     whitespace — no antiquotation replaced, no glyph converted —, and the
     depth-0 `recall` shows it so; the file gets its translation
     (COMPILATION.md §3).  A heading, a passage and a lifting context carry
-    none; `Locale`, outside `EXAMPLES`, is pinned in test_locale.py."""
+    none."""
     loaded = plugin.load(["isabelle_theory_agent.std"])
     registered = {kind: cls for kind, cls in loaded.kinds.items() if cls not in M.FRAMEWORK_NODE_CLASSES}
     f = Forest_Under_Test(kinds={**ts.KINDS, **registered})
@@ -455,12 +459,11 @@ def test_lifting_closing_text_writes_section_6_s_two_lines_and_the_ending_writes
 # --- the shared `$defs` (§4): the schema text, the type parameters' check and writer, the mixfix writers
 
 def test_the_shared_defs_are_section_4_s_schema_text():
-    """§4: the six definitions, descriptions included, are the section's
+    """§4: the four definitions, descriptions included, are the section's
     jsonc blocks, pinned here alone; `Datatype`'s `$defs` are the first
     three."""
     blocks = [jsoncomment.JsonComment().loads("\n".join(b)) for b in fenced_blocks(COMMON, "4.") if b[0] == "{"]
-    assert blocks == [common.TYPE_PARAMETER_DEFS, common.MIXFIX_DEFS, common.TYPE_MIXFIX_DEFS,
-                      common.LOCALE_INSTANCE_DEFS, common.VARIABLE_WITH_SYNTAX_DEFS, common.CONSTANT_DEFS]
+    assert blocks == [common.TYPE_PARAMETER_DEFS, common.MIXFIX_DEFS, common.TYPE_MIXFIX_DEFS, common.CONSTANT_DEFS]
 
 
 def test_constants_of_refuses_a_name_outside_the_id_grammar_and_judges_nothing_else():
@@ -830,21 +833,59 @@ def test_lifting_closing_s_sentences_are_section_6_s_and_a_base_whose_setup_is_n
     assert unmade.emit_ending(1, out) == 1 and out.getvalue() == ""
 
 
-# --- `check_dotted_name`, `Locale_Instance` and `Variable_With_Syntax` (§4)
+# --- the structure mark in a submitted term (§4)
 
-def test_check_dotted_name_renders_section_4_s_sentence_under_both_nouns():
+def test_check_structure_marks_renders_section_4_s_three_sentences_and_reads_what_it_can():
+    """§4: the sentence by where the term stands; the structure and the
+    concept read from the text by the rules, `...` where they cannot be;
+    either spelling of the mark; a term without it passes."""
+    [premise, statement_, elsewhere] = [b for b in fenced_blocks(COMMON, "4.")
+                                        if b[0].startswith("The field `statement.premises[0].term`")][0]
+    term = IsaTerm.from_agent
+
+    def refusal(text, field, place):
+        with pytest.raises(InvalidField) as e:
+            common.check_structure_marks(term(text), field, place)
+        return str(e.value)
+    assert refusal("comm_group (G :: 'a comm_group) ⟦structure⟧", "statement.premises[0].term", "premise") == premise
+    assert refusal("group (G :: 'a group) ⟦structure⟧ ⟶ P", "statement.conclusion", "statement") == statement_
+    assert refusal("x * y ⟦structure: group G⟧", "components[0].where[0].term", "elsewhere") == elsewhere
+    tail = 'must not use `⟦structure⟧`: '
+    for text, place, remedy in [
+            ("comm_group G ⟦structure⟧", "premise", 'give this premise as `{"structure": "G", "concept": ...}`'),
+            ("comm_group (G :: 'a group) ⟦structure⟧", "premise",
+             'give this premise as `{"structure": "G", "concept": ...}`'),
+            ("group (quotient N) ⟦structure⟧", "premise",
+             'give this premise as `{"structure": "quotient N", "concept": ...}`'),
+            ("x ∈ carrier ∧ group G ⟦structure⟧", "premise", 'add a premise `{"structure": "G", "concept": ...}`'),
+            ("∀H. group H ⟦structure⟧ ⟶ P H", "statement", 'add a premise `{"structure": ..., "concept": ...}`'),
+            ("f group G ⟦structure⟧", "statement", 'add a premise `{"structure": ..., "concept": ...}`'),
+            ("{H. P H ∧ group H ⟦structure⟧} ≠ {}", "statement", 'add a premise `{"structure": ..., "concept": ...}`'),
+            ("case p of (H, K) ⇒ group H ⟦structure⟧", "statement",
+             'add a premise `{"structure": ..., "concept": ...}`'),
+            ("Group.group G ⟦structure⟧ ⟶ x ∈ {1..n}", "statement",
+             'add a premise `{"structure": "G", "concept": ...}`'),
+            ("carrier \\<lbrakk>structure\\<rbrakk>", "elsewhere", "write the subscript, e.g. `x *⇘...⇙ y`"),
+            ('group (G :: \'a "q") ⟦structure⟧', "premise",
+             'give this premise as `{"structure": "G", "concept": ...}`')]:
+        assert refusal(text, "f", place) == f"The field `f` {tail}{remedy}.", text
+    assert refusal('g ("a\\b" :: \'a g) ⟦structure⟧', "f", "premise").endswith(
+        '`{"structure": "\\"a\\\\b\\"", "concept": "\'a g"}`.')                    # the JSON encoder's escapes
+    for text in ("x ∈ carrier", "⟦A; B⟧ ⟹ C", "structure"):
+        common.check_structure_marks(term(text), "f", "statement")
+
+
+# --- `check_dotted_name` and `Variable_With_Syntax` (§4)
+
+def test_check_dotted_name_renders_section_4_s_sentence():
     """§4: one sentence, the noun what the name names, the grammar text the
     framework's; each part an identifier not ending with an underscore; a
     repeat the shared sentence."""
-    [locale_sentence, type_sentence] = [b for b in fenced_blocks(COMMON, "4.")
-                                        if b[0].startswith("The field `imports[0].locale`")][0]
-    assert locale_sentence.endswith(GRAMMARS["fact name"] + ".")
+    [[type_sentence]] = [b for b in fenced_blocks(COMMON, "4.") if b[0].startswith("The field `types[0]`")]
+    assert type_sentence.endswith(GRAMMARS["fact name"] + ".")
     check, term = common.check_dotted_name, IsaTerm.from_agent
     for text in ("fset", "FSet.fset", "ε", "a.b.c"):
         check(term(text), "f", (), "type")
-    with pytest.raises(InvalidField) as e:
-        check(term("semi-group"), "imports[0].locale", (), "locale")
-    assert str(e.value) == locale_sentence
     for text in ("fset_", "", "1st", "x y", "a..b", ".fset", "fset.", "FSet.fset_", "h\\<nat>", "fset-set", "'a"):
         with pytest.raises(InvalidField) as e:
             check(term(text), "types[0]", (), "type")
@@ -854,136 +895,33 @@ def test_check_dotted_name_renders_section_4_s_sentence_under_both_nouns():
     assert str(e.value) == "The field `types[1]` repeats `fset`."
 
 
-def test_locale_instance_s_reader_and_check_render_section_4_s_sentences_and_its_writer_writes_its_examples():
-    """§4: `Locale_Instance.of_image` reads the construct's instance and a
-    stored image alike, every piece normalised, and judges nothing;
-    `check_locale_instance` judges, under the class's path, the locale's
-    name by `check_dotted_name` under the noun `locale`, the qualifier an
-    identifier, each instantiation's name one not ending with an
-    underscore, no two the same; the writer's four examples; the image and
-    the wire."""
-    [locale_sentence, _] = [b for b in fenced_blocks(COMMON, "4.") if b[0].startswith("The field `imports[0].locale`")][0]
-    [qualifier, name] = [b for b in fenced_blocks(COMMON, "4.") if b[0].startswith("The field `imports[0].qualifier`")][0]
-    of, check, term = common.Locale_Instance.of_image, common.check_locale_instance, IsaTerm.from_agent
-    s = of({"locale": "semigroup", "qualifier": "S", "instantiations": [{"name": "f", "term": "f"}]})
-    assert s == common.Locale_Instance(term("semigroup"), term("S"), (common.Instantiation(term("f"), term("f")),))
-    assert common.locale_instance_text(s, M.print_name) == "S: semigroup where f = f"
-    p = of({"locale": "padic_integers", "instantiations": [{"name": "Zp", "term": "_"}, {"name": "p", "term": " p\n"}]})
-    assert p.qualifier is None and common.locale_instance_text(p, M.print_name) == "padic_integers where Zp = _ and p = p"
-    assert common.locale_instance_text(p, marked) == "<padic_integers> where <Zp> = _ and <p> = <p>"   # `_` bare
-    assert common.locale_instance_text(of({"locale": "Group.monoid", "instantiations": []}), M.print_name) == "Group.monoid"
-    k = of({"locale": "A", "qualifier": "is", "instantiations": [{"name": "open", "term": "m"}]})
-    assert common.locale_instance_text(k, marked) == "<is>: <A> where <open> = <m>"
-    assert common.locale_instance_text(k, M.print_name) == "is: A where open = m"
-    dotted = of({"locale": "Group.monoid", "instantiations": [{"name": "G", "term": "G"}]})
-    assert common.locale_instance_text(dotted, marked) == "Group.monoid where <G> = <G>"     # one token: bare
-    padded = of({"locale": " semigroup\n", "qualifier": " S ", "instantiations": [{"name": " f ", "term": " f\n  x "}]})
-    assert padded == common.Locale_Instance(term("semigroup"), term("S"), (common.Instantiation(term("f"), term("f x")),))
-    assert of({"locale": "semi-group", "qualifier": " ", "instantiations": []}).qualifier == term("")    # read, not judged
-    for instance in (s, p, k, padded):
-        assert of(instance.image()) == instance
-        check(instance, "imports[0]")
-    assert s.image() == {"locale": "semigroup", "qualifier": "S", "instantiations": [{"name": "f", "term": "f"}]}
-    assert p.image() == {"locale": "padic_integers", "instantiations": [{"name": "Zp", "term": "_"}, {"name": "p", "term": "p"}]}
-    assert s.wire() == ("semigroup", "S", [("f", "f")]) and p.wire() == ("padic_integers", None, [("Zp", "_"), ("p", "p")])
-    with pytest.raises(InvalidField) as e:
-        check(of({"locale": "semi-group", "instantiations": []}), "imports[0]")
-    assert str(e.value) == locale_sentence
-    with pytest.raises(InvalidField) as e:
-        check(of({"locale": "s", "qualifier": "1S", "instantiations": []}), "imports[0]")
-    assert str(e.value) == qualifier
-    check(of({"locale": "s", "qualifier": "S_", "instantiations": []}), "imports[0]")       # a qualifier may end so
-    with pytest.raises(InvalidField) as e:
-        check(of({"locale": "s", "instantiations": [{"name": "f", "term": "f"}, {"name": "g_", "term": "g"}]}), "imports[0]")
-    assert str(e.value) == name
-    with pytest.raises(InvalidField) as e:
-        check(of({"locale": "s", "instantiations": [{"name": "f", "term": "f"}, {"name": "f", "term": "g"}]}), "imports[2]")
-    assert str(e.value) == "The field `imports[2].instantiations[1].name` repeats `f`."
-
-
-def test_variable_with_syntax_holds_the_three_annotations_and_fixes_text_writes_section_4_s_example():
-    """§4: a `Mixfix`, `NoSyntax` for the authored arm, None for `syntax`
-    left out; the image keeps `{"form": "NoSyntax"}` and has no key for
-    none; the wire sends None for both; `fixes_text` with `print_name`;
-    `mixfix_of` reads the arm `NoSyntax` as none."""
+def test_variable_with_syntax_holds_an_annotation_or_none_and_fixes_text_writes_section_4_s_example():
+    """§4: a `Mixfix`, or None for `syntax` left out; the image has no key
+    for none; the wire; `fixes_text` with `print_name`; a stored
+    `{"form": "NoSyntax"}`, a form the unions no longer have, read as
+    none."""
     V = common.Variable_With_Syntax
     f = V.of_image({"name": "f", "type": "'a ⇒ 'a ⇒ 'a", "syntax": {"form": "infixl", "symbol": "⊗", "priority": 70}})
     assert f == V(IsaTerm.from_agent("f"), IsaTerm.from_agent("'a ⇒ 'a ⇒ 'a"), Infix("infixl", IsaTerm.from_agent("⊗"), 70))
-    g = V.of_image({"name": "g", "type": "", "syntax": {"form": "NoSyntax"}})
-    assert g == V(IsaTerm.from_agent("g"), None, common.NoSyntax())
+    g = V.of_image({"name": "g", "type": "", "syntax": {"form": "NoSyntax"}})       # a store written before the arm went
+    assert g == V(IsaTerm.from_agent("g"), None, None)
     h = V.of_image({"name": " h\n"})
     assert h == V(IsaTerm.from_agent("h"), None, None)
-    for v in (f, g, h):
+    for v in (f, h):
         assert V.of_image(v.image()) == v
-    assert g.image() == {"name": "g", "syntax": {"form": "NoSyntax"}} and h.image() == {"name": "h"}
+    assert g.image() == {"name": "g"} and h.image() == {"name": "h"}
     assert f.wire() == ("f", "'a \\<Rightarrow> 'a \\<Rightarrow> 'a", '(infixl "\\<otimes>" 70)')
-    assert g.wire() == ("g", None, None) and h.wire() == ("h", None, None)
+    assert h.wire() == ("h", None, None)
     assert common.fixes_text([f, g, h], M.print_name) == 'f :: "\'a ⇒ \'a ⇒ \'a" (infixl "⊗" 70) and g and h'
     assert common.fixes_text([f], IsaTerm.to_unicode) == 'f :: \'a ⇒ \'a ⇒ \'a (infixl "⊗" 70)'
     assert common.fixes_text([h], marked) == "<h>" and common.fixes_text([], str) == ""
-    assert common.mixfix_of({"form": "NoSyntax"}) is None
     for defs, name in ((common.MIXFIX_DEFS, "Mixfix"), (common.TYPE_MIXFIX_DEFS, "TypeMixfix")):
-        assert defs[name]["anyOf"][-1]["properties"]["form"]["enum"] == ["NoSyntax"]       # the shared last arm
+        assert all(arm["properties"]["form"]["enum"] != ["NoSyntax"] for arm in defs[name]["anyOf"])
 
 
 # --- TAT_Mixfix (§4), on a raw ML process of the heap the plugin runs on: the structure's file from source
 
 TAT_MIXFIX_ML = ROOT / "Isabelle_Std" / "ML" / "TAT_Mixfix.ML"
-
-ARM_FORMS = [                                       # every form of `MIXFIX_DEFS`, priorities given and not, `NoSyntax` too
-    {"form": "infixr", "symbol": "#", "priority": 65}, {"form": "infix", "symbol": "+", "priority": 0},
-    {"form": "infixl", "symbol": "⊗", "priority": 70}, {"form": "binder", "symbol": "∀", "priority": 10},
-    {"form": "mixfix", "template": "⟨_, _⟩"},
-    {"form": "mixfix", "template": "_ ! _", "argument_priorities": [100, 101], "priority": 100},
-    {"form": "mixfix", "template": "_⇩⊥", "argument_priorities": [21]}, {"form": "mixfix", "template": "_!", "priority": 999},
-    {"form": "mixfix", "template": "_", "argument_priorities": [0], "priority": 0}, {"form": "NoSyntax"}]
-ARM_NONE = ['(binder "\\<forall>" [5] 10)', "(structure)"]           # the forms `MIXFIX_DEFS` leaves out: none
-
-ARM_CASES = r"""
-  val ctxt = Proof_Context.init_global (Context.the_theory (Context.the_generic_context ()));
-  fun show NONE = "NONE"
-    | show (SOME (form, text, ps, p)) =
-        form ^ " " ^ quote text ^ " " ^ (case ps of NONE => "-" | SOME ps => "[" ^ commas (map string_of_int ps) ^ "]")
-        ^ " " ^ (case p of NONE => "-" | SOME p => string_of_int p);
-  fun arm (i, text) = writeln ("ARM " ^ string_of_int i ^ ": " ^ show (TAT_Mixfix.arm_of (TAT_Mixfix.read ctxt text)));
-  val _ = List.app arm [%s];
-  val _ = writeln "ARM DONE";
-"""
-
-
-async def test_tat_mixfix_arm_of_is_the_converse_of_read_for_every_form(std_harness, tmp_path):
-    """§4: for every form of `MIXFIX_DEFS`, `arm_of` of the annotation
-    `read` gives for `mixfix_wire`'s text — none for `NoSyntax`, `NoSyn` —
-    is the arm itself, read back by `mixfix_of_wire` — so `mixfix_wire` of
-    that arm is the text `read` took, and `read` of it the same annotation
-    —; a structure and a binder with a body priority of its own are none."""
-    arms = [common.mixfix_of(raw) for raw in ARM_FORMS]
-    texts = [common.mixfix_wire(a) for a in arms]
-
-    def option(text):
-        return "NONE" if text is None else f"SOME {ml_string(text)}"
-    listed = ", ".join(f"({i}, {option(t)})" for i, t in enumerate([*texts, *ARM_NONE]))
-    cases = tmp_path / "arm_cases.ML"
-    cases.write_text(ARM_CASES % listed)
-    files = ", ".join(ml_string(f) for f in [str(TAT_MIXFIX_ML), str(cases)])
-    r = await ml_process(std_harness, f"val _ = in_theory thy0 [{files}];",
-                         logic="Minilang_AoA", base="Minilang_AoA.Minilang_AoA")
-    lines = r.stdout.splitlines()
-    assert r.returncode == 0 and "ARM DONE" in lines, (r.stdout[-3000:], r.stderr[-3000:])
-    shown = {int(m[1]): m[2] for m in (re.fullmatch(r"ARM (\d+): (.*)", line) for line in lines) if m}
-    pattern = re.compile(r'(\S+) "(.*)" (-|\[[^\]]*\]) (-|\d+)')
-    for i, (raw, arm) in enumerate(zip(ARM_FORMS, arms)):
-        if shown[i] == "NONE":
-            wire = None
-        else:
-            m = pattern.fullmatch(shown[i])
-            assert m is not None, shown[i]
-            form, text, ps, p = m.groups()
-            wire = (form, text, None if ps == "-" else [int(n) for n in ps[1:-1].split(",") if n.strip()],
-                    None if p == "-" else int(p))
-        assert common.mixfix_of_wire(wire) == arm, (raw, shown[i])
-    assert [shown[len(arms) + i] for i in range(len(ARM_NONE))] == ["NONE", "NONE"]
-
 
 READ_TEXT_CASES = BUILD_READER + r"""
   val thy = Context.the_theory (Context.the_generic_context ());

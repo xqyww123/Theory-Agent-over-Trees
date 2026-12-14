@@ -105,7 +105,7 @@ The argument `action` must be one of `append`, `insert_before`, `insert_after`, 
 The argument `constructs` must not be empty.
 The argument `constructs` must not be nested deeper than 100 levels.
 The field `types` must not be empty.
-The field `types[0].constructors[1].syntax.form` must be one of `infix`, `infixl`, `infixr`, `binder`, `mixfix`, `NoSyntax`.
+The field `types[0].constructors[1].syntax.form` must be one of `infix`, `infixl`, `infixr`, `binder`, `mixfix`.
 The field `types[0].constructors[1].syntax.priority` must be a 64-bit integer.
 The field `english` cannot hold Isabelle's internal markup (U+0005 or U+0006).
 The argument `node_id` cannot hold Isabelle's internal markup (U+0005 or U+0006).
@@ -144,10 +144,10 @@ with `and`, a comma between all but the last two (MODULE_STRUCTURE
 framework's check), against the theory name's grammar (`Theory.gen`'s
 check), against the session name's (`Session.gen`'s check), and
 against the fact name's, the type name's, the constant name's and the
-locale name's — a plugin node's own name, checked by its class's `gen`
+concept name's — a plugin node's own name, checked by its class's `gen`
 against the id grammar without hyphens (node_classes/COMMON.md §5; the
 class's document, §4); `grammar` selects the rendering, the fact
-name's, the type name's, the constant name's and the locale name's
+name's, the type name's, the constant name's and the concept name's
 sharing one text:
 
 ```
@@ -157,7 +157,7 @@ sharing one text:
 `rev-length` is not a valid fact name: a fact name starts with a letter and continues with letters, digits, underscores and primes ('), and does not end with an underscore.
 `my-list` is not a valid type name: a type name starts with a letter and continues with letters, digits, underscores and primes ('), and does not end with an underscore.
 `dl-rev` is not a valid constant name: a constant name starts with a letter and continues with letters, digits, underscores and primes ('), and does not end with an underscore.
-`idempotent-semigroup` is not a valid locale name: a locale name starts with a letter and continues with letters, digits, underscores and primes ('), and does not end with an underscore.
+`ordered-group` is not a valid concept name: a concept name starts with a letter and continues with letters, digits, underscores and primes ('), and does not end with an underscore.
 ```
 
 `DuplicateName` — two siblings would share an id component

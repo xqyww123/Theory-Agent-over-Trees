@@ -126,7 +126,7 @@ def test_gen_refuses_as_section_4_says():
     e = refused(f, x, [definition({"type_name": "list", "constructors": [
         {"name": "Nil"}, {"name": "Cons", "syntax": {"form": "infixr", "symbol": "#", "priority": 2**64}}]})], InvalidField)
     assert str(e) == "At `constructs[0]`: " + bound and e.field == "types[0].constructors[1].syntax.priority"
-    [form] = [line for line in fenced_lines(DOCS / "RENDER_BASELINES.md", "2.") if line.endswith("`mixfix`, `NoSyntax`.")]
+    [form] = [line for line in fenced_lines(DOCS / "RENDER_BASELINES.md", "2.") if line.endswith("`binder`, `mixfix`.")]
     e = refused(f, x, [definition({"type_name": "list", "constructors": [
         {"name": "Nil"}, {"name": "Cons", "syntax": {"form": "postfix", "symbol": "#"}}]})], InvalidField)
     assert str(e) == "At `constructs[0]`: " + form and e.field == "types[0].constructors[1].syntax.form"
