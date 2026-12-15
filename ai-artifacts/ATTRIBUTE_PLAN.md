@@ -778,10 +778,14 @@ sentences of O3 and O10 that D20 does not touch are settled. The lookup is QUERY
     2026-12-10 11:02:41: 「可以请 concept B1 在 contrib/concept 里写第 1 件的那个导出函数，但最好等我们的
     方案都基本定下来了再去问」): which attribute to write (O2), asked only of a lemma whose conclusion
     is a concept fact; the check of D14 (O10). Asked on 2026-12-13, after the two reviews; their
-    names are to come from it. It answered the same day: both come after its current work; when
-    it writes the first it settles with the owner in its session; for the second it checks
-    whether the code is its or the session concept B2's, and tells this session whom to ask. The
-    rules bound to a proposition are the lookup's, the session "TAT query"'s to ask.
+    names are to come from it. Both are concept B1's, the second too, as it reads the search,
+    whose code concept B1 keeps (its answer of 2026-12-15). Neither is started. They come right
+    after its part d step 3 is committed, before steps 4 and 5 (the owner in that session,
+    2026-12-15 09:24:17, chose 「第 3 步后先做 TAT (推荐)」): step 3 changes what the first
+    answers, `[concept_extraction]` taking forward-use rules such as `group (prod ?G ?H) ⟹
+    group ?G`. Concept B1 sends the names and signatures for this session's agreement before it
+    writes the code. The rules bound to a proposition are the lookup's, the session "TAT
+    query"'s to ask.
   - Of the session "extended cong": what `Simplifier.rule_kind` answers for a rule of a relation not
     registered, the change of D16 with the session "relation entailment", and the pickup of `[simp]`
     statements at a registration: done (F19, O11). So is the function that reads a relation's text
