@@ -675,6 +675,53 @@ def test_an_amend_asks_the_callers_context_to_hold_the_nodes_fields():
     amend(other, "t_z")
 
 
+# --- a notice the last run left already (PRINT.md §4) -----------------------
+
+class Noted_T(T):
+    """Its run leaves the status `LEAVES` holds under its name."""
+    LEAVES: dict[str, M.EvaluationStatus] = {}
+
+    async def _eval_opr(self):
+        await super()._eval_opr()
+        return self.LEAVES[self.name]
+
+
+def test_a_notice_shows_again_when_it_differs_from_the_last_runs_and_an_error_after_every_run():
+    """PRINT.md §4: an early node amended, every node after it runs again,
+    and the quickview writes the notices that changed and the errors, the
+    replacement's notice among them; an agent that never saw a notice is
+    shown it; `recall` writes it whole; a compaction shows all again."""
+    says = lambda kind, text: kind((IsaTerm.from_agent(text),))   # noqa: E731
+    Noted_T.LEAVES = {n: says(M.Ready, f"about {n}") for n in "abcd"}
+    kinds = {"t": Noted_T, "block": Block}
+    f = forest(kinds)
+    thy = add(f, Block(f, slot(), "Theory"))
+    for n in "abcd":
+        add(thy, Noted_T(thy, slot(), n))
+    tools = {t.name: t for t in mcp.tools(f, loaded(kinds))}
+    me, other = stand_ins.agent(f.conversation), stand_ins.agent(f.conversation, "a9f3c2d1e4b5", False)
+    shown = lambda lines: [line.strip() for line in lines if "about" in line]   # noqa: E731
+
+    def amended(caller=me):
+        holding(caller, f.resolve("t_a"))
+        out = call(tools["edit"], caller, action="amend", target_id="t_a", constructs=[t("a")], evaluate=False)
+        assert shown(out) == []                                   # nothing has run
+        return shown(call(tools["evaluate_to"], caller, node_id="t_d"))
+    every = ["about a", "about b", "about c", "about d"]
+    assert shown(call(tools["evaluate_to"], me, node_id="t_d")) == every
+    assert amended() == ["about a"]                               # the replacement is new; the rest say the same
+    Noted_T.LEAVES["b"] = says(M.Ready, "about b, anew")
+    Noted_T.LEAVES["d"] = says(M.CannotEvaluate, "about d, broken")
+    assert amended() == ["about a", "about b, anew", "about d, broken"]
+    assert amended() == ["about a", "about d, broken"]            # an error after every run
+    Noted_T.LEAVES["d"] = says(M.Ready, "about d")
+    assert amended() == ["about a", "about d"]                    # the last run left the error
+    assert amended(other) == ["about a", "about b, anew", "about c", "about d"]
+    assert shown(call(tools["recall"], me, node_id="t_c")) == ["about c"]
+    me.seen.clear()                                               # a compaction
+    assert amended() == ["about a", "about b, anew", "about c", "about d"]
+
+
 def test_the_quickview_prints_what_a_call_added_whole_and_no_deeper_than_its_depth():
     """PRINT.md §5's table: every node of an `edit`'s batch and all under
     it (-1); the moved node's subtree (-1); a deleted node's parent with

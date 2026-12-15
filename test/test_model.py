@@ -548,10 +548,10 @@ def test_on_invalidated_sees_both_fields_written():
                     ("B", "ending", [NE, NE], (NE, NE))]
 
 
-def test_a_status_write_forgets_the_operations_seen_key_for_every_agent():
-    """`Conversation.forget` (PRINT.md §4): every write of an operation's
-    status removes the seen set's key for its messages from every agent's
-    set; an operation the guard leaves unwritten keeps its key."""
+def test_a_first_run_forgets_the_operations_seen_key_for_every_agent():
+    """`Conversation.forget` (PRINT.md §4): an operation's first run
+    removes the seen set's key for its messages from every agent's set; an
+    operation that did not run keeps its key."""
     f, thy, sec, t1, t2, t3, t4 = build()
     agents = [stand_ins.agent(f.conversation), stand_ins.agent(f.conversation, "a9f3", main=False)]
     kept = {(sec.identity, "ending"), (t3.identity, None)}

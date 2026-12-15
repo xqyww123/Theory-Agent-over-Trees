@@ -272,7 +272,7 @@ neither class's. `Session` runs no operation, so it has no messages;
 `Theory`'s two operations' messages are the framework's to write, from
 the status values, in every mode but the briefing — under `Error:` for
 a `CannotEvaluate` and `Notice:` for a `Ready`, whole under `Recall`
-below depth 2, once per run elsewhere (PRINT.md §3, §4); `Theory`'s
+below depth 2, elsewhere while the agent has not seen them (PRINT.md §3, §4); `Theory`'s
 `print_fields` writes its fields alone.
 
 | mode | `Session` | `Theory` |

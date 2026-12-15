@@ -374,9 +374,8 @@ Multiplication in a commutative group commutes
 The evaluation's messages are the framework's to print (PRINT.md
 §3–§4): after the statement, as an `Error:` block while the node is an
 obstacle and as a `Notice:` block when a `Ready` carries messages;
-whole under `Recall` at depth 0 and 1, elsewhere once per run, through
-the seen set, whose keys the framework keeps and discards at every
-status write.
+whole under `Recall` at depth 0 and 1, elsewhere while the agent has
+not seen them.
 
 The jobs' blocks are `Proof_Obligation`'s (COMMON.md §3). A pending
 question is never printed here; the tag on the line sends the agent to `check_construct`, after

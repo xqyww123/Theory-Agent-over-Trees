@@ -258,7 +258,8 @@ exactly while the status it left stands: an invalidation replaces the
 value and the messages go with it, a rerun brings its own, so an
 operation that is `not_evaluated`, or given `ready` without running,
 shows none. The messages are written whole under `Recall` below depth 2,
-once per run (§4) elsewhere, never in `Briefing`. A class writes no
+elsewhere only while the agent has not seen them (§4), never in
+`Briefing`. A class writes no
 messages of its own in `print_fields`; what it has to say about a run it
 returns on the status (ARCHITECTURE §6.2).
 
@@ -271,9 +272,15 @@ writing the thing it adds a key of its own choosing, and before writing
 it checks; `Conversation.forget(key)` removes a key from every agent's
 set. The framework keys each own operation's messages (§3)
 `(identity, "beginning")` and `(identity, "ending")` on a nesting node
-and `(identity, None)` on a leaf, and the status setter discards the key
-at every write, so a run's messages show again after every run,
-identical or not. It keys a node's authored fields `(identity,
+and `(identity, None)` on a leaf. An `Error:` shows again after every
+run. A `Notice:` shows again only when it differs from what the
+operation's last run left: when an early node changes, the nodes after
+it run again, and most of them report what they reported before. The
+status setter does this: it discards the key when a run leaves a
+`CannotEvaluate`, or a `Ready` that is not equal to the status the
+operation's last run left. An invalidation is no run. A node an amend
+built has no last run, so its first notice shows. The framework keys a
+node's authored fields `(identity,
 "fields")`: they are in the agent's context (below). Those four keys
 are the framework's, and so is every
 key under the forest root's identity, `Forest.ROOT_IDENTITY`: `(0,

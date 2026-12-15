@@ -2039,8 +2039,8 @@ def build_block(cls, kind):
 
 def test_a_child_edit_leaves_the_jobs_of_a_block_whose_jobs_read_its_beginning():
     """§3.1–§3.3: on a block whose `job_operation` is its beginning, a child
-    insert writes the ending — the stored entry, the seen set's key
-    forgotten, the walk's store, logged and told to `on_invalidated` — and
+    insert writes the ending — the stored entry, the seen set's key kept
+    (PRINT.md §4), the walk's store, logged and told to `on_invalidated` — and
     leaves the running construction, the settled evaluation job and the
     stored `PASSED` check in place; `can_start()` holds with the ending
     not evaluated; an insert before the block, which writes the beginning,
@@ -2057,7 +2057,7 @@ def test_a_child_edit_leaves_the_jobs_of_a_block_whose_jobs_read_its_beginning()
         await locked(f, edit.insert(q, 1, [{"kind": "t", "name": "C2"}]))
         assert job.outcome is RUNNING and records("construction_cancelled") == []
         assert tm.st(q) == (READY, M.NOT_EVALUATED) and q.last_evaluation_statuses() == (READY, M.NOT_EVALUATED)
-        assert q.consumed_end is tm.NOT_RUN and (q.identity, "ending") not in me.seen   # told; the key forgotten
+        assert q.consumed_end is tm.NOT_RUN and (q.identity, "ending") in me.seen   # told; the key kept
         written = [r["data"] for r in stand_ins.records("evaluation")
                    if r["event"] == "operation" and r["data"]["node"] == f.full_id(q)]
         assert (written[-1]["operation"], written[-1]["status"]) == ("ending", "not_evaluated")

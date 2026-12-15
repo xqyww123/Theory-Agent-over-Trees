@@ -696,7 +696,7 @@ def test_a_message_shown_to_one_agent_is_shown_again_to_another_and_forget_reach
 def rerun(x, operation):
     """Rerun one operation of `x` as the walk does: the hook, then its
     setter, which writes the status the run left and discards the seen
-    set's key (PRINT.md §4)."""
+    set's key where the messages show again (PRINT.md §4)."""
     import asyncio
 
     async def go():
@@ -708,7 +708,7 @@ def rerun(x, operation):
     asyncio.run(go())
 
 
-def test_a_rerun_of_the_ending_shows_its_messages_again(monkeypatch):
+def test_a_rerun_of_the_ending_shows_its_error_again(monkeypatch):
     f, a, x = failing_theory()
     x.evaluation_status_beginning = READY
     x.evaluation_status_ending = failing("end broke")
@@ -726,7 +726,7 @@ def test_a_rerun_of_the_ending_shows_its_messages_again(monkeypatch):
     assert render(f, f, focus(x))[-4:] == ["  Error:", "    end broke", "  declarations:", empty("theory_X", 2)]
 
 
-def test_a_rerun_shows_the_messages_again_identical_or_not(monkeypatch):
+def test_a_rerun_shows_an_error_again_though_it_is_the_same(monkeypatch):
     f, a, x = failing_theory()
     render(f, f, focus(x))
     assert (x.identity, "beginning") in agent(f).seen

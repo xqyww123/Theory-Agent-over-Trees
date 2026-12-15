@@ -57,7 +57,7 @@ renders the root in `Recall` like any other node.
 
 An evaluation's messages follow the framework's rule (PRINT.md §3, §4),
 `Error:` and `Notice:` blocks alike: an operation's messages are written whole at depths 0 and 1, whatever the seen set
-holds, and once per run at depths 2 and 3. Every rendering records what
+holds, and at depths 2 and 3 only while the agent has not seen them. Every rendering records what
 it writes into the seen set, a `recall` included, so the quickview after
 a `recall` does not repeat a message the `recall` showed, nor the fields
 of a node the `recall` showed at depths 0 to 2 (PRINT.md §4).

@@ -574,8 +574,8 @@ child, at `depth >= 1`, it writes the child's line without the dash and
 the child's body at the same indent. The seen set (PRINT.md §4) is each
 agent's, `Agent.seen: set[Key]` with `Key = tuple[int, str | None]`;
 `Conversation.forget(key)` removes a key from every agent's set, which is
-how the status setter discards an operation's message keys at every
-write (COMPILATION.md §4) and an amend a node's fields' key, and a
+how the status setter discards an operation's message key when a run
+left messages to show again (PRINT.md §4) and an amend a node's fields' key, and a
 compaction clears the compacted agent's set alone (CONSTRUCT_INTERACTION
 §6). `Conversation.remember(agent, key)` adds a key to one agent's set
 outside a rendering — the edit's commit, the background line — and
@@ -791,7 +791,10 @@ unwritten — never on a rewrite; a loaded forest's
 instant statuses are all `NOT_EVALUATED`, its stored ones what the last
 run left. Each setter writes the instant status
 and its stored status, and is a plain method (COMPILATION.md §4); it also
-discards the seen set's keys for the operation's messages, adds the
+discards the seen set's key for the operation's messages when they are
+to show again (PRINT.md §4), which it judges by `_last_run_statuses`,
+what each operation's last run left, kept when the operation is
+invalidated and never stored; it adds the
 node to the walk's `stored` (below), and writes the `evaluation` log
 event `operation` (LOGGING.md §4) — for which it takes one argument
 besides the status: how long the evaluation hook ran, or `None` when no

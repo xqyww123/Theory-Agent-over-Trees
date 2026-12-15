@@ -481,10 +481,17 @@ class Node(ABC):
     # last given; one framework row, restored at load (`Forest._load_subtree`).
     _last_evaluation_statuses: list[EvaluationStatus]
 
+    # What each own operation's last run, or its refusal, left, in the same
+    # order, kept when the operation is invalidated (PRINT.md §4);
+    # `not_evaluated` before the first.  Never stored: the seen sets a
+    # restart empties are all it serves.
+    _last_run_statuses: list[EvaluationStatus]
+
     def __init__(self, parent: NonLeaf_Node | None, state: Isar_State_Slot):
         self.parent = parent
         self.state = state
         self._last_evaluation_statuses = [NOT_EVALUATED for _ in self._operation_names()]
+        self._last_run_statuses = list(self._last_evaluation_statuses)
         job_class = type(self).construction_job_class
         self._construction_job = job_class(self) if job_class is not None else None
         self._evaluation_job: Evaluation_Job | None = None
@@ -533,8 +540,8 @@ class Node(ABC):
                  duration: float | None) -> None:
         """What every setter ends on, the instant status of operation `index`
         assigned (COMPILATION.md §4): the stored entry, the seen set's key
-        of the operation's messages, the walk's store, and the `operation`
-        record (LOGGING.md §4) — `duration` is how long the evaluation hook
+        of the operation's messages (`_forget_messages`), the walk's store,
+        and the `operation` record (LOGGING.md §4) — `duration` is how long the evaluation hook
         ran, None when no run produced the write; when the node's jobs
         depend on the operation, the node's evaluation job dropped, the
         stored check cleared when the stored status leaves `Ready`
@@ -546,7 +553,7 @@ class Node(ABC):
         self._last_evaluation_statuses[index] = new
         operation = self._operation_names()[index]
         forest = self.forest()
-        forest.conversation.forget((self.identity, operation))
+        self._forget_messages(index, new)
         ev.stored.add(self)
         jobs_depend = self._jobs_depend_on(index)     # another operation's write leaves the jobs alone
         if jobs_depend:
@@ -568,6 +575,16 @@ class Node(ABC):
         job = self.job()
         if jobs_depend and job is not None and job.outcome is RUNNING:
             _completed(job._on_context_change)
+
+    def _forget_messages(self, index: int, new: EvaluationStatus) -> None:
+        """Operation `index` left `new`: its messages are shown again to
+        every agent, but for the notice its last run left already
+        (PRINT.md §4).  An invalidation shows nothing and changes nothing."""
+        if new is NOT_EVALUATED:
+            return
+        if not isinstance(new, Ready) or new != self._last_run_statuses[index]:
+            self.forest().conversation.forget((self.identity, self._operation_names()[index]))
+        self._last_run_statuses[index] = new
 
     def id_component(self) -> Id_Component:
         """The node's one component of an id, `<kind>_<name>`
@@ -1145,8 +1162,8 @@ class Node(ABC):
         """The framework's (PRINT.md §3): each own operation's messages, one
         block headed `Error:` under a `CannotEvaluate` and `Notice:` under
         a `Ready`, every message of the status under it — whole under
-        `recall` below depth 2, once per run elsewhere (the agent's seen
-        set, §4), never in the briefing.  Answers whether it wrote a
+        `recall` below depth 2, elsewhere while the agent has not seen
+        them (§4), never in the briefing.  Answers whether it wrote a
         block."""
         if mode is BRIEFING:
             return False
@@ -1876,8 +1893,8 @@ class Conversation:
     agents: dict[str, Agent] = field(default_factory=dict)
 
     def forget(self, key: Key) -> None:
-        """Remove a key from every agent's seen set: the status setter's, at
-        every write of the operation the key names (COMPILATION.md §4); an
+        """Remove a key from every agent's seen set: the status setter's,
+        when the operation the key names left messages to show again; an
         amend's, for the replacement's fields (PRINT.md §4)."""
         for agent in self.agents.values():
             agent.seen.discard(key)

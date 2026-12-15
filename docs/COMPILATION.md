@@ -977,9 +977,9 @@ operation's messages with `print_error`'s block, under the header
 `Error:` for a `CannotEvaluate` and `Notice:` for a `Ready` *(decided)*.
 The mark is PRINT.md §1's table unchanged, and each block follows its
 operation's status, not the line's words (PRINT.md §1). The seen set's keys for an
-operation's messages are the framework's, discarded by the setter at
-every write (below), so that PRINT.md §4's rule stands: a run's
-messages show again after every run, identical or not.
+operation's messages are the framework's, discarded by the setter
+(below) by PRINT.md §4's rule: an error shows again after every run, a
+notice only when it differs from what the last run left *(decided)*.
 
 **The setter.** Every status write goes through one setter per
 operation (`Leaf._set_status`, `StdBlock._set_beginning`,
@@ -999,7 +999,8 @@ through `_on_context_change` — fired through `_completed` as
 (EXCEPTIONS.md §1) — drops the attached evaluation job, and clears the
 node's stored check when the stored status leaves `Ready` (below;
 CONSTRUCT_INTERACTION §3.2, §3.3) *(decided)*. It discards
-the seen set's keys for the operation's messages, and adds the node to
+the seen set's key for the operation's messages when they are to show
+again (PRINT.md §4), and adds the node to
 the set of nodes the walk stores at the tree's end (below)
 *(decided)*. It also writes the operation's `evaluation` log record,
 given how long the evaluation hook ran, or `None` when none ran
