@@ -34,11 +34,10 @@ What the code waits for.
   B2. The framework's line part (D18) comes with its first user.
 - `concept_rule` and `cong_rule` need besides: an Isabelle that has the concept mechanism and
   extended cong (the concept private tree has extended cong as its base since 2026-12-11; extended
-  cong's changes reach it through the merge chain: 1864d51 is in, 51cb67c and b1dcbbe, which
-  `cong_rule` needs, are to come), and the functions asked of the session concept B1 (O9).
-  `simp` needs none of these.
-- The marks of an axiom wait for the `concept` node as well, and for `declare'` to pass the
-  axiom's name (CONCEPT_NODE_PLAN.md §3).
+  cong's changes reach it through the merge chain: 51cb67c and b1dcbbe, which `cong_rule`
+  needs, are in since a77ad6d), and the functions asked of the session concept B1 (O9). `simp`
+  needs none of these.
+- The marks of an axiom wait for the `concept` node as well (CONCEPT_NODE_PLAN.md §3).
 
 Marks. **Decided**: the owner's ruling, with their words and the time (UTC, read in the transcript,
 queued messages included). **This session's**: a decision of the implementation, made under the owner's
@@ -336,8 +335,8 @@ to take one away (`declare foo [simp]`, `[simp del]`): TAT has no `declare` (nod
     `declare'` (F28).
   - An axiom `equivp t` marked `cong_rule` gets `[simplifier_relation "t"]` from TAT, as a lemma
     does (D20), in the concept's one declaration (B8). The header's attributes take effect in
-    its order. The order of its axioms is free, as that of lemmas is (D20, "Order"); F28's run
-    of an axiom that mixes two relations of the concept's own before 51cb67c refused one order.
+    its order. The order of its axioms is free, as that of lemmas is (D20, "Order"), also for an
+    axiom that mixes two relations of the concept's own (run, F28).
   - The item of `assumes` refers to the one `Attributes`, the marks written in place in it, and
     `concept_rule` on an axiom is ignored without a word; the description of `concept_rule` says
     so (the owner in the session "TAT concept", 2026-12-14 10:30:37, after seeing every
@@ -578,9 +577,8 @@ which is CONCEPT_NODE_PLAN.md's.
     attribute is evaluated, what to append after the written attributes. TAT's function is
     called there for an axiom marked `cong_rule`, found by the axiom's name, as on a lemma, at
     every evaluation; `cong "R"` is not written in the binding. An axiom without the mark is
-    answered nothing. `declare'` is to pass the axiom's name: asked of concept A1 by the session
-    "TAT concept" on 2026-12-14; in concept A1's working copy, to be committed after its code
-    review. The answer is recorded in the `concept` node's
+    answered nothing. `declare'` gives the callback the axiom's name (`contrib/concept` ef24902,
+    asked of concept A1 by the session "TAT concept" on 2026-12-14). The answer is recorded in the `concept` node's
     `rule_attributes`, one entry per axiom, for the file alone (D19).
   - What Isabelle refuses of the registration is the node's refusal with Isabelle's messages
     (B4): a relation of no registrable shape (F24), a relation that is not the statement's
@@ -603,8 +601,8 @@ premise of a `lemma`: it acts in that lemma's proof alone. `concept_instance`: n
 
 ## 5. Open
 
-What waits for the owner: nothing. What waits for other sessions: the functions of concept B1,
-`declare'` passing the axiom's name, and concept A1's run on 51cb67c (O9). The
+What waits for the owner: nothing. What waits for other sessions: the functions of concept B1
+(O9). The
 implementation waits for TAT on Isabelle2026 (the head of this plan). The
 sentences of O3 and O10 that D20 does not touch are settled. The lookup is QUERY_TOOLS_PLAN.md's
 (O10).
@@ -814,8 +812,7 @@ sentences of O3 and O10 that D20 does not touch are settled. The lookup is QUERY
     "equivp eq"` before and after the congruence axioms; an axiom `eqA x x' ⟹ eqB (f x) (f x')`
     marked `[cong "eqB"]` with eqA's `equivp` axiom before and after it, to run again if O18
     point 1 is built; the header through `declare'` with a test callback. Answered the same day
-    (F28). The mixed case is to run again once the session B3 has merged 51cb67c into the
-    concept tree; asked 2026-12-15.
+    (F28). Run again on the tree with 51cb67c on 2026-12-15 (F28).
   - The concept design's common file `MLML/ai-artifacts/CONCEPT_DESIGN_INDEX.md` 7.4 names the
     mark `reasoning_rule` and has it write extended cong's attributes; both are out of date (D20,
     D21). Not this session's file.
@@ -1174,8 +1171,9 @@ sentences of O3 and O10 that D20 does not touch are settled. The lookup is QUERY
     `f_cong`: declared, and `simp` proves `eqA a a' ⟹ eqB (f a) (f a')` in the three places. After
     it: the concept is refused with ``Bad congruence rule: the argument x' of the right-hand side
     must be the argument x of the left-hand side, or the result of a rewriting of x:``, which
-    does not name `eqA`. Since 51cb67c a declaration reads that premise by its shape (D20,
-    "Order"); to run again on a concept tree that has it (O9).
+    does not name `eqA`. Run again on the concept tree a77ad6d, which has extended cong
+    51cb67c and b1dcbbe, `contrib/concept` 1ab742c (2026-12-15): in either order declared, and
+    `simp` proves it in the three places (D20, "Order"). The other runs unchanged.
   - F27's header through `declare'`, `eq_equiv` written without the attribute and a test
     callback adding `simplifier_relation` where the conclusion is `equivp _`: asked of
     `eq_equiv` alone, declared, the relation used, in either order. The propositions reach the
