@@ -40,7 +40,7 @@ from isabelle_theory_agent.exceptions import (
     MalformedRawAST, MissingField, MoveBesideItself, MoveIntoOwnSubtree, NodeNotFound, NoQuestionPending,
     ProtectedNode, RawASTError, TAT_Error, TAT_InternalError, UnexpectedField)
 from isabelle_theory_agent.mcp_server import Codex_Server, With_Trailer
-from isabelle_theory_agent.model import EMPTY_NODE, FIELDS, NOT_EVALUATED
+from isabelle_theory_agent.model import EMPTY_NODE, FIELDS, NOT_EVALUATED, QUICKVIEW
 from test_model import CANNOT_EVALUATE, READY
 
 
@@ -673,6 +673,24 @@ def test_an_amend_asks_the_callers_context_to_hold_the_nodes_fields():
     refused_for(other, "t_c")
     call(tools["edit"], other, action="append", target_id="block_Theory", constructs=[t("z")], evaluate=False)
     amend(other, "t_z")
+
+
+def test_a_quickview_of_a_part_of_the_fields_does_not_let_the_agent_amend(monkeypatch):
+    """PRINT.md §4: an amend after a quickview that showed a part of the
+    node's fields is refused, after a `recall` it passes; it forgets
+    what the other agent was shown, whose next quickview shows the
+    replacement's part."""
+    f, thy, sec, c, tools, me, other = fielded()
+    amend = lambda: call(tools["edit"], me, action="amend", target_id="t_c", constructs=[t("c")], evaluate=False)   # noqa: E731
+    look = lambda caller: has_fields(call(tools["evaluate_to"], caller, node_id="t_c"))   # noqa: E731
+    monkeypatch.setattr(Fielded_T, "whole", False)
+    assert look(me) == ["t_c"] and look(other) == ["t_c"] and look(other) == []
+    with pytest.raises(FieldsNotSeen):
+        amend()
+    call(tools["recall"], me, node_id="t_c")
+    amend()
+    assert (c.identity, QUICKVIEW) not in other.seen
+    assert look(other) == ["t_c"] and look(me) == []              # `me` sent the fields itself
 
 
 # --- a notice the last run left already (PRINT.md §4) -----------------------

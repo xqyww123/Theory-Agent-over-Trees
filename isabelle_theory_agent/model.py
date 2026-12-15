@@ -286,6 +286,7 @@ PrintMode = Out_Focus | Briefing | Relative_Focus | Recall
 INDENT = "  "                            # one level
 LAST_PRINTED_DEPTH = 3                   # under `Recall`: the level below the grandchildren (PRINT.md §2)
 FIELDS = "fields"                        # the seen set's key `(identity, FIELDS)`: the node's authored fields (PRINT.md §4)
+QUICKVIEW = "quickview"                  # ... and `(identity, QUICKVIEW)`: the part of them a quickview's focus showed
 
 
 def _shows_children(mode: PrintMode, depth: int) -> bool:
@@ -981,8 +982,10 @@ class Node(ABC):
         keyed = False
         if self._shows_fields(mode):
             keyed = self.print_fields(below, out, mode, depth)
-            if not (mode is RECALL and depth == LAST_PRINTED_DEPTH):
+            if self.shows_every_field(mode, depth):
                 forest.agent.seen.add((self.identity, FIELDS))
+            elif mode is not RECALL:
+                forest.agent.seen.add((self.identity, QUICKVIEW))
         keyed |= self._print_messages(below, out, mode, depth)
         self._print_owing_line(below, out, mode, depth)
         self._print_construct_line(below, out, mode, depth)
@@ -1006,13 +1009,13 @@ class Node(ABC):
     @final
     def _shows_fields(self, mode: PrintMode) -> bool:
         """Whether `print_fields` is called (PRINT.md §2): under `Recall`,
-        and at a quickview's focus whose authored fields are not in the
-        agent's context — its key `(identity, FIELDS)` not in the seen set
-        (§4); never in the briefing, out of focus or on the path."""
+        and at a quickview's focus of which the agent has seen neither the
+        authored fields nor an earlier quickview's print (§4); never in
+        the briefing, out of focus or on the path."""
         if mode is RECALL:
             return True
         return (isinstance(mode, Relative_Focus) and self in mode.nodes
-                and (self.identity, FIELDS) not in self.forest().agent.seen)
+                and self.forest().agent.seen.isdisjoint({(self.identity, FIELDS), (self.identity, QUICKVIEW)}))
 
     @final
     def _tags(self, agent: Agent) -> list[str]:
@@ -1144,11 +1147,18 @@ class Node(ABC):
     def print_fields(self, indent: int, out: TextIO, mode: PrintMode, depth: int) -> bool:
         """The class's: its fields, one per line at `indent` — under
         `Recall`, chosen by depth; otherwise at a quickview's focus whose
-        fields the agent has not seen, every authored field an amend must
-        resend; whether a line it wrote is keyed, a `key: value` (PRINT.md
-        §2, §3).  The framework calls it only there (`_shows_fields`).
-        Nothing and false by default."""
+        fields the agent has not seen, what the class chooses to show
+        there once; whether a line it wrote is keyed, a `key: value`
+        (PRINT.md §2, §3).  The framework calls it only there
+        (`_shows_fields`).  Nothing and false by default."""
         return False
+
+    def shows_every_field(self, mode: PrintMode, depth: int) -> bool:
+        """The class's: whether what `print_fields` writes here includes
+        every authored field an amend must resend, so that the agent may
+        amend the node (PRINT.md §4).  By default, under `Recall` above
+        the last printed depth and nowhere else."""
+        return mode is RECALL and depth < LAST_PRINTED_DEPTH
 
     def children_header(self) -> str | None:
         """The class's: the phrase the framework writes, with a colon, over
@@ -2824,6 +2834,10 @@ class Session(Unchained_Node):
             print_error(indent, out, self.description, "description:")
         return True
 
+    def shows_every_field(self, mode, depth):
+        """SESSION_AND_THEORY §4: at a quickview's focus too."""
+        return mode is not RECALL or super().shows_every_field(mode, depth)
+
     def children_header(self):
         """SESSION_AND_THEORY §4: `theories`."""
         return "theories"
@@ -3031,6 +3045,10 @@ class Theory(StdBlock):
             print_error(indent, out, self.description, "description:")
         out.write(INDENT * indent + f"imports: {' '.join(self.imports)}\n")
         return True
+
+    def shows_every_field(self, mode, depth):
+        """SESSION_AND_THEORY §4: at a quickview's focus too."""
+        return mode is not RECALL or super().shows_every_field(mode, depth)
 
     def children_header(self):
         """SESSION_AND_THEORY §4: `declarations`."""

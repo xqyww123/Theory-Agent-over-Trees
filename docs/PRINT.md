@@ -21,6 +21,7 @@ PrintMode = Out_Focus | Briefing | Relative_Focus | Recall
 
 def print(self, indent: int, out: TextIO, mode: PrintMode, depth: int) -> None         # the framework's: the line, print_fields, the messages, the owing line, the line telling the agent to call `construct`, the jobs' blocks, the children header, the children, the summary
 def print_fields(self, indent: int, out: TextIO, mode: PrintMode, depth: int) -> bool  # the class's: its fields, answering whether it wrote a keyed line (§2); nothing and false by default
+def shows_every_field(self, mode: PrintMode, depth: int) -> bool                        # the class's: whether what print_fields writes there holds every field an amend must resend (§4); by default under Recall above depth 3 alone
 def children_header(self) -> str | None                                                # the class's: the phrase over its children where a keyed line stands above them (§2); None by default
 def mark(self, mode: PrintMode, depth: int) -> str                                     # the framework's default (§1); a class may override
 def caption(self, mode: PrintMode, depth: int) -> str | None                           # the class's: a short text on the line, after the id and a colon, before the mark (§1); None by default
@@ -133,7 +134,7 @@ only line it writes under `Sessions:`, sits one level in (§6).
 | --- | --- | --- |
 | `Out_Focus` | not called | none |
 | `Briefing` | not called | every child, in `Briefing` |
-| `Relative_Focus(nodes, depth)`, this node in `nodes` | called while the agent's context lacks the node's fields (§4) | `depth = 0`: every child in `Out_Focus`; otherwise every child in `Relative_Focus(the children, depth − 1)`, `-1` staying `-1` |
+| `Relative_Focus(nodes, depth)`, this node in `nodes` | called until the agent has seen the node's fields, or this print, once (§4) | `depth = 0`: every child in `Out_Focus`; otherwise every child in `Relative_Focus(the children, depth − 1)`, `-1` staying `-1` |
 | `Relative_Focus(nodes, depth)`, a node of `nodes` under this one | not called | every child that is in `nodes` or above one, in the same mode; every other child in `Out_Focus` |
 | `Recall` | called | every child in `Recall`, while `depth < 3` |
 
@@ -230,9 +231,17 @@ to write — everything at the depths its own document names, a short
 form or nothing deeper —, and at depths 0 to 2 its lines include every
 value an amend must resend, an amend rebuilding the node from the
 construct alone (MCP_SPECIFICATION §3.1). At a quickview's focus whose
-fields are not in the agent's context (§4), it writes every authored
-field an amend must resend, in a layout of its own and with anything
-more it chooses; the class tells the two apart by `mode is RECALL`.
+fields are not in the agent's context, it writes what it chooses to show
+there once, in a layout of its own: all its authored fields, a part of
+them, or nothing. The class tells the two apart by `mode is RECALL`.
+`shows_every_field(mode, depth)`, the class's too, answers whether what
+it writes there includes every authored field an amend must resend,
+which decides whether the agent may amend the node (§4). On `Node` it
+answers true under `Recall` at depths 0 to 2 and false at a focus;
+`Session` and `Theory` answer true at a focus too. A class whose
+`Recall` at depth 1 or 2 leaves such a field out answers false there,
+and at depth 0 every class answers true, since the refusal of an amend
+tells the agent to `recall` the node.
 What `Session` and `Theory` write
 is node_classes/SESSION_AND_THEORY.md §4, what `Theorem` writes
 node_classes/THEOREM.md §8.
@@ -270,7 +279,11 @@ agent the rendering is for, `Agent.seen: set[Key]` with `Key = tuple[int,
 str | None]`, reached through the forest (MODULE_STRUCTURE §4.1): after
 writing the thing it adds a key of its own choosing, and before writing
 it checks; `Conversation.forget(key)` removes a key from every agent's
-set. The framework keys each own operation's messages (§3)
+set. A key that holds the text itself makes the text show again when it
+changes. A class can so show a part of its mark once; `mark` is
+answered before `print_fields` is called, and `_shows_fields(mode)`
+tells it whether the node's fields are about to be written under the
+line. The framework keys each own operation's messages (§3)
 `(identity, "beginning")` and `(identity, "ending")` on a nesting node
 and `(identity, None)` on a leaf. An `Error:` shows again after every
 run. A `Notice:` shows again only when it differs from what the
@@ -281,8 +294,9 @@ status setter does this: it discards the key when a run leaves a
 operation's last run left. An invalidation is no run. A node an amend
 built has no last run, so its first notice shows. The framework keys a
 node's authored fields `(identity,
-"fields")`: they are in the agent's context (below). Those four keys
-are the framework's, and so is every
+"fields")`, when they are in the agent's context, and `(identity,
+"quickview")` what a focus showed when that was not all of them (below).
+Those five keys are the framework's, and so is every
 key under the forest root's identity, `Forest.ROOT_IDENTITY`: `(0,
 "background")` (CONSTRUCT_INTERACTION §5) and, per node class, `(0,
 "construct <class name>")`, the class's Python name, for the line
@@ -297,21 +311,25 @@ once the agent has seen the full one for the class. A deleted node's keys stay
 behind, harmlessly: the number of a deleted node is never handed out
 again (`store.next_identity` only grows), and an amend keeps the replaced
 node's identity on purpose (MCP_SPECIFICATION §3.1), the keys following
-it, but the fields' key.
+it, but the fields' key and the quickview's.
 
 The fields' key, `(identity, "fields")`, is set for the calling agent
 by an edit's commit on every node the agent's constructs created — on
 `append`, `insert_before` and `insert_after` the batch with what is
 under it, on `amend` the replacement and the nodes after it, never a
 child the replacement inherits —, and by `Node.print` once it has called
-`print_fields`: at a quickview's focus, and under `Recall` at depths 0
-to 2. An amend's commit removes it from every agent's set as the
-identity passes to the replacement, before setting the caller's: the
-fields changed. No evaluation or job touches it: they never change a
+`print_fields`, where the class's `shows_every_field` answers true (§3).
+Where it answers false, a quickview's focus sets the quickview's key
+instead, `(identity, "quickview")`, and `Recall` sets none. A focus with
+either key writes no fields, so a part of them is shown once as the
+whole is; the fields' key alone says that the agent has read the node.
+An amend's commit removes both keys from every agent's set as the
+identity passes to the replacement, before setting the caller's fields'
+key: the fields changed. No evaluation or job touches either: they never change a
 node's authored fields. An `amend` of a node whose key the caller lacks
 is refused before anything is built, `FieldsNotSeen` (EXCEPTIONS.md §3):
-the agent calls `recall` on the node, or on its parent or grandparent,
-and amends again. The check sees what the agent had received when the
+the agent calls `recall` on the node, or on its parent or grandparent
+where the class shows every field there, and amends again. The check sees what the agent had received when the
 amend runs, not when it wrote the amend: a `recall` of the node sent in
 the same model turn as the amend satisfies it.
 

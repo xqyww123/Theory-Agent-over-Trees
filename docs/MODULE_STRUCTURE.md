@@ -575,7 +575,7 @@ the child's body at the same indent. The seen set (PRINT.md §4) is each
 agent's, `Agent.seen: set[Key]` with `Key = tuple[int, str | None]`;
 `Conversation.forget(key)` removes a key from every agent's set, which is
 how the status setter discards an operation's message key when a run
-left messages to show again (PRINT.md §4) and an amend a node's fields' key, and a
+left messages to show again (PRINT.md §4) and an amend a node's fields' and quickview's keys, and a
 compaction clears the compacted agent's set alone (CONSTRUCT_INTERACTION
 §6). `Conversation.remember(agent, key)` adds a key to one agent's set
 outside a rendering — the edit's commit, the background line — and
@@ -583,8 +583,9 @@ outside a rendering — the edit's commit, the background line — and
 and every rendering's: each one's `agent.seen` record (LOGGING.md §4),
 and each kept on the running tool call's list, `call_seen`, which the
 tool boundary withdraws when the client gives up (§4.6). `Node.print`
-decides where `print_fields` is called (PRINT.md §2) and sets the
-node's fields' key after it, but under `Recall` at depth 3 (PRINT.md §4).
+decides where `print_fields` is called (PRINT.md §2) and after it sets
+the node's fields' key or its quickview's, by the class's
+`shows_every_field` (PRINT.md §4).
 
 **Construction.** A node enters the forest from a `RawAST` — the JSON
 object the agent submitted, `Mapping[str, Any]` — less `children`, which
@@ -1133,7 +1134,7 @@ and its resolved imports, the `Theory` nodes themselves
    untouched —; then the pointer surgery, which cannot fail — the
    batch is linked in; on amend the replacement takes `old`'s position,
    state slot, identity number and children, and with the identity every
-   agent's key for the node's fields is forgotten (PRINT.md §4) —; then
+   agent's two keys for the node's fields are forgotten (PRINT.md §4) —; then
    the seen set's marking: `insert` and `amend` take the calling agent,
    `agent: Agent | None`, None for a caller outside the tools, and every
    node the commit created — the batch with its descendants, on amend the

@@ -191,10 +191,16 @@ def holding(holder: jobs.Agent, *nodes) -> jobs.Agent:
 class Writes_Fields:
     """A node class's mixin writing `fields` wherever the framework calls
     its `print_fields`, so that a case pins where it is called (PRINT.md
-    §2, §4)."""
+    §2, §4).  At a quickview's focus it stands for every authored field
+    while `whole`, and for a part of them otherwise."""
+    whole = True
+
     def print_fields(self, indent, out, mode, depth):
         out.write(M.INDENT * indent + "fields\n")
         return False
+
+    def shows_every_field(self, mode, depth):
+        return self.whole if mode is not RECALL else super().shows_every_field(mode, depth)
 
 
 def has_fields(lines: list[str]) -> list[str]:
@@ -617,6 +623,41 @@ def test_print_fields_is_called_under_recall_and_at_a_focus_whose_fields_the_age
     me.seen.clear()                                                  # the context replaced
     assert has_fields(render(f, f, focus(t))) == ["section_T"]
     assert has_fields(render(f, f, focus(t), to=other)) == ["section_T"]   # another agent's set
+
+
+def test_a_quickviews_print_of_a_part_of_the_fields_shows_once_and_is_not_a_reading():
+    """PRINT.md §4: where `shows_every_field` answers false, a focus's
+    print sets the key that keeps it from being written again and not the
+    fields' key; a `recall` sets the fields' key, after which no focus
+    writes the part either; a `recall` that shows the node as a line alone
+    sets neither; a cleared set brings the part back."""
+    f = new_forest()
+    x = theory(session(f, "A"), "X", beginning=READY)
+    s = Fielded_Section(x, slot()); s.name, s.whole = "S", False; enter(x, s, "section")
+    me = agent(f)
+    read, shown = (s.identity, M.FIELDS), (s.identity, M.QUICKVIEW)
+    assert has_fields(render(f, f, focus(s))) == ["section_S"]
+    assert shown in me.seen and read not in me.seen
+    assert has_fields(render(f, f, focus(s))) == []
+    assert has_fields(render(f, s, RECALL)) == ["section_S"] and read in me.seen
+    me.seen.clear()
+    render(f, s, RECALL)
+    assert has_fields(render(f, f, focus(s))) == [] and shown not in me.seen    # read already
+    me.seen.clear()
+    render(f, f, RECALL)                                             # S at depth 3
+    assert not {read, shown} & me.seen
+    assert has_fields(render(f, f, focus(s))) == ["section_S"]
+
+
+def test_which_prints_hold_every_authored_field():
+    """PRINT.md §4: a class that says nothing answers for `Recall` above
+    the last printed depth alone; `Session` and `Theory` for a focus too."""
+    f, a, x, s, p = deep_forest()
+    at = lambda node: [node.shows_every_field(mode, depth) for mode, depth in (   # noqa: E731
+        (focus(node), 0), (RECALL, 0), (RECALL, 2), (RECALL, 3))]
+    assert at(p) == [False, True, True, False]
+    assert at(x) == [True, True, True, False]
+    assert a.shows_every_field(focus(a), 0) and a.shows_every_field(RECALL, 1)
 
 
 def test_detailed_is_a_focus_and_recall_above_the_grandchildren():

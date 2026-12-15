@@ -392,7 +392,7 @@ registration, per class:
   say whether the class has an ending command;
 - an override is a coroutine function exactly when the method it
   overrides is — the framework's, or one of the plugin's own base
-  classes: `print_fields`, `children_header`, `owing_line`, `mark` and `caption` are plain, as rendering is
+  classes: `print_fields`, `shows_every_field`, `children_header`, `owing_line`, `mark` and `caption` are plain, as rendering is
   synchronous (PRINT.md), and so are `can_emit`, `emit`, `emit_beginning`
   and `emit_ending`, and `cannot_hold`, `cannot_stand_under`,
   `refuses_children` and `check_fields` (§2); the evaluation hooks are coroutines;

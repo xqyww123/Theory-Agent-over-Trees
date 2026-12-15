@@ -267,7 +267,8 @@ the line and the children are the framework's, and both classes take the
 framework's default `mark`. The framework calls `print_fields` under
 `Recall` and at a quickview's focus whose fields are not in the agent's
 context (PRINT.md §4), where each class writes every authored field of
-its node; on the path, in `Out_Focus` and in the briefing it calls
+its node, `shows_every_field` answering true; on the path, in
+`Out_Focus` and in the briefing it calls
 neither class's. `Session` runs no operation, so it has no messages;
 `Theory`'s two operations' messages are the framework's to write, from
 the status values, in every mode but the briefing — under `Error:` for
