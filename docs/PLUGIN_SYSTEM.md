@@ -258,7 +258,7 @@ class Theorem(Proof_Obligation, Leaf):
         "properties": {
             "kind":      {"type": "string", "enum": ["lemma", "theorem", "corollary", "proposition"]},
             "name":      {"type": "string"},
-            "statement": {"$ref": "#/$defs/LongStatement"},
+            "statement": {"$ref": "#/$defs/Statement"},
         },
         "required": ["kind", "name", "statement"],
         "additionalProperties": False,

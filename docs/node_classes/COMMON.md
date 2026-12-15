@@ -114,7 +114,7 @@ Every class carries an authored `english`, `str`, required — what it
 declares, in a sentence — except `Section` and `Text`, whose own
 command is already the document's text; any other class that carries
 none says so in its own document, with the reason. `Theorem`'s is
-inside its `LongStatement` (THEOREM.md §2); every other class's is a
+inside its `Statement` (THEOREM.md §2); every other class's is a
 field of its construct, its description in the class's own document
 (`Datatype`'s, DATATYPE.md §3), saying it is in English as every prose
 field's does (PLUGIN_SYSTEM §2).
@@ -890,6 +890,36 @@ cannot be read: `{"structure": "G", "concept": ...}`, `{"structure":
 - The object is made by the JSON encoder, a quote or a backslash of the
   text escaped; the operator of the third sentence is always `*`.
 
+The constants a node defined, which the notices of `Concept`
+(CONCEPT.md §6), `Inductive` (INDUCTIVE.md §6) and `Define` list:
+`defined_constants(constants)` of `common.py` writes, from each
+constant's name, its type and its annotation or none, `Defined
+constant:` over one and `Defined constants:` over several, then one
+line each, indented two spaces, unbroken and without markup — the name,
+` :: `, the type in quotes, and the annotation where there is one —,
+and nothing for no constant, as for a concept that defines none:
+
+```
+Defined constants:
+  ordered_group.group :: "'a ordered_group ⇒ 'a group"
+  ordered_group.ord :: "'a ordered_group ⇒ 'a order" ("ord⇘𝒮⇙")
+```
+
+For a constant that a command other than `concept` defined, one ML
+function, shared by `Inductive` and `Define`, answers the three from the
+resulting state. Outside a concept's block: the name and the mixfix
+annotation the agent wrote, and the type of the definition. In a
+concept's block, all from the concept's own table in the resulting
+theory, `Concept_Notation.own_entries`, where the block's definition
+entered them: the entry under the constant's short name holds the
+constant as the block writes it, whose head gives the full name and the
+type, printed as `Concept_Package.pretty_constant` prints them, and
+which mentions `𝒮` exactly when the constant takes the structure. The
+annotation is the constant's symbol where another entry of the table
+holds the same term under a symbol, as `Concept_Notation.key_annotation`
+writes it, and otherwise its short name in quotes; with the subscript
+`⇘𝒮⇙` exactly when the term mentions `𝒮`. Designed, not measured.
+
 `CONSTANT_DEFS` — a constant a class defines, with its type and an
 optional mixfix annotation (DEFINE.md §2, INDUCTIVE.md §2,
 CONCEPT.md §2):
@@ -942,8 +972,7 @@ names read, under `constants[i].name`: the field check of `Define`
   the class carries one by whether its name says what it defines:
   `kind` never does; `Datatype`'s class carries none and `Typedef`'s
   one (TYPEDEF.md §3); `Theorem`'s `name` and a constructor's `name`
-  carry none, `premises[].name` keeps `binding name for the premise`
-  (THEOREM.md §3), `selector` says what it extracts (DATATYPE.md §3).
+  carry none, `selector` says what it extracts (DATATYPE.md §3).
   An example in a description is Isabelle's own text, never JSON, and
   stands only where the shape does not show the meaning.
 - Every piece of Isabelle text is an `IsaTerm` (MODULE_STRUCTURE §4.3).

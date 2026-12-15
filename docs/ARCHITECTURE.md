@@ -147,7 +147,7 @@ section as they are specified — are one plugin, `Isabelle_Std`
 
 **`Theorem`** is specified in [node_classes/THEOREM.md](node_classes/THEOREM.md):
 four kinds (`lemma`, `theorem`, `corollary`, `proposition`), a `name`, a
-`statement` (AoA's `LongStatement`), and, recorded by the framework, `proof`
+`statement` (the plugin's shared `Statement`), and, recorded by the framework, `proof`
 — the construction job's outcome, `NOT_STARTED`, `RUNNING`,
 `SUCCEEDED(product)` or `FAILED(message, kind)` (CONSTRUCT_INTERACTION §3.1) — and
 the proof check's outcome, the evaluation job's.
