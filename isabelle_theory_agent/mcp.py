@@ -14,12 +14,12 @@ import jsoncomment
 
 from . import edit
 from .exceptions import (
-    ConstructNotSupported, ConstructOwnedByAnother, HoldsNoChildren, MoveBesideItself, NoQuestionPending,
-    ProtectedNode, TAT_Error, TAT_InternalError, series)
+    ConstructNotSupported, ConstructOwnedByAnother, FieldsNotSeen, HoldsNoChildren, MoveBesideItself,
+    NoQuestionPending, ProtectedNode, TAT_Error, TAT_InternalError, series)
 from .jobs import RUNNING, Agent, Construction_Job, Job_Class, Standing, by_title, standing, state_lines
 from .mcp_server import Body, Tool, Trailer, With_Trailer
 from .model import (
-    BRIEFING, Evaluation, Forest, JSON_Schema, Node, NonLeaf_Node, RECALL, Relative_Focus, Theory)
+    BRIEFING, FIELDS, Evaluation, Forest, JSON_Schema, Node, NonLeaf_Node, RECALL, Relative_Focus, Theory)
 from .plugin import Loaded, agent_arguments, check_call, validate_call_schema
 
 # `check_construct`'s clamps on `wait_seconds` (CONSTRUCT_INTERACTION §5, §8): at
@@ -63,10 +63,13 @@ def tools(forest: Forest, loaded: Loaded,
         async with forest.lock:
             with _operation(action, target_id) as what:
                 if action == "amend":
-                    nodes = await edit.amend(_resolve(forest, target_id), constructs, auto_construct)
+                    old = _resolve(forest, target_id)
+                    if (old.identity, FIELDS) not in agent.seen:      # PRINT.md §4
+                        raise FieldsNotSeen(forest.id_of(old))
+                    nodes = await edit.amend(old, constructs, auto_construct, agent)
                 elif action in _ACTION_POSITION:
                     parent, index = _location(forest, _ACTION_POSITION[action], target_id)
-                    nodes = await edit.insert(parent, index, constructs, auto_construct)
+                    nodes = await edit.insert(parent, index, constructs, auto_construct, agent)
                 else:
                     raise TAT_InternalError(f"unknown action {action!r}")
             ev = await _evaluate(forest, nodes[-1], agent) if arguments["evaluate"] else None
@@ -303,8 +306,7 @@ def _background_line(forest: Forest, agent: Agent) -> str:
     key = (Forest.ROOT_IDENTITY, "background")
     if key in agent.seen:
         return line + "."
-    agent.seen.add(key)
-    forest.conversation.log.agent.seen(key=key)
+    forest.conversation.remember(agent, key)
     return line + "; call `check_construct` to wait for them."
 
 

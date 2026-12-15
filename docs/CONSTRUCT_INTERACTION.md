@@ -830,10 +830,8 @@ framework's `ConstructNotSupported`, `ConstructOwnedByAnother`,
   several nodes are named in one sentence or one list (§3.4).
 - **The seen set** (PRINT.md §4) is the agent's: `Agent.seen: set[Key]`,
   `Key = tuple[int, str | None]`. `Conversation.forget(key)` removes a
-  key from every agent's set — the framework's discard of an operation's
-  message keys, in the status setter at every write
-  (COMPILATION.md §4, PRINT.md §4) — and a
-  compaction clears the compacted agent's set alone. Rendering reads the agent it is for: `Forest.render(node, mode,
+  key from every agent's set, and a compaction clears the compacted
+  agent's set alone (PRINT.md §4). Rendering reads the agent it is for: `Forest.render(node, mode,
   agent)`, the forest holding it for the call's duration as it holds its
   index; `Node.mark` and `print_fields` reach it through the forest.
 - **The briefing** (PRINT.md §5) is what `recall` without an id

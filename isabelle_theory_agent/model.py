@@ -35,7 +35,7 @@ from .exceptions import (
     ReservedTheoryName, TAT_Error, TAT_InternalError, TAT_StartupError, compose_refusal)
 from .jobs import (
     NOT_STARTED, RUNNING, Cancel_Reason, Check_Outcome, Dropped_By, Evaluation_Job, Failed, Passed, Stored_Check,
-    Succeeded, Unchecked, Unfinished, Unfinished_Check, Unfinished_Construction, cancel_jobs,
+    Succeeded, Unchecked, Unfinished, Unfinished_Check, Unfinished_Construction, call_seen, cancel_jobs,
     cancel_jobs_at_once, check_image, check_of_image, current_run, discard, job_image, job_of_image,
     register, with_message)
 from .log import Log
@@ -285,6 +285,7 @@ PrintMode = Out_Focus | Briefing | Relative_Focus | Recall
 
 INDENT = "  "                            # one level
 LAST_PRINTED_DEPTH = 3                   # under `Recall`: the level below the grandchildren (PRINT.md §2)
+FIELDS = "fields"                        # the seen set's key `(identity, FIELDS)`: the node's authored fields (PRINT.md §4)
 
 
 def _shows_children(mode: PrintMode, depth: int) -> bool:
@@ -941,7 +942,7 @@ class Node(ABC):
     def print(self, indent: int, out: TextIO, mode: PrintMode, depth: int) -> None:
         """The line at `indent` — the id, the caption after a colon, the mark
         and the framework's tags inside the parentheses — then
-        `print_fields` (never in the briefing), the
+        `print_fields` where `_shows_fields` says so, the
         messages, the owing line, the line telling the agent to call
         `construct`, the failure blocks, the children — one
         level deeper, or two under the children header when a keyed line
@@ -960,7 +961,11 @@ class Node(ABC):
         alone = self.parent is forest and len(forest.sub_nodes) == 1 and depth >= 1
         out.write(INDENT * indent + ("" if alone else "- ") + line + "\n")
         below = indent if alone else indent + 1
-        keyed = mode is not BRIEFING and self.print_fields(below, out, mode, depth)
+        keyed = False
+        if self._shows_fields(mode):
+            keyed = self.print_fields(below, out, mode, depth)
+            if not (mode is RECALL and depth == LAST_PRINTED_DEPTH):
+                forest.agent.seen.add((self.identity, FIELDS))
         keyed |= self._print_messages(below, out, mode, depth)
         self._print_owing_line(below, out, mode, depth)
         self._print_construct_line(below, out, mode, depth)
@@ -980,6 +985,17 @@ class Node(ABC):
         if (mode is RECALL and depth == LAST_PRINTED_DEPTH and isinstance(self, NonLeaf_Node)
                 and self._default_mark() == "incomplete"):
             self._print_summary(below, out)
+
+    @final
+    def _shows_fields(self, mode: PrintMode) -> bool:
+        """Whether `print_fields` is called (PRINT.md §2): under `Recall`,
+        and at a quickview's focus whose authored fields are not in the
+        agent's context — its key `(identity, FIELDS)` not in the seen set
+        (§4); never in the briefing, out of focus or on the path."""
+        if mode is RECALL:
+            return True
+        return (isinstance(mode, Relative_Focus) and self in mode.nodes
+                and (self.identity, FIELDS) not in self.forest().agent.seen)
 
     @final
     def _tags(self, agent: Agent) -> list[str]:
@@ -1109,9 +1125,12 @@ class Node(ABC):
         return chain
 
     def print_fields(self, indent: int, out: TextIO, mode: PrintMode, depth: int) -> bool:
-        """The class's: its fields, one per line at `indent`, under `Recall`
-        alone, chosen by depth; whether a line it wrote is keyed, a `key:
-        value` (PRINT.md §2, §3).  Nothing and false by default."""
+        """The class's: its fields, one per line at `indent` — under
+        `Recall`, chosen by depth; otherwise at a quickview's focus whose
+        fields the agent has not seen, every authored field an amend must
+        resend; whether a line it wrote is keyed, a `key: value` (PRINT.md
+        §2, §3).  The framework calls it only there (`_shows_fields`).
+        Nothing and false by default."""
         return False
 
     def children_header(self) -> str | None:
@@ -1858,9 +1877,28 @@ class Conversation:
 
     def forget(self, key: Key) -> None:
         """Remove a key from every agent's seen set: the status setter's, at
-        every write of the operation the key names (COMPILATION.md §4)."""
+        every write of the operation the key names (COMPILATION.md §4); an
+        amend's, for the replacement's fields (PRINT.md §4)."""
         for agent in self.agents.values():
             agent.seen.discard(key)
+
+    def remember(self, agent: Agent, key: Key) -> None:
+        """Add a key to one agent's seen set outside a rendering — the
+        edit's commit, the background line (PRINT.md §4) — and record it
+        (`seen_added`); nothing when it is there."""
+        if key not in agent.seen:
+            agent.seen.add(key)
+            self.seen_added([key])
+
+    def seen_added(self, keys: list[Key]) -> None:
+        """Keys just added to the calling agent's seen set: each one's
+        `agent.seen` record (LOGGING.md §4), and each kept on the running
+        tool call's list, which the boundary withdraws when the client
+        gives up on the call (MODULE_STRUCTURE §4.6)."""
+        for key in keys:
+            self.log.agent.seen(key=key)
+        if (call := call_seen.get()) is not None:
+            call.extend(keys)
 
 
 # The empty forest's one line under `Sessions:` (PRINT.md §6), approved wording.
@@ -2210,7 +2248,7 @@ class Forest(Unchained_Node):
         change a short form.  So do `_above`, what `Relative_Focus`'s path
         is made of — every focus must lie under `node` and under no other
         focus — and the agent.  Every key the rendering adds to the agent's
-        seen set is recorded (LOGGING.md §4)."""
+        seen set is recorded (`Conversation.seen_added`)."""
         if self._index is not None:
             raise TAT_InternalError("a rendering started inside a rendering")
         out = io.StringIO()
@@ -2239,8 +2277,7 @@ class Forest(Unchained_Node):
         finally:
             self._index = self._above = self._agent = None
             # also what a rendering that raised had added; in a fixed order
-            for key in sorted(agent.seen - seen_before, key=lambda key: (key[0], key[1] or "")):
-                self.conversation.log.agent.seen(key=key)
+            self.conversation.seen_added(sorted(agent.seen - seen_before, key=lambda key: (key[0], key[1] or "")))
         return out.getvalue()
 
     def print(self, indent, out, mode, depth):
@@ -2756,16 +2793,17 @@ class Session(Unchained_Node):
                    rows.get("options"), rows.get("description"))
 
     def print_fields(self, indent, out, mode, depth):
-        """SESSION_AND_THEORY §4: under `Recall`, `parent_session` and
-        `options` at depths 0 and 1, `description` at depth 0; `options`
-        and `description` when there are any; every line keyed."""
-        if mode is not RECALL or depth > 1:
+        """SESSION_AND_THEORY §4: `parent_session`, `options` and
+        `description` at a quickview's focus and under `Recall` at depths 0
+        and 1, the only depths a session takes; `options` and
+        `description` when there are any; every line keyed."""
+        if mode is RECALL and depth > 1:
             return False
         out.write(INDENT * indent + f"parent_session: {self.parent_session}\n")
         if self.options:
             out.write(INDENT * indent + "options: "
                       + ", ".join(f"{o['name']} = {o['value']}" for o in self.options) + "\n")
-        if depth == 0 and self.description:
+        if self.description:
             print_error(indent, out, self.description, "description:")
         return True
 
@@ -2966,15 +3004,16 @@ class Theory(StdBlock):
                 importer._invalidate(ev)
 
     def print_fields(self, indent, out, mode, depth):
-        """SESSION_AND_THEORY §4: under `Recall`, `description` at depth 0
-        when there is one, `imports` to depth 2, every line keyed.  The
-        operations' messages are the framework's (PRINT.md §3)."""
-        if mode is RECALL and depth == 0 and self.description:
+        """SESSION_AND_THEORY §4: `description` when there is one and
+        `imports`, at a quickview's focus and under `Recall` to depth 2,
+        every line keyed.  The operations' messages are the framework's
+        (PRINT.md §3)."""
+        if mode is RECALL and depth > 2:
+            return False
+        if self.description:
             print_error(indent, out, self.description, "description:")
-        if mode is RECALL and depth <= 2:
-            out.write(INDENT * indent + f"imports: {' '.join(self.imports)}\n")
-            return True
-        return False
+        out.write(INDENT * indent + f"imports: {' '.join(self.imports)}\n")
+        return True
 
     def children_header(self):
         """SESSION_AND_THEORY §4: `declarations`."""

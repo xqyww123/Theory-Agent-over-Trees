@@ -287,10 +287,15 @@ TAT_Error                     two framework-written fields: raw_ast_path (§5), 
 │  │                          moved node itself                   [framework]
 │  ├─ HoldsNoChildren         id, kind — the target of an `append` or a
 │  │                          `move … into` is a leaf              [framework]
-│  └─ ProtectedNode           id — the target is protected: the forest
-│                             root `Sessions`, which takes `edit`'s `append`
-│                             and a `move … into`, and nothing else
-│                             (MCP_SPECIFICATION §2, TOOL_SCHEMAS §1, §2)
+│  ├─ ProtectedNode           id — the target is protected: the forest
+│  │                          root `Sessions`, which takes `edit`'s `append`
+│  │                          and a `move … into`, and nothing else
+│  │                          (MCP_SPECIFICATION §2, TOOL_SCHEMAS §1, §2)
+│  │                                                               [framework]
+│  └─ FieldsNotSeen           id — the target of an `amend`, whose
+│                             current fields are not in the caller's
+│                             context; raised before anything is built
+│                             (PRINT.md §4, MCP_SPECIFICATION §3.1)
 │                                                                  [framework]
 ├─ ConstructionError          abstract: a construct tool refused
 │  │                          (CONSTRUCT_INTERACTION §5)

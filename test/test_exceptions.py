@@ -11,7 +11,7 @@ from isabelle_theory_agent.exceptions import (
     AmbiguousId, BadAnswer, BadEdit, BadNodeParent, BadSessionNodeParent, BadTheoryNodeParent,
     ChildrenNotInheritable, ConstructionError,
     ConstructNotSupported, ConstructOwnedByAnother, DuplicateName, DuplicateTheoryShortName,
-    HoldsNoChildren, IncompatibleFields, InvalidField, InvalidName, MalformedRawAST, MissingField,
+    FieldsNotSeen, HoldsNoChildren, IncompatibleFields, InvalidField, InvalidName, MalformedRawAST, MissingField,
     MoveBesideItself, MoveIntoOwnSubtree, NodeNotFound, NoQuestionPending, ProtectedNode, RawASTError,
     ReservedSessionName, ReservedTheoryName, ResolutionError, TAT_DisasterError, TAT_Error,
     TAT_InternalError,
@@ -281,6 +281,10 @@ def test_move_beside_itself():
 def test_protected_node():
     check(ProtectedNode(id="Sessions"),
           "The `Sessions` cannot be edited.")
+
+def test_fields_not_seen():
+    check(FieldsNotSeen(id="theory_X.lemma_P"),
+          "You have not read the node. Call `recall` on `theory_X.lemma_P` first.")
 
 def test_construct_not_supported():
     check(ConstructNotSupported(id="theory_X.section_Basics"),

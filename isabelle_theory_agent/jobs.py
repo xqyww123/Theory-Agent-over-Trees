@@ -30,15 +30,20 @@ if TYPE_CHECKING:
 
 Key = tuple[int, str | None]            # a seen set's key: a node's identity and what of it was shown
 
+# The keys the running tool call added to its agent's seen set (PRINT.md
+# §4), a list the tool boundary sets before the body starts: withdrawn
+# when the client gives up on the call.
+call_seen: ContextVar[list[Key] | None] = ContextVar("call_seen", default=None)
+
 
 class Agent:
     """One agent of the client process (CONSTRUCT_INTERACTION §4): created
     when its first call or hook reaches TAT, never discarded, told apart
     from the others as an object — `identity` is how the client names it
     (LOGGING.md §3's `agent` field) and `main` whether it is the main
-    conversation.  `seen` is what a class has shown this agent once, under
-    keys of the class's choosing (PRINT.md §4); `Conversation.forget`
-    removes a key from every agent's, and a compaction clears this one's.
+    conversation.  `seen` is the record of what this agent's context
+    holds (PRINT.md §4); `Conversation.forget` removes a key from every
+    agent's, and a compaction clears this one's.
     `mailbox` holds the messages posted to it and not yet delivered
     (§3.4); a change to it wakes the agent.  `working_calls` counts its TAT
     tool calls whose bodies are running: the tool boundary holds

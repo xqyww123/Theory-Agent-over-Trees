@@ -341,12 +341,12 @@ evaluated` otherwise; it owes nothing after its evaluation, so
 ## 8. What it prints
 
 `print_fields` (PRINT.md §3) writes the definition, and only under
-`Recall`; wherever it is called the framework writes the evaluation's
-messages after it:
+`Recall`; in every mode but the briefing the framework writes the
+evaluation's messages after it:
 
 | mode | `print_fields` writes |
 | --- | --- |
-| `Out_Focus` | nothing |
+| `Out_Focus` | not called |
 | `Briefing` | not called |
 | `Relative_Focus`, a focus | nothing |
 | `Recall`, depth 0 | the definition, `english` |

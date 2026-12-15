@@ -542,6 +542,19 @@ class ProtectedNode(BadEdit):
         return f"The `{self.id}` cannot be edited."
 
 
+class FieldsNotSeen(BadEdit):
+    """An `amend` of a node whose current authored fields are not in the
+    calling agent's context (PRINT.md §4; MCP_SPECIFICATION §3.1), checked
+    before anything is built."""
+
+    def __init__(self, id: str):
+        super().__init__()
+        self.id = id
+
+    def _cause(self) -> str:
+        return f"You have not read the node. Call `recall` on `{self.id}` first."
+
+
 # ---------------------------------------------------------------------------
 # ConstructionError — a construct tool refused (CONSTRUCT_INTERACTION §5)
 

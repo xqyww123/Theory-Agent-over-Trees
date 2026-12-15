@@ -339,12 +339,12 @@ owner:
 ## 8. What it prints
 
 `print_fields` (PRINT.md §3) writes the statement, and only under
-`Recall`; wherever it is called the framework writes the evaluation's
-messages after it (a leaf is never on a focus's path):
+`Recall`; in every mode but the briefing the framework writes the
+evaluation's messages after it (a leaf is never on a focus's path):
 
 | mode | `print_fields` writes |
 | --- | --- |
-| `Out_Focus` | nothing |
+| `Out_Focus` | not called |
 | `Briefing` | not called |
 | `Relative_Focus`, a focus | nothing |
 | `Recall`, depth 0 and 1 | the proposition, `english` |

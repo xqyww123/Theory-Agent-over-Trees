@@ -181,6 +181,28 @@ def focus(*nodes, depth=0):
     return Relative_Focus(frozenset(nodes), depth)
 
 
+def holding(holder: jobs.Agent, *nodes) -> jobs.Agent:
+    """`holder`, its context now holding these nodes' authored fields
+    (PRINT.md §4): a quickview's focus on one of them prints no field."""
+    holder.seen.update((n.identity, M.FIELDS) for n in nodes)
+    return holder
+
+
+class Writes_Fields:
+    """A node class's mixin writing `fields` wherever the framework calls
+    its `print_fields`, so that a case pins where it is called (PRINT.md
+    §2, §4)."""
+    def print_fields(self, indent, out, mode, depth):
+        out.write(M.INDENT * indent + "fields\n")
+        return False
+
+
+def has_fields(lines: list[str]) -> list[str]:
+    """The ids of the nodes whose fields the rendering wrote."""
+    return [lines[i - 1].strip().removeprefix("- ").split(" ")[0]
+            for i, line in enumerate(lines) if line.strip() == "fields"]
+
+
 def empty(node_id, indent=1):
     """The empty node's line (PRINT.md §2) at `indent`."""
     return M.INDENT * indent + M.EMPTY_NODE.format(id=node_id)
@@ -207,6 +229,7 @@ def example_forest():
 def test_the_quickview_of_print_md_section_7():
     f, a, x = example_forest()
     [example] = fenced_blocks(PRINT, "7.")
+    holding(agent(f), x)
     assert render(f, f, focus(x)) == example
 
 
@@ -230,12 +253,14 @@ def test_the_root_forms_of_print_md_section_6():
     session(f, "A")                                    # nothing under it: finished
     b = session(f, "B")
     x = theory(b, "X")
+    holding(agent(f), x)
     assert render(f, f, focus(x)) == two_sessions
 
     f = new_forest()
     a = session(f, "A")
     theory(a, "Base", beginning=READY, ending=READY)
     x = theory(a, "X")
+    holding(agent(f), x)
     assert render(f, f, focus(x)) == lone_session
 
     f = new_forest()
@@ -347,10 +372,11 @@ def test_the_field_lines_of_session_and_theory_section_4():
                                  {"name": "document", "value": "false"}],
                 description="Sorting, verified.")
     x = theory(a, "X", imports=("Main", "HOL-Library.Multiset"), description="Sorting, verified.")
-    assert render(f, f, RECALL)[1:] == lines[:2] + ["theories:", "  - theory_X (not evaluated)", "    " + lines[4],
+    assert render(f, f, RECALL)[1:] == lines[:4] + ["theories:", "  - theory_X (not evaluated)",  # the session at depth 1
+                                                    *["    " + line for line in lines[2:]],         # the theory at 2: all
                                                     "    declarations:", empty("theory_X", 3)]
-    assert render(f, a, RECALL)[1:] == ["  " + line for line in lines[:4]] + [   # depth 0: the description too
-        "  theories:", "    - theory_X (not evaluated)", "      " + lines[4],      # the theory at depth 1: imports alone
+    assert render(f, a, RECALL)[1:] == ["  " + line for line in lines[:4]] + [
+        "  theories:", "    - theory_X (not evaluated)", *["      " + line for line in lines[2:]],
         "      declarations:", empty("theory_X", 4)]
     assert render(f, x, RECALL)[1:] == ["  " + line for line in lines[2:]] + [   # depth 0 likewise; `imports` keyed:
         "  declarations:", empty("theory_X", 2)]                                  # the header (PRINT.md §2)
@@ -402,11 +428,12 @@ def test_the_empty_node_s_line_stands_where_its_children_would():
     lines = lambda rendering: [line for line in rendering if "Empty so far" in line]   # noqa: E731
     assert lines(render(f, f, BRIEFING)) == [empty(t_id, 2), empty("theory_Y")]
     assert lines(render(f, f, focus(x))) == []         # t and y out of focus
-    assert lines(render(f, f, focus(y))) == [empty("theory_Y")]
+    assert lines(render(f, f, focus(y))) == [empty("theory_Y", 2)]   # under the header its `imports` brings
     assert lines(render(f, f, RECALL)) == [empty("theory_Y", 3)]   # t at the last printed depth; y under two headers
     assert lines(render(f, x, RECALL)) == [empty(t_id, 3)]   # t under the theory's `declarations:`; its own line unkeyed
     g = new_forest()
     b = session(g, "B")
+    holding(agent(g), b)
     assert render(g, g, focus(b)) == ["session_B (complete)", empty("session_B", 0)]
 
 
@@ -440,19 +467,22 @@ def test_the_briefing_calls_no_print_fields():
 
 def test_what_session_and_theory_print_section_4_mode_by_mode():
     """SESSION_AND_THEORY §4's table, row by row, through `print_fields`
-    itself: fields under `Recall` alone, thinning with the depth."""
+    itself, where the framework calls it (PRINT.md §2): every field at a
+    focus, under `Recall` thinning with the depth."""
     f, a, x, s, p = deep_forest()
 
     def fields(node, mode, depth):
         out = io.StringIO()
         node.print_fields(0, out, mode, depth)
         return out.getvalue().splitlines()
+    x.description = "Sorting,\nverified."
     session = ["parent_session: HOL", "options: quick_and_dirty = true"]
     description = ["description:", "  Sorting,", "  verified."]
-    for mode in (OUT_FOCUS, focus(p), focus(a), focus(x)):   # Out_Focus; on the path; a focus
-        assert fields(a, mode, 0) == [] and fields(x, mode, 1) == []
-    assert [fields(a, RECALL, d) for d in range(4)] == [session + description, session, [], []]
-    assert [fields(x, RECALL, d) for d in range(4)] == [["imports: Main HOL-Library.Multiset"]] * 3 + [[]]
+    imports = ["imports: Main HOL-Library.Multiset"]
+    assert fields(a, focus(a), 0) == session + description
+    assert fields(x, focus(x), 1) == description + imports
+    assert [fields(a, RECALL, d) for d in range(4)] == [session + description] * 2 + [[], []]
+    assert [fields(x, RECALL, d) for d in range(4)] == [description + imports] * 3 + [[]]
 
 
 def test_recall_descends_three_levels_with_the_fields_thinning_out():
@@ -461,6 +491,9 @@ def test_recall_descends_three_levels_with_the_fields_thinning_out():
         "session_A (incomplete)",
         "parent_session: HOL",
         "options: quick_and_dirty = true",
+        "description:",
+        "  Sorting,",
+        "  verified.",
         "theories:",                                   # the lone session's header at its own indent (PRINT.md §2, §6)
         "  - theory_X (incomplete)",
         "    imports: Main HOL-Library.Multiset",
@@ -468,8 +501,8 @@ def test_recall_descends_three_levels_with_the_fields_thinning_out():
         "      - section_S (incomplete)",              # depth 3: a line, and the summary of what is below
         "        1 proof construction incomplete: lemma_P",
     ]
-    assert render(f, a, RECALL) == [                   # the session at depth 0: its description too,
-        "- session_A (incomplete)",                    # and the dash, not reached from the root
+    assert render(f, a, RECALL) == [                   # the session at depth 0: the dash, not reached from the root
+        "- session_A (incomplete)",
         "  parent_session: HOL",
         "  options: quick_and_dirty = true",
         "  description:",
@@ -505,7 +538,15 @@ def test_the_quickview_expands_the_path_to_the_focus_only():
     ]
     assert render(f, f, focus(x)) == [
         "session_A (incomplete)",
-        "- theory_X (incomplete)",                     # the focus: no field either (PRINT.md §3)
+        "- theory_X (incomplete)",                     # the focus: its fields, the agent not holding them (PRINT.md §4)
+        "  imports: Main HOL-Library.Multiset",
+        "  declarations:",
+        "    - section_S (incomplete)",
+        "- theory_Y (not evaluated)",
+    ]
+    assert render(f, f, focus(x)) == [                 # once
+        "session_A (incomplete)",
+        "- theory_X (incomplete)",
         "  - section_S (incomplete)",
         "- theory_Y (not evaluated)",
     ]
@@ -532,6 +573,7 @@ def test_the_depth_is_how_far_under_a_focus_every_node_is_detailed():
         "    - lemma_R (not evaluated, proof not started)",
     ]
     top = "session_A (incomplete)"
+    holding(agent(f), *f._all_nodes())                 # no field: the lines the depth details
     def detailed_p(line):                              # lemma_P detailed: the line telling the agent to call `construct`
         return [*subtree[:3], "    " + line, *subtree[3:]]
     assert render(f, f, focus(x, depth=1)) == [top, *subtree, "- theory_Y (not evaluated)"]
@@ -544,6 +586,37 @@ def test_the_depth_is_how_far_under_a_focus_every_node_is_detailed():
     assert render(f, f, focus(f)) == [top]             # the root as the focus: a deleted session's parent
     assert render(f, f, focus(f, depth=-1)) == [top, *detailed_p(SHORT), "- theory_Y (not evaluated)",
                                                  empty("theory_Y")]
+
+
+class Fielded_Section(Writes_Fields, Section):
+    pass
+
+
+def test_print_fields_is_called_under_recall_and_at_a_focus_whose_fields_the_agent_lacks():
+    """PRINT.md §2's table and §4: never in the briefing, out of focus or
+    on the path; at a focus while the agent's context lacks the node's
+    fields, once, the key then set; under `Recall` at every depth whatever
+    the key, the key set at depths 0 to 2 alone; a cleared set brings the
+    fields back; the set is each agent's."""
+    f = new_forest()
+    x = theory(session(f, "A"), "X", beginning=READY)
+    chain = [x]
+    for name in "STUV":                                # x > S > T > U > V, and W beside S
+        n = Fielded_Section(chain[-1], slot()); n.name = name
+        chain.append(enter(chain[-1], n, "section"))
+    _, s, t, u, v = chain
+    w = Fielded_Section(x, slot()); w.name = "W"; enter(x, w, "section")
+    me, other = agent(f), stand_ins.agent(f.conversation, "a9f3c2d1e4b5", False)
+    key = lambda n: (n.identity, M.FIELDS)             # noqa: E731
+    assert has_fields(render(f, f, BRIEFING)) == []
+    assert has_fields(render(f, f, focus(t))) == ["section_T"]       # S on the path, U and W out of focus
+    assert [key(n) in me.seen for n in (s, t, u, w)] == [False, True, False, False]
+    assert has_fields(render(f, f, focus(t))) == []                  # once
+    assert has_fields(render(f, s, RECALL)) == ["section_S", "section_T", "section_U", "section_V"]
+    assert [key(n) in me.seen for n in (s, t, u, v)] == [True, True, True, False]   # V at depth 3
+    me.seen.clear()                                                  # the context replaced
+    assert has_fields(render(f, f, focus(t))) == ["section_T"]
+    assert has_fields(render(f, f, focus(t), to=other)) == ["section_T"]   # another agent's set
 
 
 def test_detailed_is_a_focus_and_recall_above_the_grandchildren():
@@ -615,8 +688,9 @@ def test_a_message_shown_to_one_agent_is_shown_again_to_another_and_forget_reach
     f.conversation.forget(key)
     assert key not in agent(f).seen and key not in other.seen
     assert render(f, f, focus(x))[-4:] == block
+    fields = [x.identity, M.FIELDS]                    # the theory's fields, shown at the focus once to each
     assert [r["data"]["key"] for r in stand_ins.records("agent") if r["event"] == "seen"] \
-        == [list(key)] * 3
+        == [list(key), fields, list(key), fields, list(key)]
 
 
 def rerun(x, operation):
@@ -1033,6 +1107,7 @@ def test_a_status_s_messages_stand_under_one_header():
     x.evaluation_status_ending = M.Ready((IsaTerm.from_agent("end warned"), IsaTerm.from_agent("twice")))
     assert render(f, x, RECALL)[2:5] == ["  Notice:", "    end warned", "    twice"]
     agent(f).seen.clear()                              # in a quickview too, the `Notice:` bringing the header
+    holding(agent(f), x)
     assert render(f, f, focus(x))[1:] == ["- theory_X (complete)", "  Notice:", "    end warned", "    twice",
                                           "  declarations:", empty("theory_X", 2)]
 
@@ -1065,6 +1140,7 @@ def test_a_leaf_gets_no_children_header_and_print_md_section_2_s_quickview_is_as
     b = session(g, "B")
     y = theory(b, "X", beginning=failing("Fail to load `Nowhere.Nope` because it is not found."), ending=READY)
     [_, _, quickview] = fenced_blocks(PRINT, "2.")
+    holding(agent(g), y)
     assert render(g, g, focus(y))[1:] == quickview
 
 

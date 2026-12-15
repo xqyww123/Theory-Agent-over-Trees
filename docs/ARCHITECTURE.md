@@ -49,7 +49,7 @@ language. A concept that needs a name gets one here first.
 | **mark** | the words in parentheses on a node's line that say its state — the framework's `complete`, `failed`, `not evaluated`, `incomplete`, or a class's own; no line is bare (PRINT.md §1) |
 | **quickview** | the rendering that closes the body of the result of `edit`, `move`, `delete`, `evaluate_to`, `construct` and `cancel_construct` (PRINT.md §5) |
 | **briefing** | the rendering `recall` gives with no id: every node of the forest, one line each, to the bottom — what an agent reads after its context was replaced (PRINT.md §5, RECALL.md) |
-| **seen set** | an agent's record of what a class has shown it once, `Agent.seen`; cleared when that agent's context is replaced (PRINT.md §4) |
+| **seen set** | an agent's record of what its context holds, `Agent.seen`; cleared when that agent's context is replaced (PRINT.md §4) |
 | **agent** | one agent of the client process: its main conversation — the client's, not a TAT conversation — or one of its subagents (CONSTRUCT_INTERACTION §4) |
 | **job** | work done on a node's behalf that outlives the tool call it began in (CONSTRUCT_INTERACTION §3) |
 | **construction job** | a node's own agent-started job — a `Theorem`'s proof construction; at most one per node, created with the node (CONSTRUCT_INTERACTION §3.2) |

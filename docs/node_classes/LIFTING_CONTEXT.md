@@ -416,12 +416,12 @@ nodes not evaluated while its beginning is not evaluated.
 ## 8. What it prints
 
 `print_fields` (PRINT.md §3) writes the beginning command, and only
-under `Recall`; wherever it is called the framework writes the two
-operations' messages after it, then the children (PRINT.md §2):
+under `Recall`; in every mode but the briefing the framework writes the
+two operations' messages after it, then the children (PRINT.md §2):
 
 | mode | `print_fields` writes |
 | --- | --- |
-| `Out_Focus` | nothing |
+| `Out_Focus` | not called |
 | `Briefing` | not called |
 | `Relative_Focus`, a focus | nothing |
 | `Recall`, depth 0 to 2 | the beginning command |

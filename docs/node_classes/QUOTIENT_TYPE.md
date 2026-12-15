@@ -591,15 +591,15 @@ and, when the agent refuted it, its refutation sentence,
 ## 8. What it prints
 
 `print_fields` (PRINT.md §3) writes the definition, and only under
-`Recall`; wherever it is called the framework writes the two operations'
-messages after it, then the owing line while the definition is
+`Recall`; in every mode but the briefing the framework writes the two
+operations' messages after it, then the owing line while the definition is
 unverified (§7), then the line telling the agent to call `construct`
 while the construction is not started, then the failure blocks, then
 the children (PRINT.md §2):
 
 | mode | `print_fields` writes |
 | --- | --- |
-| `Out_Focus` | nothing |
+| `Out_Focus` | not called |
 | `Briefing` | not called |
 | `Relative_Focus`, a focus | nothing |
 | `Recall`, depth 0 | the definition, `english` |

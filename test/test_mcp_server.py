@@ -77,6 +77,14 @@ class Bodies:
         self.finished.add("slow")
         return "slow done"
 
+    async def slow_seen(self, agent, arguments):      # shows the agent two keys, then waits
+        conversation = stand_ins.conversation(None)
+        for key in ((7, "fields"), (8, "fields")):
+            conversation.remember(agent, key)
+        self.began("slow_seen").set()
+        await self.release.wait()
+        return "slow_seen done"
+
     async def slow_bug(self, agent, arguments):       # a bug after the client gave up
         self.began("slow_bug").set()
         await self.release.wait()
@@ -114,7 +122,7 @@ class Bodies:
         return "plain"
 
     def tools(self) -> list[Tool]:
-        names = ("echo", "strict", "slow", "slow_bug", "stubborn", "refused", "bug",
+        names = ("echo", "strict", "slow", "slow_seen", "slow_bug", "stubborn", "refused", "bug",
                  "disaster", "wire_dead", "escapes", "not_text", "plain")
         return [Tool(name, f"the {name} tool", STRICT_SCHEMA if name == "strict" else SCHEMA,
                      getattr(self, name), read_only=name == "echo") for name in names]
@@ -1563,6 +1571,30 @@ def test_a_call_given_up_and_the_endings_line_leave_the_mailbox_as_it_was(era):
         assert [message.text for message in main.mailbox] == ["too late"]
         accepting.set()
         assert isinstance(await ended(serve), RuntimeError)
+    run(scenario)
+
+
+def test_a_call_given_up_withdraws_the_keys_it_added_to_the_callers_seen_set(era):
+    """PRINT.md §4: a key stands for text the agent received, so the keys
+    a call its client gave up added leave the caller's seen set, a key the
+    call found there stays, and `given_up` lists what left (LOGGING.md
+    §4)."""
+    async def scenario():
+        bodies = Bodies()
+        async with serving(free_port(), bodies.tools()) as (server, serve):
+            async with client(server.url, era) as session:
+                await session.call_tool("echo", {"text": "hi"})
+                main = server.agents["main"]
+                main.seen.add((7, "fields"))
+                async with cancelling(server, session) as cancel:
+                    call = asyncio.create_task(session.call_tool("slow_seen", {}))
+                    await bodies.began("slow_seen").wait()
+                    assert (8, "fields") in main.seen
+                    await cancel(call)
+                bodies.release.set()
+                await session.call_tool("echo", {"text": "on"})
+                [given_up] = [r["data"] for r in stand_ins.records("tool") if r["event"] == "given_up"]
+                assert given_up["seen_withdrawn"] == [[8, "fields"]] and main.seen == {(7, "fields")}
     run(scenario)
 
 

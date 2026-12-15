@@ -20,11 +20,13 @@ import typing
 import jsoncomment
 import pytest
 
+import stand_ins
 import test_jobs
 import test_model as tm
 from baselines import DOCS, fenced_blocks, fenced_lines, stated
 from test_jobs import Check, Checked, Lemma, Proof, asking, ready, report, until
 from test_model import T, add, slot
+from test_print import Writes_Fields, has_fields, holding
 from yxml_corpus import element
 
 from Isabelle_RPC_Host.unicode import IsaTerm
@@ -33,11 +35,12 @@ import isabelle_theory_agent.model as M
 from isabelle_theory_agent import jobs, mcp, plugin
 from isabelle_theory_agent.jobs import NOT_STARTED, RUNNING, Agent, Message, Succeeded
 from isabelle_theory_agent.exceptions import (
-    AmbiguousId, BadAnswer, ConstructNotSupported, ConstructOwnedByAnother, HoldsNoChildren, InvalidField,
+    AmbiguousId, BadAnswer, ConstructNotSupported, ConstructOwnedByAnother, FieldsNotSeen, HoldsNoChildren,
+    InvalidField,
     MalformedRawAST, MissingField, MoveBesideItself, MoveIntoOwnSubtree, NodeNotFound, NoQuestionPending,
     ProtectedNode, RawASTError, TAT_Error, TAT_InternalError, UnexpectedField)
 from isabelle_theory_agent.mcp_server import Codex_Server, With_Trailer
-from isabelle_theory_agent.model import EMPTY_NODE, NOT_EVALUATED
+from isabelle_theory_agent.model import EMPTY_NODE, FIELDS, NOT_EVALUATED
 from test_model import CANNOT_EVALUATE, READY
 
 
@@ -117,7 +120,7 @@ def build(kinds=KINDS):
 
 
 def agent() -> Agent:
-    """The caller, fresh for every call: no case here reads a seen set."""
+    """The caller, fresh for every call: its seen set empty."""
     return Agent("main", True)
 
 
@@ -126,9 +129,18 @@ def body(result) -> str:
     return result.text if isinstance(result, With_Trailer) else result
 
 
-def call(tool, **arguments) -> list[str]:
-    """The body's lines, for a fresh caller."""
-    return body(asyncio.run(tool.run(agent(), arguments))).splitlines()
+def call(tool, by: Agent | None = None, **arguments) -> list[str]:
+    """The body's lines, for `by`, a fresh caller when not given; every key
+    the call adds to the caller's seen set is on the call's list, which
+    the boundary withdraws when the client gives up (PRINT.md §4)."""
+    caller = by or agent()
+    before, added = set(caller.seen), []
+    token = jobs.call_seen.set(added)
+    try:
+        return body(asyncio.run(tool.run(caller, arguments))).splitlines()
+    finally:
+        jobs.call_seen.reset(token)
+        assert caller.seen - before <= set(added)
 
 
 _E = typing.TypeVar("_E", bound=TAT_Error)
@@ -524,7 +536,7 @@ def test_insert_before_and_after_place_beside_the_target():
 
 def test_amend_focuses_the_replacement_and_what_follows_it():
     f, thy, sec, a, b, c, tools = build()
-    out = call(tools["edit"], action="amend", target_id="block_Section",
+    out = call(tools["edit"], holding(agent(), sec), action="amend", target_id="block_Section",
                constructs=[block("Renamed"), t("z")], evaluate=False)
     assert names(thy) == ["Renamed", "z", "c"] and names(thy.sub_nodes[0]) == ["a", "b"]
     assert out == [
@@ -536,6 +548,131 @@ def test_amend_focuses_the_replacement_and_what_follows_it():
         "- t_z (not evaluated)",
         "- t_c (not evaluated)",
     ]
+
+
+# --- a node's fields in the agent's context (PRINT.md §4) -------------------
+
+class Fielded_T(Writes_Fields, T):
+    pass
+
+
+class Fielded_Block(Writes_Fields, Block):
+    pass
+
+
+class Gated_T(Fielded_T):
+    """Its `gen` waits on `gate`, `entered` set: an amend in flight."""
+    entered: asyncio.Event
+    gate: asyncio.Event
+
+    @classmethod
+    async def gen(cls, config, raw):
+        cls.entered.set()
+        await cls.gate.wait()
+        return await super().gen(config, raw)
+
+
+FIELDED = {"t": Fielded_T, "block": Fielded_Block, "gated": Gated_T}
+
+
+def fielded():
+    """`build`'s forest, Theory > [Section > [a, b], c], of fielded nodes,
+    and two agents of its conversation."""
+    f = forest(FIELDED)
+    thy = add(f, Fielded_Block(f, slot(), "Theory"))
+    sec = add(thy, Fielded_Block(thy, slot(), "Section"))
+    a = add(sec, Fielded_T(sec, slot(), "a")); b = add(sec, Fielded_T(sec, slot(), "b"))
+    c = add(thy, Fielded_T(thy, slot(), "c"))
+    tools = {t.name: t for t in mcp.tools(f, loaded(FIELDED))}
+    me, other = stand_ins.agent(f.conversation), stand_ins.agent(f.conversation, "a9f3c2d1e4b5", False)
+    return f, thy, sec, c, tools, me, other
+
+
+def test_an_edit_marks_what_its_caller_added_and_another_agent_sees_the_fields_once():
+    """PRINT.md §4: an edit's commit puts the nodes its caller's constructs
+    created in the caller's context, the batch with what is under it, so
+    the call's quickview writes none of their fields; another agent's
+    quickview of one as its focus writes them, once."""
+    f, thy, sec, c, tools, me, other = fielded()
+    out = call(tools["edit"], me, action="append", target_id="block_Section",
+               constructs=[block("S2", t("x"))], evaluate=False)
+    s2, x = f.resolve("block_S2"), f.resolve("t_x")
+    assert has_fields(out) == [] and {(s2.identity, FIELDS), (x.identity, FIELDS)} <= me.seen
+    assert has_fields(call(tools["evaluate_to"], other, node_id="block_S2")) == ["block_S2"]
+    assert has_fields(call(tools["evaluate_to"], other, node_id="block_S2")) == []
+
+
+def test_an_amend_forgets_the_fields_and_marks_what_the_caller_sent():
+    """PRINT.md §4: the replacement's fields and those of the nodes after
+    it are its caller's, the children it inherits are not, and every
+    other agent's record of the old fields is dropped with the identity."""
+    f, thy, sec, c, tools, me, other = fielded()
+    assert has_fields(call(tools["evaluate_to"], me, node_id="block_Section")) == ["block_Section"]
+    call(tools["recall"], other, node_id="block_Section")
+    assert (sec.identity, FIELDS) in other.seen
+    out = call(tools["edit"], me, action="amend", target_id="block_Section",
+               constructs=[block("Section"), block("S3", t("y"))], evaluate=False)
+    assert has_fields(out) == ["t_a", "t_b"]                      # inherited, unseen
+    assert (sec.identity, FIELDS) in me.seen and (sec.identity, FIELDS) not in other.seen
+    call(tools["edit"], me, action="amend", target_id="t_y", constructs=[t("y")], evaluate=False)
+
+
+def test_the_amend_forgets_at_its_commit_what_a_recall_marked_while_gen_ran():
+    """PRINT.md §4: a `recall`, which takes no lock, may show the old node
+    while the amend awaits `gen`; the commit forgets what it marked."""
+    f, thy, sec, c, tools, me, other = fielded()
+    holding(me, c)
+
+    async def scenario():
+        Gated_T.entered, Gated_T.gate = asyncio.Event(), asyncio.Event()
+        amend = asyncio.create_task(tools["edit"].run(me, dict(
+            action="amend", target_id="t_c", constructs=[{"kind": "gated", "name": "c"}], evaluate=False)))
+        await Gated_T.entered.wait()
+        await tools["recall"].run(other, {"node_id": "t_c"})
+        assert (c.identity, FIELDS) in other.seen
+        Gated_T.gate.set()
+        await amend
+        assert (c.identity, FIELDS) not in other.seen
+        lines = body(await tools["evaluate_to"].run(other, {"node_id": "gated_c"})).splitlines()
+        assert has_fields(lines) == ["gated_c"]
+    asyncio.run(scenario())
+
+
+def test_an_amend_asks_the_callers_context_to_hold_the_nodes_fields():
+    """PRINT.md §4, D4 of the plan: refused while the caller has not seen
+    the node's current fields — after a compaction, after another agent's
+    amend, seen only as a line —, passing after a `recall` of the node or
+    of an ancestor two levels up, and for a node the caller added or
+    amended itself."""
+    f, thy, sec, c, tools, me, other = fielded()
+    a_id = "t_a"
+    amend = lambda caller, target: call(tools["edit"], caller, action="amend", target_id=target,   # noqa: E731
+                                        constructs=[t(target.rsplit("_", 1)[1])], evaluate=False)
+
+    def refused_for(caller, target):
+        with pytest.raises(FieldsNotSeen) as e:
+            amend(caller, target)
+        assert e.value.id == target
+    refused_for(me, "t_c")                                        # a new conversation: nothing seen
+    call(tools["recall"], me, node_id="block_Theory")             # c a child, a a grandchild: both shown
+    amend(me, "t_c")
+    amend(me, "t_c")                                              # its own amend: still its context
+    amend(me, a_id)
+    me.seen.clear()                                               # a compaction
+    refused_for(me, "t_c")
+    refused_for(me, "t_c")                                        # a retry without a `recall`
+    call(tools["recall"], me, node_id="t_c")
+    amend(me, "t_c")
+    call(tools["recall"], other, node_id="t_c")
+    amend(me, "t_c")                                              # `me` amends after `other` saw it
+    refused_for(other, "t_c")
+    call(tools["recall"], other, node_id="Sessions")              # a at depth 3: a line alone; c at 2
+    refused_for(other, a_id)
+    amend(me, "t_c")
+    call(tools["evaluate_to"], other, node_id="block_Theory")     # c in `Out_Focus`
+    refused_for(other, "t_c")
+    call(tools["edit"], other, action="append", target_id="block_Theory", constructs=[t("z")], evaluate=False)
+    amend(other, "t_z")
 
 
 def test_the_quickview_prints_what_a_call_added_whole_and_no_deeper_than_its_depth():

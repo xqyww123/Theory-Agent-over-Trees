@@ -264,22 +264,25 @@ The field `options[1]` is not accepted by Isabelle: Unknown option "documnet".
 What is written under each class's line in each mode — the class's
 `print_fields`, and the framework's messages (PRINT.md §2, §3);
 the line and the children are the framework's, and both classes take the
-framework's default `mark`. Fields are written under `Recall` alone;
-`Briefing` calls `print_fields` on no class. `Session` runs no operation,
-so it has no messages; `Theory`'s two operations' messages are the
-framework's to write, from the status values, wherever `print_fields` is
-called — under `Error:` for a `CannotEvaluate` and `Notice:` for a
-`Ready`, whole under `Recall` below depth 2, once per run elsewhere
-(PRINT.md §3, §4); `Theory`'s `print_fields` writes its fields alone.
+framework's default `mark`. The framework calls `print_fields` under
+`Recall` and at a quickview's focus whose fields are not in the agent's
+context (PRINT.md §4), where each class writes every authored field of
+its node; on the path, in `Out_Focus` and in the briefing it calls
+neither class's. `Session` runs no operation, so it has no messages;
+`Theory`'s two operations' messages are the framework's to write, from
+the status values, in every mode but the briefing — under `Error:` for
+a `CannotEvaluate` and `Notice:` for a `Ready`, whole under `Recall`
+below depth 2, once per run elsewhere (PRINT.md §3, §4); `Theory`'s
+`print_fields` writes its fields alone.
 
 | mode | `Session` | `Theory` |
 | --- | --- | --- |
 | `Out_Focus` | nothing | messages |
 | `Relative_Focus`, on the path | nothing | messages |
-| `Relative_Focus`, a focus | nothing | messages |
-| `Recall`, depth 0 | `parent_session`, `options`, `description` | `description`, `imports`, messages |
-| `Recall`, depth 1 | `parent_session`, `options` | `imports`, messages |
-| `Recall`, depth 2 | nothing | `imports`, messages |
+| `Relative_Focus`, a focus whose fields the agent's context lacks | `parent_session`, `options`, `description` | `description`, `imports`, messages |
+| `Relative_Focus`, a focus whose fields the agent's context holds | nothing | messages |
+| `Recall`, depths 0 and 1 | `parent_session`, `options`, `description` | `description`, `imports`, messages |
+| `Recall`, depth 2 | nothing | `description`, `imports`, messages |
 | `Recall`, depth 3 | nothing | messages |
 
 The lines:
@@ -303,6 +306,8 @@ framework wrote a message block, the children stand one level deeper
 under the class's children header (PRINT.md §2). `Session` answers
 `theories` and `Theory` `declarations`: under `Recall` the theories
 stand under `theories:` to depth 1 and a theory's children under
-`declarations:` to depth 2; in a quickview a `Session` writes nothing,
-so its theories follow its line directly, and a theory's children stand
-under `declarations:` only when a message block stands above them.
+`declarations:` to depth 2; in a quickview a `Session`'s theories stand
+under `theories:` only where it wrote its fields, at a focus whose
+fields the agent's context lacks, and otherwise follow its line
+directly; a theory's children stand under `declarations:` when its
+fields or a message block stand above them.

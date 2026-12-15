@@ -45,7 +45,7 @@ from mcp.server.transport_security import TransportSecurityMiddleware, Transport
 from .compile import _create, _is_folder
 from .exceptions import TAT_DisasterError, TAT_Error, TAT_InternalError, TAT_StartupError
 from .guard import ALLOW, CLIENT_FILE_NAMES, CLIENT_FOLDER_NAMES
-from .jobs import Agent, blocked_reason, deliver, standing, standings, waiting
+from .jobs import Agent, Key, blocked_reason, call_seen, deliver, standing, standings, waiting
 from .log import Judged, Learned_From, Log, current_agent, current_call
 from .model import CannotUseWorkingDirectory, Forest, JSON_Schema
 from .plugin import Guidance, given_later_only
@@ -1118,13 +1118,18 @@ class TAT_Server:
         sent to the model whole, the text sent all the same.  The client's
         checks come first, their records belonging to no call.  A call no
         announcement named ends the conversation (CONSTRUCT_INTERACTION
-        §8).  The SDK runs each request in a task of its own, so the two
-        context variables are this call's alone and need no reset."""
+        §8).  The keys the call adds to the caller's seen set are kept on
+        a list, `call_seen`, and withdrawn when the client gives up: they
+        stand for text the agent received (PRINT.md §4).  The SDK runs each
+        request in a task of its own, so the three context variables are
+        this call's alone and need no reset."""
         request, name, arguments = _read_request(context), params.name, params.arguments or {}
         self._check_client(request)
         if not self.ending.entered:
             self._check_sandbox(request)
         current_call.set(self.call_id(request.meta))
+        added: list[Key] = []
+        call_seen.set(added)
         agent = self._caller(request.meta)
         log = self.ending.log.tool
         log.call(tool=name, arguments=arguments, protocol_version=request.protocol_version)
@@ -1157,9 +1162,11 @@ class TAT_Server:
             await anyio.lowlevel.checkpoint()
         except asyncio.CancelledError:
             # the mailbox is left as it was, for the caller's next call (CONSTRUCT_INTERACTION §3.4)
+            if agent is not None:
+                agent.seen.difference_update(added)
             log.given_up(tool=name, text=None if result is None else result.text,
                          messages=[] if agent is None else waiting(agent),
-                         duration=duration)
+                         seen_withdrawn=added, duration=duration)
             raise
         delivered = None if result is None or agent is None else self._delivered(agent, result)
         if result is None or delivered is None:

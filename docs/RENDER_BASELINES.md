@@ -260,6 +260,12 @@ A `session` cannot stand under `session_Arith.theory_X`. Put it under `Sessions`
 The `Sessions` cannot be edited.
 ```
 
+`FieldsNotSeen`:
+
+```
+You have not read the node. Call `recall` on `theory_X.lemma_P` first.
+```
+
 `ConstructNotSupported`, when the call named one node and when it named
 several:
 

@@ -20,7 +20,7 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from . import isabelle_driver
 from .exceptions import (
@@ -28,9 +28,12 @@ from .exceptions import (
     MalformedRawAST, MoveIntoOwnSubtree, TAT_Error, TAT_InternalError,
     UnexpectedChildren, UnknownKind)
 from .model import (
-    Amendment, Evaluation, Forest, Insertion, Isar_State_Slot, Leaf, Location, Node,
+    FIELDS, Amendment, Evaluation, Forest, Insertion, Isar_State_Slot, Leaf, Location, Node,
     NodeConfig, NonLeaf_Node, RawAST, Role, _completed, _leaving, _wrote, is_valid_name)
 from .plugin import GIVEN_LATER, _must_be, check_call
+
+if TYPE_CHECKING:
+    from .jobs import Agent
 
 
 def _gate(hook, *args) -> None:
@@ -72,6 +75,15 @@ def _store_transaction(forest: Forest, ev: Evaluation,
         moved=[forest.full_id(n) for n in moved], invalidated=[forest.full_id(t) for t in invalidated])
 
 
+def _mark_seen(forest: Forest, agent: Agent | None, created: Sequence[Node]) -> None:
+    """Inside a commit's block: the nodes the calling agent's constructs
+    created are in its context, their authored fields its own (PRINT.md
+    §4); nothing for a caller outside the tools."""
+    if agent is not None:
+        for n in created:
+            forest.conversation.remember(agent, (n.identity, FIELDS))
+
+
 async def _after_commit(forest: Forest, ev: Evaluation, vanished: list[str]) -> None:
     """The round trips after a commit's block (MODULE_STRUCTURE §4.2 step
     4): the qualified names that vanished leave the ML theory table, the
@@ -85,14 +97,15 @@ async def _after_commit(forest: Forest, ev: Evaluation, vanished: list[str]) -> 
 # The four entries
 
 async def insert(parent: NonLeaf_Node, index: int, raws: list[RawAST],
-                 auto_construct: bool = False) -> list[Node]:
+                 auto_construct: bool = False, agent: Agent | None = None) -> list[Node]:
     """`append`/`insert_before`/`insert_after`: construct the batch detached
     — `gen` is the inserted node's own gate; the parent's is
     `on_adding_child` — and commit it before position `index` of `parent`:
     invalidate, fire the completed events, store.  Returns the batch; its
     last element is the natural destination (MCP_SPECIFICATION §3.2).
     `auto_construct` is the call's, written on every new node's
-    construction job (CONSTRUCT_INTERACTION §3.2)."""
+    construction job (CONSTRUCT_INTERACTION §3.2); `agent` the caller,
+    whose seen set the commit marks with every new node (`_mark_seen`)."""
     forest = parent.forest()
     before = forest._record()
     nodes = await _construct_siblings(parent, raws, "constructs", Edit_Call(forest, auto_construct),
@@ -116,6 +129,7 @@ async def insert(parent: NonLeaf_Node, index: int, raws: list[RawAST],
     for node in nodes:
         node.parent = parent
     parent.sub_nodes[index:index] = nodes
+    _mark_seen(forest, agent, created)
     forest._invalidate_from(location, ev)
     invalidated, vanished = forest._invalidate_changed_trees(ev, before)
     fired: list[Node] = []
@@ -129,10 +143,13 @@ async def insert(parent: NonLeaf_Node, index: int, raws: list[RawAST],
     return nodes
 
 
-async def amend(old: Node, raws: list[RawAST], auto_construct: bool = False) -> list[Node]:
+async def amend(old: Node, raws: list[RawAST], auto_construct: bool = False,
+                agent: Agent | None = None) -> list[Node]:
     """`amend`: `nodes[0]` is built as the replacement (`NodeConfig.replaces`)
     and takes `old`'s position, state slot, identity number and children;
-    `nodes[1:]` follow it.  `auto_construct` as `insert`'s."""
+    `nodes[1:]` follow it.  `auto_construct` and `agent` as `insert`'s;
+    with the identity, no agent keeps a record of having seen the fields
+    (PRINT.md §4) — the caller's is set again with the followers'."""
     parent = parent_of(old)
     forest = parent.forest()
     before = forest._record()
@@ -176,6 +193,8 @@ async def amend(old: Node, raws: list[RawAST], auto_construct: bool = False) -> 
     index = old.index_of()
     location = Location(parent, index)
     replacement.state = old.state          # its identity is already old's (_construct_element)
+    # Here, not before `gen`: a `recall` while `gen` ran may have marked the old fields seen.
+    forest.conversation.forget((replacement.identity, FIELDS))
     if inherited:
         assert isinstance(old, NonLeaf_Node) and isinstance(replacement, NonLeaf_Node)
         replacement.sub_nodes[:] = inherited
@@ -188,6 +207,7 @@ async def amend(old: Node, raws: list[RawAST], auto_construct: bool = False) -> 
     for node in nodes[1:]:
         node.parent = parent
     parent.sub_nodes[index + 1:index + 1] = nodes[1:]
+    _mark_seen(forest, agent, [replacement, *followers])
     # A replacement that inherited children invalidates from its first
     # child: the children come before its own ending in the walk
     # (ARCHITECTURE §3.5), and under a `Session` its own position marks

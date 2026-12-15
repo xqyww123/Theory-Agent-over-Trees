@@ -42,7 +42,8 @@ keyed line stands above them (PRINT.md §2); below depth 3
 nothing, not even lines.
 What each class writes at each depth is its own table: `Session` and
 `Theory` in node_classes/SESSION_AND_THEORY.md §4, `Theorem` in
-node_classes/THEOREM.md §8.
+node_classes/THEOREM.md §8. At depths 0 to 2 its lines include every
+value an amend must resend (PRINT.md §3).
 
 With no id, `Forest.render` of the forest root in `Briefing` (PRINT.md
 §5), the **briefing** (ARCHITECTURE §1; the agent-facing text of §3
@@ -58,7 +59,8 @@ An evaluation's messages follow the framework's rule (PRINT.md §3, §4),
 `Error:` and `Notice:` blocks alike: an operation's messages are written whole at depths 0 and 1, whatever the seen set
 holds, and once per run at depths 2 and 3. Every rendering records what
 it writes into the seen set, a `recall` included, so the quickview after
-a `recall` does not repeat a message the `recall` showed.
+a `recall` does not repeat a message the `recall` showed, nor the fields
+of a node the `recall` showed at depths 0 to 2 (PRINT.md §4).
 
 The forest root and the lone session render as PRINT.md §6: a `recall`
 of the whole forest with two or more sessions opens with `Sessions:`, no
@@ -71,7 +73,7 @@ dash.
 A `recall` of `Sessions`, the root, in `Recall` — two sessions, `A` finished and `B`
 holding a theory not yet evaluated, which imports `A`'s tree; the
 theories' nodes are at depth 3, where a `Theorem` writes nothing under
-its line, and a `Session` at depth 1 writes no `description`; the
+its line; the
 sessions' and the theories' fields are keyed, so their children stand
 under `theories:` and `declarations:` (node_classes/SESSION_AND_THEORY.md
 §4):
@@ -87,6 +89,8 @@ Sessions:
         - lemma_A (valid statement, proven)
 - session_B (incomplete)
   parent_session: HOL
+  description:
+    Sorting, verified.
   theories:
     - theory_X (not evaluated)
       imports: Main A.Base

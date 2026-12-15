@@ -370,7 +370,7 @@ A `Section` writes its title on its line and no field under it; a
 
 | mode | `Section`: `caption` | `Text`: `print_fields` writes |
 | --- | --- | --- |
-| `Out_Focus` | nothing | nothing |
+| `Out_Focus` | nothing | not called |
 | `Briefing` | nothing | not called |
 | `Relative_Focus`, on the path | nothing | — |
 | `Relative_Focus`, a focus | the title | nothing |

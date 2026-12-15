@@ -575,8 +575,16 @@ the child's body at the same indent. The seen set (PRINT.md §4) is each
 agent's, `Agent.seen: set[Key]` with `Key = tuple[int, str | None]`;
 `Conversation.forget(key)` removes a key from every agent's set, which is
 how the status setter discards an operation's message keys at every
-write (COMPILATION.md §4), and a compaction clears the compacted agent's
-set alone (CONSTRUCT_INTERACTION §6).
+write (COMPILATION.md §4) and an amend a node's fields' key, and a
+compaction clears the compacted agent's set alone (CONSTRUCT_INTERACTION
+§6). `Conversation.remember(agent, key)` adds a key to one agent's set
+outside a rendering — the edit's commit, the background line — and
+`Conversation.seen_added(keys)` records keys just added, `remember`'s
+and every rendering's: each one's `agent.seen` record (LOGGING.md §4),
+and each kept on the running tool call's list, `call_seen`, which the
+tool boundary withdraws when the client gives up (§4.6). `Node.print`
+decides where `print_fields` is called (PRINT.md §2) and sets the
+node's fields' key after it, but under `Recall` at depth 3 (PRINT.md §4).
 
 **Construction.** A node enters the forest from a `RawAST` — the JSON
 object the agent submitted, `Mapping[str, Any]` — less `children`, which
@@ -1121,7 +1129,13 @@ and its resolved imports, the `Theory` nodes themselves
    question raises is the class's bug, raised while the forest is
    untouched —; then the pointer surgery, which cannot fail — the
    batch is linked in; on amend the replacement takes `old`'s position,
-   state slot, identity number and children; then the in-memory
+   state slot, identity number and children, and with the identity every
+   agent's key for the node's fields is forgotten (PRINT.md §4) —; then
+   the seen set's marking: `insert` and `amend` take the calling agent,
+   `agent: Agent | None`, None for a caller outside the tools, and every
+   node the commit created — the batch with its descendants, on amend the
+   replacement and those after it, never an inherited child — gets the
+   fields' key in that agent's set (`Conversation.remember`); then the in-memory
    invalidation, `Forest._invalidate_from(position, ev)` (§4.1; `move`
    calls it at two positions, below), a plain
    function on the edit's `Evaluation` — the statuses written
@@ -1168,7 +1182,8 @@ takes it and drives the walk through `Forest._run`, holding it through
 `blocking`'s wait and the quickview — `Node.evaluate_to` takes it itself
 for a caller outside the tools; an edit's tool entry takes it
 and calls `insert`, `amend`, `delete` or `move`, which assume it held, as
-does the walk each ends with. One ordering fact: `gen` awaits the ML
+does the walk each ends with — `insert` and `amend` with the calling
+agent. One ordering fact: `gen` awaits the ML
 side's loader lock (§2.3) while the forest lock is held; nothing on the
 ML side ever waits for the forest lock, and that order must stay one-way —
 it holds by construction, since a job's report is settled in one
@@ -1490,7 +1505,9 @@ loses one. Refused before the model: a leaf as an `into` anchor
 (`HoldsNoChildren`), `Sessions` anywhere but as one (`ProtectedNode`,
 raised by the one id resolution every forest-changing entry goes
 through, which `_location` does for its anchor), and a `before`/`after`
-relative to the moved node itself (`MoveBesideItself`).
+relative to the moved node itself (`MoveBesideItself`), and an `amend`
+whose caller's seen set lacks its target's fields' key, right after the
+target is resolved (`FieldsNotSeen`, PRINT.md §4).
 `evaluate` runs the walk through `Forest._run` under the lock already
 held (§4.1). The result is the `Done` line over `Forest.render(forest,
 Relative_Focus(…))` with PRINT.md §5's nodes and depth. `recall`'s entry
@@ -1545,7 +1562,10 @@ Three things about it hold the design's invariants.
   the handler returns, and on 2026-07-28 nothing is answered; only past
   the checkpoint does it take the caller's messages from its mailbox and
   attach them (CONSTRUCT_INTERACTION §3.4), so a call nobody receives
-  leaves them for the next.
+  leaves them for the next. Before the body starts it sets `call_seen`
+  to a fresh list, which every key the call adds to the caller's seen
+  set joins (§4.1); a call nobody receives has those keys removed from
+  the set, and its `given_up` record lists them (PRINT.md §4).
 
 **The conversation's ending** is the server's one state besides serving.
 It is one object, the ending object, which `toplevel.conversation()`

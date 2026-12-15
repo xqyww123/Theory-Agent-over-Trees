@@ -971,8 +971,8 @@ identity *(decided)*. Its name is §7's. The evaluation hooks return the status 
 escapes ends the conversation as it is (EXCEPTIONS §1) *(decided)*. So the messages shown, stored
 and reported are those of the run, or the refusal, whose status stands: an invalidation
 replaces the value and the messages go with it, a rerun brings its own.
-Rendering is the framework's: wherever `print_fields` is called
-(PRINT.md §2–§3, `Recall` included), the framework writes each own
+Rendering is the framework's: in every mode but the briefing
+(PRINT.md §2–§3), the framework writes each own
 operation's messages with `print_error`'s block, under the header
 `Error:` for a `CannotEvaluate` and `Notice:` for a `Ready` *(decided)*.
 The mark is PRINT.md §1's table unchanged, and each block follows its

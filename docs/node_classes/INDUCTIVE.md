@@ -768,12 +768,12 @@ Here `≤` on `bool` is implication (`le_bool_def`), and on functions it holds a
 
 `print_fields` (PRINT.md §3) writes the definition, and only under
 `Recall`; it writes no keyed line, and answers so (PRINT.md §2);
-wherever it is called the framework writes the evaluation's messages
-after it:
+in every mode but the briefing the framework writes the evaluation's
+messages after it:
 
 | mode | `print_fields` writes |
 | --- | --- |
-| `Out_Focus` | nothing |
+| `Out_Focus` | not called |
 | `Briefing` | not called |
 | `Relative_Focus`, a focus | nothing |
 | `Recall`, depth 0 | the constants, the rules each with its `english`, `english` |

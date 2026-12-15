@@ -131,10 +131,10 @@ only line it writes under `Sessions:`, sits one level in (§6).
 
 | mode | `print_fields` | children |
 | --- | --- | --- |
-| `Out_Focus` | called | none |
+| `Out_Focus` | not called | none |
 | `Briefing` | not called | every child, in `Briefing` |
-| `Relative_Focus(nodes, depth)`, this node in `nodes` | called | `depth = 0`: every child in `Out_Focus`; otherwise every child in `Relative_Focus(the children, depth − 1)`, `-1` staying `-1` |
-| `Relative_Focus(nodes, depth)`, a node of `nodes` under this one | called | every child that is in `nodes` or above one, in the same mode; every other child in `Out_Focus` |
+| `Relative_Focus(nodes, depth)`, this node in `nodes` | called while the agent's context lacks the node's fields (§4) | `depth = 0`: every child in `Out_Focus`; otherwise every child in `Relative_Focus(the children, depth − 1)`, `-1` staying `-1` |
+| `Relative_Focus(nodes, depth)`, a node of `nodes` under this one | not called | every child that is in `nodes` or above one, in the same mode; every other child in `Out_Focus` |
 | `Recall` | called | every child in `Recall`, while `depth < 3` |
 
 So under `Relative_Focus` a node is one of three things: a **focus** — a
@@ -209,8 +209,9 @@ unless the node refuses children, `refuses_children()` answering true
 ```
 
 The same theory, one of whose imports is found nowhere (RENDER_BASELINES
-§3), in a quickview: the `Error:` block is a keyed line, so the empty
-node's line stands under the theory's children header:
+§3), in a quickview for an agent whose context holds its fields (§4):
+the `Error:` block is a keyed line, so the empty node's line stands
+under the theory's children header:
 
 ```
 - theory_X (failed)
@@ -222,19 +223,22 @@ node's line stands under the theory's children header:
 
 ## 3. Fields and messages
 
-A class writes its fields in `print_fields`, one per line, and only under
-`Recall`, choosing by the depth what to write — everything at the depths
-its own document names, a short form or nothing deeper — and answers
-whether a line it wrote is keyed (§2); under
-`Relative_Focus` and `Out_Focus` it writes nothing, the framework
-writing the operations' messages (below) and, for a focus, its owing
-line, the line telling the agent to call `construct` and its jobs'
-blocks (§2); `Briefing` calls nothing. What `Session` and `Theory` write
+A class writes its fields in `print_fields`, one per line, and answers
+whether a line it wrote is keyed (§2). The framework calls it in two
+places (§2's table). Under `Recall` the class chooses by the depth what
+to write — everything at the depths its own document names, a short
+form or nothing deeper —, and at depths 0 to 2 its lines include every
+value an amend must resend, an amend rebuilding the node from the
+construct alone (MCP_SPECIFICATION §3.1). At a quickview's focus whose
+fields are not in the agent's context (§4), it writes every authored
+field an amend must resend, in a layout of its own and with anything
+more it chooses; the class tells the two apart by `mode is RECALL`.
+What `Session` and `Theory` write
 is node_classes/SESSION_AND_THEORY.md §4, what `Theorem` writes
 node_classes/THEOREM.md §8.
 
-The messages are the framework's to write, wherever it calls
-`print_fields`, `Recall` included: for each of the node's own operations,
+The messages are the framework's to write, in every mode but the
+briefing, whether or not it calls `print_fields`: for each of the node's own operations,
 the messages its status value carries (COMPILATION.md §4) — under the
 header `Error:` for a `CannotEvaluate`, and `Notice:` for a `Ready` that
 reported something, a run that failed in part and carried on or one that
@@ -269,7 +273,9 @@ set. The framework keys each own operation's messages (§3)
 `(identity, "beginning")` and `(identity, "ending")` on a nesting node
 and `(identity, None)` on a leaf, and the status setter discards the key
 at every write, so a run's messages show again after every run,
-identical or not. Those three keys are the framework's, and so is every
+identical or not. It keys a node's authored fields `(identity,
+"fields")`: they are in the agent's context (below). Those four keys
+are the framework's, and so is every
 key under the forest root's identity, `Forest.ROOT_IDENTITY`: `(0,
 "background")` (CONSTRUCT_INTERACTION §5) and, per node class, `(0,
 "construct <class name>")`, the class's Python name, for the line
@@ -283,8 +289,31 @@ agent to call `construct`, which `Recall` writes in its short form too
 once the agent has seen the full one for the class. A deleted node's keys stay
 behind, harmlessly: the number of a deleted node is never handed out
 again (`store.next_identity` only grows), and an amend keeps the replaced
-node's identity on purpose (MCP_SPECIFICATION §3.1), the key following
-it.
+node's identity on purpose (MCP_SPECIFICATION §3.1), the keys following
+it, but the fields' key.
+
+The fields' key, `(identity, "fields")`, is set for the calling agent
+by an edit's commit on every node the agent's constructs created — on
+`append`, `insert_before` and `insert_after` the batch with what is
+under it, on `amend` the replacement and the nodes after it, never a
+child the replacement inherits —, and by `Node.print` once it has called
+`print_fields`: at a quickview's focus, and under `Recall` at depths 0
+to 2. An amend's commit removes it from every agent's set as the
+identity passes to the replacement, before setting the caller's: the
+fields changed. No evaluation or job touches it: they never change a
+node's authored fields. An `amend` of a node whose key the caller lacks
+is refused before anything is built, `FieldsNotSeen` (EXCEPTIONS.md §3):
+the agent calls `recall` on the node, or on its parent or grandparent,
+and amends again. The check sees what the agent had received when the
+amend runs, not when it wrote the amend: a `recall` of the node sent in
+the same model turn as the amend satisfies it.
+
+A key stands for text the agent received. Every key a tool call adds is
+kept on a list of the call's, and when the client gives up on the call the
+tool boundary removes those keys from the caller's set
+(MODULE_STRUCTURE §4.6), so what that call would have shown is shown
+again. A result over the client's limit keeps its keys: TAT cannot tell
+what the client dropped.
 
 A compaction event — TAT learning that an agent's context was replaced:
 on Codex the `PreCompact` and `PostCompact` hooks, which name the agent,
@@ -332,7 +361,8 @@ included. The agent then reads the briefing itself, `recall` with no id
 
 ## 6. The forest root
 
-Two or more sessions — here in a quickview whose focus is `theory_X`:
+Two or more sessions — here in a quickview whose focus is `theory_X`,
+for an agent whose context holds its fields (§4):
 
 ```
 Sessions:
@@ -367,7 +397,8 @@ Sessions:
 ## 7. An example
 
 The quickview after an `evaluate_to` on `theory_X` — the focus, at depth
-0 — in a forest of one session and three theories; `definition_f` failed
+0 — for an agent whose context holds the theory's fields, in a forest of
+one session and three theories; `definition_f` failed
 with a two-line message, `lemma_P` after it is blocked, `lemma_A` before
 it ran and still owes its proof, and `theory_Y`, which imports
 `theory_X`, was invalidated by the edit that put `definition_f` there;
@@ -390,8 +421,8 @@ session_A (incomplete)
 The lines with a dash, the default marks and the message block are the
 framework's (§3), `Theorem`'s and `Define`'s marks the classes' own.
 `theory_Base` and `theory_Y` are
-in `Out_Focus`; `theory_X` is the focus, and writes no field, since
-fields are `Recall`'s alone (§3) — its beginning ran and the stop inside
+in `Out_Focus`; `theory_X` is the focus, and writes no field, the
+agent's context holding them (§4) — its beginning ran and the stop inside
 it kept its ending from running, so it is `incomplete`; the call's depth
 is 0, so its children are in `Out_Focus`. `lemma_A` ran and still owes its
 proof: `With_Proof_Obligations`'s two-slot mark (node_classes/COMMON.md
