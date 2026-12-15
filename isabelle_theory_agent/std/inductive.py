@@ -18,7 +18,7 @@ from IsaMini.AoA.model import Role_Major
 from IsaMini.AoA.task import StdTask, aoa_task
 
 from .. import isabelle_driver
-from ..exceptions import ordinal, series
+from ..exceptions import InvalidField, ordinal, series
 from ..jobs import Failed, Succeeded
 from ..model import INDENT, NON_EMPTY, READY_CLEAN, RECALL, Leaf, Ready, Theory, emit_lines, status_of_errors
 from ..plugin import TAT_node
@@ -339,10 +339,14 @@ class Inductive(With_Proof_Obligations, Leaf):
         return node
 
     def check_fields(self):
-        """§4's field check, in its order: no two constants the same; each
-        rule's name an identifier, no two the same; each rule's `for_any`."""
+        """§4's field check, in its order: no two constants the same; no
+        constant's type blank; each rule's name an identifier, no two the
+        same; each rule's `for_any`."""
         for i, c in enumerate(self.constants):
             check_not_bound_twice(c.name, f"constants[{i}].name", [x.name for x in self.constants[:i]])
+        for i, c in enumerate(self.constants):
+            if c.type is None:
+                raise InvalidField(f"constants[{i}].type", "must not be blank")
         for i, r in enumerate(self.inductive_rules):
             check_identifier(r.name, f"inductive_rules[{i}].name", [x.name for x in self.inductive_rules[:i]],
                              in_term=False)

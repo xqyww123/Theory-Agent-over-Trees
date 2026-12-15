@@ -891,8 +891,9 @@ cannot be read: `{"structure": "G", "concept": ...}`, `{"structure":
 - The object is made by the JSON encoder, a quote or a backslash of the
   text escaped; the operator of the third sentence is always `*`.
 
-`CONSTANT_DEFS` — a constant a class defines, with an optional type and
-an optional mixfix annotation (DEFINE.md §2, INDUCTIVE.md §2):
+`CONSTANT_DEFS` — a constant a class defines, with its type and an
+optional mixfix annotation (DEFINE.md §2, INDUCTIVE.md §2,
+CONCEPT.md §2):
 
 ```jsonc
 {
@@ -900,18 +901,20 @@ an optional mixfix annotation (DEFINE.md §2, INDUCTIVE.md §2):
     "type": "object",
     "properties": {
       "name":   { "type": "string" },
-      "type":   { "type": "string", "description": "the constant's type; left out, Isabelle infers it from its definition" },
+      "type":   { "type": "string", "description": "An Isabelle/HOL type" },
       "syntax": { "$ref": "#/$defs/Mixfix" }
     },
-    "required": ["name"],
+    "required": ["name", "type"],
     "additionalProperties": false
   }
 }
 ```
 
 `common.py` holds `Variable_With_Syntax`, what the node keeps of a
-`Constant` — its name an `IsaTerm`, its type an optional `IsaTerm`, and
-its annotation a `Mixfix`, or none when `syntax` is left out. Its reader
+`Constant` — its name an `IsaTerm`, its type an `IsaTerm`, or none where
+the agent left it blank, which each class's field check refuses
+(DEFINE.md §4, INDUCTIVE.md §4, CONCEPT.md §4), and its
+annotation a `Mixfix`, or none when `syntax` is left out. Its reader
 takes an absent key to none and an arm through `mixfix_of`; its store
 image has no key for none. Its wire is the name and type in `ascii` and
 the annotation as `mixfix_wire` sends it. Its writer,

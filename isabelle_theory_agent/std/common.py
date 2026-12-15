@@ -319,11 +319,10 @@ CONSTANT_DEFS: dict[str, JSON_Schema] = {
         "type": "object",
         "properties": {
             "name": {"type": "string"},
-            "type": {"type": "string",
-                     "description": "the constant's type; left out, Isabelle infers it from its definition"},
+            "type": {"type": "string", "description": "An Isabelle/HOL type"},
             "syntax": {"$ref": "#/$defs/Mixfix"},
         },
-        "required": ["name"],
+        "required": ["name", "type"],
         "additionalProperties": False,
     },
 }
@@ -359,7 +358,7 @@ TypeMixfix_RawAST = Infix_RawAST | Template_RawAST
 
 class VariableWithSyntax_RawAST(TypedDict):
     name: str
-    type: NotRequired[str]
+    type: str
     syntax: NotRequired[Mixfix_RawAST]
 
 

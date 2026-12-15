@@ -43,7 +43,7 @@ those arguments and records them as `fixed_parameters` (§1, §6).
 | --- | --- | --- |
 | `kind` | `inductive` or `coinductive` | authored |
 | `english` | what is defined, `str` | authored |
-| `constants` | `list[Variable_With_Syntax]` (COMMON.md §4), non-empty: the predicates defined, each a `name`, `IsaTerm`, in the id grammar without hyphens, an optional `type` and an optional `syntax`, as `Define`'s constants (DEFINE.md §1) | authored |
+| `constants` | `list[Variable_With_Syntax]` (COMMON.md §4), non-empty: the predicates defined, each a `name`, `IsaTerm`, in the id grammar without hyphens, a `type` and an optional `syntax`, as `Define`'s constants (DEFINE.md §1) | authored |
 | `inductive_rules` | `list[Inductive_Rule]` (§2), non-empty: each a `name`, `IsaTerm`; an `english`, `str`; its `for_any`, `list[Variable]` (THEOREM.md §2), empty when left out; its `premises`, `list[IsaTerm]`, empty when left out; its `conclusion`, `IsaTerm` | authored |
 | `fixed_parameters` | `list[IsaTerm] \| None`: the names of the arguments the command fixes with `for`, in order, empty when it fixes none; `None` until an evaluation has recorded them — decided by the first evaluation that goes through and run as recorded by every later one (§6, COMMON.md §5); stored, since the command is written from a loaded forest (COMPILATION.md §3), and read back with `rows.get`, so that a missing row is refused at start (`TAT_StartupError`) | recorded |
 | `monos` | `Monos \| None`: the monotonicity facts the evaluation supplied (§6) — the equations' names, `list[IsaTerm]`, and the lemmas, `list[Mono_Lemma]`, the empty set when the definition needed none; `None` until an evaluation has recorded them — recorded with `fixed_parameters` by the first evaluation that goes through and run as recorded by every later one while it works, decided again when it no longer does (§6); carried with the outcome by an amend (§4); stored, read back with `rows.get` | recorded |
@@ -195,7 +195,7 @@ the node's id component is the framework's `DuplicateName`
 The field check (PLUGIN_SYSTEM §2), `check_fields`, refuses, before the
 node's first own operation, in this order, by the plugin's shared
 checks and with their sentences (COMMON.md §5): two constants the same name, by `check_not_bound_twice`
-over the stored constants' names; a rule's `name` not an Isabelle
+over the stored constants' names; a constant whose `type` is blank; a rule's `name` not an Isabelle
 identifier, or two rules the same name, by `check_identifier` with
 `in_term` false over the rule names — a fact's name, which may end with
 an underscore —; a `for_any` variable's name or a repeat in one rule's
@@ -210,6 +210,7 @@ The sentences, all the plugin's shared ones:
 
 ```
 The field `constants[1].name` repeats `even`.
+The field `constants[0].type` must not be blank.
 The field `inductive_rules[1].name` must be an Isabelle identifier: it starts with a letter and continues with letters, digits, underscores and primes ('), and does not end with an underscore.
 The field `inductive_rules[1].name` repeats `refl`.
 ```

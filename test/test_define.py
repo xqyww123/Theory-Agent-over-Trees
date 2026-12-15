@@ -117,9 +117,10 @@ def test_gen_keeps_the_definition_normalised_as_isaterms_and_names_the_node():
     assert p.completeness_state in slots and p.termination_state in slots and p.completeness_state is not p.termination_state
     assert p._slots_written_by(None) == (p.completeness_state, p.termination_state)
     (q,) = insert(f, x, 1, [EVEN_ODD | {"constants": [
-        {"name": "even", "type": "nat ⇒ bool", "syntax": {"form": "infixl", "symbol": "⊕", "priority": 65}}, {"name": "odd"}]}])
+        {"name": "even", "type": "nat ⇒ bool", "syntax": {"form": "infixl", "symbol": "⊕", "priority": 65}},
+        {"name": "odd", "type": "nat ⇒ bool"}]}])
     assert q.name == "even_and_odd" and f.id_of(q) == "definition_even_and_odd"
-    assert q.constants[0].syntax == Infix("infixl", IsaTerm.from_agent("⊕"), 65) and q.constants[1] == Variable_With_Syntax(IsaTerm.from_agent("odd"), None, None)
+    assert q.constants[0].syntax == Infix("infixl", IsaTerm.from_agent("⊕"), 65) and q.constants[1] == Variable_With_Syntax(IsaTerm.from_agent("odd"), IsaTerm.from_agent("nat ⇒ bool"), None)
     inv(f)
 
 
@@ -136,14 +137,16 @@ def test_gen_refuses_as_section_4_says():
     assert str(e) == "At `constructs[0]`: " + invalid.replace("dl-rev", "my-fun")
     for name in ("1st", "sum_upto_", "a b", "x'y-", "", "λ", " sum_upto"):
         assert refused(f, x, [definition(name)], InvalidName).grammar == "constant name"
-    assert refused(f, x, [definition("my-fun") | {"constants": [{"name": "my-fun"}, {"name": "my-fun"}]}], InvalidName).name == "my-fun"
+    assert refused(f, x, [definition("my-fun") | {"constants": [{"name": "my-fun", "type": "nat"}, {"name": "my-fun", "type": "nat"}]}], InvalidName).name == "my-fun"
     for raw in ({k: v for k, v in SUM_UPTO.items() if k != "auto_reduction"},         # required, no default (§1)
                 SUM_UPTO | {"form": "definition"}, SUM_UPTO | {"completeness_method": None},    # recorded, not authored (§1)
                 SUM_UPTO | {"constants": []}, SUM_UPTO | {"equations": []},              # `minItems` (§4)
-                SUM_UPTO | {"constants": [{"name": "sum_upto", "syntax": {"form": "binder", "symbol": "∀", "priority": 10, "x": 1}}]}):
+                SUM_UPTO | {"constants": [{"name": "sum_upto", "type": "nat ⇒ nat ⇒ nat",
+                                           "syntax": {"form": "binder", "symbol": "∀", "priority": 10, "x": 1}}]}):
         refused(f, x, [raw], RawASTError)
     [bound] = [line for line in fenced_lines(DOCS / "RENDER_BASELINES.md", "2.") if line.endswith("must be a 64-bit integer.")]
-    e = refused(f, x, [definition() | {"constants": [{"name": "sum_upto", "syntax": {"form": "infixl", "symbol": "+", "priority": 2**64}}]}],
+    e = refused(f, x, [definition() | {"constants": [{"name": "sum_upto", "type": "nat ⇒ nat ⇒ nat",
+                                                     "syntax": {"form": "infixl", "symbol": "+", "priority": 2**64}}]}],
                 InvalidField)
     assert str(e) == "At `constructs[0]`: " + bound.replace("types[0].constructors[1].syntax", "constants[0].syntax")
     assert x.sub_nodes == []
@@ -154,9 +157,12 @@ def test_the_field_check_refuses_as_section_4_says():
     """§4's field check: a constant twice, the plugin's one sentence (§4's
     block), told alone, no path before it."""
     f, x = forest()
-    [twice] = fenced_blocks(DD, "4.")[0]
-    e = field_check(f, x, [EVEN_ODD | {"constants": [{"name": "even"}, {"name": "even"}]}])
+    [twice, blank] = fenced_blocks(DD, "4.")[0]
+    e = field_check(f, x, [EVEN_ODD | {"constants": [{"name": "even", "type": "nat ⇒ bool"},
+                                                     {"name": "even", "type": "nat ⇒ bool"}]}])
     assert str(e) == twice and e.field == "constants[1].name"
+    e = field_check(f, x, [EVEN_ODD | {"constants": [{"name": "even", "type": " "}, {"name": "odd", "type": "nat ⇒ bool"}]}])
+    assert str(e) == blank and e.field == "constants[0].type"
     assert field_check(f, x, [EVEN_ODD]) is None and field_check(f, x, [SUM_UPTO]) is None
     assert x.sub_nodes == []
     inv(f)
@@ -214,7 +220,8 @@ def test_an_amend_with_the_same_goal_structure_carries_the_proofs():
 def test_the_definition_is_stored_and_a_missing_row_is_refused_at_start(tmp_path):
     path = tmp_path / "TAT.sqlite"
     f, x = forest(SUM_UPTO, TWICE, EVEN_ODD | {"constants": [
-        {"name": "even", "type": "nat ⇒ bool", "syntax": {"form": "infixl", "symbol": "⊕", "priority": 65}}, {"name": "odd"}]},
+        {"name": "even", "type": "nat ⇒ bool", "syntax": {"form": "infixl", "symbol": "⊕", "priority": 65}},
+        {"name": "odd", "type": "nat ⇒ bool"}]},
         store=Forest_Store(path, ts.stand_ins.log()))
     nodes = x.sub_nodes
     evaluated(nodes[0], SEQUENTIAL, "pat_completeness auto", None)   # as evaluations record them (§6), unequal
@@ -238,7 +245,7 @@ def test_the_definition_is_stored_and_a_missing_row_is_refused_at_start(tmp_path
     assert (rows["form"], rows["completeness_method"], rows["termination_method"], rows["failed_obligation"]) == ("definition", None, None, None)
     rows = f.store.fields(nodes[2].identity)
     assert rows["constants"] == [{"name": "even", "type": "nat ⇒ bool", "syntax": {"form": "infixl", "symbol": "⊕", "priority": 65}},
-                                 {"name": "odd"}]
+                                 {"name": "odd", "type": "nat ⇒ bool"}]
     assert (rows["form"], rows["termination_method"]) == ("function", "lexicographic_order")
     f.store.close()
     f2 = Forest_Under_Test(store=Forest_Store(path, ts.stand_ins.log()), kinds=KINDS)
@@ -640,13 +647,14 @@ def test_the_owing_line_names_the_open_obligations_in_command_order():
 
 def test_print_fields_writes_the_definition_and_english_by_depth():
     f, x = forest(SUM_UPTO, FIB, EVEN_ODD | {"constants": [
-        {"name": "even", "type": "nat ⇒ bool", "syntax": {"form": "infixl", "symbol": "⊕", "priority": 65}}, {"name": "odd"}]})
+        {"name": "even", "type": "nat ⇒ bool", "syntax": {"form": "infixl", "symbol": "⊕", "priority": 65}},
+        {"name": "odd", "type": "nat ⇒ bool"}]})
     p, fib, even_odd = x.sub_nodes
     [layout, quickview, valid, invalid, _, _, _] = fenced_blocks(DD, "8.")
     assert fields(p, M.RECALL, 0) == layout
     assert fields(p, M.RECALL, 1) == fields(p, M.RECALL, 2) == layout[:-1] and fields(p, M.RECALL, 3) == []
     assert fields(p, M.OUT_FOCUS, 0) == [] and fields(p, M.Relative_Focus(frozenset({p}), 0), 0) == []
-    assert fields(even_odd, M.RECALL, 1) == ['  even :: nat ⇒ bool (infixl "⊕" 65) and odd', "  even 0 = True", "  even (Suc n) = odd n",
+    assert fields(even_odd, M.RECALL, 1) == ['  even :: nat ⇒ bool (infixl "⊕" 65) and odd :: nat ⇒ bool', "  even 0 = True", "  even (Suc n) = odd n",
                                             "  odd 0 = False", "  odd (Suc n) = even n"]
     for keywords in (None, frozenset(), frozenset({"sum_upto", "nat", "Suc"})):     # the stored text, whatever the theory recorded
         x.keywords = keywords
@@ -697,19 +705,19 @@ def test_the_emitted_text_is_section_5_s():
     # `auto_reduction` the other way round: no `declare` after a `definition`, `simp del` after a `fun`
     twice.auto_reduction, fib.auto_reduction = False, False
     assert emitted(twice) == one[:3] and emitted(fib) == [*two, "declare fib.simps [simp del]"]
-    # keywords quoted; a constant without a type; several constants with a syntax
+    # keywords quoted; several constants with a syntax
     x.keywords = frozenset({"twice", "nat", "twice_def"})
     twice.auto_reduction = True
     assert emitted(twice)[1:] == ['definition "twice" :: "nat ⇒ nat" where', '  "twice n = n + n"', 'declare "twice_def" [simp]']
     x.keywords = frozenset()
-    u, eo = insert(f, x, 3, [definition("u", ("u n = n",), "Untyped", type=None, auto_reduction=True),
+    u, eo = insert(f, x, 3, [definition("u", ("u n = n",), "Untyped", type="nat ⇒ nat", auto_reduction=True),
                              EVEN_ODD | {"constants": [{"name": "even", "type": "nat ⇒ bool",
-                                                        "syntax": {"form": "infixl", "symbol": "⊕", "priority": 65}}, {"name": "odd"}]}])
+                                                        "syntax": {"form": "infixl", "symbol": "⊕", "priority": 65}},
+                                                       {"name": "odd", "type": "nat ⇒ bool"}]}])
     evaluated(u, "definition")
     evaluated(eo, *FUN)
-    assert emitted(u) == ["text ‹Definition ‹u›. Untyped.›", "definition u where", '  "u n = n"', "declare u_def [simp]"]
     assert emitted(eo) == ["text ‹Definition ‹even› and ‹odd›. Parity of a natural number, by mutual recursion.›",
-                           'fun even :: "nat ⇒ bool" (infixl "⊕" 65) and odd where', '  "even 0 = True"', '| "even (Suc n) = odd n"',
+                           'fun even :: "nat ⇒ bool" (infixl "⊕" 65) and odd :: "nat ⇒ bool" where', '  "even 0 = True"', '| "even (Suc n) = odd n"',
                            '| "odd 0 = False"', '| "odd (Suc n) = even n"', "declare even.simps odd.simps [simp del]"]
     # prose through `latex_of`, a formal comment in a constant's type and in an equation translated (COMPILATION.md §3);
     # `recall` as written

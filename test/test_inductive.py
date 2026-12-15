@@ -132,7 +132,8 @@ def test_gen_keeps_the_definition_normalised_as_isaterms_and_names_the_node():
     assert step == Inductive_Rule(term("step"), "A rule", (Variable(term("x"), term("'a")), Variable(term("y"), None)),
                                   (term("r x y"), term("star r y z")), term("star r x z"))
     assert p.fixed_parameters is None and p.monos is None and p.message()[4:] == (None, None)   # nothing recorded (§1, §6)
-    (q, c) = insert(f, x, 1, [EVEN_ODD, EVEN_ODD | {"kind": "coinductive", "constants": [{"name": "ev"}, {"name": "od"}]}])
+    (q, c) = insert(f, x, 1, [EVEN_ODD, EVEN_ODD | {"kind": "coinductive", "constants": [{"name": "ev", "type": "nat ⇒ bool"},
+                                                                     {"name": "od", "type": "nat ⇒ bool"}]}])
     assert q.name == "even_and_odd" and f.id_of(q) == "inductive_even_and_odd"
     assert c.kind == "coinductive" and f.id_of(c) == "coinductive_ev_and_od"
     inv(f)
@@ -144,10 +145,10 @@ def test_gen_refuses_only_a_constant_name_outside_the_grammar():
     field, a recorded field authored, an empty list, by the framework."""
     f, x = forest()
     for name in ("my-star", "star_", "1st", ""):
-        e = refused(f, x, [definition(rule("refl", "star r x x"), constants=({"name": name},))], InvalidName)
+        e = refused(f, x, [definition(rule("refl", "star r x x"), constants=({"name": name, "type": STAR_T},))], InvalidName)
         assert (e.name, e.grammar) == (name, "constant name")
     (p,) = insert(f, x, 0, [definition(rule("1 bad", "star r x x", for_any=({"name": "x_"}, {"name": "x_"})),
-                                       rule("1 bad", "star r x x"), constants=({"name": "star"}, {"name": "star"}))])
+                                       rule("1 bad", "star r x x"), constants=({"name": "star", "type": STAR_T}, {"name": "star", "type": STAR_T}))])
     assert [r.name.unicode for r in p.inductive_rules] == ["1 bad", "1 bad"]
     run(locked(f, edit.delete(p)))
     for raw in ({k: v for k, v in STAR.items() if k != "english"}, STAR | {"fixed_parameters": ["r"]},
@@ -163,10 +164,13 @@ def test_the_field_check_refuses_as_section_4_says():
     """§4's three sentences and THEOREM §4's for a `for_any` variable, each
     under its field, in §4's order."""
     f, x = forest()
-    twice, not_identifier, repeated = fenced_blocks(DI, "4.")[0]
+    twice, blank, not_identifier, repeated = fenced_blocks(DI, "4.")[0]
     [for_any_sentence, _] = fenced_blocks(DOCS / "node_classes" / "THEOREM.md", "4.")[0]
     cases = [
-        (EVEN_ODD | {"constants": [{"name": "even"}, {"name": "even"}]}, twice, "constants[1].name"),
+        (EVEN_ODD | {"constants": [{"name": "even", "type": "nat ⇒ bool"}, {"name": "even", "type": "nat ⇒ bool"}]},
+         twice, "constants[1].name"),
+        (EVEN_ODD | {"constants": [{"name": "even", "type": ""}, {"name": "odd", "type": "nat ⇒ bool"}]}, blank,
+         "constants[0].type"),
         (definition(rule("refl", "star r x x"), rule("1st", "star r x x")), not_identifier, "inductive_rules[1].name"),
         (definition(rule("refl", "star r x x"), rule("refl", "star r x z")), repeated, "inductive_rules[1].name"),
         (definition(rule("refl", "star r x x", for_any=({"name": "x_"},))),
@@ -174,7 +178,7 @@ def test_the_field_check_refuses_as_section_4_says():
         (definition(rule("refl", "star r x x", for_any=({"name": "x"}, {"name": "x"}))),
          "The field `inductive_rules[0].for_any[1].name` repeats `x`.", "inductive_rules[0].for_any[1].name"),
         # the order: the constants before the rule names, the rule names before any `for_any`
-        (definition(rule("refl", "star r x x"), rule("1st", "star r x x"), constants=({"name": "star"}, {"name": "star"})),
+        (definition(rule("refl", "star r x x"), rule("1st", "star r x x"), constants=({"name": "star", "type": STAR_T}, {"name": "star", "type": STAR_T})),
          twice.replace("even", "star"), "constants[1].name"),
         (definition(rule("refl", "star r x x", for_any=({"name": "x_"},)), rule("1st", "star r x x")),
          not_identifier, "inductive_rules[1].name")]
@@ -232,7 +236,7 @@ def test_the_definition_is_stored_and_read_back_as_it_was(tmp_path):
 def test_a_node_stored_with_a_bad_field_loads_and_the_field_check_refuses_it(tmp_path):
     """`from_store` reads the rules back as stored, judging nothing, and the
     field check refuses each loaded node with §4's sentence."""
-    _, not_identifier, repeated = fenced_blocks(DI, "4.")[0]
+    _, _, not_identifier, repeated = fenced_blocks(DI, "4.")[0]
     inserted, loaded = reloaded(tmp_path / "TAT.sqlite",
                                 definition(rule("1st", "star r x x", for_any=({"name": "x_"},))),
                                 renamed(definition(rule("refl", "star r x x"), rule("refl", "star r x z")), "other"))
@@ -261,7 +265,7 @@ def test_eval_opr_sends_the_definition_and_records_the_parameters(monkeypatch):
     (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [
         renamed(STAR_LAST, "walk"), EVEN_ODD, definition(rule("refl", "two x x r"), rule("step", "two x z r s",
                                                                                          premises=("two y z r s",)),
-                                                               constants=({"name": "two"},)), STAR]})])
+                                                               constants=({"name": "two", "type": "'a ⇒ 'a ⇒ 'r ⇒ 's ⇒ bool"},)), STAR]})])
     (x,) = s.sub_nodes
     last, even_odd, two, star = x.sub_nodes
     calls = []
@@ -386,9 +390,9 @@ def test_print_fields_writes_the_definition_and_english_by_depth():
     assert f.render(bad, M.RECALL, me).splitlines() == failed
     # the recall of a rule's own variables, less the fixed parameters, typed bare
     (r,) = insert(f, x, 1, [definition(rule("refl", "star r x x", for_any=({"name": "r", "type": "T"}, {"name": "x", "type": "'a"})),
-                                       constants=({"name": "s2"},))])
+                                       constants=({"name": "s2", "type": "T ⇒ 'a ⇒ 'a ⇒ bool"},))])
     r.fixed_parameters = (term("r"),)
-    assert fields(r, M.RECALL, 1) == (False, ["    s2 for r", "    refl: star r x x for x :: 'a"])
+    assert fields(r, M.RECALL, 1) == (False, ["    s2 :: T ⇒ 'a ⇒ 'a ⇒ bool for r", "    refl: star r x x for x :: 'a"])
 
 
 # --- emission (§5) ------------------------------------------------------------
@@ -404,33 +408,33 @@ def test_the_emitted_text_is_section_5_s():
     assert emitted(star)[1] == block[1].replace(" for r where", " where")
     # prose through `english_cartouche`; coinductive; several predicates; no `for` when none is recorded
     (c, eo) = insert(f, x, 1, [definition(rule("step", "alw P xs", english="Sums of n²", premises=("P (xs 0)",)),
-                                          constants=({"name": "alw"},), english="Always", kind="coinductive"),
+                                          constants=({"name": "alw", "type": "('a ⇒ bool) ⇒ (nat ⇒ 'a) ⇒ bool"},), english="Always", kind="coinductive"),
                                EVEN_ODD])
     c.fixed_parameters, eo.fixed_parameters = (term("P"),), ()
     c.monos = eo.monos = Monos((), ())
-    assert emitted(c) == ["text ‹Coinductive ‹alw›. Always.›", "coinductive alw for P where",
+    assert emitted(c) == ["text ‹Coinductive ‹alw›. Always.›", "coinductive alw :: \"('a ⇒ bool) ⇒ (nat ⇒ 'a) ⇒ bool\" for P where",
                           '  step: "alw P xs" if "P (xs 0)"', "    ―‹Sums of ‹n²›.›"]
     assert emitted(eo)[:4] == ["text ‹Inductive ‹even› and ‹odd›. Even and odd naturals.›",
                                'inductive even :: "nat ⇒ bool" and odd :: "nat ⇒ bool" where', '  zero: "even 0"',
                                "    ―‹A rule.›"]
     # keywords quoted: a constant's name, a fixed parameter's, a rule's name, a `for_any` variable's name
     (k,) = insert(f, x, 3, [definition(rule("refl", "k r x x", for_any=({"name": "x", "type": "'a"},)),
-                                       constants=({"name": "k"},))])
+                                       constants=({"name": "k", "type": "('a ⇒ 'a ⇒ bool) ⇒ 'a ⇒ 'a ⇒ bool"},))])
     k.fixed_parameters, k.monos = (term("r"),), Monos((), ())
     x.keywords = frozenset({"k", "refl", "x", "r"})
-    assert emitted(k)[1:3] == ['inductive "k" for "r" where', '  "refl": "k r x x" for "x" :: "\'a"']
+    assert emitted(k)[1:3] == ['inductive "k" :: "(\'a ⇒ \'a ⇒ bool) ⇒ \'a ⇒ \'a ⇒ bool" for "r" where', '  "refl": "k r x x" for "x" :: "\'a"']
     x.keywords = frozenset()
     # a nullary rule: its conclusion and its premise bare (an identifier)
-    (n,) = insert(f, x, 4, [definition(rule("b", "Q", premises=("P",)), constants=({"name": "Q"},))])
+    (n,) = insert(f, x, 4, [definition(rule("b", "Q", premises=("P",)), constants=({"name": "Q", "type": "bool"},))])
     n.fixed_parameters, n.monos = (), Monos((), ())
-    assert emitted(n)[1:3] == ["inductive Q where", "  b: Q if P"]
+    assert emitted(n)[1:3] == ["inductive Q :: bool where", "  b: Q if P"]
     # the first type a rule's `for_any` gives a parameter; no rule's `for` keeps it
     (t,) = insert(f, x, 5, [definition(rule("a", "tc r x x", for_any=({"name": "r"}, {"name": "x"})),
                                        rule("b", "tc r x x", for_any=({"name": "r", "type": "T1"},)),
                                        rule("c", "tc r x x", for_any=({"name": "r", "type": "T2"},)),
-                                       constants=({"name": "tc"},))])
+                                       constants=({"name": "tc", "type": "T1 ⇒ 'a ⇒ 'a ⇒ bool"},))])
     t.fixed_parameters, t.monos = (term("r"),), Monos((), ())
-    assert emitted(t)[1:] == ['inductive tc for r :: T1 where', '  a: "tc r x x" for x', "    ―‹A rule.›",
+    assert emitted(t)[1:] == ['inductive tc :: "T1 ⇒ \'a ⇒ \'a ⇒ bool" for r :: T1 where', '  a: "tc r x x" for x', "    ―‹A rule.›",
                               '| b: "tc r x x"', "    ―‹A rule.›", '| c: "tc r x x"', "    ―‹A rule.›"]
     inv(f)
 
@@ -685,7 +689,7 @@ def test_an_amend_with_the_same_goal_structure_carries_the_record_and_the_proofs
         assert f.store.get(p2.identity, "failed_obligation") == CHOOSE.goal()
     for changed in (EV | {"inductive_rules": [EV["inductive_rules"][0], rule("suc", "ev (Suc n)", premises=("ev n",))]},
                     EV | {"inductive_rules": [rule("zero", "ev (0::nat)"), EV["inductive_rules"][1]]},
-                    EV | {"constants": [{"name": "ev"}]}):
+                    EV | {"constants": [{"name": "ev", "type": "nat ⇒ bool"}]}):
         x.sub_nodes[0].monos, x.sub_nodes[0].failed_obligation = p.monos, CHOOSE.goal()
         x.sub_nodes[0].job().outcome = PROVED_EV
         (p3,) = run(locked(f, edit.amend(x.sub_nodes[0], [changed])))
@@ -1093,7 +1097,7 @@ LIFTED = definition(rule("a", "star r x x", for_any=({"name": "r"},)),
                          for_any=({"name": "r", "type": "nat ⇒ nat ⇒ bool"},)),
                     rule("c", "star r x z", premises=("r z x", "star r x z"),
                          for_any=({"name": "r", "type": "nat ⇒ nat ⇒ bool"},)),
-                    constants=({"name": "star"},))
+                    constants=({"name": "star", "type": "(nat ⇒ nat ⇒ bool) ⇒ nat ⇒ nat ⇒ bool"},))
 
 
 @pytest.mark.isabelle(deadline=900)

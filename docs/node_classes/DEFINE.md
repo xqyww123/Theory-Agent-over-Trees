@@ -51,7 +51,7 @@ is updated with this document).
 | Field | Type | |
 | --- | --- | --- |
 | `english` | what is defined, `str` | authored |
-| `constants` | `list[Variable_With_Syntax]` (§2; COMMON.md §4), non-empty: each a `name`, `IsaTerm`, in the id grammar without hyphens — a letter, then letters, digits, underscores and primes, not ending in an underscore (MCP_SPECIFICATION §2); one outside it is refused with the grammar's own sentence, as a `Typedef`'s `type_name` is —, an optional `type`, `IsaTerm`, and an optional `syntax`, `Mixfix` (COMMON.md §4) | authored |
+| `constants` | `list[Variable_With_Syntax]` (§2; COMMON.md §4), non-empty: each a `name`, `IsaTerm`, in the id grammar without hyphens — a letter, then letters, digits, underscores and primes, not ending in an underscore (MCP_SPECIFICATION §2); one outside it is refused with the grammar's own sentence, as a `Typedef`'s `type_name` is —, a `type`, `IsaTerm`, and an optional `syntax`, `Mixfix` (COMMON.md §4) | authored |
 | `equations` | `list[IsaTerm]`, non-empty: the defining equations, each one Isabelle equation | authored |
 | `auto_reduction` | `bool`, required, no default: whether to add the defining equations to the system simplification set | authored |
 | `form` | `definition` \| `function (sequential, no_partials)` \| `function`, or none until an evaluation has recorded one: the command the definition is made with — decided by the first evaluation that goes through and run again as recorded by every later one (§6); stored, since the commands are written from a loaded forest (COMPILATION.md §3), and read back with `rows.get`, so that a missing row is refused at start (`TAT_StartupError`) as a missing `equations` is. The file writes `fun` for `function (sequential, no_partials)` when no obligation is open (§5) | recorded |
@@ -106,9 +106,8 @@ and a pair of mutually recursive functions:
 ```
 
 `kind`, `english`, `constants`, `equations` and `auto_reduction` are
-required; a constant's `type` and `syntax` are optional and absent when
-left out —
-a type left out is inferred by Isabelle from the equations. Each
+required, and so is a constant's `type`; its `syntax` is optional and
+absent when left out. Each
 equation is one Isabelle equation, the constant applied to its argument
 patterns on the left, as one line of a `fun`'s `where` clause reads
 without its quotes and its `|`; the equations of several constants may
@@ -213,7 +212,7 @@ RENDER_BASELINES §2's line), and reads the rest normalised. The field
 check (PLUGIN_SYSTEM §2) refuses, before the node's first own operation,
 two constants the same, by `check_not_bound_twice` over the names read
 (`InvalidField` with the plugin's one sentence for a name bound twice,
-COMMON.md §5). `constants` and `equations` non-empty
+COMMON.md §5), then a constant whose `type` is blank. `constants` and `equations` non-empty
 is the schema's `minItems`, refused before `gen` (MODULE_STRUCTURE
 §4.4). A sibling already bearing the node's id component is the
 framework's `DuplicateName` (MCP_SPECIFICATION §2); any other clash of a
@@ -234,10 +233,12 @@ amend, a changed constant or equation discards the stored proofs; a
 changed `english` or `auto_reduction` keeps them. `message()` carries
 `goal_structure()` as its goal part and `auto_reduction` beside it (§6).
 
-The `InvalidField` sentence, for a constant listed twice:
+The `InvalidField` sentences, for a constant listed twice and for a
+blank type:
 
 ```
 The field `constants[1].name` repeats `even`.
+The field `constants[0].type` must not be blank.
 ```
 
 ## 5. Emission
@@ -354,7 +355,7 @@ re-evaluation under a changed context never switches it. With `None`
 the callback decides: it reads the equations in the input state's
 context with the constants fixed at their types and syntax —
 `Syntax.read_prop` after `Proof_Context.add_fixes_cmd` on the list
-`TAT_Mixfix.fixes` builds (COMMON.md §4), a type left out open — and
+`TAT_Mixfix.fixes` builds (COMMON.md §4) — and
 takes `definition` when there is one constant and one
 equation, the equation is an unconditional equality whose left side is
 the constant applied to distinct variables or to nothing, and its right
@@ -656,7 +657,7 @@ messages after it:
 | `Recall`, depth 1 and 2 | the constants, the equations |
 | `Recall`, depth 3 | nothing |
 
-The constants are one line: each name, `:: T` when typed, its syntax
+The constants are one line: each name, `:: T`, its syntax
 when given, joined by `and`; the equations one per line, in the stored
 text; both one level deeper than everything else under the node's line;
 `english` follows at that level — all assembled from the stored text in

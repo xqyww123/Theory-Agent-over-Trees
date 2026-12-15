@@ -17,7 +17,7 @@ from IsaMini.AoA.model import Role_Major
 from IsaMini.AoA.task import StdTask, aoa_task
 
 from .. import isabelle_driver
-from ..exceptions import series
+from ..exceptions import InvalidField, series
 from ..jobs import Failed, Succeeded
 from ..model import INDENT, NON_EMPTY, RECALL, Isar_State_Slot, Leaf, Theory, emit_lines, status_of_errors
 from ..plugin import TAT_node
@@ -250,9 +250,12 @@ class Define(With_Proof_Obligations, Leaf):
         return node
 
     def check_fields(self):
-        """§4's field check: no two constants the same."""
+        """§4's field check: no two constants the same; no type blank."""
         for i, c in enumerate(self.constants):
             check_not_bound_twice(c.name, f"constants[{i}].name", [x.name for x in self.constants[:i]])
+        for i, c in enumerate(self.constants):
+            if c.type is None:
+                raise InvalidField(f"constants[{i}].type", "must not be blank")
 
     # --- the store (§1): the authored fields in the `unicode` spelling, the construct's shape, and the recorded
     #     ones; every row read with `get`, so that a missing one is refused at start
