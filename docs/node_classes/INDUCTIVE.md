@@ -9,7 +9,13 @@ owner's. Implemented on 2026-10-28. Revised 2026-10-28 with the
 unused-variable check (COMMON.md §4; ai-artifacts/UNUSED_TERM_VARIABLE_PLAN.md):
 §6's parse. Revised 2026-10-31 with `monos` (ai-artifacts/MONOS_PLAN.md):
 the monotonicity facts supplied by the evaluation, the lemmas among them
-proof obligations.
+proof obligations. Revised 2026-12-15 with the shared `Statement`
+(THEOREM.md §2; ai-artifacts/CONCEPT_NODE_PLAN.md D28, D53, D62, and the
+owner's rulings in the session "TAT inductive's structure"): a rule is a
+name and a `Statement`, the premises of the form `{structure, concept}`
+begin every rule alike and make the command's bracket, and a notice
+lists the constants defined; not implemented, its evaluation waiting,
+as CONCEPT.md's does, for TAT to run on the concept tree.
 
 An `Inductive` defines one or more predicates by rules: under the kind
 `inductive` as the least predicates that satisfy the rules, under
@@ -23,7 +29,7 @@ a lemma `P ≤ Q ⟹ h … P … ≤ h … Q …`, which is a proof obligation
 §3): its Python half is `isabelle_theory_agent/std/inductive.py`, its ML
 half `Isabelle_Std/ML/TAT_Inductive.ML`. Its agent-facing wording lives
 here — the `description` texts of its construct schema (§3), the
-sentences of its notice (§6), the words on its line, the failure and
+sentences of its field check (§4) and of its notices (§6), the words on its line, the failure and
 refutation sentences, the owing line and the task's text (§7) — pinned
 by the baseline tests the way DEFINE.md's are.
 
@@ -35,7 +41,10 @@ differing in the fixed point taken. The kind heads the id component:
 
 The `for` clause, which fixes the leading arguments that are unchanged
 throughout the rules, is not the agent's to write: the evaluation finds
-those arguments and records them as `fixed_parameters` (§1, §6).
+those arguments and records them as `fixed_parameters` (§1, §6). Nor is
+the command's bracket `(structure G :: "'a group")`: the emission and
+the evaluation make it from the premises of the form `{structure,
+concept}` that begin every rule (§2, §5, §6).
 
 ## 1. Fields
 
@@ -44,7 +53,7 @@ those arguments and records them as `fixed_parameters` (§1, §6).
 | `kind` | `inductive` or `coinductive` | authored |
 | `english` | what is defined, `str` | authored |
 | `constants` | `list[Variable_With_Syntax]` (COMMON.md §4), non-empty: the predicates defined, each a `name`, `IsaTerm`, in the id grammar without hyphens, a `type` and an optional `syntax`, as `Define`'s constants (DEFINE.md §1) | authored |
-| `inductive_rules` | `list[Inductive_Rule]` (§2), non-empty: each a `name`, `IsaTerm`; an `english`, `str`; its `for_any`, `list[Variable]` (THEOREM.md §2), empty when left out; its `premises`, `list[IsaTerm]`, empty when left out; its `conclusion`, `IsaTerm` | authored |
+| `inductive_rules` | `list[Inductive_Rule]` (§2), non-empty: each a `name`, `IsaTerm`, and a `statement`, statement.py's `Statement` (THEOREM.md §2), its premises without names | authored |
 | `fixed_parameters` | `list[IsaTerm] \| None`: the names of the arguments the command fixes with `for`, in order, empty when it fixes none; `None` until an evaluation has recorded them — decided by the first evaluation that goes through and run as recorded by every later one (§6, COMMON.md §5); stored, since the command is written from a loaded forest (COMPILATION.md §3), and read back with `rows.get`, so that a missing row is refused at start (`TAT_StartupError`) | recorded |
 | `monos` | `Monos \| None`: the monotonicity facts the evaluation supplied (§6) — the equations' names, `list[IsaTerm]`, and the lemmas, `list[Mono_Lemma]`, the empty set when the definition needed none; `None` until an evaluation has recorded them — recorded with `fixed_parameters` by the first evaluation that goes through and run as recorded by every later one while it works, decided again when it no longer does (§6); carried with the outcome by an amend (§4); stored, read back with `rows.get` | recorded |
 | `failed_obligation` | `str \| None`: the goal of the lemma the construction's last run did not prove — its variables with their types and its statement, `Mono_Lemma.goal()` —, set by every run from its report (§7); stored, read back with `rows.get` | recorded |
@@ -59,8 +68,8 @@ clause, in record order, the equations first. Nodes stored before
 
 What the last evaluation reported travels on the status the evaluation
 hook returns, as for every class (COMPILATION.md §4): `CannotEvaluate
-(messages)` when the definition failed, `Ready` with the notice of §6
-or no messages when it went through.
+(messages)` when the definition failed, `Ready` with §6's notices when
+it went through.
 
 The class owns no slot beyond the resulting one: a lemma's goal is
 opened again from the input slot in each job's callback (§7). Its jobs
@@ -79,22 +88,56 @@ The reflexive transitive closure of a relation:
   "english": "The reflexive transitive closure of a relation r",
   "constants": [{"name": "star", "type": "('a ⇒ 'a ⇒ bool) ⇒ 'a ⇒ 'a ⇒ bool"}],
   "inductive_rules": [
-    {"name": "refl", "english": "Every element reaches itself", "conclusion": "star r x x"},
-    {"name": "step", "english": "A step of r followed by a path is a path",
-     "premises": ["r x y", "star r y z"], "conclusion": "star r x z"}
+    {"name": "refl", "statement": {"english": "Every element reaches itself", "conclusion": "star r x x"}},
+    {"name": "step", "statement": {"english": "A step of r followed by a path is a path",
+     "premises": [{"term": "r x y"}, {"term": "star r y z"}], "conclusion": "star r x z"}}
   ]
 }
 ```
 
-A rule is structured as a `LongStatement` is (THEOREM.md §2): its
+A rule is its name and the plugin's `Statement` (THEOREM.md §2): its
 variables, its premises and its conclusion, never `⟹` or `⋀` written by
-the agent; its premises carry no names, since Isabelle's rule syntax
-names none. The conclusion applies one of the predicates. `kind`,
-`english`, `constants` and `inductive_rules` are required, and in a rule
-`name`, `english` and `conclusion`. `gen` normalises every piece of
-Isabelle text once, when the construct is accepted, as `Define`'s `gen`
-does (DEFINE.md §2), and the node's `english` and every rule's through
-`normalised` (COMMON.md §2).
+the agent. Isabelle's rule syntax names no premise, so a rule's premises
+are kept without the names the agent may give them. The conclusion
+applies one of the predicates; Isabelle refuses a rule whose conclusion
+does not (§6, §8).
+
+A premise of the form `{structure, concept}` is a premise of its rule,
+the concept's predicate of the structure, and makes the structure an
+implicit structure of the rule, so that a bare symbol or name the
+concept provides is read as the structure's (THEOREM.md §2). If a rule
+has such premises, every rule begins its premises with the same ones,
+in the same order. Isabelle declares the implicit structures of an
+inductive definition once, for all its rules, in the command's one
+bracket after `where` (the concept mechanism's design,
+CONCEPT_DESIGN_D_NOTATION.md 4.4 and 4.8), and the premises the rules
+begin with are what the bracket declares (§5); the field check refuses
+rules that do not begin alike (§4). The subset of a group generated by
+a set:
+
+```json
+{
+  "kind": "inductive",
+  "english": "The subset of a group generated by A",
+  "constants": [{"name": "gen", "type": "'a group ⇒ 'a set ⇒ 'a ⇒ bool"}],
+  "inductive_rules": [
+    {"name": "base", "statement": {"english": "Every element of A is generated",
+     "premises": [{"structure": "G", "concept": "'a group"}, {"term": "x ∈ A"}],
+     "conclusion": "gen G A x"}},
+    {"name": "mult", "statement": {"english": "The product of two generated elements is generated",
+     "premises": [{"structure": "G", "concept": "'a group"}, {"term": "gen G A x"}, {"term": "gen G A y"}],
+     "conclusion": "gen G A (x * y)"}}
+  ]
+}
+```
+
+`kind`, `english`, `constants` and `inductive_rules` are required, in a
+rule `name` and `statement`, and in a statement `english` and
+`conclusion`. `gen` reads the constants as `Define`'s `gen` does
+(DEFINE.md §2), each rule's statement by statement.py's `statement_of`
+(THEOREM.md §2), its premises' names then dropped, and the node's
+`english` through `normalised` (COMMON.md §2): every piece of Isabelle
+text is normalised once, when the construct is accepted.
 
 The class's construct schema:
 
@@ -107,39 +150,28 @@ The class's construct schema:
     "english":         { "type": "string", "description": "what is defined, in English" },
     "constants":       { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/Constant" },
                          "description": "the predicates defined; several for mutually inductive predicates" },
-    "inductive_rules": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/InductiveRule" },
-                         "description": "the inductive/coinductive rules. An optimization: when an argument of the predicates is unchanged throughout the rules, such as the `r` in `star r x y`, make it the first argument and give it the same variable name in every rule." }
+    "inductive_rules": { "type": "array", "minItems": 1,
+                         "items": { "type": "object",
+                                    "properties": {
+                                      "name":      { "type": "string", "description": "the rule's name. Example: step" },
+                                      "statement": { "$ref": "#/$defs/Statement" } },
+                                    "required": ["name", "statement"], "additionalProperties": false },
+                         "description": "Example: the above \"step\". If a rule has `{structure, concept}` premises, every rule must begin its premises with the same ones in the same order. An optimization: when an argument of the predicates is unchanged throughout the rules, such as the `r` in `star r x y`, make it the first argument under the same name in every rule." }
   },
   "required": ["kind", "english", "constants", "inductive_rules"],
   "additionalProperties": false,
   "$defs": {
-    "InductiveRule": {
-      "type": "object",
-      "properties": {
-        "name":       { "type": "string", "description": "the rule's name. Example: refl, which a later proof cites as star.refl" },
-        "english":    { "type": "string", "description": "the rule in English" },
-        "for_any":    { "type": "array", "items": { "$ref": "#/$defs/Variable" },
-                        "description": "universally quantified variables to fix" },
-        "premises":   { "type": "array", "items": { "type": "string", "description": "Isabelle/HOL term with literal numbers annotated with types" },
-                        "description": "premises to assume" },
-        "conclusion": { "type": "string", "description": "an Isabelle/HOL term, which must be an application of one of the predicates. Example: star r x z" }
-      },
-      "required": ["name", "english", "conclusion"],
-      "additionalProperties": false
-    },
-    ...CONSTANT_DEFS,   // Constant
-    ...VARIABLE_DEFS,   // Variable
-    ...MIXFIX_DEFS      // Mixfix
+    ...CONSTANT_DEFS,    // Constant
+    ...STATEMENT_DEFS,   // Variable, Statement
+    ...MIXFIX_DEFS       // Mixfix
   }
 }
 ```
 
-`InductiveRule` is `Inductive`'s own definition; `CONSTANT_DEFS`,
-`VARIABLE_DEFS` and `MIXFIX_DEFS` are COMMON.md §4's. A premise's
-description is `common.py`'s `TERM_DESCRIPTION`, the one
-`Statement`'s terms carry. What the node keeps of a rule is
-`Inductive_Rule`, its `for_any` read by statement.py's `variables_of`
-(COMMON.md §4).
+A rule is written in place in `inductive_rules`, not defined in
+`$defs`. `CONSTANT_DEFS` and `MIXFIX_DEFS` are COMMON.md §4's,
+`STATEMENT_DEFS` THEOREM.md §2's. What the node keeps of a rule is
+`Inductive_Rule`, its name and its `Statement`.
 
 What the class does not take: the `for` clause, which the evaluation
 decides (§6); `inductive_set` and `coinductive_set`, a set being the
@@ -156,27 +188,19 @@ The class:
 inductive/coinductive predicate definition: defining the predicate as the least one that satisfies the provided inductive rules, or the greatest one consistent with the provided coinductive rules. Example: inductive star :: "('a ⇒ 'a ⇒ bool) ⇒ 'a ⇒ 'a ⇒ bool" where refl: "star r x x" | step: "star r x z" if "r x y" "star r y z"
 ```
 
-`english`, `constants` and `inductive_rules`:
+`english`, `constants`, `inductive_rules` and a rule's `name`:
 
 ```
 what is defined, in English
 the predicates defined; several for mutually inductive predicates
-the inductive/coinductive rules. An optimization: when an argument of the predicates is unchanged throughout the rules, such as the `r` in `star r x y`, make it the first argument and give it the same variable name in every rule.
+Example: the above "step". If a rule has `{structure, concept}` premises, every rule must begin its premises with the same ones in the same order. An optimization: when an argument of the predicates is unchanged throughout the rules, such as the `r` in `star r x y`, make it the first argument under the same name in every rule.
+the rule's name. Example: step
 ```
 
-`InductiveRule`'s `name`, `english`, `for_any`, `premises` and
-`conclusion`:
-
-```
-the rule's name. Example: refl, which a later proof cites as star.refl
-the rule in English
-universally quantified variables to fix
-premises to assume
-an Isabelle/HOL term, which must be an application of one of the predicates. Example: star r x z
-```
-
-The descriptions of `Constant` and `Mixfix` are COMMON.md §4's, those of
-`Variable` and of a premise THEOREM.md §3's, pinned there alone.
+`the above "step"` points to the rule `step` in the class's example.
+A rule's `statement` carries none. The descriptions of `Constant` and
+`Mixfix` are COMMON.md §4's, those of `Statement` and `Variable`
+THEOREM.md §3's, pinned there alone.
 
 ## 4. `gen` and the field check
 
@@ -198,15 +222,18 @@ checks and with their sentences (COMMON.md §5): two constants the same name, by
 over the stored constants' names; a constant whose `type` is blank; a rule's `name` not an Isabelle
 identifier, or two rules the same name, by `check_identifier` with
 `in_term` false over the rule names — a fact's name, which may end with
-an underscore —; a `for_any` variable's name or a repeat in one rule's
-`for_any`, by statement.py's `check_variables` under
-`inductive_rules[i]`. A rule's name is a binding the
+an underscore —; each rule's statement, by statement.py's
+`check_statement` under `inductive_rules[i].statement` — a `for_any`
+variable's name or a repeat, and a term writing the structure mark
+(COMMON.md §4), the premises having no names to check —; then rules
+that do not begin with the same premises of the form `{structure,
+concept}` (below). A rule's name is a binding the
 evaluation passes unparsed, so the check is the class's, never left to
 Isabelle. Whether the rules parse and type, whether each conclusion
 applies a predicate, and whether the rules are monotone are Isabelle's
 business at evaluation (MODULE_STRUCTURE §4.1).
 
-The sentences, all the plugin's shared ones:
+The sentences, the plugin's shared ones:
 
 ```
 The field `constants[1].name` repeats `even`.
@@ -215,20 +242,42 @@ The field `inductive_rules[1].name` must be an Isabelle identifier: it starts wi
 The field `inductive_rules[1].name` repeats `refl`.
 ```
 
-and THEOREM.md §4's for a `for_any` variable, under
-`inductive_rules[i].for_any[j].name`.
+THEOREM.md §4's for a `for_any` variable, under
+`inductive_rules[i].statement.for_any[j].name`; and COMMON.md §4's for a
+term writing the structure mark, under
+`inductive_rules[i].statement.premises[k].term` and
+`inductive_rules[i].statement.conclusion`.
+
+**The premises of the form `{structure, concept}`.** The premises every
+rule must begin with are those of all the rules, each once, in the
+order they first appear, rule by rule and premise by premise; two are
+the same when their `structure` and their `concept` are, compared by
+their `ascii`. A rule whose `premises` do not begin with exactly these,
+in this order, is refused: one that lacks one, one that has them in
+another order, and one with an ordinary premise before them alike. One
+sentence names every such rule, in rule order, the fields joined by the
+framework's `series` with `and`, then the premises they must begin
+with, each the JSON object of COMMON.md §4's remedies in backquotes, one
+space apart:
+
+```
+The field `inductive_rules[1].statement.premises` must begin with `{"structure": "G", "concept": "'a group"}`: every rule must begin its premises with the same `{structure, concept}` premises in the same order.
+The fields `inductive_rules[0].statement.premises` and `inductive_rules[2].statement.premises` must begin with `{"structure": "G", "concept": "'a group"}` `{"structure": "H", "concept": "'b group"}`: every rule must begin its premises with the same `{structure, concept}` premises in the same order.
+```
 
 `Inductive`'s `goal_structure()` is `constants` — names, types and
 syntaxes, each as `Variable_With_Syntax`'s wire — and each rule's
-conclusion, premises and `for_any`, each `IsaTerm` as its `ascii`: what
-decides the lemmas of §6. Not the rules' names: the lemmas stand before
+statement as `Statement`'s structure (THEOREM.md §4), `english` aside,
+each `IsaTerm` as its `ascii`: what decides the lemmas of §6 and the
+bracket. Not the rules' names: the lemmas stand before
 the command, so no proof of one can cite a rule. `_carries_job_from(old)`
 is `With_Proof_Obligations`'s, `old.goal_structure() ==
 self.goal_structure()` (COMMON.md §3): on an amend, a changed constant
-or a rule's changed conclusion, premises or `for_any` discards the
+or a rule's changed `for_any`, premises or conclusion discards the
 stored proofs and starts the node with `monos` `None`; a renamed rule,
-a changed `kind` or a changed `english` keeps the proofs, `monos` and
-`failed_obligation`. `fixed_parameters` is `None` on every amend's node.
+a changed `kind` or a changed `english`, the node's or a rule's, keeps
+the proofs, `monos` and `failed_obligation`. `fixed_parameters` is
+`None` on every amend's node.
 
 ## 5. Emission
 
@@ -262,6 +311,19 @@ inductive ev :: "nat ⇒ bool" where
 monos myor_def ev_mono_
 ```
 
+A node whose rules begin with a premise of the form `{structure,
+concept}` (§2):
+
+```
+text ‹Inductive ‹gen›. The subset of a group generated by A.›
+inductive gen :: "'a group ⇒ 'a set ⇒ 'a ⇒ bool" for G and A where
+  (structure G :: "'a group")
+  base: "gen G A x" if "group (G :: 'a group)" "x ∈ A"
+    ―‹Every element of A is generated.›
+| mult: "gen G A (x * y)" if "group (G :: 'a group)" "gen G A x" "gen G A y"
+    ―‹The product of two generated elements is generated.›
+```
+
 - The `text` line's lead: the kind capitalised and the predicates'
   names, each in a cartouche, joined by `and`, `Inductive ‹star›.`,
   `Coinductive ‹bisim›.`, `Inductive ‹even› and ‹odd›.`; the line is
@@ -276,14 +338,20 @@ monos myor_def ev_mono_
   (COMMON.md §4); then, when `fixed_parameters` is non-empty, `for` and
   the fixed parameters as `fixes_text` writes them, each with the first
   type a rule's `for_any` gives it, or none; then `where`.
+- The bracket, when the rules begin with premises of the form
+  `{structure, concept}`, on its own line indented two spaces:
+  `(structure `, each such premise as `structure :: concept`, joined by
+  ` and ` in the order the rules begin with, and `)`. It declares the
+  structures implicit structures of every rule.
 - The rules, each on its own line indented two spaces, the second and
   later led by `| `: the rule's name and `:`, the conclusion; `if` and
-  the premises when there are premises; `for`
+  the premises when there are premises, a premise of the form
+  `{structure, concept}` as its proposition (THEOREM.md §2); `for`
   and the rule's `for_any` less the fixed parameters as `fixes_text`
   writes them, when any remain — `for x :: "'a" and y :: "'a"`. A
   `Variable` reaches `fixes_text` as a `Variable_With_Syntax` without
   an annotation, built where the class calls it.
-- Under each rule, indented four spaces, its `english` as a formal
+- Under each rule, indented four spaces, its statement's `english` as a formal
   comment: `―` before `english_cartouche`'s text (COMMON.md §2), as a
   concept's axiom carries its statement's. After the rule, so that no
   comment stands between `|` and a rule's name.
@@ -291,7 +359,7 @@ monos myor_def ev_mono_
   first, when there are any; under the empty set no `monos` line, which
   Isabelle would refuse bare.
 - Every piece of Isabelle text — a name, a rule's name, a type, a
-  conclusion, a premise — is written through the theory's `print_name`
+  conclusion, a premise, a structure and a concept in the bracket — is written through the theory's `print_name`
   (SESSION_AND_THEORY §2), `fixes_text`'s `write` included: bare when
   its `ascii` is an Isabelle identifier that is not a keyword of the
   theory, as Isabelle's string token otherwise, the formal comments
@@ -306,9 +374,11 @@ The evaluator makes the definition and never runs the `text` command.
 It goes through the ML interfaces, never a command string:
 `Inductive._eval_opr` sends the class's callback `TAT.Inductive.evaluate`
 the input slot, the resulting slot, and its `message()`: `kind`, the
-rule names, `goal_structure()` (§4), the fixed parameters and `monos` —
+rule names, `goal_structure()` (§4), the bracket's marks, the fixed parameters and `monos` —
 each `IsaTerm` as its `ascii`, a rule's `for_any` as names with types or
-none; the recorded `fixed_parameters` and `monos` each `None` before any
+none, a premise of the form `{structure, concept}` as its proposition;
+the bracket's marks the premises of that form the rules begin with, each
+its `structure` and its `concept`, none when there are none; the recorded `fixed_parameters` and `monos` each `None` before any
 evaluation, and `fixed_parameters` `None` on the node an amend makes.
 `monos` is `None` only while `fixed_parameters` is: the first evaluation
 that goes through records both. A test pins the message's order. The callback's
@@ -321,18 +391,33 @@ message: `cnames_syn`, the constants as `TAT_Mixfix.fixes` reads them;
 `for_any` gives it, or none, and `NoSyn`; `specs`, each rule's name, its
 conclusion's and premises' text, and its `for_any` less the parameters.
 
+**The bracket.** The file's command reads its bracket from its text
+(§5); the evaluation gives the same marks through the two entries the
+concept tree's Pure has for a caller that writes no text: the context
+in which the parse and step 1 read the rules is the input state's with
+the marks read into it, `Proof_Context.read_bracket marks`, and step 2's
+transition carries them, `Toplevel.bracket`, before it is given the
+command, which reads them in the command's context as the file's
+command does. With no marks neither is used. These entries, like the
+whole of the concept mechanism, are the concept tree's (contrib/concept),
+on which TAT is to run (CONCEPT.md).
+
 **The parse and the unused-variable check.** On the command's arguments
 for the recorded fixed parameters, none under `None`, each rule's
 conclusion and premises are parsed, never checked, where the command
 parses them (`specification.ML`, `prep_specs`): in the context
 `Specification.read_multi_specs (cnames_syn @ pnames_syn) []` leaves,
+the bracket read into it,
 with the rule's own `for_any` fixed. A parse that fails is the
 definition's failure, with Isabelle's messages. A variable of a rule's
 `for_any`, as the agent wrote it, that is not a free variable of that
 rule's parse refuses the definition before step 1, with COMMON.md §4's
-one message, its paths `inductive_rules[i].for_any`.
+one message, its paths `inductive_rules[i].statement.for_any`. Under a
+bracket each parsed term stands inside the bracket's constant, which
+the count of a conclusion's own `⋀` below looks under.
 
-**Step 1, the rules read.** In the input state's local theory,
+**Step 1, the rules read.** In the input state's local theory, the
+bracket read into it,
 `Specification.read_multi_specs (cnames_syn @ pnames_syn) specs`, on the
 command's arguments for the recorded fixed parameters, none under
 `None` — the command's own reading (`inductive.ML`,
@@ -384,7 +469,8 @@ through `apply_transition` (MODULE_STRUCTURE §2.4), on the command's
 arguments for the parameters, with the monotonicity facts `monos`:
 
 ```
-Toplevel.local_theory NONE NONE
+Toplevel.bracket (SOME (marks, Position.none))     (only under a bracket)
+#> Toplevel.local_theory NONE NONE
   (snd o Inductive.add_inductive_cmd true coind cnames_syn pnames_syn specs monos)
 ```
 
@@ -507,11 +593,59 @@ callback answers the messages, and `_eval_opr` returns `CannotEvaluate`
 with them: the node is an obstacle, and its `fixed_parameters` and
 `monos` stay what the last evaluation that went through recorded.
 Otherwise the callback answers no messages, the parameters it ran, the
-notice's variables and the `monos` record, the same or one decided
-again; `_eval_opr` stores the parameters and the record and returns `Ready` with the notice, or with
-no messages. At theory level these are the steps the hand-written text
+notice's variables, the `monos` record, the same or one decided
+again, and the constants defined (below); `_eval_opr` stores the
+parameters and the record and returns `Ready` with two notices: the
+constants defined, then the optimization when there is one. At theory level these are the steps the hand-written text
 takes; inside a `Context` or a concept's block the definition is made in
 that context.
+
+**The notice of the constants defined**, at every evaluation that goes
+through: the predicates in their order, in the shape of a concept's
+notice (CONCEPT.md §6) — `Defined constant:` over one, `Defined
+constants:` over several, then one line each, indented two spaces: the
+name, ` :: `, the type in quotes, and the mixfix annotation when the
+predicate has a syntax. Each line is unbroken and without markup, the
+type the one the definition gave the constant. At a theory's top level
+the name is the one the agent wrote, and the annotation its `syntax` as
+`fixes_text` writes it:
+
+```
+Defined constant:
+  star :: "('a ⇒ 'a ⇒ bool) ⇒ 'a ⇒ 'a ⇒ bool"
+```
+
+```
+Defined constants:
+  even :: "nat ⇒ bool"
+  odd :: "nat ⇒ bool"
+```
+
+```
+Defined constant:
+  le :: "nat ⇒ nat ⇒ bool" (infix "≼" 50)
+```
+
+In a concept's block the predicate is a constant of the concept: the
+line has its full name, its type with the structure `𝒮` the first
+argument where the rules use `𝒮`, and the short way of writing it in the
+block, as CONCEPT.md §6 writes a component's — its symbol with the
+subscript after the first delimiter where it has one, its name with the
+subscript otherwise; a predicate whose rules do not use `𝒮` takes no
+structure argument, and its short way has no subscript. The full name
+and the short way are the concept package's, which reports each
+constant a block defines (`Concept_Package.Defined`); `Define`'s notice
+is the same (ai-artifacts/DEFINE_CONDITIONAL_PLAN.md D17):
+
+```
+Defined constant:
+  group.gen :: "'a group ⇒ 'a set ⇒ 'a ⇒ bool" ("gen⇘𝒮⇙")
+```
+
+```
+Defined constant:
+  monoid.p :: "nat ⇒ bool" ("p")
+```
 
 ## 7. The jobs and the mark
 
@@ -611,12 +745,16 @@ The constants are one line, as `fixes_text` writes them with the stored
 text bare, then ` for ` and the recorded fixed parameters, names alone
 — a parameter's type stands first in each predicate's —, when there are
 any; each rule one line: its name, `: `, the conclusion,
-` if ` and the premises joined by ` and ` when there are premises,
+` if ` and the premises joined by ` and ` when there are premises, a
+premise of the form `{structure, concept}` as its proposition with the
+mark after it (THEOREM.md §8),
 ` for ` and its `for_any` less the fixed parameters as `fixes_text`
 writes them, bare, when any remain — no quotes. The constants and the
-rules stand one level deeper than `english`, a rule's `english` one
+rules stand one level deeper than `english`, a rule's statement's `english` one
 level deeper than its rule; all in the `unicode` spelling, assembled
-from the stored text without a round trip to Isabelle. The lemmas
+from the stored text without a round trip to Isabelle. An amend is
+written from what `recall` shows, and from the marked premise both
+fields of its form are read back. The lemmas
 `monos` records are never printed, in any mode.
 
 ```
@@ -627,9 +765,25 @@ from the stored text without a round trip to Isabelle. The lemmas
     step: star r x z if r x y and star r y z
       A step of r followed by a path is a path
   The reflexive transitive closure of a relation r
+  Notice:
+    Defined constant:
+      star :: "('a ⇒ 'a ⇒ bool) ⇒ 'a ⇒ 'a ⇒ bool"
 ```
 
-A node that draws §6's notice, at depth 1, and one whose rules Isabelle
+```
+- inductive_gen (valid definition)
+    gen :: 'a group ⇒ 'a set ⇒ 'a ⇒ bool for G and A
+    base: gen G A x if group (G :: 'a group) ⟦structure⟧ and x ∈ A
+      Every element of A is generated
+    mult: gen G A (x * y) if group (G :: 'a group) ⟦structure⟧ and gen G A x and gen G A y
+      The product of two generated elements is generated
+  The subset of a group generated by A
+  Notice:
+    Defined constant:
+      gen :: "'a group ⇒ 'a set ⇒ 'a ⇒ bool"
+```
+
+A node that draws §6's optimization notice, at depth 1, and one whose rules Isabelle
 refused:
 
 ```
@@ -638,6 +792,8 @@ refused:
     refl: star x x r
     step: star x z r if r x y and star y z r
   Notice:
+    Defined constant:
+      star :: "'a ⇒ 'a ⇒ ('a ⇒ 'a ⇒ bool) ⇒ bool"
     An optimization is possible: `r` is unchanged throughout the rules but is not the first argument of `star`; make it the first argument.
 ```
 
@@ -661,11 +817,15 @@ After the fields the framework writes the evaluation's messages, while
 the node is unverified its owing line (§7), and, while its construction
 is not started, the line telling the agent to call `construct` (PRINT.md
 §2), wherever the node is detailed. A focus in a quickview writes no
-field, so there the two lines stand under the mark alone — the first
-time the agent sees an `Inductive` owing a proof:
+field, so there the messages, once per run, and the two lines stand
+under the mark alone — the first time the agent sees an `Inductive`
+owing a proof:
 
 ```
 - inductive_ev (unverified definition, proof not started)
+  Notice:
+    Defined constant:
+      ev :: "nat ⇒ bool"
   The definition is unverified until the monotonicity is proven.
   Call the `construct` tool to run the proof construction.
 ```
@@ -683,6 +843,9 @@ prove, and one whose lemma the agent refuted:
     suc: ev (Suc n) if myorf (ev n) (ev n)
       The successor of an even number is even
   The even numbers
+  Notice:
+    Defined constant:
+      ev :: "nat ⇒ bool"
   The definition is unverified until the monotonicity is proven.
   Failed to prove that `myorf` is monotone in its first and second arguments, as `inductive_ev` requires:
     The proof agent ran out of its budget before closing the goal.
@@ -696,6 +859,9 @@ prove, and one whose lemma the agent refuted:
     suc: ev (Suc n) if myimpf (ev n) False
       The successor of an even number is even
   The even numbers
+  Notice:
+    Defined constant:
+      ev :: "nat ⇒ bool"
   The definition is unverified until the monotonicity is proven.
   `myimpf` may not be monotone in its first argument, which `inductive_ev` requires:
     myimpf True False is False while myimpf False False is True, so the function is antitone in its first argument.

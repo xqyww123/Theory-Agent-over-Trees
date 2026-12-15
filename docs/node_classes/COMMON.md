@@ -587,27 +587,26 @@ stores no row of its own: `proof` and the check are the framework's
 A structure several classes use is defined once and merged by name
 (PLUGIN_SYSTEM §4–§5): `VARIABLE_DEFS` and `STATEMENT_DEFS` in
 `std/statement.py`, which also holds `Statement`, what a node keeps of a
-statement, shared by `Theorem` and `Concept`: its reader
+statement, shared by `Theorem`, `Concept` and `Inductive`: its reader
 `Statement.of_image`, of the construct and the stored image alike, which
 judges nothing — `statement_of(raw)` normalises a construct's `english`
 on top of it —; its check `check_statement(statement, path)` under the
 field's path, `statement` for a `Theorem`, `assumes[i].statement` for a
-concept's axiom; and the proposition `Theorem` prints under `recall`.
+concept's axiom, `inductive_rules[i].statement` for an inductive rule;
+and the proposition `Theorem` prints under `recall`.
 Beside it, `variables_of(raw)` reads a `for_any` list into `Variable`s,
 each name and type normalised, and judges nothing, and
 `check_variables(variables, path)` judges the `Variable`s — each name by
 `check_identifier` with `in_term` true, a repeat included — with
 THEOREM.md §4's sentences under `path.for_any[j].name`. `Statement`'s
-reader uses the one and its check the other; `Inductive.gen` uses the
-reader, and `Inductive`'s field check the check, under
-`inductive_rules[i]` (THEOREM.md, INDUCTIVE.md); the other four here, in
+reader uses the one and its check the other; the other four here, in
 `common.py`. A class's `$defs`
 spreads only the definitions its schema reaches (PLUGIN_SYSTEM §5).
 
 | definition | holds | used by |
 | --- | --- | --- |
-| `VARIABLE_DEFS` | `Variable` (THEOREM.md §2) | `Inductive` for a rule's `for_any` |
-| `STATEMENT_DEFS` | `VARIABLE_DEFS`'s `Variable`, `Statement` (THEOREM.md §2) | `Theorem`; `Concept` for its axioms |
+| `VARIABLE_DEFS` | `Variable` (THEOREM.md §2) | `STATEMENT_DEFS` |
+| `STATEMENT_DEFS` | `VARIABLE_DEFS`'s `Variable`, `Statement` (THEOREM.md §2) | `Theorem`; `Concept` for its axioms; `Inductive` for its rules |
 | `TYPE_PARAMETER_DEFS` | `TypeParameter` | `Datatype`, `Record`, `Typedef`, `Concept` |
 | `TYPE_MIXFIX_DEFS` | `TypeMixfix` | `Typedef`, `QuotientType`, and `Datatype` for a type's syntax |
 | `MIXFIX_DEFS` | `Mixfix` | `Datatype` for a constructor's syntax, `Define`, `Inductive`, `LiftDefinition`, `Concept` and `Notation` for a constant's |
@@ -830,7 +829,7 @@ The unused-variable check, its term-variable twin: a variable a
 `for_any` list declares must occur free in its own proposition — a
 `Theorem`'s `statement.for_any` in the statement, a concept's axiom's
 `assumes[i].statement.for_any` in that axiom, an `Inductive` rule's
-`inductive_rules[i].for_any` in that rule —, in a premise or the
+`inductive_rules[i].statement.for_any` in that rule —, in a premise or the
 conclusion; an occurrence only under the agent's own `⋀x.` or `λx.`
 binds another variable and does not count. Isabelle reads such a
 variable and drops it silently. The check needs Isabelle's parse of the
@@ -847,7 +846,7 @@ first. Pinned here:
 ```
 The field `statement.for_any` declares `y`, but it is not used.
 The field `statement.for_any` declares `y` `z`, but they are not used.
-The field `inductive_rules[0].for_any` declares `x` `y`, and the field `inductive_rules[2].for_any` declares `z`, but they are not used.
+The field `inductive_rules[0].statement.for_any` declares `x` `y`, and the field `inductive_rules[2].statement.for_any` declares `z`, but they are not used.
 The field `assumes[1].statement.for_any` declares `z`, and the field `assumes[3].statement.for_any` declares `z`, but they are not used.
 ```
 

@@ -59,7 +59,8 @@ compulsory construction job are `Proof_Obligation`'s (COMMON.md §3).
 `contrib/Isa-Mini/IsaMini/AoA/tools/cc_edit.jsonc`, with the
 descriptions of §3) so that every class
 using it merges the same definition (PLUGIN_SYSTEM §5); a concept's
-axiom states one too (CONCEPT.md §2):
+axiom states one too (CONCEPT.md §2), and so does a rule of an
+inductive definition (INDUCTIVE.md §2):
 
 ```json
 {
