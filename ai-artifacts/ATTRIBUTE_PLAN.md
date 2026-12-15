@@ -431,15 +431,16 @@ to take one away (`declare foo [simp]`, `[simp del]`): TAT has no `declare` (nod
       is searched for (12:39:20: 「name hint 没有就直接不打印名字好了，还快一点」). An entry of the
       package's table records that name at the registration (the owner in the session concept B1,
       2026-12-13: 「同意，记名字」, in place of their decision that an entry stores no name; F17).
-    - A rule that ends as `concept_extraction`, whose conclusion is at hand once the first premise is
-      taken apart: refused, with no list (12:33:55: 「赞同报错」), the package not telling by which rules
-      (F17). The owner's sentence: 「The `lemma` as a reasoning rule is redundent: Isabelle obtains its
-      conclusion from its first premise. Remove the attribute.」
-    - The sentences, the owner's of 12:17:32, each rule shown as its name and its statement:
+    - The rules that took the first premise apart, on the way to a fact the proof uses, are rules used
+      and listed like the others (the owner, 2026-12-15 14:05:54: 「可以」, of this session's
+      proposal). So a lemma written `concept_extraction` has no case of its own: the number of rules
+      alone decides. This replaces their 「赞同报错」 of 12:33:55, a refusal without a list, which
+      rested on the package not telling those rules (F17).
+    - The sentences, the owner's, each rule shown as its name and its statement: of one rule,
       「The lemma/theorem/... as a reasoning rule is covered by rule `center_comm: <打印出 the
-      center_comm>`. Remove the attribute.」 and 「The lemma/theorem/... as a reasoning rule is redundent
-      and covered by the following rules:\n<一条一条列出>\nConsider remove the attribute.」 The four
-      sentences as written: O10.
+      center_comm>`. Remove the attribute.」 (12:17:32); of two to ten, 「The lemma as a concept rule is
+      redundant and covered by the composition of the following rules:」 (2026-12-15 14:01:40, in place
+      of their "covered by the following rules" of 12:17:32). The three sentences as written: O10.
   What is left of both: O10.
 
 ## 3. The schema
@@ -771,26 +772,26 @@ sentences of O3 and O10 that D20 does not touch are settled. The lookup is QUERY
       The context is that of the lemma's place, the lemma not registered there. It answers one of:
       - `Not_Covered`: not proved without conditions left, or the goal limit stops the search.
       - `No_Rule`: the conclusion is at hand or follows along parent edges; the third sentence below.
-      - `Premises_Taken_Apart`: at hand only after rules took the first premise apart, which only a
-        lemma written `concept_extraction` can give (D14); the fourth sentence.
-      - `By_Rules of rule list`, `rule` being `{thm, name: Thm_Name.T}`: every rule the proof takes,
-        each once, from the conclusion down. TAT counts them: one, the first sentence; two to ten,
-        the second; more, nothing.
-    - The sentences as written, all four settled: the node named by its kind, without backquotes (the
+      - `By_Rules of rule list`: every rule the proof takes, each once, from the conclusion down, the
+        rules that took the first premise apart last (D14). TAT counts them: one, the first
+        sentence; two to ten, the second; more, nothing. For a lemma written `concept_extraction`
+        the search with every premise only given runs first, and its list is the answer where it
+        proves the lemma. The list is a true composition, not always the shortest.
+      - `rule` is `{thm, name: Thm_Name.T}`, the name `Thm_Name.empty` for none. Without a name are
+        the item rules of a concept, listed in the strengthened form the search uses, and the
+        strengthened form that stands for a user's rule.
+    - The sentences as written, all three settled: the node named by its kind, without backquotes (the
       owner, 2026-12-10 13:36:55: 「改成 The lemma as a reasoning rule is covered by the rule... lemma
       不需要反引号，之后的也不要」); a rule without a name shown by its statement alone; the mark's
       name as D21 and the attribute named (2026-12-14 05:59:01, 「全部可以」).
       - refused, one rule: ``The lemma as a concept rule is covered by the rule `center_comm: group
         G ⟹ comm_group (center G)`. Remove the attribute `concept_rule`.``
-      - the notice, two to ten rules: `The lemma as a concept rule is redundant and covered by the
-        following rules:`, then one rule a line, then ``Consider removing the attribute
-        `concept_rule`.``
+      - the notice, two to ten rules (approved on 2026-12-15 14:05:54): `The lemma as a concept rule
+        is redundant and covered by the composition of the following rules:`, then one rule a line,
+        then ``Consider removing the attribute `concept_rule`.``
       - refused, no rule (approved on 2026-12-10 13:39:38): ``The lemma as a concept rule is
         redundant: Isabelle derives its conclusion from its premises without any rule. Remove the
         attribute `concept_rule`.``
-      - refused, a forward rule (the owner's): ``The lemma as a concept rule is redundant:
-        Isabelle obtains its conclusion from its first premise. Remove the attribute
-        `concept_rule`.``
 - **O8. Attributes on a `concept_instance` node**, when that node is designed (CONCEPT_NODE_PLAN.md O24).
 - **O9. What is asked of other sessions, and when.**
   - Of the session concept B1, two exported functions of the concept package (the owner,
@@ -1281,7 +1282,8 @@ sentences of O3 and O10 that D20 does not touch are settled. The lookup is QUERY
   - `safety` of each entry is there: `Unsafe`, `Safe_By_User`, `Safe_By_System`; after a join an entry
     shows the stronger mark, and the package's own rules are not all safe.
   - Extraction: `extract_concepts` then `lookup_fact` say whether a conclusion is at hand. Which
-    extraction rules led to it is known inside the traversal and handed out nowhere.
+    extraction rules led to it is known inside the traversal and handed out nowhere; concept B1
+    adds a record of them with `covering` (D14, 2026-12-15; not written).
   - Every limit is a count, none a time; for the same theory text and options the same derivation is
     expected. What one call costs is not measured: it is the work of one `by concept_fact` with the
     premises assumed.
