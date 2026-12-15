@@ -1,11 +1,12 @@
 # Attributes on nodes: plan
 
-Status: in design with the owner; rev 14, 2026-12-14. Nothing is in code; not committed. Reviewed
-twice on 2026-12-11 (ai-artifacts/review/attribute_plan_2026-12-11/, never committed): the design
-of the `lemma` node stood; what the two reviews found is answered in D8, §4, O2 and F15. Rulings
-came after them and are not reviewed: D19, which changed B3, B4 and B7; D20, which took the rules
-of a relation out of the mark and, on 2026-12-14, has a fact `equivp t` marked `cong_rule`
-register a relation; D8,
+Status: designed and reviewed, 2026-12-15; nothing is in code. B8's function is written and run
+as a probe (F29). Reviewed twice on 2026-12-11
+(ai-artifacts/review/attribute_plan_2026-12-11/, never committed): the design of the `lemma` node
+stood; what the two reviews found is answered in D8, §4, O2 and F15. The rulings after them were
+reviewed in the third review: D19, which changed B3, B4 and B7; D20, which took the rules of a
+relation out of the mark and, on 2026-12-14, has a fact `equivp t` marked `cong_rule` register a
+relation; D8,
 by which the agent writes a `cong_rule`'s relation; D21, the mark's name; D11, an axiom's marks.
 Reviewed a third time on 2026-12-14 and again, focused, on 2026-12-15
 (ai-artifacts/review/attribute_plan_2026-12-14/, …_2026-12-15_rereview/, never committed): the
@@ -121,8 +122,9 @@ to take one away (`declare foo [simp]`, `[simp del]`): TAT has no `declare` (nod
     does, its free variables standing for parameters, and takes the fact where its relation is
     `R` with values for those variables (`"mq p"` takes a fact about `mq 5`; `"mq 5"` refuses a
     fact about `mq p`; a λ-term is compared after η-contraction). Built: Isabelle2026/
-    extended_cong b1dcbbe, tests 8cce078; the design and the message approved in the session
-    "extended cong", 2026-12-15 02:05:12: 「两点都可以，文案照用」.
+    extended_cong b1dcbbe, tests 8cce078, fixed after its code review in ecbb985; the design and
+    the message approved in the session "extended cong", 2026-12-15 02:05:12: 「两点都可以，文案照
+    用」.
   - Isabelle's refusals are passed to the agent as they are: a relation that cannot be
     registered (`Bad relation …`), a relation that is not the statement's, ``This fact is about
     the relation "mq p", not about the relation "mq 5":`` and the fact on the next line (a
@@ -217,10 +219,11 @@ to take one away (`declare foo [simp]`, `[simp del]`): TAT has no `declare` (nod
     (Equiv_Relations.thy, `dest_fact`), the concept package its own form (concept_reasoner.ML).
     So where the rule form differs from the statement, the text TAT records and writes starts
     with `rule_format`, `rule_format, simplifier_relation`, `rule_format, concept_intro!` (B7),
-    and the fact is then stored in rule form. Read from the sources (the review of 2026-12-14,
-    matter 4); not run.
-  - On a lemma marked `cong_rule`, which TAT does not read (D16), whether `rule_format` goes
-    before the agent's `cong "R"` is open (B8).
+    and the fact is then stored in rule form. Run for `[simplifier_relation]` (F29).
+  - So does `cong "R"` on a lemma marked `cong_rule`: `rule_format, cong "R"` where the rule
+    form differs (the owner, 2026-12-15 08:55:14: 「赞同在前面加 rule_format」). Without it,
+    `[cong "R"]` refuses a conclusion with `∀` or `⟶`, and takes a premise `∀x∈B. f x = g x`
+    without using it (F29).
   - A conjunction is not opened: one lemma, one rule.
 - **D16. TAT does not ask what kind of rule a `cong_rule` lemma is** (D8, 2026-12-14): it asks
   only whether its conclusion is `equivp t` (B8). `Simplifier.rule_kind`, which
@@ -563,13 +566,16 @@ which is CONCEPT_NODE_PLAN.md's.
   - (this session's) The recognition is one ML function of a context, a proposition as a term
     and the agent's text `R`, which answers the text to write: `simplifier_relation "R"` where
     the conclusion of its rule form (`Object_Logic.rulify_term`, D15), under `⋀` and `⟹`, is
-    `equivp t`, `rule_format, simplifier_relation "R"` where the rule form differs from the
-    proposition; `cong "R"` otherwise. So `Theorem` and the `concept` node take one text from
-    one function (the review of CONCEPT_NODE_PLAN.md, 2026-12-14). Without `rule_format`,
-    `[simplifier_relation]` refuses an axiom `∀p. equivp (eqm p)`. A lemma gives it the open
-    goal's proposition; an axiom the proposition as read in the concept's declaration. Only the
-    conclusion counts, so the stored `C ?𝒮 ⟹ …` would answer the same. Whether `R` is `t` is
-    the attribute's check (D20).
+    `equivp t`, `cong "R"` otherwise, either with `rule_format` at its head where the rule form
+    differs from the proposition (D15). So `Theorem` and the `concept` node take one text from
+    one function (the review of CONCEPT_NODE_PLAN.md, 2026-12-14). Written and run as a probe
+    (F29). A lemma gives it its statement: the premises assumed in the open goal's context, then
+    the goal; an axiom the proposition as read in the concept's declaration. For the choice of
+    attribute only the conclusion counts, so the stored `C ?𝒮 ⟹ …` would answer the same.
+    Whether `R` is `t` is the attribute's check (D20).
+  - (this session's) The command reads the text in brackets by `TAT_Define.read_attribs`, the
+    reader of `Define`'s attributes, as the file has it (B2): `R` is quoted as Isabelle's
+    string, and read back it is the agent's text (F29).
   - On an axiom: the concept is declared once (the owner, in the session "TAT concept",
     2026-12-14 11:05:11: 「concept 是我们自己写的，完全可以要求 concept 那边为我们的 TAT 定制一个接口，
     就不需要跑两次了」), by `Concept_Package.declare'` (contrib/concept bf6a5f9; its interface is
@@ -587,9 +593,6 @@ which is CONCEPT_NODE_PLAN.md's.
   - A generic lemma `equivp R ⟹ equivp (list_all2 R)` marked `cong_rule: "list_all2 R"`
     registers `list_all2 ?R` under its condition; a condition that fails costs 130 to 280 µs
     where the relation would be used (F24).
-  - The text `R` of a `cong_rule` is the agent's (D8), written `[cong "R"]`. Whether `rule_format`
-    is written before it on every such lemma, so that a statement with `∀` or `⟶` is taken, is to
-    be run (D15).
   - An axiom's `simp` needs no step of its own: it is in the binding of the concept's one
     declaration (F22).
 
@@ -991,7 +994,10 @@ sentences of O3 and O10 that D20 does not touch are settled. The lookup is QUERY
     converse is registered, a condition that mentions a variable not in the relation, and every
     fitting transitivity rule having such a condition.
   - A cong rule concludes `R (f t₁ … tₙ) (f u₁ … uₙ)` with the same `f`, a constant or a fixed variable,
-    on both sides; each argument has at most one premise.
+    on both sides; each argument has at most one premise. A premise `R y y` or `y = y` of an
+    argument `y` that stands unchanged on the right is a condition, however `R` is read
+    (extended cong ecbb985, 2026-12-15): so a rule `tq x x' ⟹ tq y y ⟹ pl x y = pl x' y`,
+    refused under `[cong "(=)"]` with O17's advice, is taken under `[cong "tq"]`.
   - The relation must be reflexive and transitive on the whole type: a condition of the reflexivity
     theorem or of the transitivity rule may mention the relation's parameters only.
 - **F19. The function that names the kind of a relation's rule**, which TAT no longer calls
@@ -1178,6 +1184,33 @@ sentences of O3 and O10 that D20 does not touch are settled. The lookup is QUERY
     callback adding `simplifier_relation` where the conclusion is `equivp _`: asked of
     `eq_equiv` alone, declared, the relation used, in either order. The propositions reach the
     callback closed by `⋀`, as B8 expects.
+- **F29. B8's function, written and run** (this session, 2026-12-15, Isabelle2026/extended_cong
+  ecbb985 with its HOL heap, in a raw ML console; `ai-artifacts/probes/cong_rule_text/`, the
+  function `TAT_Rule_Attributes.cong_rule_text`; `eqa p x y ⟷ x mod p = y mod p`,
+  `app_on A f = f ` A`).
+  - The function answers `simplifier_relation "R"` where the rule form concludes `equivp t`,
+    `cong "R"` otherwise, either with `rule_format` at its head where the rule form differs from
+    the statement. Thirteen statements give the expected text; `equivp R ∧ equivp S` gives
+    `cong "R"`. The agent's text is quoted as Isabelle's string (`"` and `\` escaped), and read
+    back by `TAT_Define.read_attribs` (TAT_Mixfix.ML loaded on Isabelle2026) the relation's
+    token holds it as written, `\<lambda>` included.
+  - Without `rule_format`: `[simplifier_relation "eqa p"]` refuses `∀p. equivp (eqa p)` and
+    `0 < p ⟶ equivp (eqa p)` (D20's message); `[cong "eqa p"]` refuses
+    `∀x x' y y'. eqa p x x' ⟶ eqa p y y' ⟶ eqa p (x + y) (x' + y')` with ``The conclusion is
+    not a statement of the relation "eqa p":``; `[cong "(=)"]` takes
+    `A = B ⟹ (∀x∈B. f x = g x) ⟹ app_on A f = app_on B g` without a word, and `simp` then does
+    not prove `app_on B (λx. if x ∈ B then f x else g x) = app_on B f`.
+  - With `rule_format` before the attribute all four are taken and used: the relation
+    registered, and `simp` proving what the rule is for.
+  - A lemma of TAT states its premises by `assumes` (TAT_Theorem.ML, `statement_transition`), so
+    the open goal holds the conclusion alone. The fact the attributes act on is the premises
+    assumed in the goal's context, then the conclusion (`Assumption.local_prems_of`, as
+    `goal_frees` reads them). From the conclusion alone the function answers `cong "(=)"` for
+    `app_on`'s rule with `∀x∈B. f x = g x` written as a premise: the case taken without a word.
+  - The command with the attributes read from the text (`Specification.theorem_cmd`, built as
+    TAT builds it) and the command as a file has it give the same results.
+  - `equivp R ⟹ equivp (list_all2 R)` with `"list_all2 R"` registers `list_all2 ?R`;
+    `"eqa 5"` on `equivp (eqa p)` draws D20's message.
 - **F26. HOL's predicates for an equivalence and a preorder** (run on Isabelle2026's HOL,
   2026-12-14; `ai-artifacts/probes/relation_node/Preorder_Predicate_Probe.thy`). In Main:
   `equivp :: ('a ⇒ 'a ⇒ bool) ⇒ bool`, `equivp R = (∀x y. R x y = (R x = R y))`, with `equivpI:
