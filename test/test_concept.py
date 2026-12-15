@@ -26,7 +26,7 @@ CO = DOCS / "node_classes" / "CONCEPT.md"
 ORDERED_GROUP = {
     "kind": "concept", "english": "A group with an order that its multiplication respects", "name": "ordered_group",
     "type_parameters": [{"name": "'a"}], "parent": "'a group", "defining_type": True,
-    "components": [{"name": "ord", "concept": "'a order", "where": [{"component": "carrier", "term": "carrier"}]},
+    "components": [{"name": "ord", "concept": "'a order", "where": [{"component": "carrier", "term": "carrier⇘𝒮⇙"}]},
                    {"name": "norm", "type": "'a ⇒ real"}],
     "assumes": [{"name": "mono", "statement": {
         "english": "Multiplying on the right keeps the order",
@@ -68,7 +68,7 @@ def test_gen_reads_the_construct_normalised_and_refuses_only_the_name():
     assert isinstance(c, Concept) and f.id_of(c) == "concept_ordered_group" and c.parent_concept.unicode == "'a group"
     ord_, norm = c.components
     assert ord_ == Structure_Spec(IsaTerm.from_agent("ord"), IsaTerm.from_agent("'a order"),
-                                  (Where(IsaTerm.from_agent("carrier"), IsaTerm.from_agent("carrier")),))
+                                  (Where(IsaTerm.from_agent("carrier"), IsaTerm.from_agent("carrier⇘𝒮⇙")),))
     assert isinstance(norm, common.Variable_With_Syntax) and norm.type.unicode == "'a ⇒ real"
     assert c.parenthesised_conclusions is None and c.rule_attributes is None
     e = refused(f, x, [with_(name="ordered-group")], InvalidName)
@@ -169,10 +169,10 @@ def test_the_emitted_text_is_section_5_s():
     out = io.StringIO()
     d.emit_beginning(0, out)
     assert out.getvalue().splitlines()[1] == "concept (no_type_reuse) 'a comm_group = \"'a group\""
-    c.rule_attributes = ("rule_format, simplifier_relation",)
+    c.rule_attributes = ('rule_format, simplifier_relation "eq"',)
     out = io.StringIO()
     c.emit_beginning(0, out)
-    assert "  + assumes mono [rule_format, simplifier_relation]: " in out.getvalue()
+    assert '  + assumes mono [rule_format, simplifier_relation "eq"]: ' in out.getvalue()
 
 
 def test_the_for_clause_and_the_proposition_are_section_5_s():

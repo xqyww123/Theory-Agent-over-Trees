@@ -35,9 +35,9 @@ KINDS = ("concept",)
 EXAMPLES = (
     "`concept 'a group = 'a monoid + inv :: \"'a ⇒ 'a\" (\"_\\<inverse>\" [1000] 999) + assumes l_inv:"
     " \"x ∈ carrier ⟹ x\\<inverse> * x = one\" and ...`",
-    "`concept 'a ring = 'a monoid + add: 'a comm_group where carrier = carrier + assumes distrib: \"...\"`",
-    "`concept ('a,'b) group_hom = ('a,'b) monoid_hom + GA: 'a group where monoid = MA + GB: 'b group where"
-    " monoid = MB + assumes ...`")
+    "`concept 'a ring = 'a monoid + add: 'a comm_group where carrier = carrier⇘\\<S>⇙ + assumes distrib: \"...\"`",
+    "`concept ('a,'b) group_hom = ('a,'b) monoid_hom + GA: 'a group where monoid = MA⇘\\<S>⇙ + GB: 'b group where"
+    " monoid = MB⇘\\<S>⇙ + assumes ...`")
 
 # The guide every agent is given (§10), registered by the package with `TAT_instructions`
 GUIDE = f"""### Concept
@@ -180,7 +180,7 @@ def component_text(component: Component, write: Callable[[str | IsaTerm], str]) 
     `fixes_text` writes it (COMMON.md §4); a structure its name, `::` and
     its concept through `write`, then its `where` entries, each its path
     bare, `=` and its term through `write` — `ord :: "'a order" where
-    carrier = carrier`."""
+    carrier = "carrier⇘𝒮⇙"`."""
     if isinstance(component, Variable_With_Syntax):
         return fixes_text([component], write)
     head = f"{write(component.name)} :: {write(component.concept)}"

@@ -51,7 +51,7 @@ One kind, `concept`, which heads the id component:
 | `components` | what the concept adds, in the order written, each a `Constant` (COMMON.md §4) or a `StructureSpec` (§2); empty when there are none | authored |
 | `assumes` | the axioms, each a name and a `Statement` (THEOREM.md §2); empty when there are none | authored |
 | `parenthesised_conclusions` | one `bool` per axiom: whether the file writes the axiom's conclusion in parentheses (§5), which the evaluation finds (§6) | recorded |
-| `rule_attributes` | one entry per axiom: the attribute text the declaration added to an axiom that registers a relation, `simplifier_relation` with `rule_format` before it where ATTRIBUTE_PLAN.md D15 asks it, or none (§6) | recorded |
+| `rule_attributes` | one entry per axiom: the attribute text the declaration added to an axiom marked `cong_rule`, `simplifier_relation "R"` or `cong "R"` with `rule_format` before it where ATTRIBUTE_PLAN.md D15 asks it, or none (§6) | recorded |
 | `children` | the nodes inside the block, the framework's row (PLUGIN_SYSTEM §3) | — |
 
 The node keeps `parent` as `parent_concept`, `parent` being its place in
@@ -85,7 +85,7 @@ components, its axioms, and its block:
   "parent": "'a group",
   "defining_type": true,
   "components": [
-    {"name": "ord", "concept": "'a order", "where": [{"component": "carrier", "term": "carrier"}]},
+    {"name": "ord", "concept": "'a order", "where": [{"component": "carrier", "term": "carrier⇘𝒮⇙"}]},
     {"name": "norm", "type": "'a ⇒ real"}
   ],
   "assumes": [
@@ -114,7 +114,7 @@ a constant over the structure, with a mixfix annotation in `syntax`; a
 `StructureSpec` is a structure of another concept, with `where`
 entries. A `where` entry's path starts at the root of the component's
 structure and does not carry the component's own name, `ord :: "'a
-order" where carrier = carrier`; a segment is a component's name, or the
+order" where carrier = "carrier⇘𝒮⇙"`; a segment is a component's name, or the
 name of a concept on the structure's chain of parents, for that whole
 part: `cm: 'a comm_monoid where monoid = \<S>`. The term is over the
 concept's components, the inherited ones too, the components written
@@ -157,7 +157,7 @@ The class's construct schema:
 ```jsonc
 {
   "type": "object",
-  "description": "Defines a concept. Examples:\n`concept 'a group = 'a monoid + inv :: \"'a ⇒ 'a\" (\"_\\<inverse>\" [1000] 999) + assumes l_inv: \"x ∈ carrier ⟹ x\\<inverse> * x = one\" and ...`\n`concept 'a ring = 'a monoid + add: 'a comm_group where carrier = carrier + assumes distrib: \"...\"`\n`concept ('a,'b) group_hom = ('a,'b) monoid_hom + GA: 'a group where monoid = MA + GB: 'b group where monoid = MB + assumes ...`",
+  "description": "Defines a concept. Examples:\n`concept 'a group = 'a monoid + inv :: \"'a ⇒ 'a\" (\"_\\<inverse>\" [1000] 999) + assumes l_inv: \"x ∈ carrier ⟹ x\\<inverse> * x = one\" and ...`\n`concept 'a ring = 'a monoid + add: 'a comm_group where carrier = carrier⇘\\<S>⇙ + assumes distrib: \"...\"`\n`concept ('a,'b) group_hom = ('a,'b) monoid_hom + GA: 'a group where monoid = MA⇘\\<S>⇙ + GB: 'b group where monoid = MB⇘\\<S>⇙ + assumes ...`",
   "properties": {
     "kind":            { "const": "concept" },
     "english":         { "type": "string", "description": "what is defined, in English" },
@@ -230,8 +230,8 @@ The class:
 ```
 Defines a concept. Examples:
 `concept 'a group = 'a monoid + inv :: "'a ⇒ 'a" ("_\<inverse>" [1000] 999) + assumes l_inv: "x ∈ carrier ⟹ x\<inverse> * x = one" and ...`
-`concept 'a ring = 'a monoid + add: 'a comm_group where carrier = carrier + assumes distrib: "..."`
-`concept ('a,'b) group_hom = ('a,'b) monoid_hom + GA: 'a group where monoid = MA + GB: 'b group where monoid = MB + assumes ...`
+`concept 'a ring = 'a monoid + add: 'a comm_group where carrier = carrier⇘\<S>⇙ + assumes distrib: "..."`
+`concept ('a,'b) group_hom = ('a,'b) monoid_hom + GA: 'a group where monoid = MA⇘\<S>⇙ + GB: 'b group where monoid = MB⇘\<S>⇙ + assumes ...`
 ```
 
 `english`:
@@ -384,7 +384,7 @@ ending: one empty line and `end`:
 ```
 text ‹A group with an order that its multiplication respects.›
 concept 'a ordered_group = "'a group"
-  + ord :: "'a order" where carrier = carrier
+  + ord :: "'a order" where carrier = "carrier⇘𝒮⇙"
   + norm :: "'a ⇒ real"
   + assumes mono: "⟦x ⊑⇘ord⇙ y⟧ ⟹ x * z ⊑⇘ord⇙ y * z" for x y z
       ―‹Multiplying on the right keeps the order.›
@@ -503,15 +503,20 @@ ML writes no text of the declaration. The callback runs one operation:
 The entry point: `declare' ask header thy` declares the concept once,
 and asks `ask`, for each assumption after the assumptions are read and
 before any attribute is evaluated, the attributes to add, given the
-context the assumptions were checked in, where `𝒮` is fixed, and the
-assumption's propositions closed with `⋀`. What it returns is appended
+context the assumptions were checked in, where `𝒮` is fixed, the
+assumption's name and its propositions closed with `⋀`. What it returns is appended
 after the written attributes, and from there on is a written attribute,
 so the file carries it as text and means what was evaluated. It hands
 back, per assumption, `undeclared` and `unused_for`, per proposition,
-and `added`. TAT's `ask` is ATTRIBUTE_PLAN.md's function (its B8): the
-attribute text for an axiom that registers a relation, or nothing; it is
-asked at every evaluation, and `rule_attributes` records what was added,
-for the file to be written from.
+and `added`. TAT's `ask` answers nothing for an axiom without the mark
+`cong_rule`; for one with it, ATTRIBUTE_PLAN.md's function (its B8) with
+the relation `R` the agent wrote: `simplifier_relation "R"` where the
+axiom concludes `equivp t`, `cong "R"` otherwise, either with
+`rule_format` before it where that plan's D15 asks it. `cong "R"` is then
+not written in the axiom's binding; `ask` tells the axioms apart by
+name. It is asked at every
+evaluation, and `rule_attributes` records what was added, for the file to
+be written from.
 
 The sentences of the variables, one message for the beginning:
 
@@ -564,7 +569,10 @@ Reused type `'a group`, abbreviated as `'a comm_group`, and defined predicate `c
 ```
 
 The symbols are the concept package's to give, the parts of its
-`print_concept`; TAT writes each line unbroken and without markup.
+`print_concept`: `Concept_Print.print_of thy C`, of its `components`
+those whose `concept` is `C`, each by its full constant name `const`
+and its `symbols`. TAT writes each line unbroken and without markup
+(`Pretty.unformatted_string_of`).
 
 **The ending.** `_eval_ending_opr` sends `TAT.Concept.close` the
 ending's two slots: the `end` transition, back at the theory's top
@@ -620,7 +628,7 @@ answers that it wrote keyed lines wherever it wrote the declaration
   parent: "'a group"
   defining_type: true
   components:
-    ord :: "'a order" where carrier = carrier
+    ord :: "'a order" where carrier = "carrier⇘𝒮⇙"
     norm :: "'a ⇒ real"
   assumes:
     mono: "⋀x y z. ⟦x ⊑⇘ord⇙ y⟧ ⟹ x * z ⊑⇘ord⇙ y * z"
@@ -653,7 +661,7 @@ first two, one text in code for both (`concept.EXAMPLES`):
 TAT uses Gottlob Frege's **concept** to formalize abstract structures such as groups and lattices.
 Examples:
 `concept 'a group = 'a monoid + inv :: "'a ⇒ 'a" ("_\<inverse>" [1000] 999) + assumes l_inv: "x ∈ carrier ⟹ x\<inverse> * x = one" and ...`
-`concept 'a ring = 'a monoid + add: 'a comm_group where carrier = carrier + assumes distrib: "..."`
+`concept 'a ring = 'a monoid + add: 'a comm_group where carrier = carrier⇘\<S>⇙ + assumes distrib: "..."`
 
 A concept definition usually introduces an HOL type (e.g. `'a group`, `('a,'b) group_hom`) for the instances of the concept. Example: a group structure is a term of type `'a group`, where the type parameter `'a` is the type used to represent the group's elements, like `int_add.group :: int group`.
 For a concept that extends its parent without adding a component, you can decide whether to define a new type or to reuse its parent's. Example: `concept 'a comm_group = 'a group + assumes ...` is better reusing the type `'a group`, while `concept 'a topology = 'a set carrier_struct + assumes ...` is better with a new type `'a topology`.
