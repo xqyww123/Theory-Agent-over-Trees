@@ -406,6 +406,12 @@ to take one away (`declare foo [simp]`, `[simp del]`): TAT has no `declare` (nod
     for its conclusion (this session's proposal; 12:06:57: 「非常好的想法，赞同，而且可以把用到的 rules
     记录下来／如果只有至多一条 rule 被用到，那么就直接报错，否则就只是报警，并把 the rules 全部列出，
     让 the agent 来选择是否要删掉此节点」).
+    - The premises are assumed in the place they have when the rule is used (the owner, 2026-12-15
+      11:07:08: 「赞同，按你的建议改」). For a lemma written `concept_intro` they are only given, to
+      the search and to the simplifier: nothing is taken apart, and no registered rule acts on them.
+      For one written `concept_extraction` the first premise is a fact at hand and taken apart, the
+      others only given. With every premise at hand the check refuses rules that are of use (F30).
+      The cost: some rules that repeat others are taken without a word.
     - Proved with at most one rule used: the mark is refused.
     - Proved with two or more: a notice listing every rule used; the agent decides. Only for ten rules
       or fewer; with more the mark is taken without a word (12:17:32: 「此 warning 只在 the rules 数目
@@ -419,6 +425,8 @@ to take one away (`declare foo [simp]`, `[simp del]`): TAT has no `declare` (nod
       entry of the tables, a user's or the package's; not a fact at hand, not the step to the
       selector-normalized form, not a condition the simplifier closed. None used: the conclusion is at
       hand or follows along parent edges alone. Found with conditions left counts as not proved.
+      (this session's, 2026-12-15) An entailment `C ?S ⟹ D ?S` that a user registered counts as a
+      rule used, though the search applies it inside a step.
     - A rule's name is its name hint; a rule without one is shown by its statement alone, and no fact
       is searched for (12:39:20: 「name hint 没有就直接不打印名字好了，还快一点」). An entry of the
       package's table records that name at the registration (the owner in the session concept B1,
@@ -698,7 +706,10 @@ sentences of O3 and O10 that D20 does not touch are settled. The lookup is QUERY
   - Not covered: a `[simp]` statement and a registration that meet only at a theory merge, which the
     owner accepted (「可以接受」); `⟶` as a relation; for a fact with outer `⋀` parameters, a
     `simp del` after the registration, which does not find the rule picked up.
-- **O2. The first step of D7, what is left.**
+- **O2. The first step of D7, what is left.** The function is agreed with the session concept B1
+  (2026-12-15), not written: `Concept_Reasoner.rule_attribute: Proof.context -> thm ->
+  rule_attribute option`, with `datatype rule_attribute = Concept_Intro | Concept_Extraction`. TAT
+  gives it the theorem in rule form (D15) and adds the `!` itself (D6).
   - The package exports one function answering which attribute to write, or neither with its texts
     (the owner allows the request, 2026-12-10 11:02:41; O9). The package has no such place today: the
     two attributes alone combine `check_rule` and `check_extraction`. Concept B2 advises it, since the
@@ -755,8 +766,16 @@ sentences of O3 and O10 that D20 does not touch are settled. The lookup is QUERY
     that names a variable as the lemma does is not renamed for it.
   - The function of the concept package that the lookup needs is that session's to ask for.
   - The check (D14), what is open. What the package can report is F17 (the session concept B2).
-    - The function is one of the package's, in `Concept_Fact` beside `host_premise`, the session concept
-      B1's to write on the owner's order; asked for with O2's (O9).
+    - The function is one of the package's, in `Concept_Fact` beside `host_premise`, agreed with the
+      session concept B1 (2026-12-15), not written: `covering: Proof.context -> thm -> covering`.
+      The context is that of the lemma's place, the lemma not registered there. It answers one of:
+      - `Not_Covered`: not proved without conditions left, or the goal limit stops the search.
+      - `No_Rule`: the conclusion is at hand or follows along parent edges; the third sentence below.
+      - `Premises_Taken_Apart`: at hand only after rules took the first premise apart, which only a
+        lemma written `concept_extraction` can give (D14); the fourth sentence.
+      - `By_Rules of rule list`, `rule` being `{thm, name: Thm_Name.T}`: every rule the proof takes,
+        each once, from the conclusion down. TAT counts them: one, the first sentence; two to ten,
+        the second; more, nothing.
     - The sentences as written, all four settled: the node named by its kind, without backquotes (the
       owner, 2026-12-10 13:36:55: 「改成 The lemma as a reasoning rule is covered by the rule... lemma
       不需要反引号，之后的也不要」); a rule without a name shown by its statement alone; the mark's
@@ -778,14 +797,13 @@ sentences of O3 and O10 that D20 does not touch are settled. The lookup is QUERY
     2026-12-10 11:02:41: 「可以请 concept B1 在 contrib/concept 里写第 1 件的那个导出函数，但最好等我们的
     方案都基本定下来了再去问」): which attribute to write (O2), asked only of a lemma whose conclusion
     is a concept fact; the check of D14 (O10). Asked on 2026-12-13, after the two reviews; their
-    names are to come from it. Both are concept B1's, the second too, as it reads the search,
-    whose code concept B1 keeps (its answer of 2026-12-15). Neither is started. They come right
+    names and signatures agreed on 2026-12-15 (O2, O10). Both are concept B1's, the second too, as
+    it reads the search, whose code concept B1 keeps. Neither is written. They come right
     after its part d step 3 is committed, before steps 4 and 5 (the owner in that session,
     2026-12-15 09:24:17, chose 「第 3 步后先做 TAT (推荐)」): step 3 changes what the first
     answers, `[concept_extraction]` taking forward-use rules such as `group (prod ?G ?H) ⟹
-    group ?G`. Concept B1 sends the names and signatures for this session's agreement before it
-    writes the code. The rules bound to a proposition are the lookup's, the session "TAT
-    query"'s to ask.
+    group ?G`. The rules bound to a proposition are the lookup's, the session "TAT query"'s to
+    ask.
   - Of the session "extended cong": what `Simplifier.rule_kind` answers for a rule of a relation not
     registered, the change of D16 with the session "relation entailment", and the pickup of `[simp]`
     statements at a registration: done (F19, O11). So is the function that reads a relation's text
@@ -1215,6 +1233,19 @@ sentences of O3 and O10 that D20 does not touch are settled. The lookup is QUERY
     TAT builds it) and the command as a file has it give the same results.
   - `equivp R ⟹ equivp (list_all2 R)` with `"list_all2 R"` registers `list_all2 ?R`;
     `"eqa 5"` on `equivp (eqa p)` draws D20's message.
+- **F30. A premise assumed as a fact at hand makes the check of D14 refuse a rule of use** (this
+  session, 2026-12-15, on concept B1's Concept heap of that day, in a raw ML console;
+  `ai-artifacts/probes/covering_check/`). `grp` is a concept, `sb` a plain relation:
+  `sb_grp [concept_extraction]: sb H G ⟹ grp H`, `cen_sb [simp]: grp G ⟹ sb (cen G) G`, and the
+  new lemma `L [concept_intro]: sb (cen G) G ⟹ grp (cen G)`.
+  - With L's premise assumed and L not declared, `concept_fact` proves L's conclusion: `sb_grp`
+    acts on the premise.
+  - `grp G ⟹ grp (cen G)` is not proved without L and is proved with it, in either order of the
+    first two: used backwards, L has its premise closed by the simplifier, and it is never a fact at
+    hand for `sb_grp` to act on.
+  - That premises can be given without rules acting on them is concept B1's reading of the code
+    (`hold_premises` of concept_reasoner.ML for the search, a few new lines for the simplifier); not
+    run.
 - **F26. HOL's predicates for an equivalence and a preorder** (run on Isabelle2026's HOL,
   2026-12-14; `ai-artifacts/probes/relation_node/Preorder_Predicate_Probe.thy`). In Main:
   `equivp :: ('a ⇒ 'a ⇒ bool) ⇒ bool`, `equivp R = (∀x y. R x y = (R x = R y))`, with `equivpI:
@@ -1283,7 +1314,8 @@ sentences of O3 and O10 that D20 does not touch are settled. The lookup is QUERY
 
   - Row 4, a rule about an arbitrary structure: both attributes do the same with it; only
     `concept_intro` can carry `!`.
-  - Row 5 is to become an entailment under both attributes (the owner, 2026-12-01, 2026-12-02); not
-    built. Row 7 is a forward-use rule, designed under `concept_extraction`; not built.
+  - Row 5 is an entailment under both attributes (the owner, 2026-12-01, 2026-12-02) since
+    `contrib/concept` 6af53be, so it is now written `concept_intro`. Row 7 is a forward-use rule,
+    written `concept_extraction` once concept B1's part d step 3 is in (its word, 2026-12-15).
   - For rows 4 and 5 the owner decided on 2026-12-10, in concept B2's session, that the package chooses
     backward or forward use at each fact; so TAT decides which attribute to write, not the direction.
