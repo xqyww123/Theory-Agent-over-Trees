@@ -830,37 +830,37 @@ def test_a_boundary_older_than_the_agents_previous_announcement_fails_the_first_
     async def scenario():
         bodies = Bodies()
         subagent_file(transcript_path, CC_SUBAGENT)
-        async with serving(free_port(), bodies.tools()) as (server, serve), \
-                client(server.url, era, announcing=False) as session:
+        async with serving(free_port(), bodies.tools()) as (server, serve):
             accepting = hold_accepting(server)
-            url = hook_url(server.url)
-            await announce(url, "toolu_m1", transcript_path)
-            await asyncio.sleep(0.02)
-            between = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
-            await asyncio.sleep(0.02)
-            await announce(url, "toolu_s1", transcript_path, CC_SUBAGENT)      # later than `between`
-            main = server.agents["main"]
-            fine, stale = compact_boundary(timestamp=between), compact_boundary(timestamp=between)
-            append(transcript_path, fine)                  # after main's last announcement: its compaction
-            await announce(url, "toolu_m2", transcript_path)
-            assert check_failures() == [] and [d["uuid"] for _, d in compactions()] == [uuid_of(fine)]
-            main.seen.add((1, None))
-            append(transcript_path, stale)                 # before main's last announcement, toolu_m2
-            await announce(url, "toolu_m3", transcript_path)
-            result = await session.call_tool("echo", {"text": "a"}, meta={"claudecode/toolUseId": "toolu_m3"})
-            assert (text_of(result), result.is_error) == (INTERNAL, True)
-            accepting.set()
-            exn = await ended(serve)
-            assert isinstance(exn, TAT_InternalError) and str(exn) == boundary_before_announcement("main")
-            assert main.seen == {(1, None)} and len(compactions()) == 1
-            [failed] = check_failures()
-            assert (failed["level"], failed["agent"], failed["call"]) == ("error", "main", "toolu_m3")
-            data = failed["data"]
-            assert data == {"check": "boundary_before_previous_announcement", "message": str(exn),
-                            "uuid": uuid_of(stale), "timestamp": data["timestamp"],
-                            "previous_announcement": data["previous_announcement"]}
-            assert datetime.fromisoformat(data["timestamp"]) == datetime.fromisoformat(between)
-            assert datetime.fromisoformat(data["previous_announcement"]) > datetime.fromisoformat(between)
+            async with client(server.url, era, announcing=False) as session:
+                url = hook_url(server.url)
+                await announce(url, "toolu_m1", transcript_path)
+                await asyncio.sleep(0.02)
+                between = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+                await asyncio.sleep(0.02)
+                await announce(url, "toolu_s1", transcript_path, CC_SUBAGENT)      # later than `between`
+                main = server.agents["main"]
+                fine, stale = compact_boundary(timestamp=between), compact_boundary(timestamp=between)
+                append(transcript_path, fine)                  # after main's last announcement: its compaction
+                await announce(url, "toolu_m2", transcript_path)
+                assert check_failures() == [] and [d["uuid"] for _, d in compactions()] == [uuid_of(fine)]
+                main.seen.add((1, None))
+                append(transcript_path, stale)                 # before main's last announcement, toolu_m2
+                await announce(url, "toolu_m3", transcript_path)
+                result = await session.call_tool("echo", {"text": "a"}, meta={"claudecode/toolUseId": "toolu_m3"})
+                assert (text_of(result), result.is_error) == (INTERNAL, True)
+                accepting.set()
+                exn = await ended(serve)
+                assert isinstance(exn, TAT_InternalError) and str(exn) == boundary_before_announcement("main")
+                assert main.seen == {(1, None)} and len(compactions()) == 1
+                [failed] = check_failures()
+                assert (failed["level"], failed["agent"], failed["call"]) == ("error", "main", "toolu_m3")
+                data = failed["data"]
+                assert data == {"check": "boundary_before_previous_announcement", "message": str(exn),
+                                "uuid": uuid_of(stale), "timestamp": data["timestamp"],
+                                "previous_announcement": data["previous_announcement"]}
+                assert datetime.fromisoformat(data["timestamp"]) == datetime.fromisoformat(between)
+                assert datetime.fromisoformat(data["previous_announcement"]) > datetime.fromisoformat(between)
     run(scenario)
 
 

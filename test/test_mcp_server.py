@@ -176,7 +176,9 @@ def hold_accepting(server: TAT_Server) -> asyncio.Event:
     """Keep the server accepting after the ending is entered until the
     returned event is set: `serve` stops accepting once uvicorn's main
     loop returns, and the loop polls every 0.1 s, so a test that needs the
-    accepting window holds it open instead of racing the tick."""
+    accepting window holds it open instead of racing the tick.  Called
+    before anything is awaited, a client's opening included: the serving
+    task must not have entered the loop."""
     released = asyncio.Event()
     main_loop = server._uvicorn.main_loop
 
