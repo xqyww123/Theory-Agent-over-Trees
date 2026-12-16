@@ -286,7 +286,7 @@ PrintMode = Out_Focus | Briefing | Relative_Focus | Recall
 INDENT = "  "                            # one level
 LAST_PRINTED_DEPTH = 3                   # under `Recall`: the level below the grandchildren (PRINT.md §2)
 FIELDS = "fields"                        # the seen set's key `(identity, FIELDS)`: the node's authored fields (PRINT.md §4)
-QUICKVIEW = "quickview"                  # ... and `(identity, QUICKVIEW)`: the part of them a quickview's focus showed
+QUICKVIEW = "quickview"                  # ... and `(identity, QUICKVIEW)`: a quickview's focus was written, without every one of them
 
 
 def _shows_children(mode: PrintMode, depth: int) -> bool:
@@ -483,7 +483,7 @@ class Node(ABC):
     _last_evaluation_statuses: list[EvaluationStatus]
 
     # What each own operation's last run, or its refusal, left, in the same
-    # order, kept when the operation is invalidated (PRINT.md §4);
+    # order, which no other write changes (PRINT.md §4);
     # `not_evaluated` before the first.  Never stored: the seen sets a
     # restart empties are all it serves.
     _last_run_statuses: list[EvaluationStatus]
@@ -550,11 +550,13 @@ class Node(ABC):
         (§3.2); and, both fields written, `on_invalidated` when the instant
         status, `old` before the write, left `Ready`."""
         new = self.evaluation_statuses()[index]
+        reported = duration is not None or isinstance(new, CannotEvaluate)   # a run, or a refusal, left `new`
         stored_before = self._last_evaluation_statuses[index]
         self._last_evaluation_statuses[index] = new
         operation = self._operation_names()[index]
         forest = self.forest()
-        self._forget_messages(index, new)
+        if reported:
+            self._forget_messages(index, new)
         ev.stored.add(self)
         jobs_depend = self._jobs_depend_on(index)     # another operation's write leaves the jobs alone
         if jobs_depend:
@@ -566,7 +568,7 @@ class Node(ABC):
         kind, messages = _status_to_store(new)
         forest.conversation.log.evaluation.operation(
             node=forest.full_id(self), operation=operation or "own", ran=duration is not None,
-            status=kind, messages=messages if duration is not None or isinstance(new, CannotEvaluate) else None,
+            status=kind, messages=messages if reported else None,
             duration=duration)
         if isinstance(old, Ready) and not isinstance(new, Ready):
             _completed(self.on_invalidated, operation)
@@ -578,12 +580,10 @@ class Node(ABC):
             _completed(job._on_context_change)
 
     def _forget_messages(self, index: int, new: EvaluationStatus) -> None:
-        """Operation `index` left `new`: its messages are shown again to
-        every agent, but for the notice its last run left already
-        (PRINT.md §4).  An invalidation shows nothing and changes nothing."""
-        if new is NOT_EVALUATED:
-            return
-        if not isinstance(new, Ready) or new != self._last_run_statuses[index]:
+        """A run of operation `index`, or its refusal, left `new`: its
+        messages are shown again to every agent, but for the notice its
+        last run left already (PRINT.md §4)."""
+        if isinstance(new, CannotEvaluate) or new != self._last_run_statuses[index]:
             self.forest().conversation.forget((self.identity, self._operation_names()[index]))
         self._last_run_statuses[index] = new
 
@@ -1154,10 +1154,10 @@ class Node(ABC):
         return False
 
     def shows_every_field(self, mode: PrintMode, depth: int) -> bool:
-        """The class's: whether what `print_fields` writes here includes
-        every authored field an amend must resend, so that the agent may
-        amend the node (PRINT.md §4).  By default, under `Recall` above
-        the last printed depth and nowhere else."""
+        """The class's: whether the node's line and what `print_fields`
+        writes under it hold every authored field an amend must resend, so
+        that the agent may amend the node (PRINT.md §3, §4).  By default,
+        under `Recall` above the last printed depth and nowhere else."""
         return mode is RECALL and depth < LAST_PRINTED_DEPTH
 
     def children_header(self) -> str | None:
@@ -1904,10 +1904,16 @@ class Conversation:
 
     def forget(self, key: Key) -> None:
         """Remove a key from every agent's seen set: the status setter's,
-        when the operation the key names left messages to show again; an
-        amend's, for the replacement's fields (PRINT.md §4)."""
+        when the operation the key names left messages to show again
+        (PRINT.md §4)."""
         for agent in self.agents.values():
             agent.seen.discard(key)
+
+    def forget_node(self, identity: int) -> None:
+        """Remove every key of a node from every agent's seen set: an
+        amend's, whose replacement counts as new (PRINT.md §4)."""
+        for agent in self.agents.values():
+            agent.seen.difference_update([key for key in agent.seen if key[0] == identity])
 
     def remember(self, agent: Agent, key: Key) -> None:
         """Add a key to one agent's seen set outside a rendering — the

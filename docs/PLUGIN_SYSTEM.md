@@ -383,7 +383,7 @@ registration, per class:
   override point (ARCHITECTURE §3.2) — nor `_operations_ready` nor
   `job_operation_status` nor
   `_own_statuses` (MODULE_STRUCTURE §4.1), nor `print` nor
-  `_children_to_print` — `print_fields`, `children_header`, `owing_line`, `mark` and `caption` are (PRINT.md); the
+  `_children_to_print` — `print_fields`, `shows_every_field`, `children_header`, `owing_line`, `mark` and `caption` are (PRINT.md); the
   methods a class never overrides carry `typing.final` as well, so the
   type checker says it before the loader does;
 - a `StdBlock` class does not override `emit` — the children are the

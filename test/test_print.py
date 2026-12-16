@@ -191,8 +191,9 @@ def holding(holder: jobs.Agent, *nodes) -> jobs.Agent:
 class Writes_Fields:
     """A node class's mixin writing `fields` wherever the framework calls
     its `print_fields`, so that a case pins where it is called (PRINT.md
-    §2, §4).  At a quickview's focus it stands for every authored field
-    while `whole`, and for a part of them otherwise."""
+    §2, §4).  It answers `shows_every_field` with true at a quickview's
+    focus and where `Recall`'s default does, or, not `whole`, at
+    `Recall`'s depth 0 alone."""
     whole = True
 
     def print_fields(self, indent, out, mode, depth):
@@ -200,7 +201,9 @@ class Writes_Fields:
         return False
 
     def shows_every_field(self, mode, depth):
-        return self.whole if mode is not RECALL else super().shows_every_field(mode, depth)
+        if not self.whole:
+            return mode is RECALL and depth == 0
+        return mode is not RECALL or super().shows_every_field(mode, depth)
 
 
 def has_fields(lines: list[str]) -> list[str]:
@@ -629,7 +632,7 @@ def test_a_quickviews_print_of_a_part_of_the_fields_shows_once_and_is_not_a_read
     """PRINT.md §4: where `shows_every_field` answers false, a focus's
     print sets the key that keeps it from being written again and not the
     fields' key; a `recall` sets the fields' key, after which no focus
-    writes the part either; a `recall` that shows the node as a line alone
+    writes the part either; a `recall` at a depth where it answers false
     sets neither; a cleared set brings the part back."""
     f = new_forest()
     x = theory(session(f, "A"), "X", beginning=READY)
@@ -644,8 +647,9 @@ def test_a_quickviews_print_of_a_part_of_the_fields_shows_once_and_is_not_a_read
     render(f, s, RECALL)
     assert has_fields(render(f, f, focus(s))) == [] and shown not in me.seen    # read already
     me.seen.clear()
-    render(f, f, RECALL)                                             # S at depth 3
-    assert not {read, shown} & me.seen
+    for top in (f, x):                                               # S at depth 3, then at depth 1
+        render(f, top, RECALL)
+        assert not {read, shown} & me.seen
     assert has_fields(render(f, f, focus(s))) == ["section_S"]
 
 

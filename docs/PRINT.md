@@ -21,7 +21,7 @@ PrintMode = Out_Focus | Briefing | Relative_Focus | Recall
 
 def print(self, indent: int, out: TextIO, mode: PrintMode, depth: int) -> None         # the framework's: the line, print_fields, the messages, the owing line, the line telling the agent to call `construct`, the jobs' blocks, the children header, the children, the summary
 def print_fields(self, indent: int, out: TextIO, mode: PrintMode, depth: int) -> bool  # the class's: its fields, answering whether it wrote a keyed line (§2); nothing and false by default
-def shows_every_field(self, mode: PrintMode, depth: int) -> bool                        # the class's: whether what print_fields writes there holds every field an amend must resend (§4); by default under Recall above depth 3 alone
+def shows_every_field(self, mode: PrintMode, depth: int) -> bool                       # the class's: whether the node's line and what print_fields writes under it hold every field an amend must resend (§3, §4); by default under Recall at depths 0 to 2 alone
 def children_header(self) -> str | None                                                # the class's: the phrase over its children where a keyed line stands above them (§2); None by default
 def mark(self, mode: PrintMode, depth: int) -> str                                     # the framework's default (§1); a class may override
 def caption(self, mode: PrintMode, depth: int) -> str | None                           # the class's: a short text on the line, after the id and a colon, before the mark (§1); None by default
@@ -227,21 +227,21 @@ under the theory's children header:
 A class writes its fields in `print_fields`, one per line, and answers
 whether a line it wrote is keyed (§2). The framework calls it in two
 places (§2's table). Under `Recall` the class chooses by the depth what
-to write — everything at the depths its own document names, a short
-form or nothing deeper —, and at depths 0 to 2 its lines include every
-value an amend must resend, an amend rebuilding the node from the
-construct alone (MCP_SPECIFICATION §3.1). At a quickview's focus whose
+to write: everything at the depths its own document names, a short form
+or nothing deeper. Where it shows the node's fields at depths 0 to 2, it
+shows every value an amend must resend, an amend rebuilding the node
+from the construct alone (MCP_SPECIFICATION §3.1); at depth 0 it always
+shows them, since the refusal of an amend tells the agent to `recall`
+the node. At a quickview's focus whose
 fields are not in the agent's context, it writes what it chooses to show
 there once, in a layout of its own: all its authored fields, a part of
 them, or nothing. The class tells the two apart by `mode is RECALL`.
-`shows_every_field(mode, depth)`, the class's too, answers whether what
-it writes there includes every authored field an amend must resend,
-which decides whether the agent may amend the node (§4). On `Node` it
-answers true under `Recall` at depths 0 to 2 and false at a focus;
-`Session` and `Theory` answer true at a focus too. A class whose
-`Recall` at depth 1 or 2 leaves such a field out answers false there,
-and at depth 0 every class answers true, since the refusal of an amend
-tells the agent to `recall` the node.
+`shows_every_field(mode, depth)`, the class's too, answers whether the
+node's line and what `print_fields` writes under it hold every authored
+field an amend must resend, which decides whether the agent may amend
+the node (§4). On `Node` it answers true under `Recall` at depths 0 to 2
+and false elsewhere; `Session` and `Theory` answer true at a focus too.
+A class that shows no fields at depth 1 or 2 answers false there.
 What `Session` and `Theory` write
 is node_classes/SESSION_AND_THEORY.md §4, what `Theorem` writes
 node_classes/THEOREM.md §8.
@@ -279,8 +279,8 @@ agent the rendering is for, `Agent.seen: set[Key]` with `Key = tuple[int,
 str | None]`, reached through the forest (MODULE_STRUCTURE §4.1): after
 writing the thing it adds a key of its own choosing, and before writing
 it checks; `Conversation.forget(key)` removes a key from every agent's
-set. A key that holds the text itself makes the text show again when it
-changes. A class can so show a part of its mark once; `mark` is
+set. With a key that holds the text itself, a text the agent has not
+been shown yet is shown. A class can so show a part of its mark once; `mark` is
 answered before `print_fields` is called, and `_shows_fields(mode)`
 tells it whether the node's fields are about to be written under the
 line. The framework keys each own operation's messages (§3)
@@ -291,12 +291,13 @@ operation's last run left: when an early node changes, the nodes after
 it run again, and most of them report what they reported before. The
 status setter does this: it discards the key when a run leaves a
 `CannotEvaluate`, or a `Ready` that is not equal to the status the
-operation's last run left. An invalidation is no run. A node an amend
-built has no last run, so its first notice shows. The framework keys a
-node's authored fields `(identity,
-"fields")`, when they are in the agent's context, and `(identity,
-"quickview")` what a focus showed when that was not all of them (below).
-Those five keys are the framework's, and so is every
+operation's last run left. An invalidation is no run, nor is the `ready`
+an ending is given without running (§3). A node an amend
+built has no last run, so its first notice shows. Two keys concern a
+node's authored fields (below): `(identity, "fields")` says that they
+are in the agent's context, and `(identity, "quickview")` that a
+quickview's focus has written what the class shows there, which was not
+all of them. Those five keys are the framework's, and so is every
 key under the forest root's identity, `Forest.ROOT_IDENTITY`: `(0,
 "background")` (CONSTRUCT_INTERACTION §5) and, per node class, `(0,
 "construct <class name>")`, the class's Python name, for the line
@@ -309,9 +310,10 @@ rendering the agent asked for in depth — save the line telling the
 agent to call `construct`, which `Recall` writes in its short form too
 once the agent has seen the full one for the class. A deleted node's keys stay
 behind, harmlessly: the number of a deleted node is never handed out
-again (`store.next_identity` only grows), and an amend keeps the replaced
-node's identity on purpose (MCP_SPECIFICATION §3.1), the keys following
-it, but the fields' key and the quickview's.
+again (`store.next_identity` only grows). An amend keeps the replaced
+node's identity (MCP_SPECIFICATION §3.1), and its commit removes every
+key of the node from every agent's set (`Conversation.forget_node`): an
+amended node counts as new.
 
 The fields' key, `(identity, "fields")`, is set for the calling agent
 by an edit's commit on every node the agent's constructs created — on
@@ -323,10 +325,9 @@ Where it answers false, a quickview's focus sets the quickview's key
 instead, `(identity, "quickview")`, and `Recall` sets none. A focus with
 either key writes no fields, so a part of them is shown once as the
 whole is; the fields' key alone says that the agent has read the node.
-An amend's commit removes both keys from every agent's set as the
-identity passes to the replacement, before setting the caller's fields'
-key: the fields changed. No evaluation or job touches either: they never change a
-node's authored fields. An `amend` of a node whose key the caller lacks
+An amend's commit removes the node's keys first, as the identity passes
+to the replacement. No evaluation or job touches the fields' key or the
+quickview's: they never change a node's authored fields. An `amend` of a node whose key the caller lacks
 is refused before anything is built, `FieldsNotSeen` (EXCEPTIONS.md §3):
 the agent calls `recall` on the node, or on its parent or grandparent
 where the class shows every field there, and amends again. The check sees what the agent had received when the
@@ -371,8 +372,9 @@ included. The agent then reads the briefing itself, `recall` with no id
   | `evaluate_to` | the destination | `0` |
   | `construct`, `cancel_construct` | the nodes the call names | `0` |
 
-  What a call added is printed whole, once; the rest of the forest is
-  the path and the lines beside it.
+  Every node a call added is shown, to the bottom, without the fields its
+  caller wrote (§4); the rest of the forest is the path and the lines
+  beside it.
 - The **briefing** is `recall` with no id (RECALL.md): `Forest.render`
   of the forest root in `Briefing`, for the calling agent — every node
   of the forest, one line each, to the bottom; what an agent reads

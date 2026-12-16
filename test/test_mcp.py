@@ -693,6 +693,36 @@ def test_a_quickview_of_a_part_of_the_fields_does_not_let_the_agent_amend(monkey
     assert look(other) == ["t_c"] and look(me) == []              # `me` sent the fields itself
 
 
+class Told_T(T):
+    """Its mark tells its name once, under a key that holds the name."""
+    def mark(self, mode, depth):
+        mark, key, seen = super().mark(mode, depth), (self.identity, self.name), self.forest().agent.seen
+        if key in seen:
+            return mark
+        seen.add(key)
+        return f"{mark}, named {self.name}"
+
+
+def test_an_amended_node_counts_as_new_for_the_keys_of_its_class():
+    """PRINT.md §4: an amend removes every key of the node from every
+    agent's set, so a text that a second amend brings back is told again."""
+    kinds = {"t": Told_T}
+    f = forest(kinds)
+    thy = add(f, Block(f, slot(), "Theory"))
+    add(thy, Told_T(thy, slot(), "a"))
+    tools = {t.name: t for t in mcp.tools(f, loaded(kinds))}
+    me, other = stand_ins.agent(f.conversation), stand_ins.agent(f.conversation, "a9f3c2d1e4b5", False)
+    told = lambda lines: [line.rsplit("named ", 1)[1] for line in lines if "named " in line]   # noqa: E731
+    look = lambda caller: told(call(tools["evaluate_to"], caller, node_id=f.id_of(thy.sub_nodes[0])))   # noqa: E731
+    assert look(me) == look(other) == ["a)"]
+    for name in "bab":
+        node = thy.sub_nodes[0]
+        out = call(tools["edit"], holding(me, node), action="amend", target_id=f.id_of(node),
+                   constructs=[t(name)], evaluate=False)
+        assert told(out) == [f"{name})"] and look(me) == []
+        assert look(other) == [f"{name})"] and look(other) == []
+
+
 # --- a notice the last run left already (PRINT.md §4) -----------------------
 
 class Noted_T(T):
@@ -704,18 +734,26 @@ class Noted_T(T):
         return self.LEAVES[self.name]
 
 
+class Noted_Block(Block):
+    """Its beginning leaves the same; its ending, nothing to say."""
+    async def _eval_beginning_opr(self):
+        await super()._eval_beginning_opr()
+        return Noted_T.LEAVES[self.name]
+
+
 def test_a_notice_shows_again_when_it_differs_from_the_last_runs_and_an_error_after_every_run():
     """PRINT.md §4: an early node amended, every node after it runs again,
     and the quickview writes the notices that changed and the errors, the
     replacement's notice among them; an agent that never saw a notice is
-    shown it; `recall` writes it whole; a compaction shows all again."""
+    shown it; `recall` writes it whole; a compaction shows all again.
+    `c` is a block, whose beginning's last run alone counts."""
     says = lambda kind, text: kind((IsaTerm.from_agent(text),))   # noqa: E731
     Noted_T.LEAVES = {n: says(M.Ready, f"about {n}") for n in "abcd"}
     kinds = {"t": Noted_T, "block": Block}
     f = forest(kinds)
     thy = add(f, Block(f, slot(), "Theory"))
     for n in "abcd":
-        add(thy, Noted_T(thy, slot(), n))
+        add(thy, (Noted_Block if n == "c" else Noted_T)(thy, slot(), n))
     tools = {t.name: t for t in mcp.tools(f, loaded(kinds))}
     me, other = stand_ins.agent(f.conversation), stand_ins.agent(f.conversation, "a9f3c2d1e4b5", False)
     shown = lambda lines: [line.strip() for line in lines if "about" in line]   # noqa: E731
@@ -735,9 +773,37 @@ def test_a_notice_shows_again_when_it_differs_from_the_last_runs_and_an_error_af
     Noted_T.LEAVES["d"] = says(M.Ready, "about d")
     assert amended() == ["about a", "about d"]                    # the last run left the error
     assert amended(other) == ["about a", "about b, anew", "about c", "about d"]
-    assert shown(call(tools["recall"], me, node_id="t_c")) == ["about c"]
+    assert shown(call(tools["recall"], me, node_id="block_c")) == ["about c"]
     me.seen.clear()                                               # a compaction
     assert amended() == ["about a", "about b, anew", "about c", "about d"]
+
+
+class Noted_At_End(Block):
+    """Its ending always reports the same notice."""
+    async def _eval_ending_opr(self):
+        await super()._eval_ending_opr()
+        return M.Ready((IsaTerm.from_agent("about the ending"),))
+
+
+def test_an_ending_given_ready_without_running_is_no_run():
+    """PRINT.md §4: while its beginning fails, a block's ending is given
+    `ready` without running; its next run reports what its last run
+    reported, and the notice is not shown again."""
+    kinds = {"t": T, "block": Block}
+    f = forest(kinds)
+    thy = add(f, Block(f, slot(), "Theory"))
+    add(thy, T(thy, slot(), "a"))
+    last = add(thy, Noted_At_End(thy, slot(), "B"))
+    tools, me = {t.name: t for t in mcp.tools(f, loaded(kinds))}, stand_ins.agent(f.conversation)
+
+    def evaluated(fail_beginning=False):
+        last.fail_beginning = fail_beginning
+        call(tools["edit"], holding(me, f.resolve("t_a")), action="amend", target_id="t_a",
+             constructs=[t("a")], evaluate=False)
+        out = call(tools["evaluate_to"], me, node_id="block_B")
+        return last.end_runs, any("about the ending" in line for line in out)
+    assert [evaluated(), evaluated(), evaluated(fail_beginning=True), evaluated()] \
+        == [(1, True), (2, False), (2, False), (3, False)]
 
 
 def test_the_quickview_prints_what_a_call_added_whole_and_no_deeper_than_its_depth():

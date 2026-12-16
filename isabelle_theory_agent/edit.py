@@ -28,7 +28,7 @@ from .exceptions import (
     MalformedRawAST, MoveIntoOwnSubtree, TAT_Error, TAT_InternalError,
     UnexpectedChildren, UnknownKind)
 from .model import (
-    FIELDS, QUICKVIEW, Amendment, Evaluation, Forest, Insertion, Isar_State_Slot, Leaf, Location, Node,
+    FIELDS, Amendment, Evaluation, Forest, Insertion, Isar_State_Slot, Leaf, Location, Node,
     NodeConfig, NonLeaf_Node, RawAST, Role, _completed, _leaving, _wrote, is_valid_name)
 from .plugin import GIVEN_LATER, _must_be, check_call
 
@@ -148,7 +148,7 @@ async def amend(old: Node, raws: list[RawAST], auto_construct: bool = False,
     """`amend`: `nodes[0]` is built as the replacement (`NodeConfig.replaces`)
     and takes `old`'s position, state slot, identity number and children;
     `nodes[1:]` follow it.  `auto_construct` and `agent` as `insert`'s;
-    with the identity, no agent keeps a record of having seen the fields
+    with the identity, no agent keeps a record of having seen the node
     (PRINT.md §4) — the caller's is set again with the followers'."""
     parent = parent_of(old)
     forest = parent.forest()
@@ -194,8 +194,7 @@ async def amend(old: Node, raws: list[RawAST], auto_construct: bool = False,
     location = Location(parent, index)
     replacement.state = old.state          # its identity is already old's (_construct_element)
     # Here, not before `gen`: a `recall` while `gen` ran may have marked the old fields seen.
-    for shown in (FIELDS, QUICKVIEW):
-        forest.conversation.forget((replacement.identity, shown))
+    forest.conversation.forget_node(replacement.identity)
     if inherited:
         assert isinstance(old, NonLeaf_Node) and isinstance(replacement, NonLeaf_Node)
         replacement.sub_nodes[:] = inherited

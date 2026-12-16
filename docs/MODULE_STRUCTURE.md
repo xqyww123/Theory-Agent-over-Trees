@@ -575,8 +575,8 @@ the child's body at the same indent. The seen set (PRINT.md §4) is each
 agent's, `Agent.seen: set[Key]` with `Key = tuple[int, str | None]`;
 `Conversation.forget(key)` removes a key from every agent's set, which is
 how the status setter discards an operation's message key when a run
-left messages to show again (PRINT.md §4) and an amend a node's fields' and quickview's keys, and a
-compaction clears the compacted agent's set alone (CONSTRUCT_INTERACTION
+left messages to show again, and `Conversation.forget_node(identity)`
+every key of a node, which is an amend's (PRINT.md §4); a compaction clears the compacted agent's set alone (CONSTRUCT_INTERACTION
 §6). `Conversation.remember(agent, key)` adds a key to one agent's set
 outside a rendering — the edit's commit, the background line — and
 `Conversation.seen_added(keys)` records keys just added, `remember`'s
@@ -584,8 +584,9 @@ and every rendering's: each one's `agent.seen` record (LOGGING.md §4),
 and each kept on the running tool call's list, `call_seen`, which the
 tool boundary withdraws when the client gives up (§4.6). `Node.print`
 decides where `print_fields` is called (PRINT.md §2) and after it sets
-the node's fields' key or its quickview's, by the class's
-`shows_every_field` (PRINT.md §4).
+the node's fields' key where the class's `shows_every_field` answers
+true, and the quickview's where it answers false at a focus (PRINT.md
+§4).
 
 **Construction.** A node enters the forest from a `RawAST` — the JSON
 object the agent submitted, `Mapping[str, Any]` — less `children`, which
@@ -794,8 +795,8 @@ run left. Each setter writes the instant status
 and its stored status, and is a plain method (COMPILATION.md §4); it also
 discards the seen set's key for the operation's messages when they are
 to show again (PRINT.md §4), which it judges by `_last_run_statuses`,
-what each operation's last run left, kept when the operation is
-invalidated and never stored; it adds the
+what each operation's last run, or its refusal, left, which no other
+write changes and which is never stored; it adds the
 node to the walk's `stored` (below), and writes the `evaluation` log
 event `operation` (LOGGING.md §4) — for which it takes one argument
 besides the status: how long the evaluation hook ran, or `None` when no
@@ -899,7 +900,7 @@ Isabelle side, the working directory (ARCHITECTURE §4), the log
 construction jobs running at once, None for none (CONSTRUCT_INTERACTION
 §3.2; a compile has none), and the agents of the client process by the
 identity the client gives them (CONSTRUCT_INTERACTION §4), which the
-server creates and whose seen sets `forget` reaches (§4.1). A node
+server creates and whose seen sets `forget` and `forget_node` reach (§4.1). A node
 reaches it through `forest().conversation` (PLUGIN_SYSTEM §2).
 
 An evaluation hook runs the class's own ML callback (§2.5) itself, through
@@ -1134,7 +1135,7 @@ and its resolved imports, the `Theory` nodes themselves
    untouched —; then the pointer surgery, which cannot fail — the
    batch is linked in; on amend the replacement takes `old`'s position,
    state slot, identity number and children, and with the identity every
-   agent's two keys for the node's fields are forgotten (PRINT.md §4) —; then
+   agent's keys for the node are removed (PRINT.md §4) —; then
    the seen set's marking: `insert` and `amend` take the calling agent,
    `agent: Agent | None`, None for a caller outside the tools, and every
    node the commit created — the batch with its descendants, on amend the

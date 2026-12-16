@@ -5,8 +5,9 @@ a two-turn review; rev 2 makes its judge's fixes and takes in D4; a light
 re-review of §2 and §3 cleared it to implement once its two text fixes
 were made, which they are. Implemented 2026-12-14 and code-reviewed,
 the review's fixes made. D4's wording and `Session`'s and `Theory`'s
-fields (§2.4) approved by the owner, 2026-12-15 (「可以了」). What each
-plugin class prints is its own session's (§4).
+fields (§2.4) approved by the owner, 2026-12-15 (「可以了」). D5 (§2.5)
+decided by the owner, implemented and code-reviewed, 2026-12-15. What
+each plugin class prints is its own session's (§4).
 
 ## 0. The problem
 
@@ -74,7 +75,8 @@ The owner, 2026-12-13:
   focus, as `Define` is to, and says itself whether a print holds every
   authored field an amend must resend; only such a print sets the record
   D4 checks. That the quickview's print was shown is a second record, so
-  a partial one is not repeated either (§2.5).
+  a partial one is not repeated either (§2.5). It amends D3's second
+  rule, under which every such print set the record.
 
 - D4's check reads the seen set when the amend runs, not when the agent
   wrote it: a `recall` of the node sent in the same model turn as the
@@ -111,17 +113,19 @@ The owner, 2026-12-13:
 - **The amend's forget.** Inside the same synchronous block, in the
   pointer surgery where the replacement takes the replaced node's place
   (beside `replacement.state = old.state`), before the caller's key is
-  set: the replacement's key forgotten for every agent
-  (`Conversation.forget`). Not earlier: while the amend awaits `gen`,
+  set: the replacement's keys, a class's own included, forgotten for
+  every agent (`Conversation.forget_node`), an amended node counting as
+  new. Not earlier: while the amend awaits `gen`,
   a `recall` or a construct tool's quickview, which take no lock, may
   show the old node and set its key, which the commit would then hand
   to the replacement with the identity.
 - **A rendering.** `Node.print`, which is final, decides for every class:
   it calls `print_fields` under `Recall`, and under `Relative_Focus` for
-  a focus without the key; never in the briefing, in `Out_Focus` or on
-  the path above a focus. After `print_fields` it sets the key, except
-  under `Recall` at depth 3, which shows no fields. A class tells the two
-  cases apart by `mode is RECALL` alone.
+  a focus with neither this key nor the quickview's (§2.5); never in the
+  briefing, in `Out_Focus` or on the path above a focus. After
+  `print_fields` it sets the key where the class says that the print
+  holds every authored field (§2.5). A class tells the two cases apart by
+  `mode is RECALL` alone.
 - **A call its client gave up on.** A key stands for text the agent
   received. Every key a call adds — by a rendering, by the edit's
   commit, by the background line — is also appended to a list of the
@@ -144,8 +148,8 @@ The owner, 2026-12-13:
   chooses of its authored fields (D3.2, D5).
 - Under `Recall` it prints as now, never consulting the key (PRINT.md
   §4: the seen set never abridges a rendering the agent asked for), and
-  at depths 0 to 2 its lines include every value an amend must resend
-  (D3.4).
+  where it shows the node's fields at depths 0 to 2 its lines include
+  every value an amend must resend (D3.4).
 - The operations' messages are still written in every mode but the
   briefing, whether or not `print_fields` is called.
 
@@ -160,15 +164,15 @@ at depth 1 and `Theory`'s at depths 1 and 2 (D3.4).
 ### 2.5 Whether a print is whole (D5)
 
 - `Node.shows_every_field(mode, depth) -> bool`, the class's: whether
-  what `print_fields` writes there includes every authored field an
-  amend must resend. By default true under `Recall` at depths 0 to 2
-  (D3.4) and false at a quickview's focus; `Session` and `Theory` answer
-  true at a focus too. At `Recall`'s depth 0 every class answers true:
-  the refusal sends the agent there.
+  the node's line and what `print_fields` writes under it hold every
+  authored field an amend must resend. By default true under `Recall` at
+  depths 0 to 2 (D3.4) and false at a quickview's focus; `Session` and
+  `Theory` answer true at a focus too. At `Recall`'s depth 0 every class
+  answers true: the refusal sends the agent there.
 - After `print_fields`, `Node.print` sets `(identity, "fields")` where
   the class answers true, and otherwise, at a focus, a second framework
   key, `(identity, "quickview")`. A focus with either key prints no
-  fields. An amend's commit forgets both for every agent.
+  fields.
 
 ## 3. Documents and tests
 
@@ -225,11 +229,11 @@ at depth 1 and `Theory`'s at depths 1 and 2 (D3.4).
 
 Each class decides, in its own document and with the owner's approval of
 the wording, what its `print_fields` prints, once, for a quickview focus
-whose fields are not seen, in the class's own layout; where that is
-every authored field an amend must resend, it overrides
-`shows_every_field` to say so (§2.5). It also makes its `recall`
-depths 0 to 2 show every value an amend must resend (D3.4), or answers
-false for a depth where it does not. Known gaps: `Define`
+whose fields are not seen, in the class's own layout; where that and
+the node's line hold every authored field an amend must resend, it
+overrides `shows_every_field` to say so (§2.5). It also makes its
+`recall` depths 0 to 2 show every value an amend must resend (D3.4), or,
+at a depth 1 or 2 where it shows no fields, answers false. Known gaps: `Define`
 (`auto_reduction`), `Theorem` (premise names), `LiftDefinition`
 (`code_dt`), `Inductive` (a rule's `for_any` entries), `Section`
 (`title`), `Text` (its text, written only at depths 0 and 1), every
