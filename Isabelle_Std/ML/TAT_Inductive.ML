@@ -106,16 +106,9 @@ fun marks ((_, _, structures, _, _, _) : definition) = map (apsnd SOME) structur
 
 (*** the parse (§6) ***)
 
-(*each rule parsed, never checked, where the command parses it (specification.ML,
-  prep_specs): in the context read_multi_specs leaves for the constants and the
-  parameters, the bracket read into it, the rule's own `for_any` fixed; its
-  conclusion and its premises*)
-fun parsed ctxt ((cnames_syn, pnames_syn, specs) : args) =
-  let val vars_ctxt = #2 (Specification.read_multi_specs (cnames_syn @ pnames_syn) [] ctxt) in
-    specs |> map (fn ((_, concl), prems, for_any) =>
-      let val rule_ctxt = #2 (vars_ctxt |> fold_map Proof_Context.read_var for_any |-> Proof_Context.add_fixes)
-      in (Syntax.parse_prop rule_ctxt concl, map (Syntax.parse_prop rule_ctxt) prems) end)
-  end
+(*each rule parsed where the command parses it, the constants and the parameters
+  the command's variables (TAT_Theorem.parsed)*)
+fun parsed ctxt ((cnames_syn, pnames_syn, specs) : args) = TAT_Theorem.parsed ctxt (cnames_syn @ pnames_syn) specs
 
 (*** step 1 (§6) ***)
 
@@ -129,44 +122,6 @@ fun read ctxt ((cnames_syn, pnames_syn, specs) : args) : reading =
     val ((vars, intrs), _) = Specification.read_multi_specs (cnames_syn @ pnames_syn) specs ctxt
     val (cs, ps) = chop (length cnames_syn) (map (Free o apfst Binding.name_of o fst) vars)
   in (cs, ps, map snd intrs) end
-
-(*a parsed term as it was written, outside the bracket's constant, which the parse
-  puts around it once per mark (syntax_phases.ML, parse_term)*)
-fun unbracketed (t as Const (c, _) $ u $ _) = if c = Proof_Context.implicit_structure_scopeN then unbracketed u else t
-  | unbracketed t = t
-
-(*how many of a rule's leading binders its closing added (specification.ML,
-  close_form): all but those its conclusion binds itself, counted on its parse*)
-fun closed_count rule (concl_parse, _) =
-  length (Logic.strip_params rule) -
-  length (Logic.strip_params (unbracketed (Type.strip_constraints concl_parse)))
-
-(*** the variable checks (§6; COMMON.md §4) ***)
-
-(*the free names of a rule's parse*)
-fun parsed_frees (concl, prems) = fold Term.add_free_names (concl :: prems) []
-
-(*§6's message on the variables a rule uses and its `for_any` does not declare, one
-  per rule: of the binders its closing added, those free in its parse, which leaves
-  out the variable of a `_`*)
-fun undeclared_messages (rules : rule list) (intrs, parses) =
-  map_index I (rules ~~ (intrs ~~ parses)) |> maps (fn (i, ((_, _, _, for_any), (rule, parse))) =>
-    (case take (closed_count rule parse) (map fst (Logic.strip_params rule))
-        |> inter (op =) (parsed_frees parse) |> subtract (op =) (map #1 for_any) |> sort_strings of
-      [] => []
-    | names =>
-        [TAT_Theorem.undeclared_head names [] ^ " in " ^
-          TAT_Theorem.quoted ("inductive_rules[" ^ string_of_int i ^ "]") ^
-          (if length names = 1 then ": if it is a variable, declare it in that rule's `for_any`."
-           else ": declare each one that is a variable in that rule's `for_any`.")]))
-
-(*COMMON.md §4's message on the `for_any` variables, as the rules write them, that
-  are not free in their rule's parse*)
-fun unused_message (rules : rule list) parses =
-  TAT_Theorem.unused_sentence (map_index (fn (i, ((_, _, _, for_any), parse)) =>
-    ("inductive_rules[" ^ string_of_int i ^ "].statement.for_any",
-     TAT_Theorem.unused_in (parsed_frees parse) (map #1 for_any)))
-    (rules ~~ parses))
 
 (*** the detection (§6) ***)
 
@@ -189,7 +144,7 @@ fun occurrences cs t =
   renamed apart (Term.variant_bounds): a `\<And>` written inside a conclusion stays
   apart from the rule's variable of the same name, as check_rule keeps it.  A
   rule's variable is one of the Frees of the binders the closing added -- the
-  leading ones (`closed_count`, on its parse in `parses`) --, never one the
+  leading ones (`TAT_Theorem.closed_count`, on its parse in `parses`) --, never one the
   context fixes.  A position's common variable is the Free every occurrence of
   every predicate carries there, equal by name and typ; none at any position
   when some predicate has no occurrence.  The run: the leading positions whose common
@@ -205,7 +160,7 @@ fun detect ((cs, ps, intrs) : reading) parses =
         val frees = rev (map Free params)
         val concl = subst_bounds (frees, Logic.strip_assums_concl rule)
         val prems = map (curry subst_bounds frees) (Logic.strip_assums_hyp rule)
-      in (map Free (take (closed_count rule parse) params), occurrences cs concl, maps (occurrences cs) prems) end
+      in (map Free (take (TAT_Theorem.closed_count rule parse) params), occurrences cs concl, maps (occurrences cs) prems) end
     val rules = map taken_apart (intrs ~~ parses)   (*each its variables, its conclusion's occurrences, its premises'*)
     val occs = maps (fn (_, concl_occs, prem_occs) => concl_occs @ prem_occs) rules
     fun common i =
@@ -459,7 +414,8 @@ fun run (definition as (kind, constants, _, rules, recorded, monos) : definition
     val parses = parsed marked_ctxt recorded_args
     val reading = read marked_ctxt recorded_args
   in
-    (case undeclared_messages rules (#3 reading, parses) @ unused_message rules parses of
+    (case TAT_Theorem.variable_messages {field = "inductive_rules", noun = "rule", for_any = "statement.for_any"}
+        (map #4 rules) (#3 reading, parses) of
       [] =>
         let
           val (found, notice) = detect reading parses

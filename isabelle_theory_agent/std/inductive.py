@@ -32,7 +32,7 @@ from .common import (
 from .concept import Concept
 from .statement import (
     STATEMENT_DEFS, Any_Premise, Statement, Statement_RawAST, Structure_Premise, Variable, check_statement,
-    statement_of)
+    if_for_text, statement_of)
 from .theorem import long_form
 
 KINDS = ("inductive", "coinductive")
@@ -477,9 +477,9 @@ class Inductive(Defining_Constants, Leaf):
 
     def _rule_text(self, rule: Inductive_Rule, variables: Sequence[Variable], write: Callable[[str | IsaTerm], str],
                    premise: Callable[[Any_Premise], str], joiner: str) -> str:
-        """A rule's line: its name, the conclusion, `if` and the premises,
-        each as `premise` writes it, `for` and `variables`, each when there
-        are any."""
+        """A rule's recall line: its name, the conclusion, `if` and the
+        premises, each as `premise` writes it, `for` and `variables`, each
+        when there are any."""
         premises = rule.statement.premises
         fixes = [Variable_With_Syntax(v.name, v.type, None) for v in variables]
         return " ".join(filter(None, (
@@ -540,8 +540,9 @@ class Inductive(Defining_Constants, Leaf):
                                                         for p in structures) + ")")
         for i, r in enumerate(self.inductive_rules):
             remaining = [v for v in r.statement.for_any if v.name not in self.fixed_parameters]
-            lines.append(("  " if i == 0 else "| ")
-                         + self._rule_text(r, remaining, write, lambda p: write(p.proposition()), " "))
+            premises = [write(p.proposition()) for p in r.statement.premises]
+            lines.append(("  " if i == 0 else "| ") + f"{write(r.name)}: "
+                         + if_for_text(write(r.statement.conclusion), premises, remaining, write, " "))
             lines.append(f"    ―{english_cartouche(r.statement.english)}")
         if facts := self.monos.facts(write, self.nearest(Concept) is not None):
             lines.append("monos " + " ".join(facts))
