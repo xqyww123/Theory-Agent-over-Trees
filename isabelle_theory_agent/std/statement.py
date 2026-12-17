@@ -5,12 +5,13 @@ the argument declarations a `gen` reads them through; `Statement`, what a
 node keeps of one, with its reader, which judges nothing, and its check
 under the field's path — `statement` for a `Theorem`, `assumes[i].statement`
 for a concept's axiom, `inductive_rules[i].statement` for an `Inductive`'s
-rule —; the names a lemma gives the premises of the second form; and the
-proposition `recall` prints."""
+rule —; the names a lemma gives the premises of the second form; the
+proposition `recall` prints; and the text of a command's item with its
+premises and variables, an `Inductive`'s rule or a `Define`'s equation."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, NotRequired, TypedDict
 
@@ -18,7 +19,8 @@ from Isabelle_RPC_Host.unicode import IsaTerm, is_identifier
 
 from ..model import JSON_Schema
 from .common import (
-    TERM_DESCRIPTION, TYPE_DESCRIPTION, check_identifier, check_structure_marks, concept_predicate, normalised)
+    TERM_DESCRIPTION, TYPE_DESCRIPTION, Variable_With_Syntax, check_identifier, check_structure_marks, concept_predicate,
+    fixes_text, normalised)
 
 VARIABLE_DEFS: dict[str, JSON_Schema] = {
     "Variable": {
@@ -243,6 +245,16 @@ def variables_of(raw: Sequence[Variable_RawAST]) -> tuple[Variable, ...]:
         type_ = normalised(v.get("type", ""))
         variables.append(Variable(IsaTerm.from_agent(normalised(v["name"])), IsaTerm.from_agent(type_) if type_ else None))
     return tuple(variables)
+
+
+def if_for_text(proposition: str, premises: Sequence[str], variables: Sequence[Variable],
+                write: Callable[[str | IsaTerm], str], joiner: str) -> str:
+    """A command's item that states its premises and its variables:
+    `<proposition> if <premises> for <variables>`, the proposition and the
+    premises as given, `if` and `for` each when there are any."""
+    fixes = [Variable_With_Syntax(v.name, v.type, None) for v in variables]
+    return " ".join(filter(None, (proposition, "if " + joiner.join(premises) if premises else "",
+                                  "for " + fixes_text(fixes, write) if fixes else "")))
 
 
 def check_variables(variables: Sequence[Variable], path: str) -> None:

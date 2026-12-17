@@ -607,7 +607,7 @@ spreads only the definitions its schema reaches (PLUGIN_SYSTEM §5).
 
 | definition | holds | used by |
 | --- | --- | --- |
-| `VARIABLE_DEFS` | `Variable` (THEOREM.md §2) | `STATEMENT_DEFS` |
+| `VARIABLE_DEFS` | `Variable` (THEOREM.md §2) | `STATEMENT_DEFS`; `Define` for its equations |
 | `STATEMENT_DEFS` | `VARIABLE_DEFS`'s `Variable`, `Statement` (THEOREM.md §2) | `Theorem`; `Concept` for its axioms; `Inductive` for its rules |
 | `TYPE_PARAMETER_DEFS` | `TypeParameter` | `Datatype`, `Record`, `Typedef`, `Concept` |
 | `TYPE_MIXFIX_DEFS` | `TypeMixfix` | `Typedef`, `QuotientType`, and `Datatype` for a type's syntax |
@@ -831,12 +831,13 @@ The unused-variable check, its term-variable twin: a variable a
 `for_any` list declares must occur free in its own proposition — a
 `Theorem`'s `statement.for_any` in the statement, a concept's axiom's
 `assumes[i].statement.for_any` in that axiom, an `Inductive` rule's
-`inductive_rules[i].statement.for_any` in that rule —, in a premise or the
+`inductive_rules[i].statement.for_any` in that rule, a `Define`'s
+`equations[i].for_any` in that equation or its conditions —, in a premise or the
 conclusion; an occurrence only under the agent's own `⋀x.` or `λx.`
 binds another variable and does not count. Isabelle reads such a
 variable and drops it silently. The check needs Isabelle's parse of the
 proposition, so it runs at evaluation, in each class's ML (THEOREM.md §6, CONCEPT.md §6,
-INDUCTIVE.md §6), and refuses the run: one message for the node, written
+INDUCTIVE.md §6, DEFINE.md §6), and refuses the run: one message for the node, written
 by `unused_sentence` of TAT_Theorem.ML — one group per list holding an
 unused variable, in field order, each "the field `<path>.for_any`
 declares" and the list's unused names in its order, separated by
@@ -897,7 +898,7 @@ concept's block and that takes the block's structure `𝒮` as its
 argument: how the constant is written with the structure, its symbol or
 its name with the subscript, `≼⇘𝒮⇙` or `gen⇘𝒮⇙`. Any other constant has
 none. The base `Defining_Constants` of `common.py`, a
-`With_Proof_Obligations`, which `Inductive` derives from, keeps them as
+`With_Proof_Obligations`, which `Inductive` and `Define` derive from, keeps them as
 `subscript_syntaxes`, one per constant or none, recorded by every
 evaluation that goes through, and shows them while the definition
 stands, its operation `Ready`, in one of two places:

@@ -472,7 +472,7 @@ WRITTEN = [
     "text ‹\nUnder the heading:\n▪ ‹x₁› and @\\{const nonexistent_c\n▪ ‹n²›  mid-line, ‹x  y››\n",
     "text ‹Lemma ‹prose_lemma›. Sums of ‹n²›, by \\emph{see ‹nonexistent_c›},  mid-line, ‹missing.txt›, @\\{const nonexistent_c.›\n",
     '  shows "True ― ‹‹x₁› is the first, \\\\emph{see ‹nonexistent_c›}, ‹missing.txt››"\n',
-    '  "twice n = n + n ― ‹‹n²› and  an item and @\\\\{const nonexistent_c›"\n',
+    '  "twice n = n + n ― ‹‹n²› and  an item and @\\\\{const nonexistent_c›" for n\n',
 ]
 
 
@@ -492,7 +492,7 @@ async def test_prose_reads_back_in_every_place(std_conversation, std_harness, tm
                     {"kind": "lemma", "name": "prose_lemma", "statement": {
                         "english": ENGLISH, "for_any": [], "premises": [], "conclusion": CONCLUSION}},
                     {"kind": "definition", "english": "Twice a natural number", "constants": [{"name": "twice", "type": "nat ⇒ nat"}],
-                     "equations": [EQUATION], "auto_reduction": True}]}]})]})
+                     "equations": [{"for_any": [{"name": "n"}], "equation": EQUATION}], "auto_reduction": True}]}]})]})
         assert not result.is_error and "Error:" not in text_of(result), text_of(result)
     file = C.render(forest).files[C.Path("TAT_Suite/TAT_Std_P.thy")]
     await read_back(std_harness, file, tmp_path)

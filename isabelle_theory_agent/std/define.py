@@ -2,15 +2,16 @@
 equations (node_classes/DEFINE.md): one or more constants defined by
 `definition`, or by `function (sequential, no_partials)` or plain
 `function` with `termination`, the command the evaluation's choice,
-recorded as `form`; under a function command the goals Isabelle's `fun`
-could not close by itself — pattern completeness, termination — are proof
-obligations, each proved by one AoA call under a task of this module and
-replayed by the proof check."""
+recorded as `form`; an equation may have conditions; under a function
+command the goals Isabelle's `fun` could not close by itself — pattern
+completeness, termination — are proof obligations, each proved by one AoA
+call under a task of this module and replayed by the proof check."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import Annotated, Any, ClassVar, Literal, TypedDict
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Annotated, Any, ClassVar, Literal, NotRequired, TypedDict
 
 from Isabelle_RPC_Host.unicode import IsaTerm
 from IsaMini.AoA.model import Role_Major
@@ -19,12 +20,14 @@ from IsaMini.AoA.task import StdTask, aoa_task
 from .. import isabelle_driver
 from ..exceptions import InvalidField, series
 from ..jobs import Failed, Succeeded
-from ..model import INDENT, NON_EMPTY, RECALL, Isar_State_Slot, Leaf, Theory, emit_lines, status_of_errors
+from ..model import (
+    INDENT, NON_EMPTY, RECALL, Isar_State_Slot, Leaf, Theory, emit_lines, print_name, status_of_errors)
 from ..plugin import TAT_node
 from .common import (
-    CONSTANT_DEFS, MIXFIX_DEFS, Construction_Setup, Proof_Check, Proof_Job, Variable_With_Syntax,
-    VariableWithSyntax_RawAST, With_Proof_Obligations, check_not_bound_twice, constants_of, fixes_text, normalised,
-    proof_wire, text_line, unverified)
+    CONSTANT_DEFS, MIXFIX_DEFS, TERM_DESCRIPTION, Construction_Setup, Defining_Constants, Proof_Check, Proof_Job,
+    Variable_With_Syntax, VariableWithSyntax_RawAST, check_not_bound_twice, check_structure_marks, constants_of,
+    fixes_text, normalised, proof_wire, text_line, unverified)
+from .statement import VARIABLE_DEFS, Variable, Variable_RawAST, check_variables, if_for_text, variables_of
 
 KINDS = ("definition",)
 DEFINITION, SEQUENTIAL, PLAIN = "definition", "function (sequential, no_partials)", "function"
@@ -34,8 +37,9 @@ Form = Literal["definition", "function (sequential, no_partials)", "function"]  
 PATTERN_COMPLETENESS, TERMINATION = "pattern_completeness", "termination"
 OBLIGATIONS = (PATTERN_COMPLETENESS, TERMINATION)
 Obligation = Literal["pattern_completeness", "termination"]
+SPLIT = "pat_completeness"          # `completeness_method` where it split the goal and left the rest open (§1)
 _WAITED_FOR = {PATTERN_COMPLETENESS: "pattern completeness", TERMINATION: "termination"}     # the owing line's words
-_TACTICS = {PATTERN_COMPLETENESS: ("pat_completeness",), TERMINATION: ("relation", "size_change")}   # the whitelists
+_TACTICS = ("relation", "size_change")               # the termination call's whitelist
 _GOAL_HINT_PATTERNS = ["Wellfounded.accp _ _"]       # the termination goal, `∀x. accp <name>_rel x` (§7)
 
 # --- the texts the proof agent reads (§7), each written once here
@@ -53,12 +57,8 @@ INTERPRETATIONS = {
         "`size_change` proves termination by analyzing how the sizes of the arguments change in each recursive"
         " call. It either closes the goal or fails, leaving nothing to prove; on a large function it can take a"
         " while.",
-    "pat_completeness":
-        "`pat_completeness` proves the goal that the equations cover every argument, the one of the form"
-        " `⋀P x. (x = … ⟹ P) ⟹ … ⟹ P`, by case analysis on the constructors of the argument types, following"
-        " the patterns. It either closes that goal or fails; it fails when some constructor case is matched by no"
-        " equation, or a pattern is not a constructor.",
 }
+_COVERED = "cover the whole argument space and agree where they overlap"     # what pattern completeness asserts
 
 
 def _functions(names: Sequence[str]) -> str:
@@ -70,34 +70,37 @@ def assertion(obligation: str, names: Sequence[str]) -> str:
     """What an obligation asserts (§7), as the task's text states it."""
     if obligation == TERMINATION:
         return f"{_functions(names)} terminate{'s' if len(names) == 1 else ''}"
-    return f"the equations of {_functions(names)} cover every argument and agree where they overlap"
+    return f"the equations of {_functions(names)} {_COVERED}"
 
 
-def _tactics_named(obligation: str) -> str:
-    return series([f"`{t}`" for t in _TACTICS[obligation]], "or")
+def _tactics_named() -> str:
+    return series([f"`{t}`" for t in _TACTICS], "or")
 
 
 def task_text(obligation: str, names: Sequence[str], equations: Sequence[str]) -> str:
     """The task's part of the major agent's initial message (§7): the
-    goal, for termination the equations, the tactics to try; a section of
-    its own, so it ends in a blank line."""
-    lines = [f"Your proof goal (given in `proof.yaml`) is to show {assertion(obligation, names)}"]
-    if obligation == TERMINATION:
-        lines += [f"  {e}" for e in equations]
-    lines.append(f"Typically you should first try applying the `Tactic` operation with {_tactics_named(obligation)}.")
-    return "\n".join(lines) + "\n\n"
+    goal, the equations, each its lines as `recall` writes them, and for
+    termination the tactics to try, for pattern completeness what to
+    refute; a section of its own, so it ends in a blank line."""
+    return "\n".join([
+        f"Your proof goal (given in `proof.yaml`) is to show {assertion(obligation, names)}",
+        *("  " + line for e in equations for line in e.splitlines()),
+        f"Typically you should first try applying the `Tactic` operation with {_tactics_named()}."
+        if obligation == TERMINATION else
+        "This may not be true: if an argument is covered by no equation, or two equations disagree on one, refute the"
+        ' goal, giving that argument, e.g. "No equation covers f 0 n."']) + "\n\n"
 
 
 def goal_hint(names: Sequence[str]) -> str:
     """The termination call's goal hint (§7)."""
     return (f"The goal asserts the termination of {series([f'`{n}`' for n in names], 'and')}."
-            f" You may try `Tactic` with {_tactics_named(TERMINATION)}.")
+            f" You may try `Tactic` with {_tactics_named()}.")
 
 
 class _Define_Task(StdTask):
     """The task of a construction's call (§7; AoA's USER_OPERATIONS.md
-    §4.2): the payload the constants' names and the equations, in the
-    `unicode` spelling; the major agent's initial message opens with
+    §4.2): the payload the constants' names and the equations, each as
+    `recall` writes it; the major agent's initial message opens with
     `task_text`, a worker's and the system prompt get nothing."""
     obligation: ClassVar[str]
 
@@ -120,11 +123,60 @@ class Termination_Task(_Define_Task):
 
 # --- the node
 
+class Equation_RawAST(TypedDict):
+    for_any: NotRequired[list[Variable_RawAST]]
+    conditions: NotRequired[list[str]]
+    equation: str
+
+
+@dataclass(frozen=True)
+class Equation:
+    """An equation as the node holds it (§2): its variables, its conditions
+    and the equation itself, every piece of Isabelle text an `IsaTerm`."""
+    for_any: tuple[Variable, ...]
+    conditions: tuple[IsaTerm, ...]
+    equation: IsaTerm
+
+    @classmethod
+    def of_image(cls, image: Equation_RawAST) -> Equation:
+        """The reader of an equation, the construct's or a stored image's:
+        its Isabelle texts normalised, a list left out empty.  Judges
+        nothing."""
+        def text(raw: str) -> IsaTerm:
+            return IsaTerm.from_agent(normalised(raw))
+        return cls(variables_of(image.get("for_any", [])), tuple(text(c) for c in image.get("conditions", [])),
+                   text(image["equation"]))
+
+    def image(self) -> dict[str, Any]:
+        """The store's row, the construct's shape in the `unicode` spelling."""
+        return {"for_any": [v.image() for v in self.for_any], "conditions": [c.unicode for c in self.conditions],
+                "equation": self.equation.unicode}
+
+    def wire(self) -> tuple[Any, ...]:
+        """As the ML half reads it, each `IsaTerm` as its `ascii`."""
+        return (self.equation.ascii, [c.ascii for c in self.conditions], [v.wire() for v in self.for_any])
+
+    def text(self, write: Callable[[str | IsaTerm], str], joiner: str) -> str:
+        """`<equation> if <conditions> for <variables>`, every piece through
+        `write`, the conditions joined by `joiner`."""
+        return if_for_text(write(self.equation), [write(c) for c in self.conditions], self.for_any, write, joiner)
+
+    def recalled(self) -> list[str]:
+        """The equation as `recall` and the proof agent's task show it (§7,
+        §8), in `Theorem`'s form (THEOREM.md §8): the equation bare on the
+        first line; one level deeper `if` and the conditions, one a line,
+        aligned, then `for` and the variables joined by `and`; every
+        condition and type through `print_name`."""
+        conditions = [("if " if i == 0 else "   ") + print_name(c) for i, c in enumerate(self.conditions)]
+        variables = ["for " + fixes_text([Variable_With_Syntax(v.name, v.type, None) for v in self.for_any], print_name)]
+        return [self.equation.unicode, *(INDENT + line for line in [*conditions, *(variables if self.for_any else [])])]
+
+
 class Define_RawAST(TypedDict):
     kind: Literal["definition"]
     english: str
     constants: Annotated[list[VariableWithSyntax_RawAST], NON_EMPTY]
-    equations: Annotated[list[str], NON_EMPTY]
+    equations: Annotated[list[Equation_RawAST], NON_EMPTY]
     auto_reduction: bool
 
 
@@ -182,7 +234,7 @@ class Define_Proof_Check(Proof_Check):
 
 
 @TAT_node
-class Define(With_Proof_Obligations, Leaf):
+class Define(Defining_Constants, Leaf):
     construct_schema = {
         "type": "object",
         "description": "defines constants by (recursive) equations",
@@ -191,15 +243,28 @@ class Define(With_Proof_Obligations, Leaf):
             "english": {"type": "string", "description": "what is defined, in English"},
             "constants": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/Constant"},
                           "description": "the constants defined; several for mutually recursive functions"},
-            "equations": {"type": "array", "minItems": 1, "items": {"type": "string"},
-                          "description": "the defining equations, one Isabelle equation each, the constant applied to"
-                                         " patterns on the left. Example: fib (Suc (Suc n)) = fib n + fib (Suc n)"},
+            "equations": {"type": "array", "minItems": 1,
+                          "items": {"type": "object",
+                                    "properties": {
+                                        "for_any": {"type": "array", "items": {"$ref": "#/$defs/Variable"},
+                                                    "description": "all variables in the equation and its conditions"},
+                                        "conditions": {"type": "array",
+                                                       "items": {"type": "string", "description": TERM_DESCRIPTION},
+                                                       "description": "conditions under which the equation holds"},
+                                        "equation": {"type": "string",
+                                                     "description": "Isabelle/HOL term with literal numbers annotated."
+                                                                    " Example: fib (Suc (Suc n)) = fib n + fib (Suc n)"}},
+                                    "required": ["equation"], "additionalProperties": False},
+                          "description": "the defining equations. Except for a single non-recursive equation whose"
+                                         " arguments are distinct variables, the equations should specify the whole"
+                                         ' argument space. Example: ["quot m n = ..." if "n ≠ 0", "quot m 0 ='
+                                         ' undefined"]'},
             "auto_reduction": {"type": "boolean",
                                "description": "whether to add the defining equations to the system simplification set"},
         },
         "required": ["kind", "english", "constants", "equations", "auto_reduction"],
         "additionalProperties": False,
-        "$defs": {**CONSTANT_DEFS, **MIXFIX_DEFS},
+        "$defs": {**CONSTANT_DEFS, **VARIABLE_DEFS, **MIXFIX_DEFS},
     }
     argument_schema = Define_RawAST
     construction_job_class = Define_Proof_Job
@@ -209,20 +274,23 @@ class Define(With_Proof_Obligations, Leaf):
 
     english: str
     constants: tuple[Variable_With_Syntax, ...]    # each its name in the id grammar (§1; COMMON.md §4)
-    equations: tuple[IsaTerm, ...]
+    equations: tuple[Equation, ...]
     auto_reduction: bool
     form: Form | None                       # recorded by the first evaluation that goes through, run again by the
                                             # later ones (§1, §6)
-    completeness_method: str | None         # under a function command, the method that closed the goal; None: open
-    termination_method: str | None
+    completeness_method: str | None         # under a function command, the method that closed the goal, or split it and
+                                            # left the rest open; None: none did, and the goal is open
+    termination_method: str | None          # the method that closed the goal; None: open
     failed_obligation: str | None           # recorded by the construction (§7): the obligation its last run did not prove
+    subscript_syntaxes: tuple[IsaTerm | None, ...] | None    # recorded by every evaluation that goes through (§6)
     completeness_state: Isar_State_Slot     # the two goal slots (§6): each holds its goal open exactly while the
     termination_state: Isar_State_Slot      # node is `ready` and the obligation is open
 
     def __init__(self, parent, state, english: str, constants: tuple[Variable_With_Syntax, ...],
-                 equations: tuple[IsaTerm, ...], auto_reduction: bool, form: Form | None = None,
+                 equations: tuple[Equation, ...], auto_reduction: bool, form: Form | None = None,
                  completeness_method: str | None = None, termination_method: str | None = None,
-                 failed_obligation: str | None = None):
+                 failed_obligation: str | None = None,
+                 subscript_syntaxes: tuple[IsaTerm | None, ...] | None = None):
         super().__init__(parent, state)
         self.english = english
         self.constants = constants
@@ -233,6 +301,7 @@ class Define(With_Proof_Obligations, Leaf):
         self.completeness_method = completeness_method
         self.termination_method = termination_method
         self.failed_obligation = failed_obligation
+        self.subscript_syntaxes = subscript_syntaxes
         self.completeness_state = Isar_State_Slot.assign(state.conversation)    # as `Proof_Obligation` mints `goal_state`
         self.termination_state = Isar_State_Slot.assign(state.conversation)
 
@@ -243,19 +312,26 @@ class Define(With_Proof_Obligations, Leaf):
         `failed_obligation` comes from the replaced node exactly when the
         commit carries its outcome (§7), the two answering one question."""
         node = cls(config.parent, config.state, normalised(raw["english"]), constants_of(raw["constants"]),
-                   tuple(IsaTerm.from_agent(normalised(e)) for e in raw["equations"]), raw["auto_reduction"])
+                   tuple(Equation.of_image(e) for e in raw["equations"]), raw["auto_reduction"])
         old = config.replaces()
         if isinstance(old, Define) and node._carries_job_from(old):
             node.failed_obligation = old.failed_obligation
         return node
 
     def check_fields(self):
-        """§4's field check: no two constants the same; no type blank."""
+        """§4's field check, in its order: no two constants the same; no
+        constant's type blank; each equation's `for_any`; no term writing the
+        structure mark, an equation's conditions before it."""
         for i, c in enumerate(self.constants):
             check_not_bound_twice(c.name, f"constants[{i}].name", [x.name for x in self.constants[:i]])
         for i, c in enumerate(self.constants):
             if c.type is None:
                 raise InvalidField(f"constants[{i}].type", "must not be blank")
+        for i, e in enumerate(self.equations):
+            check_variables(e.for_any, f"equations[{i}]")
+            for j, c in enumerate(e.conditions):
+                check_structure_marks(c, f"equations[{i}].conditions[{j}]", "elsewhere")
+            check_structure_marks(e.equation, f"equations[{i}].equation", "elsewhere")
 
     # --- the store (§1): the authored fields in the `unicode` spelling, the construct's shape, and the recorded
     #     ones; every row read with `get`, so that a missing one is refused at start
@@ -263,41 +339,48 @@ class Define(With_Proof_Obligations, Leaf):
     def to_store(self, rows):
         rows.put("english", self.english)
         rows.put("constants", [c.image() for c in self.constants])
-        rows.put("equations", [e.unicode for e in self.equations])
+        rows.put("equations", [e.image() for e in self.equations])
         rows.put("auto_reduction", self.auto_reduction)
         rows.put("form", self.form)
         rows.put("completeness_method", self.completeness_method)
         rows.put("termination_method", self.termination_method)
         rows.put("failed_obligation", self.failed_obligation)
+        rows.put("subscript_syntaxes", [s.unicode if s is not None else None for s in self.subscript_syntaxes]
+                 if self.subscript_syntaxes is not None else None)
 
     @classmethod
     def from_store(cls, config, rows):
+        syntaxes = rows.get("subscript_syntaxes")
         return cls(config.parent, config.state, rows.get("english"),
                    tuple(Variable_With_Syntax.of_image(c) for c in rows.get("constants")),
-                   tuple(IsaTerm.from_agent(e) for e in rows.get("equations")), rows.get("auto_reduction"),
+                   tuple(Equation.of_image(e) for e in rows.get("equations")), rows.get("auto_reduction"),
                    rows.get("form"), rows.get("completeness_method"), rows.get("termination_method"),
-                   rows.get("failed_obligation"))
+                   rows.get("failed_obligation"),
+                   tuple(IsaTerm.from_agent(s) if s is not None else None for s in syntaxes)
+                   if syntaxes is not None else None)
 
     # --- the obligations (§1, §7)
 
     def constant_names(self) -> list[str]:
         return [c.name.unicode for c in self.constants]       # in the id grammar: one spelling
 
-    def _method_of(self, obligation: Obligation) -> str | None:
+    def _closed_by(self, obligation: Obligation) -> str | None:
         """The recorded method that closed the obligation's goal; None while
-        the goal stands open (§1)."""
-        return {PATTERN_COMPLETENESS: self.completeness_method, TERMINATION: self.termination_method}[obligation]
+        the goal, or what `pat_completeness` left of it, stands open (§1)."""
+        if obligation == TERMINATION:
+            return self.termination_method
+        return self.completeness_method if self.completeness_method != SPLIT else None
 
     def slot_of(self, obligation: Obligation) -> Isar_State_Slot:
         return {PATTERN_COMPLETENESS: self.completeness_state, TERMINATION: self.termination_state}[obligation]
 
     def open_obligations(self) -> tuple[Obligation, ...]:
         """The obligations the last evaluation left open, in command order:
-        under a function command, each whose method is None; none under
+        under a function command, each no method closed; none under
         `definition` or before any evaluation."""
         if self.form in (None, DEFINITION):
             return ()
-        return tuple(o for o in OBLIGATIONS if self._method_of(o) is None)
+        return tuple(o for o in OBLIGATIONS if self._closed_by(o) is None)
 
     def owes_proof(self):
         return bool(self.open_obligations())
@@ -308,7 +391,7 @@ class Define(With_Proof_Obligations, Leaf):
         if self.failed_obligation == TERMINATION:
             return f"function `{shown_id}` terminates"
         if self.failed_obligation == PATTERN_COMPLETENESS:
-            return f"`{shown_id}`'s definitional equations cover every argument"
+            return f"`{shown_id}`'s definitional equations {_COVERED}"
         return None
 
     def refutation_sentence(self, shown_id):
@@ -316,26 +399,29 @@ class Define(With_Proof_Obligations, Leaf):
         if self.failed_obligation == TERMINATION:
             return f"Function `{shown_id}` may not terminate"
         if self.failed_obligation == PATTERN_COMPLETENESS:
-            return f"`{shown_id}`'s definitional equations may not cover every argument"
+            return (f"`{shown_id}`'s definitional equations may not cover the whole argument space or agree where they"
+                    " overlap")
         return None
 
     def construction_setup(self, obligation: Obligation) -> Construction_Setup:
-        """The call's setup (§7): the task with its payload, the goal hint for
-        termination, the whitelist, and the goal kept as it stands — both
-        goals open with a binder, and AoA's automatic Intro on either breaks
-        the method it is for."""
-        names, equations = self.constant_names(), [e.unicode for e in self.equations]
-        hint = (goal_hint(names), _GOAL_HINT_PATTERNS) if obligation == TERMINATION else None
-        return ((f"TAT.{obligation}", (names, equations)), hint, [(t, INTERPRETATIONS[t]) for t in _TACTICS[obligation]],
-                True)
+        """The call's setup (§7): the task with its payload; for termination
+        the goal hint, the whitelist, and the goal kept as it stands, since
+        it opens with a binder, and AoA's automatic Intro on it breaks the
+        methods of the whitelist."""
+        names = self.constant_names()
+        task = (f"TAT.{obligation}", (names, ["\n".join(e.recalled()) for e in self.equations]))
+        if obligation == PATTERN_COMPLETENESS:
+            return (task, None, [], False)
+        return (task, (goal_hint(names), _GOAL_HINT_PATTERNS), [(t, INTERPRETATIONS[t]) for t in _TACTICS], True)
 
     # --- the evaluation (§6)
 
     def goal_structure(self) -> Any:
         """§4: the constants — names, types, syntaxes, each as
-        `Variable_With_Syntax`'s wire — and the equations, each `IsaTerm` as
-        its `ascii`: what both goals are made of."""
-        return ([c.wire() for c in self.constants], [e.ascii for e in self.equations])
+        `Variable_With_Syntax`'s wire — and the equations, each with its
+        conditions and its variables, each `IsaTerm` as its `ascii`: what
+        both goals are made of."""
+        return ([c.wire() for c in self.constants], [e.wire() for e in self.equations])
 
     def message(self) -> Any:
         """The definition as `TAT.Define.evaluate` unpacks it: the goal
@@ -355,17 +441,18 @@ class Define(With_Proof_Obligations, Leaf):
         """The callback with the input slot, the two goal slots, the resulting
         slot and `message()` (§6): the messages make the node an obstacle,
         the records untouched; none records the form — decided on this run
-        when none was recorded, the recorded one otherwise — and the two
-        methods."""
+        when none was recorded, the recorded one otherwise —, the two
+        methods and the constants' subscript syntaxes."""
         messages, what = await isabelle_driver.call(
             self.forest().conversation, "TAT.Define.evaluate",
             (self.state.to_msgpack(), self.completeness_state.to_msgpack(), self.termination_state.to_msgpack(),
              self.resulting_state().to_msgpack(), self.message()))
         if not messages:
-            self.form, self.completeness_method, self.termination_method = what
+            self.form, self.completeness_method, self.termination_method, syntaxes = what
+            self.subscript_syntaxes = tuple(IsaTerm.from_isabelle(s) if s is not None else None for s in syntaxes)
         return status_of_errors(messages)
 
-    # --- the owing line (§7); the mark is `With_Proof_Obligations`'s
+    # --- the owing line (§7); the mark is `Defining_Constants`'s
 
     def owing_line(self):
         """What the node owes, the open obligations in command order, while
@@ -379,16 +466,17 @@ class Define(With_Proof_Obligations, Leaf):
     # --- what it prints (§8) and emission (§5)
 
     def print_fields(self, indent, out, mode, depth):
-        """Under `Recall` alone (§8): the constants by `fixes_text` over the
-        stored text and the equations, one level deeper at depths 0 to 2;
-        `english` at 0."""
-        if mode is RECALL and depth <= 2:
-            out.write(INDENT * (indent + 1) + fixes_text(self.constants, IsaTerm.to_unicode) + "\n")
-            for e in self.equations:
-                out.write(INDENT * (indent + 1) + e.unicode + "\n")
-        if mode is RECALL and depth == 0:
-            out.write(INDENT * indent + self.english + "\n")
-        return False
+        """§8: the constants with their subscript syntaxes, one level
+        deeper, and `english`; under `Recall`, at depths 0 to 2 alone, the
+        equations after the constants, and `auto_reduction` last."""
+        recalled = mode is RECALL
+        if recalled and depth > 2:
+            return False
+        definition = [self.constants_recall(), *(line for e in self.equations if recalled for line in e.recalled())]
+        for line in [*(INDENT + line for line in definition), self.english,
+                     *([f"auto_reduction: {'true' if self.auto_reduction else 'false'}"] if recalled else [])]:
+            out.write(INDENT * indent + line + "\n")
+        return recalled
 
     def _command(self) -> str:
         """The command the file carries (§5): `fun` when the recorded form is
@@ -398,26 +486,30 @@ class Define(With_Proof_Obligations, Leaf):
         assert self.form is not None                      # a node written is one an evaluation recorded (`can_emit`)
         return "fun" if self.form == SEQUENTIAL and not self.open_obligations() else self.form
 
-    def _terminal(self, obligation: Obligation) -> str:
-        """The terminal proof after an obligation's command (§5): the recorded
-        method's `by`, or `proof_text()` for an open one."""
-        method = self._method_of(obligation)
-        return f"by {method}" if method is not None else self.proof_text()
+    def _proof_lines(self, obligation: Obligation) -> list[str]:
+        """The proof after an obligation's command (§5): the recorded method's
+        `by`, or `proof_text()` for an open one, after `apply
+        pat_completeness` where that split the goal."""
+        method = self._closed_by(obligation)
+        if method is not None:
+            return [f"  by {method}"]
+        split = obligation == PATTERN_COMPLETENESS and self.completeness_method == SPLIT
+        return [*([f"  apply {SPLIT}"] if split else []), f"  {self.proof_text()}"]
 
     def emit(self, indent, out):
         """§5: the `text` line; the command `_command()` names, every piece
-        of Isabelle text — the constants, the equations — through the
-        theory's `print_name`, under a function command the two terminal proofs
-        around `termination`; the `declare` line where `auto_reduction`
+        of Isabelle text — the constants, the equations with their
+        conditions and variables — through the theory's `print_name`, under
+        a function command the two proofs around `termination`; the `declare` line where `auto_reduction`
         says otherwise than the command does."""
         names = self.constant_names()
         emit_lines(indent, out, text_line(self.english, ("Definition", names)))
         write = self.enclosing(Theory).print_name
         command = self._command()
         lines = [f"{command} {fixes_text(self.constants, write)} where"]
-        lines += [("  " if i == 0 else "| ") + write(e) for i, e in enumerate(self.equations)]
+        lines += [("  " if i == 0 else "| ") + e.text(write, " ") for i, e in enumerate(self.equations)]
         if command not in (DEFINITION, "fun"):
-            lines += [f"  {self._terminal(PATTERN_COMPLETENESS)}", "termination", f"  {self._terminal(TERMINATION)}"]
+            lines += [*self._proof_lines(PATTERN_COMPLETENESS), "termination", *self._proof_lines(TERMINATION)]
         if self.form == DEFINITION and self.auto_reduction:
             lines.append(f"declare {write(names[0] + '_def')} [simp]")
         elif self.form != DEFINITION and not self.auto_reduction:

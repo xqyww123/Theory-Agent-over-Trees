@@ -5,9 +5,9 @@ docs/node_classes/DEFINE.md §6): the definition as the Python class sends it, m
 by `definition`, or by `function (sequential, no_partials)` or plain `function` and
 `termination` with each goal closed as `fun` closes it -- `pat_completeness auto`,
 `lexicographic_order` -- or, when the method fails, admitted, the open goal kept in
-the node's slot for it; the command and the two methods recorded.  The proof
-construction and the proof check are `TAT_Proof_Obligation`'s, one call per open
-obligation.
+the node's slot for it, the completeness goal split by `pat_completeness` first; the
+command and the two methods recorded.  The proof construction and the proof check are
+`TAT_Proof_Obligation`'s, one call per open obligation.
 *)
 
 structure TAT_Define =
@@ -17,23 +17,33 @@ datatype answer = datatype TAT_Framework.answer
 
 local open MessagePackBinIO.Pack MessagePackBinIO.Unpack in
 
-(*the definition as the Python class sends it: the constants -- each its name,
-  its type or none, its mixfix annotation as `mixfix_text` writes it or none --,
-  the equations, `auto_reduction`, every piece of Isabelle text in its ascii, and
-  the recorded form -- the command to run again -- or NONE for the command to be
-  decided (COMMON.md §5)*)
-type definition = (string * string option * string option) list * string list * bool * string option
+(*an equation as the Python class sends it: the equation, its conditions, its
+  `for_any` variables each with its type or none*)
+type equation = string * string list * (string * string option) list
+
+(*the definition: the constants -- each its name, its type or none, its mixfix
+  annotation as `mixfix_text` writes it or none --, the equations,
+  `auto_reduction`, every piece of Isabelle text in its ascii, and the recorded
+  form -- the command to run again -- or NONE for the command to be decided
+  (COMMON.md §5)*)
+type definition = (string * string option * string option) list * equation list * bool * string option
 
 val unpack_definition =
   unpackTuple4 (unpackList (unpackTuple3 (unpackString, unpackOption unpackString, unpackOption unpackString)),
-                unpackList unpackString, unpackBool, unpackOption unpackString)
+                unpackList (unpackTuple3 (unpackString, unpackList unpackString,
+                  unpackList (unpackPair (unpackString, unpackOption unpackString)))),
+                unpackBool, unpackOption unpackString)
 
-(*the records (DEFINE.md §1): the form -- the command run --, and the method that
-  closed each goal, NONE while the goal stands open*)
-val pack_records = packTuple3 (packString, packOption packString, packOption packString)
+(*the records (DEFINE.md §1): the form -- the command run --, the method that each
+  goal was closed or split by, or NONE, and each constant's subscript syntax*)
+val pack_records =
+  packTuple4 (packString, packOption packString, packOption packString, packList (packOption packString))
 
-val completeness_method = "pat_completeness auto"     (*what `fun` runs on each goal (fun.ML, gen_add_fun)*)
-val termination_method = "lexicographic_order"
+(*the methods tried on each goal (DEFINE.md §6): `by`, what `fun` runs on it
+  (fun.ML, gen_add_fun), which closes it; `split`, applied where that fails*)
+type methods = {by : string, split : string option}
+val completeness_methods : methods = {by = "pat_completeness auto", split = SOME "pat_completeness"}
+val termination_methods : methods = {by = "lexicographic_order", split = NONE}
 
 (*the two function commands, as the form names them: the first is `fun`'s
   configuration as Isar spells it (fun.ML, fun_config), the second the default*)
@@ -49,52 +59,71 @@ fun config_of command =
 val read_methods = TAT_Mixfix.read_text (Method.parse -- Scan.option Method.parse) "method"
 val read_attribs = TAT_Mixfix.read_text Parse.attribs "attributes"
 
-(*** the form (DEFINE.md §6) ***)
+(*** the commands' arguments ***)
 
-(*the equations read with the constants fixed at their types and syntax:
-  `definition` for one constant and one equation that is an unconditional
-  equality whose left side is the constant applied to distinct variables or to
-  nothing and whose right side does not mention it; `function` otherwise -- a
-  conditional or quantified equation, or no equation at all, is left to it.  A
-  read that fails raises, the definition's failure*)
-fun is_definition ctxt ((constants, equations, _, _) : definition) =
-  (case (constants, equations) of
-    ([(name, _, _)], [equation]) =>
+fun fixes_of for_any = map (fn (v, T) => (Binding.name v, T, NoSyn)) for_any
+
+fun specs (equations : equation list) : Specification.multi_specs_cmd =
+  map (fn (equation, conditions, for_any) => ((Binding.empty_atts, equation), conditions, fixes_of for_any)) equations
+
+(*** the reading (DEFINE.md §6) ***)
+
+(*the equations as the commands read them, each closed over its variables -- its
+  conditions its premises, the constants Frees --, and as parsed; a read that
+  fails raises, the definition's failure*)
+type reading = {props : term list, parses : (term * term list) list}
+
+fun read ctxt ((constants, equations, _, _) : definition) : reading =
+  let val (fixes, specs) = (TAT_Mixfix.fixes ctxt constants, specs equations) in
+    {props = map snd (#2 (#1 (Specification.read_multi_specs fixes specs ctxt))), parses = TAT_Theorem.parsed ctxt fixes specs}
+  end
+
+fun variable_messages ((_, equations, _, _) : definition) ({props, parses} : reading) =
+  TAT_Theorem.variable_messages {field = "equations", noun = "equation", for_any = "for_any"} (map #3 equations) (props, parses)
+
+(*`definition` for one constant and one equation that is an equality whose left
+  side is the constant applied to distinct variables or to nothing and whose
+  right side and conditions do not mention it; `function` otherwise -- an equation
+  that states its conditions or its variables itself is left to it*)
+fun is_definition (([(name, _, _)], [(_, conditions, _)], _, _) : definition) ({props = [prop], parses = [parse]} : reading) =
       let
-        val (_, ctxt') = Proof_Context.add_fixes_cmd (TAT_Mixfix.fixes ctxt constants) ctxt
-        val prop = Syntax.read_prop ctxt' equation
         fun is_the_constant (Free (x, _)) = x = name
           | is_the_constant _ = false
+        val (concl, prems) = (Logic.strip_assums_concl prop, Logic.strip_assums_hyp prop)
         val sides =
-          (case try Logic.dest_equals prop of
+          (case try Logic.dest_equals concl of
             SOME sides => SOME sides
-          | NONE => try (HOLogic.dest_eq o HOLogic.dest_Trueprop) prop)
+          | NONE => try (HOLogic.dest_eq o HOLogic.dest_Trueprop) concl)
+        val states_itself =
+          length prems > length conditions orelse
+          length (Logic.strip_params prop) > TAT_Theorem.closed_count prop parse
       in
         (case sides of
           NONE => false
         | SOME (lhs, rhs) =>
             let val (head, args) = strip_comb lhs in
-              is_the_constant head andalso forall is_Free args andalso not (has_duplicates (op aconv) args)
-              andalso not (exists_subterm is_the_constant rhs)
+              is_the_constant head andalso forall is_Bound args andalso not (has_duplicates (op aconv) args)
+              andalso not (exists (exists_subterm is_the_constant) (rhs :: prems)) andalso not states_itself
             end)
       end
-  | _ => false)
+  | is_definition _ _ = false
 
 (*** the transitions ***)
 
 fun definition_transition ((constants, equations, _, _) : definition) =
   Toplevel.make "definition" Position.none
   |> Toplevel.local_theory NONE NONE (fn lthy =>
-      Specification.definition_cmd (SOME (the_single (TAT_Mixfix.fixes lthy constants))) [] []
-        (Binding.empty_atts, the_single equations) false lthy |> #2)
+      let val (spec, conditions, variables) = the_single (specs equations) in
+        Specification.definition_cmd (SOME (the_single (TAT_Mixfix.fixes lthy constants))) variables conditions
+          spec false lthy |> #2
+      end)
 
 (*`function (sequential, no_partials)` under `fun`'s configuration (fun.ML,
   fun_config), or plain `function` under the default one*)
 fun function_transition command ((constants, equations, _, _) : definition) =
   Toplevel.make "function" Position.none
   |> Toplevel.local_theory_to_proof NONE NONE (fn lthy =>
-      Function.function_cmd (TAT_Mixfix.fixes lthy constants) (map (fn eq => ((Binding.empty_atts, eq), [], [])) equations)
-        (config_of command) false lthy)
+      Function.function_cmd (TAT_Mixfix.fixes lthy constants) (specs equations) (config_of command) false lthy)
 
 val termination_transition =
   Toplevel.make "termination" Position.none
@@ -104,6 +133,11 @@ val termination_transition =
 fun by_transition methods st =
   Toplevel.make "by" Position.none
   |> Toplevel.end_proof (K (Proof.global_terminal_proof (read_methods (Toplevel.context_of st) methods)))
+
+(*`apply <method>` on the toplevel goal `st` holds*)
+fun apply_transition method st =
+  Toplevel.make "apply" Position.none
+  |> Toplevel.proofs (Proof.apply (#1 (read_methods (Toplevel.context_of st) method)))
 
 (*`declare <facts> <attributes>` (Pure.thy's command, Specification.theorems_cmd)*)
 fun declare_transition facts attributes =
@@ -115,27 +149,36 @@ fun declare_transition facts attributes =
 
 (*** the evaluation (DEFINE.md §6) ***)
 
-(*a goal opened into `slot`, closed by `method` as a terminal proof -- the slot
-  emptied, the method recorded -- or, the method failing, admitted, the open goal
-  left in the slot and nothing recorded*)
-fun close slot method st =
-  let val _ = #put slot (SOME st) in
-    (case TAT_Framework.apply_transition (by_transition method st) st of
-      Accepted st' => (#put slot NONE; Accepted (st', SOME method))
-    | Refused _ => TAT_Proof_Obligation.admit st |> TAT_Framework.map_answer (rpair NONE))
-  end
+(*the goal `st` holds open, closed by the method `by` as a terminal proof, or, that
+  failing, admitted, the goal left in `slot` -- as `split` leaves it, where there
+  is one and it applies --; with the method that went through, NONE when none did.
+  The slot is empty before, and stays so where the goal is closed*)
+fun close slot ({by, split} : methods) st =
+  (case TAT_Framework.apply_transition (by_transition by st) st of
+    Accepted st' => Accepted (st', SOME by)
+  | Refused _ =>
+      let
+        val (open_st, method) =
+          (case split |> Option.map (fn m => (m, TAT_Framework.apply_transition (apply_transition m st) st)) of
+            SOME (m, Accepted st') => (st', SOME m)
+          | _ => (st, NONE))
+        val _ = #put slot (SOME open_st)
+      in TAT_Proof_Obligation.admit open_st |> TAT_Framework.map_answer (rpair method) end)
 
 (*from the input state to the state after the definition's commands, with the
   records; both slots emptied first, the evaluation alone writing them.  The
-  command is the recorded one when the message carries it; with none, decided
-  here (DEFINE.md §6): `definition` by the equations' shape, else `function
+  messages on the equations' variables refuse the definition.  The command is
+  the recorded one when the message carries it; with none, decided here
+  (DEFINE.md §6): `definition` by the equations' shape, else plain `function`
+  where an equation has conditions, which `sequential` refuses, else `function
   (sequential, no_partials)`, and plain `function` on the same equations when
   that command refuses them -- the fallback of the command alone, not of the
   steps after it*)
-fun run (definition as (constants, _, auto_reduction, mode) : definition) {completeness, termination} st =
+fun run (definition as (constants, equations, auto_reduction, mode) : definition) {completeness, termination} st =
   let
     val _ = (#put completeness NONE; #put termination NONE)
     val names = map #1 constants
+    val reading = read (Toplevel.context_of st) definition
     val apply = TAT_Framework.apply_transition
     fun declare facts attributes st = if null facts then Accepted st else apply (declare_transition facts attributes) st
     fun by_definition st =
@@ -144,24 +187,31 @@ fun run (definition as (constants, _, auto_reduction, mode) : definition) {compl
       |> TAT_Framework.map_answer (rpair ("definition", NONE, NONE))
     fun opened command st = apply (function_transition command definition) st
     fun finished command st_open =
-      close completeness completeness_method st_open
+      close completeness completeness_methods st_open
       |> TAT_Framework.bind_answer (fn (st', cm) =>
           apply termination_transition st'
-          |> TAT_Framework.bind_answer (close termination termination_method)
+          |> TAT_Framework.bind_answer (close termination termination_methods)
           |> TAT_Framework.bind_answer (fn (st'', tm) =>
               declare (if auto_reduction then [] else map (fn n => n ^ ".simps") names) "[simp del]" st''
               |> TAT_Framework.map_answer (rpair (command, cm, tm))))
     fun by_function command st = opened command st |> TAT_Framework.bind_answer (finished command)
+    fun defined () =
+      (case mode of
+        SOME "definition" => by_definition st
+      | SOME command => by_function command st
+      | NONE =>
+          if is_definition definition reading then by_definition st
+          else if exists (not o null o #2) equations then by_function plain st
+          else
+            (case opened sequential st of
+              Accepted st_open => finished sequential st_open
+            | Refused _ => by_function plain st))
   in
-    (case mode of
-      SOME "definition" => by_definition st
-    | SOME command => by_function command st
-    | NONE =>
-        if is_definition (Toplevel.context_of st) definition then by_definition st
-        else
-          (case opened sequential st of
-            Accepted st_open => finished sequential st_open
-          | Refused _ => by_function plain st))
+    (case variable_messages definition reading of
+      [] =>
+        defined () |> TAT_Framework.map_answer (fn (st', (form, cm, tm)) =>
+          (st', (form, cm, tm, TAT_Subscript_Syntax.of_state names st')))
+    | messages => Refused messages)
   end
 
 (*the callback: the input slot, the two goal slots, the resulting slot and the

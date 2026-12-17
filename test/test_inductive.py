@@ -1495,6 +1495,11 @@ async def test_structures_and_a_concept_s_block_answer_the_table(std_harness, tm
 
 # --- the evaluation, in the plugin's run of the harness (§5, §6, §8) --------
 
+def equation(text, *variables):
+    """An equation of a `Define`'s construct (DEFINE.md §2)."""
+    return {"equation": text, **({"for_any": [{"name": v} for v in variables]} if variables else {})}
+
+
 ACC = definition(rule("intro", "acc r x", english="Sums of n²", premises=("∀y. r y x ⟶ acc r y",),
                       for_any=("r", "x")),
                  constants=({"name": "acc", "type": "('a ⇒ 'a ⇒ bool) ⇒ 'a ⇒ bool"},), english="The accessible part")
@@ -1596,7 +1601,7 @@ async def test_refused_definitions_are_obstacles_and_a_record_runs_as_recorded(s
     refused by COMMON §4's unused-variable check (§6)."""
     forest = std_conversation.forest
     myor = {"kind": "definition", "english": "Or", "constants": [{"name": "myor", "type": "bool ⇒ bool ⇒ bool"}],
-            "equations": ["myor a b = (a ∨ b)"], "auto_reduction": False}
+            "equations": [equation("myor a b = (a ∨ b)", "a", "b")], "auto_reduction": False}
     mono = definition(rule("zero", "ev 0"), rule("suc", "ev n", premises=("myor (ev n) False",), for_any=("n",)),
                       constants=({"name": "ev", "type": "nat ⇒ bool"},))
     at_b = lemma("at_b", "lstar r x x", "At a type variable",
@@ -1640,7 +1645,7 @@ async def test_refused_definitions_are_obstacles_and_a_record_runs_as_recorded(s
         result = await session.call_tool("edit", {
             "action": "insert_before", "target_id": "inductive_path", "evaluate": True,
             "constructs": [{"kind": "definition", "english": "A number", "constants": [{"name": "r", "type": "nat"}],
-                            "equations": ["r = (0::nat)"], "auto_reduction": False}]})
+                            "equations": [equation("r = (0::nat)")], "auto_reduction": False}]})
         assert not result.is_error and "Error:" not in text_of(result), text_of(result)
         result = await session.call_tool("evaluate_to", {"node_id": "theory_TAT_Std_L"})
         assert not result.is_error and "Error:" not in text_of(result), text_of(result)
@@ -1651,9 +1656,9 @@ async def test_refused_definitions_are_obstacles_and_a_record_runs_as_recorded(s
 # --- the lemmas, end to end (§5, §6, §7) ---------------------------------------
 
 MYOR = {"kind": "definition", "english": "Or", "constants": [{"name": "myor", "type": "bool ⇒ bool ⇒ bool"}],
-        "equations": ["myor a b = (a ∨ b)"], "auto_reduction": False}
+        "equations": [equation("myor a b = (a ∨ b)", "a", "b")], "auto_reduction": False}
 MYORF = {"kind": "definition", "english": "Or, by fun", "constants": [{"name": "myorf", "type": "bool ⇒ bool ⇒ bool"}],
-         "equations": ["myorf True b = True", "myorf False b = b"], "auto_reduction": True}     # not `definition`'s shape
+         "equations": [equation("myorf True b = True", "b"), equation("myorf False b = b", "b")], "auto_reduction": True}     # not `definition`'s shape
 
 
 @pytest.mark.isabelle(deadline=900)
@@ -1709,7 +1714,7 @@ async def test_the_lemmas_are_recorded_constructed_checked_and_emitted(std_conve
         assert not result.is_error, text_of(result)
         assert ev.monos == Monos((term("myor_def"),), (MYORF_LEMMA,)) and ev.check_outcome() is PASSED
         # `myor` by `fun` upstream: `myor_def` gone, the record decided again, the stored proof failing its check
-        await locked(forest, edit.amend(myor, [MYOR | {"equations": ["myor True b = True", "myor False b = b"]}]))
+        await locked(forest, edit.amend(myor, [MYOR | {"equations": [equation("myor True b = True", "b"), equation("myor False b = b", "b")]}]))
         result = await session.call_tool("evaluate_to", {"node_id": "theory_TAT_Std_P", "checks": "blocking"})
         assert isinstance(ev._status, M.Ready), ev._status
         assert ev.monos is not None and [(lemma.name.unicode, lemma.head.unicode, lemma.positions)
@@ -1766,7 +1771,7 @@ async def test_a_false_second_lemma_fails_under_a_scripted_agent(std_conversatio
     aoa_test.TESTS["tat_inductive_monotonicity"] = Scripted("tat_inductive_monotonicity", "", 0, script,
                                                             isolated_db=True)
     myimpf = MYORF | {"english": "Implication, by fun", "constants": [{"name": "myimpf", "type": "bool ⇒ bool ⇒ bool"}],
-                      "equations": ["myimpf True b = b", "myimpf False b = True"]}
+                      "equations": [equation("myimpf True b = b", "b"), equation("myimpf False b = True", "b")]}
     ev = EV | {"inductive_rules": [EV["inductive_rules"][0],
                                    rule("suc", "ev (Suc n)", premises=("myorf (ev n) (ev n)", "myimpf (ev n) False"),
                                         for_any=("n",))]}

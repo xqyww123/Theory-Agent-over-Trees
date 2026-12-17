@@ -103,6 +103,57 @@ fun unused_sentence groups =
         val joined = (case split_last clauses of ([], one) => one | (front, last) => commas front ^ ", and " ^ last)
       in [joined ^ (if length (maps #2 groups') = 1 then ", but it is not used." else ", but they are not used.")] end)
 
+(*** a command's specifications that each declare their own `for_any`: `Define`'s
+  equations, `Inductive`'s rules (COMMON.md §4) ***)
+
+(*each specification parsed, never checked, where the command parses it
+  (specification.ML, prep_specs): in the context read_multi_specs leaves for the
+  command's variables `vars`, the specification's own variables fixed; its
+  proposition and its premises*)
+fun parsed ctxt vars (specs : Specification.multi_specs_cmd) =
+  let val vars_ctxt = #2 (Specification.read_multi_specs vars [] ctxt) in
+    specs |> map (fn ((_, concl), prems, for_any) =>
+      let val spec_ctxt = #2 (vars_ctxt |> fold_map Proof_Context.read_var for_any |-> Proof_Context.add_fixes)
+      in (Syntax.parse_prop spec_ctxt concl, map (Syntax.parse_prop spec_ctxt) prems) end)
+  end
+
+(*a parsed term as it was written, outside the bracket's constant, which the parse
+  puts around it once per mark (syntax_phases.ML, parse_term)*)
+fun unbracketed (t as Const (c, _) $ u $ _) = if c = Proof_Context.implicit_structure_scopeN then unbracketed u else t
+  | unbracketed t = t
+
+(*how many of the leading binders of a specification, as read_multi_specs reads
+  it, its closing added (specification.ML, close_form): all but those its
+  proposition binds itself, counted on its parse*)
+fun closed_count prop (concl_parse, _) =
+  length (Logic.strip_params prop) -
+  length (Logic.strip_params (unbracketed (Type.strip_constraints concl_parse)))
+
+(*the messages on the variables of the specifications in `field`: one for each that
+  uses variables its `for_any` does not declare, `noun` its name in the sentence,
+  then the one on the declared ones that nothing uses, `for_any` the list's path
+  in an item.  Undeclared are, of the binders the closing added, those free in the
+  parse, which leaves out the variable of a `_`; a name that a concept's block
+  gives a meaning is free in the parse and no binder.  `props` the specifications as
+  read, `parses` as parsed*)
+fun variable_messages {field, noun, for_any = path} for_anys (props, parses) =
+  let
+    fun item i = field ^ "[" ^ string_of_int i ^ "]"
+    val declared = map (map fst) for_anys
+    val frees = map (fn (concl, prems) => fold Term.add_free_names (concl :: prems) []) parses
+    fun undeclared (((prop, parse), names), names') =
+      take (closed_count prop parse) (map fst (Logic.strip_params prop))
+      |> inter (op =) names |> subtract (op =) names' |> sort_strings
+    fun message (_, []) = []
+      | message (i, names) =
+          [undeclared_head names [] ^ " in " ^ quoted (item i) ^
+            (if length names = 1 then ": if it is a variable, declare it in that " ^ noun ^ "'s `for_any`."
+             else ": declare each one that is a variable in that " ^ noun ^ "'s `for_any`.")]
+  in
+    maps message (map_index I (map undeclared (props ~~ parses ~~ frees ~~ declared))) @
+    unused_sentence (map_index (fn (i, (names, names')) => (item i ^ "." ^ path, unused_in names names')) (frees ~~ declared))
+  end
+
 (*`Theorem`'s `open_goal` (COMMON.md §3): the statement's transition from the
   input state to the state with the goal open, refused when a variable is
   undeclared or unused -- the undeclared-variable message first; yields
