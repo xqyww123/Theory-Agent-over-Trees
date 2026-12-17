@@ -36,7 +36,7 @@ from isabelle_theory_agent.std.common import Infix, Template
 from isabelle_theory_agent.std.lift_definition import OWING_LINE, LiftDefinition
 from isabelle_theory_agent.store import Forest_Store
 from ml_process import AFTER, ROOT, ml_process, ml_string, read_back
-from std_forest import KINDS, assert_a_missing_row_is_refused_at_start, forest, insert, inv, refused
+from std_forest import KINDS, assert_a_missing_row_is_refused_at_start, field_check, forest, insert, inv, refused
 from test_descriptions import descriptions
 from test_model import locked, run
 from test_session_theory import Forest_Under_Test, session, theory
@@ -125,6 +125,17 @@ def test_gen_refuses_as_section_4_says():
                 definition(with_code_dt=True),                                             # recorded, not authored (§2)
                 definition(parametric="dl_rev.transfer")):                                 # not taken (§2)
         refused(f, x, [raw], RawASTError)
+    assert x.sub_nodes == []
+    inv(f)
+
+
+def test_the_field_check_refuses_is_writing_the_structure_mark():
+    """§4's field check: `is` writing the structure mark, COMMON §4's
+    sentence under `elsewhere`."""
+    f, x = forest()
+    assert str(field_check(f, x, [definition(is_="mult ⟦structure: group G⟧")])) == \
+        "The field `is` must not use `⟦structure⟧`: write the subscript, e.g. `x *⇘G⇙ y`."
+    assert field_check(f, x, [definition()]) is None
     assert x.sub_nodes == []
     inv(f)
 

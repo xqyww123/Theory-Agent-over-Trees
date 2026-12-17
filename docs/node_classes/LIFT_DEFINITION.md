@@ -192,8 +192,10 @@ Where a `LiftDefinition` stands is COMMON.md §1's; the framework checks it, not
 `LiftDefinition.gen` checks `name` against §1's grammar (`InvalidName`
 with `grammar` = `constant name`, rendered with the fact name's text,
 RENDER_BASELINES §2's sixth line, a grammar `Define` shares, DEFINE.md
-§4). The class has no field check (PLUGIN_SYSTEM §2): nothing else of
-its fields is judged before Isabelle reads them. A sibling already bearing the node's id component is the
+§4). The field check (PLUGIN_SYSTEM §2) refuses only `is` writing the
+structure mark `⟦structure⟧`, by the shared check under `elsewhere`
+(COMMON.md §4): nothing else of its fields is judged before Isabelle
+reads them. A sibling already bearing the node's id component is the
 framework's `DuplicateName` (MCP_SPECIFICATION §2); any other clash of
 the function's name is Isabelle's at evaluation. Whether `type` parses
 and the Lifting setup of its subtype or quotient type is open here,
@@ -209,8 +211,8 @@ changed `type` or `is` discards the stored proof; a changed `name`,
 `syntax`, `code_dt` or `english` keeps it.
 
 `gen` renders no sentence of its own: the name's is the framework's
-grammar sentence. The
-class's own sentence is the evaluation's, for a node standing where a
+grammar sentence, and the field check's is COMMON.md §4's for the
+structure mark. The class's own sentence is the evaluation's, for a node standing where a
 Lifting setup it needs is closed (§6).
 
 ## 5. Emission

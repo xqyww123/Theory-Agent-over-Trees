@@ -154,11 +154,12 @@ def test_gen_refuses_as_section_4_says():
 
 def test_the_field_check_refuses_as_section_4_says():
     """§4's field check, each sentence told alone, no path before it: the
-    type parameters by the shared check, each used in `set`, and the two
+    type parameters by the shared check, each used in `set`, the two
     function names by the shared check of the pair (COMMON §4's sentences,
     pinned by test_common.py) — a name beginning with `Rep_` or `Abs_` and
     a name equal to its default admitted, written into `morphisms` as
-    given; §4's order under two faults."""
+    given —, and `set` writing the structure mark; §4's order under two
+    faults."""
     f, x = forest()
     [invalid] = [line for line in fenced_lines(BASELINES, "2.") if line.startswith("`my-list` is not a valid type name")]
     [unused] = [line for line in fenced_lines(COMMON, "4.") if line.startswith("The field `type_parameters[1]` declares")]
@@ -191,6 +192,11 @@ def test_the_field_check_refuses_as_section_4_says():
     assert field_check(f, x, [definition(type_parameters=({"name": "a"},), rep_function_name="rep_")]).field == "type_parameters[0].name"
     assert field_check(f, x, [definition(set="distinct", rep_function_name="rep_")]).field == "type_parameters[0]"
     assert field_check(f, x, [definition(rep_function_name="rep_", abs_function_name="abs_")]).field == "rep_function_name"
+    # last, `set` writing the structure mark: COMMON §4's sentence under `elsewhere`
+    marked = "carrier ⟦structure: group G⟧ ∩ {xs :: 'a list. distinct xs}"
+    assert str(field_check(f, x, [definition(set=marked)])) == \
+        "The field `set` must not use `⟦structure⟧`: write the subscript, e.g. `x *⇘G⇙ y`."
+    assert field_check(f, x, [definition(set=marked, rep_function_name="rep_")]).field == "rep_function_name"
     assert x.sub_nodes == []
     inv(f)
 

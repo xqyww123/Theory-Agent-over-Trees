@@ -153,7 +153,8 @@ def test_the_field_check_refuses_as_section_4_says():
     sentences) — two equal given names refused, a name equal to its default
     admitted and written into `morphisms` as given, `abs_fset` as the Rep
     name with the Abs name left out admitted (Isabelle's at the admission);
-    §4's order under two faults."""
+    `equiv_relation` writing the structure mark; §4's order under two
+    faults."""
     f, x = forest()
     # the type parameters: the three sentences of §4's block, COMMON §4's check under this class's path
     e = field_check(f, x, [definition(type_parameters=("a",))])
@@ -187,6 +188,11 @@ def test_the_field_check_refuses_as_section_4_says():
     assert field_check(f, x, [definition(type_parameters=("a",), rep_function_name="rep_")]).field == "type_parameters[0]"
     assert field_check(f, x, [definition(type_parameters=("'a", "'b"), rep_function_name="rep_")]).field == "type_parameters[1]"
     assert field_check(f, x, [definition(rep_function_name="rep_", abs_function_name="abs_")]).field == "rep_function_name"
+    # last, `equiv_relation` writing the structure mark: COMMON §4's sentence under `elsewhere`
+    marked = "rel ⟦structure: setoid G⟧"
+    assert str(field_check(f, x, [definition(equiv_relation=marked)])) == \
+        "The field `equiv_relation` must not use `⟦structure⟧`: write the subscript, e.g. `x *⇘G⇙ y`."
+    assert field_check(f, x, [definition(equiv_relation=marked, rep_function_name="rep_")]).field == "rep_function_name"
     assert x.sub_nodes == []
     inv(f)
 

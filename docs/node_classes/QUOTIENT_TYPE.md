@@ -277,7 +277,9 @@ function names (COMMON.md §4) — each given name an Isabelle identifier
 internal names), and the two given names, as given, not the same
 (`InvalidField`); a given name equal to the field's default, `rep_fset`
 or `abs_fset` (§2), is a given name like any other, written into the
-`morphisms` clause as given (§5). A given name that clashes with the
+`morphisms` clause as given (§5). Last, `equiv_relation` writing the
+structure mark `⟦structure⟧`, by the shared check under `elsewhere`
+(COMMON.md §4). A given name that clashes with the
 other field's default — `abs_fset` as `rep_function_name` with
 `abs_function_name` left out — is Isabelle's refusal at the admission
 (§6). A sibling already bearing the node's id component is the
@@ -316,8 +318,8 @@ sentences, rendered by the shared check `check_type_parameters`
 (COMMON.md §4). The third is
 COMMON.md §4's sentence for a type parameter declared and not used, the
 one sentence of every class that declares type parameters, on the path
-`type_parameters[i]` too. The function names' sentences are the shared
-check's, pinned in COMMON.md §4.
+`type_parameters[i]` too. The function names' sentences and the
+structure mark's are the shared checks', pinned in COMMON.md §4.
 
 ## 5. Emission
 

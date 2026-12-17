@@ -232,7 +232,8 @@ function names (COMMON.md §4) — each given name an Isabelle identifier
 internal names), and the two given names, as given, not the same
 (`InvalidField`); a given name equal to the field's default, `Rep_dlist`
 or `Abs_dlist` (§2), is a given name like any other, written into the
-`morphisms` clause as given (§5). A given name that clashes with the
+`morphisms` clause as given (§5). Last, `set` writing the structure mark
+`⟦structure⟧`, by the shared check under `elsewhere` (COMMON.md §4). A given name that clashes with the
 other field's default — `Abs_dlist` as `rep_function_name` with
 `abs_function_name` left out — is Isabelle's refusal when `open_goal`
 runs the command (§6). A sibling already bearing the node's id component
@@ -255,8 +256,8 @@ replacement inherits (MODULE_STRUCTURE §4.2) — the replacement, a fresh
 node, deciding `lifting` again at its first evaluation (§6).
 
 The `InvalidField` sentences — the type parameters', the unused
-parameter's and the function names' — are COMMON.md §4's, pinned there
-alone (COMMON.md §5).
+parameter's, the function names' and the structure mark's — are
+COMMON.md §4's, pinned there alone (COMMON.md §5).
 
 ## 5. Emission
 
