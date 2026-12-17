@@ -15,6 +15,7 @@ from isabelle_theory_agent import model as M
 from isabelle_theory_agent.exceptions import InvalidName
 from isabelle_theory_agent.std import common, concept, statement
 from isabelle_theory_agent.std.concept import Concept, Structure_Spec, Where
+import stand_ins
 import test_session_theory as ts
 from std_forest import assert_a_missing_row_is_refused_at_start, field_check, forest, inv, refused, reloaded
 from test_descriptions import descriptions
@@ -197,20 +198,35 @@ def test_the_for_clause_and_the_proposition_are_section_5_s():
 
 # --- what it prints (§8) -------------------------------------------------------------
 
-def test_recall_prints_section_8_s_declaration():
-    [lines] = fenced_blocks(CO, "8.")
+def test_the_declaration_is_printed_whole_as_section_8_has_it():
+    ordered, reusing = fenced_blocks(CO, "8.")
+    comm = with_(name="comm_group", english="A group whose multiplication commutes", defining_type=False,
+                 components=[], assumes=[{"name": "comm", "statement": {
+                     "english": "Multiplication commutes", "for_any": [{"name": "x"}, {"name": "y"}],
+                     "premises": [{"term": "x ∈ carrier"}, {"term": "y ∈ carrier"}], "conclusion": "x * y = y * x"}}])
+    for raw, lines in ((ORDERED_GROUP, ordered[1:ordered.index("  concept context:")]), (comm, reusing[1:])):
+        f, x = forest(raw)
+        (c,) = x.sub_nodes
+        for mode, depth in ((M.RECALL, 0), (M.RECALL, 1), (M.Relative_Focus(frozenset({c}), 0), 0)):
+            out = io.StringIO()
+            assert c.print_fields(1, out, mode, depth) is True and out.getvalue().splitlines() == lines
+            assert c.shows_every_field(mode, depth)
+        for depth in (2, 3):
+            out = io.StringIO()
+            assert c.print_fields(1, out, M.RECALL, depth) is False and out.getvalue() == ""
+            assert not c.shows_every_field(M.RECALL, depth)
+
+
+def test_a_focus_the_agent_has_not_read_shows_the_declaration_once_and_reads_it():
+    ordered, _ = fenced_blocks(CO, "8.")
     f, x = forest(ORDERED_GROUP)
     (c,) = x.sub_nodes
-    out = io.StringIO()
-    assert c.print_fields(1, out, M.RECALL, 0) is True
-    assert out.getvalue().splitlines() == lines[1:lines.index("  concept context:")]
-    out = io.StringIO()
-    c.print_fields(1, out, M.RECALL, 1)
-    assert out.getvalue().splitlines() == [line for line in lines[2:lines.index("  concept context:")]
-                                           if line != "      Multiplying on the right keeps the order"]
-    for mode, depth in ((M.RECALL, 3), (M.OUT_FOCUS, 0)):
-        out = io.StringIO()
-        assert c.print_fields(1, out, mode, depth) is False and out.getvalue() == ""
+    me = stand_ins.agent(f.conversation)
+    focus = M.Relative_Focus(frozenset({c}), 0)
+    first = f.render(c, focus, me).splitlines()
+    assert first[1:ordered.index("  concept context:")] == ordered[1:ordered.index("  concept context:")]
+    assert (c.identity, M.FIELDS) in me.seen
+    assert f.render(c, focus, me).splitlines() == [first[0], "  " + first[-1].strip()]      # no fields again
 
 
 # --- the notice of a declaration (§6) ----------------------------------------------------

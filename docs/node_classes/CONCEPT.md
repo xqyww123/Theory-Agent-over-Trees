@@ -317,7 +317,7 @@ constructs in the concept's block, under the axioms
 The descriptions of `TypeParameter`, `Constant`, `Mixfix` are COMMON.md
 §4's, and those of `Statement` and `Variable` THEOREM.md §3's, pinned
 there alone. The children header, which stands over the children where
-`recall` prints the declaration, is `concept context` (§8).
+the declaration is printed, is `concept context` (§8).
 
 ## 4. `gen` and the field check
 
@@ -590,29 +590,35 @@ reported the notice of §6 (PRINT.md §1, §3).
 
 ## 8. What it prints
 
-`print_fields` (PRINT.md §3) writes the declaration, and only under
-`Recall`; in every mode but the briefing the framework writes the two
-operations' messages after it, then the children (PRINT.md §2):
+`print_fields` (PRINT.md §3) writes `english` and the declaration with
+each axiom's `english`, under `Recall` at depths 0 and 1 and at a
+quickview's focus the agent has not read (PRINT.md §4); in every mode
+but the briefing the framework writes the two operations' messages
+after it, then the children (PRINT.md §2):
 
 | mode | `print_fields` writes |
 | --- | --- |
 | `Out_Focus` | not called |
 | `Briefing` | not called |
-| `Relative_Focus`, a focus | nothing |
-| `Recall`, depth 0 | `english`, the declaration with each axiom's `english` |
-| `Recall`, depth 1 and 2 | the declaration |
-| `Recall`, depth 3 | nothing |
+| `Relative_Focus`, a focus the agent has not read | `english`, the declaration with each axiom's `english` |
+| `Recall`, depth 0 and 1 | `english`, the declaration with each axiom's `english` |
+| `Recall`, depth 2 and 3 | nothing: the node's line alone |
 
 The declaration is one keyed line per authored field in the schema's
 order, the field's name the key: `type_parameters:` by
-`type_parameters_text`, `parent:`, `defining_type:` always, `true` or
-`false` as the agent wrote it, then `components:` and `assumes:`, each
+`type_parameters_text`, `parent:`, `defining_type:` where the concept
+may reuse its parent's type (it has a parent and no `Constant` among its
+components, as for `(no_type_reuse)`, §5), `true` or `false` as the
+agent wrote it, then `components:` and `assumes:`, each
 heading one line per element one level deeper — a component as the file
 writes it, an axiom as its name, a colon and its proposition as a string
 token, written with the `⋀` over its `for_any` variables —; a field
-holding nothing has no line. An amend is written from what `recall`
-shows and replaces every field, so a field not shown would be lost with
-it. Every piece is assembled from the stored text as `print_name` writes
+holding nothing has no line. An amend replaces every field, so what is
+printed holds every field an amend must resend: `defining_type` where it
+has no line can only be `true`, the field check refusing `false` (§4).
+`shows_every_field` therefore answers true wherever `print_fields`
+writes, at a focus and under `Recall` at depths 0 and 1, and false at
+depths 2 and 3. Every piece is assembled from the stored text as `print_name` writes
 it against no keyword. An axiom's conclusion carries the recorded
 parentheses while the beginning's instant status is `Ready`, none
 otherwise. The text TAT records in `rule_attributes` is not printed.
@@ -626,7 +632,6 @@ answers that it wrote keyed lines wherever it wrote the declaration
   A group with an order that its multiplication respects
   type_parameters: 'a
   parent: "'a group"
-  defining_type: true
   components:
     ord :: "'a order" where carrier = "carrier⇘𝒮⇙"
     norm :: "'a ⇒ real"
@@ -637,6 +642,19 @@ answers that it wrote keyed lines wherever it wrote the declaration
     - concept_ordered_group.lemma_mono_left (valid statement, proving)
       ⋀x. ⋀y. ⋀z. x ⊑⇘ord⇙ y ⟹ z * x ⊑⇘ord⇙ z * y
       Multiplying on the left keeps the order
+```
+
+A concept that may reuse its parent's type, with its `defining_type:`:
+
+```
+- concept_comm_group (complete)
+  A group whose multiplication commutes
+  type_parameters: 'a
+  parent: "'a group"
+  defining_type: false
+  assumes:
+    comm: "⋀x y. ⟦x ∈ carrier; y ∈ carrier⟧ ⟹ x * y = y * x"
+      Multiplication commutes
 ```
 
 ## 9. Id properties

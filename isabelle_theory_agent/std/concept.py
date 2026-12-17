@@ -444,12 +444,16 @@ class Concept(StdBlock):
 
     # --- evaluation (§6)
 
+    def may_reuse_type(self) -> bool:
+        """§5, §8: whether the concept may reuse its parent's type, so that
+        `defining_type` decides: a parent, and no constant among the
+        components."""
+        return self.parent_concept is not None and not any(isinstance(c, Variable_With_Syntax) for c in self.components)
+
     def no_type_reuse(self) -> bool:
         """§5: whether the command carries `(no_type_reuse)`: `defining_type`
-        true, a parent, and no constant among the components, where the
-        option can decide."""
-        return self.defining_type and self.parent_concept is not None and \
-            not any(isinstance(c, Variable_With_Syntax) for c in self.components)
+        true where it decides."""
+        return self.defining_type and self.may_reuse_type()
 
     def declaration_wire(self) -> Any:
         """§6: the header as `TAT.Concept.open` reads it — whether it carries
@@ -506,19 +510,20 @@ class Concept(StdBlock):
         return (False,) * len(self.assumes)
 
     def print_fields(self, indent, out, mode, depth):
-        """Under `Recall` alone, at depths 0 to 2 (§8): `english` at depth 0;
-        one keyed line per authored field in the schema's order, the field's
-        name the key, `defining_type` always, the others where they hold
-        something; every piece through `print_name` against no keyword; each
-        axiom's `english` under its line at depth 0."""
-        if mode is not RECALL or depth > 2:
+        """At a quickview's focus and under `Recall` at depths 0 and 1 (§8):
+        `english`, then one keyed line per authored field in the schema's
+        order, the field's name the key, `defining_type` where it decides,
+        the others where they hold something, each axiom's `english` under
+        its line; every piece through `print_name` against no keyword."""
+        if mode is RECALL and depth > 1:
             return False
-        lines: list[str] = [self.english] if depth == 0 else []
+        lines = [self.english]
         if self.type_parameters:
             lines.append("type_parameters: " + type_parameters_text(self.type_parameters, print_name))
         if self.parent_concept is not None:
             lines.append("parent: " + print_name(self.parent_concept))
-        lines.append(f"defining_type: {'true' if self.defining_type else 'false'}")
+        if self.may_reuse_type():
+            lines.append(f"defining_type: {'true' if self.defining_type else 'false'}")
         if self.components:
             lines += ["components:", *(INDENT + component_text(c, print_name) for c in self.components)]
         if self.assumes:
@@ -526,11 +531,15 @@ class Concept(StdBlock):
             for a, parenthesised in zip(self.assumes, self.recorded_parentheses()):
                 lines.append(f"{INDENT}{print_name(a.name)}: "
                              + string_token(proposition_text(a.statement, self.name, parenthesised, True)))
-                if depth == 0:
-                    lines.append(INDENT * 2 + a.statement.english)
+                lines.append(INDENT * 2 + a.statement.english)
         for line in lines:
             out.write(INDENT * indent + line + "\n")
         return True
+
+    def shows_every_field(self, mode, depth):
+        """§8: wherever `print_fields` writes, at a quickview's focus and
+        under `Recall` at depths 0 and 1."""
+        return mode is not RECALL or depth <= 1
 
     def children_header(self):
         """§8: `concept context` (PRINT.md §2)."""
