@@ -72,12 +72,17 @@ class Text(Leaf):
     # --- what it prints (§8) and emission (§5)
 
     def print_fields(self, indent, out, mode, depth):
-        """Under `Recall` at depths 0 and 1: the text, every line at
-        `indent`, as stored but for its trailing line breaks, which it
-        drops; no key."""
-        if mode is RECALL and depth <= 1:
-            emit_lines(indent, out, self.text.rstrip("\n"))
+        """§8, under `Recall` at depths 0 and 1 and at a quickview's focus:
+        the text, every line at `indent`, as stored but for its trailing
+        line breaks, which it drops; no key."""
+        if mode is RECALL and depth > 1:
+            return False
+        emit_lines(indent, out, self.text.rstrip("\n"))
         return False
+
+    def shows_every_field(self, mode, depth):
+        """§8: at a quickview's focus too."""
+        return mode is not RECALL or super().shows_every_field(mode, depth)
 
     def emit(self, indent, out):
         emit_lines(indent, out, f"text {document_cartouche(self.text, lists=True)}")

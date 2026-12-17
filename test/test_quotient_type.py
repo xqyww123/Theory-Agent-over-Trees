@@ -180,7 +180,7 @@ def test_the_field_check_refuses_as_section_4_says():
                               ({"rep_function_name": "abs_fset"}, "morphisms abs_fset abs_fset"),      # Isabelle's refusal (§6)
                               ({"rep_function_name": "Rep_fset", "abs_function_name": "Abs_fset"}, "morphisms Rep_fset Abs_fset")):
         (p,) = insert(f, x, 0, [definition(**fields)])
-        assert p._definition(M.print_name)[1] == morphisms
+        assert p._definition(M.print_name)[2] == morphisms
         p.check_fields()
         run(locked(f, edit.delete(p)))
     assert field_check(f, x, [definition()]) is None
@@ -279,7 +279,7 @@ def test_a_definition_with_a_bad_field_is_stored_and_loads_as_it_was(tmp_path):
                              definition("blank", rep_function_name=" "))
     assert [(n.type_parameters, n.rep_function_name) for n in loaded] == [(n.type_parameters, n.rep_function_name) for n in nodes]
     assert loaded[1].rep_function_name == IsaTerm.from_agent("")
-    assert loaded[1]._definition(M.print_name)[1] == 'morphisms "" abs_blank'
+    assert loaded[1]._definition(M.print_name)[2] == 'morphisms "" abs_blank'
     messages = []
     for n in loaded:
         with pytest.raises(InvalidField) as e:
@@ -450,22 +450,26 @@ def test_the_jobs_sentences_name_the_relation():
 def test_print_fields_writes_the_definition_and_english_by_depth():
     f, x = forest(FSET, ZINT, FRACT)
     p, z, q = x.sub_nodes
-    [one, failed, refused_ending, bad_proof] = fenced_blocks(QT, "8.")
+    [one, failed, refused_ending, bad_proof, unread] = fenced_blocks(QT, "8.")
+    at_p = M.Relative_Focus(frozenset({p}), 0)
 
     def fields(node, mode, depth):
         out = io.StringIO()
-        node.print_fields(0, out, mode, depth)
+        assert node.print_fields(0, out, mode, depth) is False                  # no line carries a key
         return out.getvalue().splitlines()
-    assert [fields(p, M.RECALL, d) for d in range(4)] == [one, one[:1], one[:1], []]
-    assert fields(p, M.OUT_FOCUS, 0) == [] and fields(p, M.Relative_Focus(frozenset({p}), 0), 0) == []
-    assert fields(z, M.RECALL, 1) == ['zint = "nat × nat" / "λ(a, b) (c, d). a + d = c + b"']          # no `morphisms` clause
-    assert fields(q, M.RECALL, 1) == [
+    assert [fields(p, M.RECALL, d) for d in range(4)] == [one, one, [], []]
+    assert fields(p, at_p, 0) == [line.strip() for line in unread[1:3]]        # a focus: the type, not the relation
+    assert [p.shows_every_field(mode, d) for mode, d in ((at_p, 0), *((M.RECALL, d) for d in range(4)))] == \
+        [False, True, True, False, False]
+    assert fields(z, M.RECALL, 1)[:1] == ['zint = "nat × nat" / "λ(a, b) (c, d). a + d = c + b"']      # no `morphisms` clause
+    assert fields(z, M.Relative_Focus(frozenset({z}), 0), 0)[:1] == ["zint"]
+    assert fields(q, M.RECALL, 1)[:1] == [
         '\'a fract ("_ ratio" [21] 21) = "\'a :: idom × \'a" / partial: "λ(a, b) (c, d). b ≠ 0 ∧ d ≠ 0 ∧ a * d = c * b"']
-    # against no keyword, whatever the theory recorded: every name bare, the two texts quoted unless an identifier
+    # against no keyword, whatever the theory recorded: every name bare, the two texts quoted unless one token
     (u,) = insert(f, x, 3, [definition("u", "nat", "intrel", "A relation by name", type_parameters=(), rep_function_name="r")])
     for keywords in (None, frozenset(), frozenset({"fset", "list_of_fset", "u", "intrel", "r", "nat"})):
         x.keywords = keywords
-        assert fields(u, M.RECALL, 1) == ["u = nat / intrel morphisms r abs_u"] and fields(p, M.RECALL, 1) == one[:1], keywords
+        assert fields(u, M.RECALL, 1)[:1] == ["u = nat / intrel morphisms r abs_u"] and fields(p, M.RECALL, 1) == one, keywords
     me = stand_ins.agent(f.conversation)
     # §8's three examples whole, with their marks: the refused definition, in a forest of its own, the children not
     # evaluated; the refused ending under a valid definition, the children valid; the stored proof that failed its check
@@ -482,6 +486,9 @@ def test_print_fields_writes_the_definition_and_english_by_depth():
     p.evaluation_status_ending = M.READY_CLEAN
     with_proof(p, M.READY_CLEAN, PROVED, BAD)
     assert f.render(p, M.RECALL, me).splitlines() == bad_proof
+    with_proof(p, M.READY_CLEAN, PROVED, PASSED)                         # §8's focus, for an agent without the fields
+    other = stand_ins.agent(f.conversation, "a9f3c2d1e4b5", False)
+    assert f.render(p, at_p, other).splitlines() == unread
     with_proof(p, M.NOT_EVALUATED, NOT_STARTED)                          # back to a node no walk reached
     p.evaluation_status_ending = M.NOT_EVALUATED
     for c in p.sub_nodes:
@@ -551,7 +558,7 @@ def test_the_two_spellings_are_kept_apart():
     assert (rows["rep_function_name"], rows["abs_function_name"]) == ("ρ", "α⇩1")
     out = io.StringIO()
     p.print_fields(0, out, M.RECALL, 1)
-    assert out.getvalue() == "'α t = \"'α list\" / \"λxs ys. set xs ≠ set ys ∨ ε = ε\" morphisms ρ α⇩1\n"
+    assert out.getvalue() == "'α t = \"'α list\" / \"λxs ys. set xs ≠ set ys ∨ ε = ε\" morphisms ρ α⇩1\nGreek\n"
     out = io.StringIO()
     p.emit(0, out)
     assert out.getvalue().splitlines()[1:3] == ["quotient_type 'α t = \"'α list\" / \"λxs ys. set xs ≠ set ys ∨ ε = ε\"",
@@ -639,17 +646,18 @@ async def test_a_quotient_type_is_defined_its_setup_closed_and_a_proof_checked(s
             assert await node.operation_slots("beginning")[1].is_initialized()
         for node in (fempty, fmember, inner, uses):
             assert node._status == M.READY_CLEAN and await node.goal_state.is_initialized(), node.name
-        [one, _, _, _] = fenced_blocks(QT, "8.")
+        [one, _, _, _, _] = fenced_blocks(QT, "8.")
         recalled = await session.call_tool("recall", {"node_id": "quotient_type_fset"})
         lines = text_of(recalled).splitlines()
         construct_line = common.Proof_Job.short_construct_line()
-        assert not recalled.is_error and lines[:14] == [
+        assert not recalled.is_error and lines[:16] == [
             "- quotient_type_fset (unverified definition, proof not started)", *("  " + line for line in one), "  " + OWING_LINE,
             "  " + construct_line,
             "  - lift_definition_fempty (unverified definition, proof not started)", '    fempty :: "\'a fset" is "[]"',
-            "    " + LD_OWING_LINE, "    " + construct_line,
+            "    The empty finite set", "    " + LD_OWING_LINE, "    " + construct_line,
             "  - lift_definition_fmember (unverified definition, proof not started)",
-            '    fmember :: "\'a ⇒ \'a fset ⇒ bool" is "λx xs. x ∈ set xs"', "    " + LD_OWING_LINE, "    " + construct_line,
+            '    fmember :: "\'a ⇒ \'a fset ⇒ bool" is "λx xs. x ∈ set xs"', "    Membership", "    " + LD_OWING_LINE,
+            "    " + construct_line,
             "  - lemma_fmember_fempty (valid statement, proof not started)"], lines
         recalled = await session.call_tool("recall", {"node_id": "quotient_type_fract"})       # no child: the empty node's line
         assert not recalled.is_error and text_of(recalled).splitlines() == [
@@ -718,7 +726,7 @@ async def test_refused_definitions_and_a_refused_admission_are_obstacles(std_con
         (s,) = forest.sub_nodes
         b, c, d, e = s.sub_nodes
         (free,), (clash,), (_, after), _ = (t.sub_nodes for t in (b, c, d, e))
-        [_, failed, _, _] = fenced_blocks(QT, "8.")
+        [_, failed, _, _, _] = fenced_blocks(QT, "8.")
         assert isinstance(free.evaluation_status_beginning, M.CannotEvaluate) and not await free.goal_state.is_initialized()
         assert [m.unicode for m in free.evaluation_status_beginning.messages] == [failed[4].strip()]
         assert all(ch._status is M.NOT_EVALUATED for ch in free.sub_nodes) and free.evaluation_status_ending == M.READY_CLEAN

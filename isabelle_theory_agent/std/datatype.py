@@ -189,7 +189,7 @@ class Datatype(Leaf, Type_Definition):
     def _definition(self, write: Callable[[str | IsaTerm], str]) -> list[tuple[str, list[str]]]:
         """Each type's head by `type_head_text` and its constructors' texts,
         every piece through `write`: the theory's `print_name` for the file,
-        the module-level one under `recall`, where every name, an
+        the module-level one for the agent, where every name, an
         identifier, comes out bare."""
         definition = []
         for t in self.types:
@@ -208,14 +208,19 @@ class Datatype(Leaf, Type_Definition):
         return definition
 
     def print_fields(self, indent, out, mode, depth):
-        """Under `Recall` alone (§8): the definition, one line per type, at
-        depths 0 to 2, against no keyword; `english` at 0."""
-        if mode is RECALL and depth <= 2:
-            for i, (head, constructors) in enumerate(self._definition(print_name)):
-                out.write(INDENT * indent + ("and " if i else "") + f"{head} = " + " | ".join(constructors) + "\n")
-        if mode is RECALL and depth == 0:
-            out.write(INDENT * indent + self.english + "\n")
+        """§8, under `Recall` at depths 0 and 1 and at a quickview's focus:
+        the definition, one line per type, against no keyword, and
+        `english`."""
+        if mode is RECALL and depth > 1:
+            return False
+        for i, (head, constructors) in enumerate(self._definition(print_name)):
+            out.write(INDENT * indent + ("and " if i else "") + f"{head} = " + " | ".join(constructors) + "\n")
+        out.write(INDENT * indent + self.english + "\n")
         return False
+
+    def shows_every_field(self, mode, depth):
+        """§8: at a quickview's focus too."""
+        return mode is not RECALL or super().shows_every_field(mode, depth)
 
     def emit(self, indent, out):
         emit_lines(indent, out, text_line(self.english))

@@ -325,23 +325,28 @@ def test_the_recorded_field_reaches_the_store_and_the_mirror_catches_an_emit_end
 
 # --- what it prints (§8) -----------------------------------------------------
 
-def test_print_fields_writes_the_command_by_depth():
+def test_the_types_are_on_the_line_where_the_node_is_detailed():
     f, x = forest(FSET_SIZE, block("two", ("dlist", "natural")))
     p, two = x.sub_nodes
     [one, failed, refused_ending] = fenced_blocks(LC, "8.")
-
-    def fields(node, mode, depth):
-        out = io.StringIO()
-        node.print_fields(0, out, mode, depth)
-        return out.getvalue().splitlines()
-    assert [fields(p, M.RECALL, d) for d in range(4)] == [one, one, one, []]
-    assert fields(p, M.OUT_FOCUS, 0) == [] and fields(p, M.Relative_Focus(frozenset({p}), 0), 0) == []
-    assert fields(two, M.RECALL, 2) == ["context includes dlist.lifting and natural.lifting begin"]
+    at_p, path = M.Relative_Focus(frozenset({p}), 0), M.Relative_Focus(frozenset(p.sub_nodes[:1]), 0)
+    assert [p.caption(M.RECALL, d) for d in range(4)] == ["fset", "fset", None, None]
+    assert p.caption(at_p, 0) == "fset" and p.caption(path, 0) is None
+    assert p.caption(M.OUT_FOCUS, 0) is None and p.caption(M.BRIEFING, 0) is None
+    assert [p.shows_every_field(mode, d) for mode, d in ((at_p, 0), *((M.RECALL, d) for d in range(4)))] == \
+        [True, True, True, False, False]
+    out = io.StringIO()
+    assert p.print_fields(0, out, M.RECALL, 0) is False and out.getvalue() == ""
     p.opened = ()                                                       # not printed: recorded (§8)
-    x.keywords = frozenset({"fset", "dlist"})                           # the bundle's name bare whatever the keywords
-    assert fields(p, M.RECALL, 0) == one and fields(two, M.RECALL, 0)[0].startswith("context includes dlist.lifting")
+    x.keywords = frozenset({"fset", "dlist"})                           # every type bare, whatever the keywords
+    assert p.caption(M.RECALL, 0) == "fset" and two.caption(M.RECALL, 0) == "dlist and natural"
     x.keywords = None
     me = stand_ins.agent(f.conversation)
+    # §8's first example: the line of a complete block opening two types
+    f3, x3 = forest(block(types=("fset", "dlist")))
+    (both,) = x3.sub_nodes
+    both.evaluation_status_beginning = both.evaluation_status_ending = M.READY_CLEAN
+    assert f3.render(both, M.RECALL, stand_ins.agent(f3.conversation)).splitlines()[:1] == one
     # §8's two renderings whole: the refused beginning, the children not evaluated; the refused ending under a
     # beginning that went through, the children proven
     p.evaluation_status_beginning = M.CannotEvaluate((IsaTerm.from_agent(sentence("fset")),))
@@ -419,9 +424,7 @@ def test_the_two_spellings_are_kept_apart(monkeypatch):
     assert [t.unicode for t in p.opened] == ["α", "β⇩1"]                      # recorded as authored
     assert run(p._eval_ending_opr()) == M.READY_CLEAN
     assert calls[-1][1][2] == ["\\<alpha>", "\\<beta>\\<^sub>1"]
-    out = io.StringIO()
-    p.print_fields(0, out, M.RECALL, 1)
-    assert out.getvalue() == "context includes α.lifting and β⇩1.lifting begin\n"
+    assert p.caption(M.RECALL, 1) == "α and β⇩1"
     out = io.StringIO()
     p.emit(0, out)
     assert out.getvalue() == ("context includes α.lifting and β⇩1.lifting begin\n\nend\n"
@@ -559,15 +562,15 @@ async def test_a_block_opens_setups_again_and_its_ending_stores_the_rules_and_cl
         [_, _, _, sentences, _] = fenced_blocks(DOCS / "node_classes" / "LIFT_DEFINITION.md", "6.")
         assert isinstance(after._status, M.CannotEvaluate)
         assert [m.unicode for m in after._status.messages] == [sentences[1].replace("fset", "fs")]
-        # `recall` (§8): the command under the node's line, the children after it; the empty block's line
+        # `recall` (§8): the types on the node's line, the children under it; the empty block's line
         recalled = await session.call_tool("recall", {"node_id": "lifting_context_fset_size"})
         lines = text_of(recalled).splitlines()
         assert not recalled.is_error and "Error:" not in text_of(recalled), text_of(recalled)
-        assert lines[:3] == ["- lifting_context_fset_size (incomplete)", "  context includes fset.lifting begin",
+        assert lines[:2] == ["- lifting_context_fset_size for fset (incomplete)",
                              "  - lift_definition_fempty (unverified definition, proof not started)"], lines
         recalled = await session.call_tool("recall", {"node_id": "lifting_context_in_fset"})
         assert text_of(recalled).splitlines() == [
-            "- lifting_context_in_fset (complete)", "  context includes fset.lifting begin",
+            "- lifting_context_in_fset for fset (complete)",
             "  " + M.EMPTY_NODE.format(id="lifting_context_in_fset")], text_of(recalled)
         # the files rendered as §5 shows: the pairs for `opened` alone, `in_fset` with none, the bundles joined by
         # ` and `, the qualified names bare; the theory with the obstacle not written

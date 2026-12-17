@@ -338,36 +338,46 @@ owner:
 
 ## 8. What it prints
 
-`print_fields` (PRINT.md §3) writes the statement, and only under
-`Recall`; in every mode but the briefing the framework writes the
+`print_fields` (PRINT.md §3) writes the statement and `english`, under
+`Recall` at depths 0 and 1 and at a quickview's focus, once (PRINT.md
+§4); in every mode but the briefing the framework writes the
 evaluation's messages after it (a leaf is never on a focus's path):
 
 | mode | `print_fields` writes |
 | --- | --- |
 | `Out_Focus` | not called |
 | `Briefing` | not called |
-| `Relative_Focus`, a focus | nothing |
-| `Recall`, depth 0 and 1 | the proposition, `english` |
-| `Recall`, depth 2 | the proposition |
-| `Recall`, depth 3 | nothing |
+| `Relative_Focus`, a focus | the statement, `english` |
+| `Recall`, depth 0 and 1 | the statement, `english` |
+| `Recall`, depth 2 and 3 | nothing |
 
-The proposition is the whole statement in Isabelle's meta form — one `⋀`
-per `for_any` variable, `::T` when typed, one `⟹` per premise, names
-dropped, a premise of the second form as its proposition with the mark
-after it, a premise or conclusion that itself contains `⋀` or `⟹` in
-either spelling wrapped in parentheses so the line still reads as one
-rule — assembled from the stored text, without a round trip to
-Isabelle; `english` follows it; neither line carries a key; each is one
-line (§2). An amend is written from what `recall` shows, and from the
-marked premise both fields of the second form are read back.
+Wherever it writes, the node's line and what it writes hold every
+authored field: `shows_every_field` answers true there.
+
+The statement is written from the stored text, without a round trip to
+Isabelle: the conclusion alone on the first line, as written; `if` and
+the premises, one a line, aligned, each after its written name and a
+colon, a premise of the second form as its proposition, then
+`⟦structure⟧`; one `for` line, the variables joined by `and`, each with
+`:: <type>` where it has one. Every premise, name and type is written
+through `print_name` (SESSION_AND_THEORY §2). No `if` without premises,
+no `for` without variables. `english` follows; no line carries a key.
+An amend is written from what `recall` shows, and from the marked
+premise both fields of the second form are read back.
 
 ```
-⋀xs::'a list. xs ≠ [] ⟹ length (rev xs) = length xs
+length (rev xs) = length xs
+if ne: "xs ≠ []"
+for xs :: "'a list"
 The length of a reversed list
 ```
 
 ```
-⋀G. ⋀x. ⋀y. comm_group (G :: 'a comm_group) ⟦structure⟧ ⟹ x ∈ carrier ⟹ y ∈ carrier ⟹ x * y = y * x
+x * y = y * x
+if "comm_group (G :: 'a comm_group)" ⟦structure⟧
+   hx: "x ∈ carrier"
+   "y ∈ carrier"
+for G and x and y
 Multiplication in a commutative group commutes
 ```
 
@@ -382,8 +392,9 @@ question is never printed here; the tag on the line sends the agent to `check_co
 the tag `automatic construction` when that setting is on
 (CONSTRUCT_INTERACTION §6). The line
 with a question waiting; a focus in a quickview after a failed proof
-construction, and after the agent refuted the statement; a node under `recall`
-whose stored proof failed its check:
+construction, and after the agent refuted the statement, for an agent
+whose context holds the node's fields (PRINT.md §4); a node under
+`recall` whose stored proof failed its check:
 
 ```
 - lemma_rev_length (valid statement, proving, needs your answer, call `check_construct` to see it)
@@ -403,9 +414,24 @@ whose stored proof failed its check:
 
 ```
 - lemma_rev_length (valid statement, bad proof)
-  ⋀xs::'a list. xs ≠ [] ⟹ length (rev xs) = length xs
+  length (rev xs) = length xs
+  if ne: "xs ≠ []"
+  for xs :: "'a list"
   The length of a reversed list
   The proof no longer holds.
+```
+
+The focus after the failed proof construction, for an agent whose
+context lacks the node's fields:
+
+```
+- lemma_rev_length (valid statement, failed to prove)
+  length (rev xs) = length xs
+  if ne: "xs ≠ []"
+  for xs :: "'a list"
+  The length of a reversed list
+  No proof was found:
+    Sledgehammer timed out on every prover; the goal needs an induction the search did not attempt.
 ```
 
 ## 9. Id properties

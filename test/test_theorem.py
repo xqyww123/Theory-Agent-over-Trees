@@ -247,31 +247,35 @@ def test_the_statement_is_stored_the_goal_slot_fresh(tmp_path):
 
 # --- what it prints (§7, §8) --------------------------------------------------
 
-def test_print_fields_writes_the_proposition_and_english_by_depth():
+def test_print_fields_writes_the_statement_and_english_at_depths_0_and_1_and_at_a_focus():
+    """§8's table and its first two blocks: the statement and `english`
+    under `Recall` at depths 0 and 1 and at a focus, every field there;
+    nothing deeper."""
     f, x = forest(lemma("rev_length"))
     (p,) = x.sub_nodes
-    [proposition, english] = fenced_blocks(TH, "8.")[0]
+    [rev, comm] = fenced_blocks(TH, "8.")[:2]
+    at_focus = M.Relative_Focus(frozenset({p}), 0)
 
-    def fields(mode, depth):
+    def fields(node, mode, depth):
         out = io.StringIO()
-        p.print_fields(0, out, mode, depth)
+        assert node.print_fields(0, out, mode, depth) is False                  # no line carries a key
         return out.getvalue().splitlines()
-    assert [fields(M.RECALL, d) for d in range(4)] == [[proposition, english], [proposition, english],
-                                                      [proposition], []]
-    assert fields(M.OUT_FOCUS, 0) == [] and fields(M.Relative_Focus(frozenset({p}), 0), 0) == []
-    # a part holding `⋀` or `⟹` in either spelling is parenthesised; one `⋀` per variable
-    two = Statement("e", (statement.Variable(IsaTerm.from_agent("x"), None),
-                          statement.Variable(IsaTerm.from_agent("y"), IsaTerm.from_agent("nat"))),
-                    (statement.Premise(IsaTerm.from_agent("h"), IsaTerm.from_agent("⋀z. P z ⟹ Q z")),),
-                    IsaTerm.from_agent("A \\<Longrightarrow> B"))
-    assert two.proposition() == "⋀x. ⋀y::nat. (⋀z. P z ⟹ Q z) ⟹ (A \\<Longrightarrow> B)"
-    # a premise of the second form with its mark (§8's second block)
-    [comm_proposition, comm_english] = fenced_blocks(TH, "8.")[1]
+    assert [fields(p, M.RECALL, d) for d in range(4)] == [rev, rev, [], []]
+    assert fields(p, at_focus, 0) == rev
+    assert [p.shows_every_field(mode, d) for mode, d in ((at_focus, 0), *((M.RECALL, d) for d in range(4)))] == \
+        [True, True, True, False, False]
+    # a premise of the second form with its mark, a premise without a name aligned under the first
     g, y = forest(COMM)
     (c,) = y.sub_nodes
-    out = io.StringIO()
-    c.print_fields(0, out, M.RECALL, 0)
-    assert out.getvalue().splitlines() == [comm_proposition, comm_english]
+    assert fields(c, M.RECALL, 0) == comm
+    # no `if` without premises, no `for` without variables; a term quoted unless one token
+    two = Statement("e", (statement.Variable(IsaTerm.from_agent("x"), None),
+                          statement.Variable(IsaTerm.from_agent("y"), IsaTerm.from_agent("nat"))),
+                    (statement.Premise(IsaTerm.from_agent("h"), IsaTerm.from_agent("⋀z. P z ⟹ Q z")),
+                     statement.Premise(None, IsaTerm.from_agent("P"))),
+                    IsaTerm.from_agent("A ⟹ B"))
+    assert two.lines() == ["A ⟹ B", 'if h: "⋀z. P z ⟹ Q z"', "   P", "for x and y :: nat"]
+    assert Statement("e", (), (), IsaTerm.from_agent("True")).lines() == ["True"]
 
 
 INVALID = M.CannotEvaluate((IsaTerm.from_agent("no"),))
@@ -435,17 +439,20 @@ def test_check_answers_common_section_3_s_table():
     assert job._check() and not job.can_start()
 
 
-def test_what_it_prints_with_a_job_is_section_8_s_four_examples():
-    """§8's examples: the line with a question waiting, for the owner; a
-    focus after a failed proof construction, the failure block below,
-    and after the agent refuted the statement, the refutation sentence
-    over the agent's own words; a node under `recall` whose stored proof failed its
-    check, the header alone with a period — the document's blocks
-    verbatim."""
-    [_, _, asking, failed, refuted, bad] = fenced_blocks(TH, "8.")
+def test_what_it_prints_with_a_job_is_section_8_s_five_examples():
+    """§8's examples: for an agent whose context holds the node's fields,
+    the line with a question waiting, for the owner; a focus after a
+    failed proof construction, the failure block below, and after the
+    agent refuted the statement, the refutation sentence over the agent's
+    own words; a node under `recall` whose stored proof failed its check,
+    the header alone with a period; the failed construction's focus for an
+    agent whose context lacks the fields, the statement over the block —
+    the document's blocks verbatim."""
+    [_, _, asking, failed, refuted, bad, unread] = fenced_blocks(TH, "8.")
     f, x = forest(lemma("rev_length"))
     (p,) = x.sub_nodes
     me = stand_ins.agent(f.conversation)
+    me.seen.add((p.identity, M.FIELDS))
     job = p.job()
     with_proof(p, M.READY_CLEAN, RUNNING)
     job.owner = me
@@ -459,6 +466,9 @@ def test_what_it_prints_with_a_job_is_section_8_s_four_examples():
     assert f.render(p, M.Relative_Focus(frozenset([p]), 0), me).splitlines() == refuted
     with_proof(p, M.READY_CLEAN, PROVED, BAD)
     assert f.render(p, M.RECALL, me).splitlines() == bad
+    me.seen.clear()
+    with_proof(p, M.READY_CLEAN, Failed(failed[-1].strip()))
+    assert f.render(p, M.Relative_Focus(frozenset([p]), 0), me).splitlines() == unread
 
 
 # --- emission (§5) -----------------------------------------------------------
@@ -639,23 +649,27 @@ async def test_a_statement_is_admitted_and_a_bad_one_is_an_obstacle(std_conversa
         assert r._status.messages[0].unicode.startswith("Type unification failed"), r._status.messages
         recalled = await session.call_tool("recall", {"node_id": "theory_TAT_Std_A"})
         lines = text_of(recalled).splitlines()
-        assert not recalled.is_error and lines[:15] == [
+        assert not recalled.is_error and lines[:19] == [
             "- theory_TAT_Std_A (incomplete)",
             "  imports: Main",
             "  declarations:",
             "    - lemma_rev_length (valid statement, proof not started)",
-            "      ⋀xs::'a list. xs ≠ [] ⟹ length (rev xs) = length xs",
+            "      length (rev xs) = length xs",
+            '      if ne: "xs ≠ []"',
+            "      for xs :: \"'a list\"",
             "      The length of a reversed list",
             "      " + Proof_Job.short_construct_line(),
             "    - lemma_shows_it (valid statement, proof not started)",
-            "      ⋀shows::'a list. length (rev shows) = length shows",
+            "      length (rev shows) = length shows",
+            "      for shows :: \"'a list\"",                                # against no keyword (§8)
             "      A reserved name",
             "      " + Proof_Job.short_construct_line(),
             "    - lemma_clash (invalid statement)",
-            "      ⋀xs::'a list. xs = (0::nat)",
+            "      xs = (0::nat)",
+            "      for xs :: \"'a list\"",
             "      Refused",
             "      Error:"], lines
-        assert lines[15].startswith("        Type unification failed"), lines
+        assert lines[19].startswith("        Type unification failed"), lines
     messages, what = await isabelle_driver.call(
         forest.conversation, "TAT.Theorem.evaluate",
         (p.state.to_msgpack(), p.goal_state.to_msgpack(), p.resulting_state().to_msgpack(),

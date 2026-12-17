@@ -311,12 +311,25 @@ def test_print_name_writes_a_piece_of_isabelle_text_bare_or_as_a_string_token():
     assert a.print_name(IsaTerm.from_agent("x⇩1")) == "x⇩1"
     assert a.print_name(IsaTerm.from_agent("lemma")) == '"lemma"'
     assert M.print_name(IsaTerm.from_agent("lemma")) == "lemma"              # against no keyword: `recall`'s rule
-    assert M.print_name("'a") == '"\'a"'
     commented = IsaTerm.from_agent("f x ― ‹x₁ is the first›")
     assert a.print_name(commented) == M._always_quoted(commented) == '"f x ― ‹‹x₁› is the first›"'
     assert M.print_name(commented) == '"f x ― ‹x₁ is the first›"'           # `recall` shows it as written
     a.keywords = None
     assert (a.print_name("and"), a.print_name("'a")) == ("and", '"\'a"')
+
+
+def test_recall_writes_bare_one_token_that_parse_embedded_reads_unquoted():
+    """SESSION_AND_THEORY §2: the module-level `print_name` writes a text
+    bare when its `ascii` is one token of a kind Isabelle's
+    `Parse.embedded` reads unquoted, as `Token.explode` cuts it against no
+    keyword.  These verdicts are Isabelle's, from a console run on Pure."""
+    for bare in ("x", "x\\<^sub>1", "List.list", "?x", "?x.1", "?'a.3", "'a", "?", "+", "==>", "\\<le>", "_",
+                 "0", "007", "lemma"):
+        assert M.is_embedded_token(bare), bare
+    for quoted in ("", "_x", "a.1", "?x.y", "?x.1a", "''a", "'", "\\<le>=", "\\<forall>x", "\\<open>", "\\<comment>",
+                   "\\<^sub>", "1.5", "-1", "a b", "x::nat", ":", "()", "é"):
+        assert not M.is_embedded_token(quoted), quoted
+    assert [M.print_name(t) for t in ("'a", "\\<le>", "0", "'a \\<Rightarrow> 'b")] == ["'a", "≤", "0", '"\'a ⇒ \'b"']
 
 
 class Real_Theories:

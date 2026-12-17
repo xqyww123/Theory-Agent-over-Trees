@@ -153,25 +153,26 @@ class LiftDefinition(Proof_Obligation, Leaf):
 
     # --- what it prints (§8) and emission (§5)
 
-    def _definition(self, write: Callable[[str | IsaTerm], str]) -> str:
-        """The text after the command: the name, `::`, the type, the syntax
-        when given, `is` and the term — the name, the type and the term
-        through `write` (the theory's `print_name` for the file, the
-        module-level one under `recall`), the syntax as its writer writes
-        it."""
-        return " ".join(filter(None, (write(self.name), "::", write(self.type),
-                                      mixfix_text(self.syntax) if self.syntax is not None else "",
-                                      "is", write(self.is_))))
+    def _definition(self, write: Callable[[str | IsaTerm], str]) -> tuple[str, str]:
+        """The constant — the name, `::`, the type, the syntax when given —
+        and the term after `is`: the name, the type and the term through
+        `write` (the theory's `print_name` for the file, the module-level
+        one for the agent), the syntax as its writer writes it."""
+        constant = " ".join(filter(None, (write(self.name), "::", write(self.type),
+                                          mixfix_text(self.syntax) if self.syntax is not None else "")))
+        return constant, write(self.is_)
 
     def print_fields(self, indent, out, mode, depth):
-        """Under `Recall` alone (§8): the definition on one line at depths 0
-        to 2, against no keyword, `(code_dt)` before it at depth 0 when the
-        authored `code_dt` is true; `english` at 0."""
-        if mode is RECALL and depth <= 2:
-            option = "(code_dt) " if depth == 0 and self.code_dt else ""
-            out.write(INDENT * indent + option + self._definition(print_name) + "\n")
-        if mode is RECALL and depth == 0:
-            out.write(INDENT * indent + self.english + "\n")
+        """§8, against no keyword, no line keyed: under `Recall` at depths 0
+        and 1, `(code_dt)` when the authored `code_dt` is true, the
+        definition on one line, and `english`; at a quickview's focus, the
+        constant without `is` and the term, and `english`."""
+        if mode is RECALL and depth > 1:
+            return False
+        constant, term = self._definition(print_name)
+        definition = f"{'(code_dt) ' if self.code_dt else ''}{constant} is {term}" if mode is RECALL else constant
+        for line in (definition, self.english):
+            out.write(INDENT * indent + line + "\n")
         return False
 
     def emit(self, indent, out):
@@ -182,5 +183,6 @@ class LiftDefinition(Proof_Obligation, Leaf):
         emit_lines(indent, out, text_line(self.english))
         write = self.enclosing(Theory).print_name
         command = f"{self.kind} (code_dt)" if self.with_code_dt else self.kind
-        emit_lines(indent, out, f"{command} {self._definition(write)} {self.proof_text()}")
+        constant, term = self._definition(write)
+        emit_lines(indent, out, f"{command} {constant} is {term} {self.proof_text()}")
         return indent

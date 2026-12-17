@@ -175,7 +175,7 @@ def test_the_field_check_refuses_as_section_4_says():
     for field, name in (("rep_function_name", "Rep_dlist"), ("rep_function_name", "Abs_x"), ("rep_function_name", " Abs_dlist"),
                         ("abs_function_name", "Abs_dlist"), ("abs_function_name", "Rep_y")):   # a given name like any other
         (p,) = insert(f, x, 0, [definition(**{field: name})])
-        assert p._definition(M.print_name)[1] == "morphisms " + " ".join(
+        assert p._definition(M.print_name)[2] == "morphisms " + " ".join(
             name.strip() if g == field else d for g, d in (("rep_function_name", "Rep_dlist"), ("abs_function_name", "Abs_dlist")))
         p.check_fields()
         run(locked(f, edit.delete(p)))
@@ -278,7 +278,7 @@ def test_a_definition_with_a_bad_field_is_stored_and_loads_as_it_was(tmp_path):
                              definition("blank", rep_function_name=" "))
     assert [(n.type_parameters, n.rep_function_name) for n in loaded] == [(n.type_parameters, n.rep_function_name) for n in nodes]
     assert loaded[1].rep_function_name == IsaTerm.from_agent("")
-    assert loaded[1]._definition(M.print_name)[1] == 'morphisms "" Abs_blank'
+    assert loaded[1]._definition(M.print_name)[2] == 'morphisms "" Abs_blank'
     messages = []
     for n in loaded:
         with pytest.raises(InvalidField) as e:
@@ -536,28 +536,35 @@ def test_the_mark_reads_one_of_eleven_ways_and_the_owing_line_stands_while_unver
 def test_print_fields_writes_the_definition_and_english_by_depth():
     f, x = forest(DLIST, ERRORABLE, POLY, definition("u", "UNIV", "All", type_parameters=()), ZERO_ONLY)
     p, q, t, u, z = x.sub_nodes
-    [one, failed, notice, refused_child, bad] = fenced_blocks(TD, "8.")
+    [one, failed, notice, refused_child, bad, unread] = fenced_blocks(TD, "8.")
+    at_p = M.Relative_Focus(frozenset({p}), 0)
 
     def fields(node, mode, depth):
         out = io.StringIO()
-        node.print_fields(0, out, mode, depth)
+        assert node.print_fields(0, out, mode, depth) is False                  # no line carries a key
         return out.getvalue().splitlines()
-    assert [fields(p, M.RECALL, d) for d in range(4)] == [one, one[:1], one[:1], []]
-    assert fields(p, M.OUT_FOCUS, 0) == [] and fields(p, M.Relative_Focus(frozenset({p}), 0), 0) == []
+    assert [fields(p, M.RECALL, d) for d in range(4)] == [one, one, [], []]
+    assert fields(p, at_p, 0) == [line.strip() for line in unread[1:3]]        # a focus: the type, not the set
+    assert [p.shows_every_field(mode, d) for mode, d in ((at_p, 0), *((M.RECALL, d) for d in range(4)))] == \
+        [False, True, True, False, False]
     p.lifting = True                                                     # not printed: not authored (§8)
     assert fields(p, M.RECALL, 0) == one
-    assert fields(q, M.RECALL, 1) == ['\'a errorable ("_⇩⊥" [21] 21) = "UNIV :: \'a option set"']       # no `morphisms` clause
-    # against no keyword, whatever the theory recorded: every name bare, the set and a sort quoted unless an identifier
+    assert fields(q, M.RECALL, 1)[:1] == ['\'a errorable ("_⇩⊥" [21] 21) = "UNIV :: \'a option set"']   # no `morphisms` clause
+    assert fields(q, M.Relative_Focus(frozenset({q}), 0), 0)[:1] == ['\'a errorable ("_⇩⊥" [21] 21)']
+    # against no keyword, whatever the theory recorded: every name bare, the set and a sort quoted unless one token
     for keywords in (None, frozenset(), frozenset({"dlist", "UNIV", "zero", "coeff", "list_of_dlist", "u"})):
         x.keywords = keywords
-        assert fields(t, M.RECALL, 1) == ['\'a poly = "{f :: nat ⇒ \'a::zero. ∀⇩∞ n. f n = 0}" morphisms coeff Abs_poly']
-        assert fields(z, M.RECALL, 1) == ['(\'a :: zero) zero_only = "{x :: \'a. x = 0}"']
-        assert fields(u, M.RECALL, 1) == ["u = UNIV"] and fields(p, M.RECALL, 1) == one[:1], keywords
+        assert fields(t, M.RECALL, 1)[:1] == ['\'a poly = "{f :: nat ⇒ \'a::zero. ∀⇩∞ n. f n = 0}" morphisms coeff Abs_poly']
+        assert fields(z, M.RECALL, 1)[:1] == ['(\'a :: zero) zero_only = "{x :: \'a. x = 0}"']
+        assert fields(u, M.RECALL, 1)[:1] == ["u = UNIV"] and fields(p, M.RECALL, 1) == one, keywords
     me = stand_ins.agent(f.conversation)
     for c in p.sub_nodes:
         with_proof(c, M.READY_CLEAN, PROVED, PASSED)
-    with_proof(p, M.READY_CLEAN, PROVED, BAD)                            # §8's last example whole, with its mark and children
+    with_proof(p, M.READY_CLEAN, PROVED, BAD)                            # §8's recall of a bad proof, with its mark and children
     assert f.render(p, M.RECALL, me).splitlines() == bad
+    with_proof(p, M.READY_CLEAN, PROVED, PASSED)                         # §8's focus, for an agent without the fields
+    other = stand_ins.agent(f.conversation, "a9f3c2d1e4b5", False)
+    assert f.render(p, at_p, other).splitlines() == unread
     with_proof(p, M.NOT_EVALUATED, NOT_STARTED)                          # back to a node no walk reached
     for c in p.sub_nodes:
         with_proof(c, M.NOT_EVALUATED, NOT_STARTED)
@@ -669,7 +676,7 @@ def test_the_two_spellings_are_kept_apart():
     assert (rows["rep_function_name"], rows["abs_function_name"]) == ("ρ", "α⇩1")
     out = io.StringIO()
     p.print_fields(0, out, M.RECALL, 1)
-    assert out.getvalue() == "('α :: linorder) t = \"{x :: 'α. x ≠ ε}\" morphisms ρ α⇩1\n"
+    assert out.getvalue() == "('α :: linorder) t = \"{x :: 'α. x ≠ ε}\" morphisms ρ α⇩1\nGreek\n"
     out = io.StringIO()
     p.lifting = False                                                   # recorded, as emission presupposes
     p.emit(0, out)
@@ -769,33 +776,33 @@ async def test_a_subtype_is_defined_lifting_set_up_and_the_block_closed(std_conv
         assert all(n.evaluation_status_beginning.messages == () for n in (dlist, poly, errorable, zero_only))
         assert [m.unicode for m in t2.evaluation_status_beginning.messages] == [LIFTING_NOTICE]
         assert t2.refuses_children() is True and dlist.refuses_children() is False
-        [one, _, notice, _, _] = fenced_blocks(TD, "8.")
+        [one, _, notice, _, _, _] = fenced_blocks(TD, "8.")
         construct_line = common.Proof_Job.short_construct_line()
         recalled = await session.call_tool("recall", {"node_id": "typedef_t2"})                 # §8's notice, no empty node's line
         lines = text_of(recalled).splitlines()
         assert not recalled.is_error and lines == [
             "- typedef_t2 (unverified definition, proof not started)", '  t2 = "UNIV :: nat set" morphisms domain Abs_t2',
             "  A copy of the naturals", *notice[3:5], "  " + OWING_LINE, "  " + construct_line], lines
-        recalled = await session.call_tool("recall", {"node_id": "theory_TAT_Std_A"})      # the nodes at depth 1: no `english`;
-        shown = text_of(recalled).splitlines()                                              # at depth 2 no owing line (PRINT §2)
+        recalled = await session.call_tool("recall", {"node_id": "theory_TAT_Std_A"})      # the nodes at depth 1 whole;
+        shown = text_of(recalled).splitlines()                                              # at depth 2 their lines (PRINT §2)
         expected = [                                                                # the theory's children under `declarations:`
             "- theory_TAT_Std_A (incomplete)", "  imports: Main", "  declarations:",   # (PRINT.md §2); a typedef writes no keyed line
-            "    - typedef_dlist (unverified definition, proof not started)", "      " + one[0], "      " + OWING_LINE, "      " + construct_line,
+            "    - typedef_dlist (unverified definition, proof not started)", *("      " + line for line in one),
+            "      " + OWING_LINE, "      " + construct_line,
             "      - lift_definition_dl_rev (unverified definition, proof not started)",
-            '        dl_rev :: "\'a dlist ⇒ \'a dlist" is rev',
             "      - lift_definition_dl_length (unverified definition, proof not started)",
-            '        dl_length :: "\'a dlist ⇒ nat" is length',
             "      - lemma_dl_length_rev (valid statement, proof not started)",
-            "        ⋀xs::'a dlist. dl_length (dl_rev xs) = dl_length xs",
             "    - typedef_poly (unverified definition, proof not started)",
-            '      \'a poly = "{f :: nat ⇒ \'a::zero. ∀⇩∞ n. f n = 0}" morphisms coeff Abs_poly', "      " + OWING_LINE, "      " + construct_line,
+            '      \'a poly = "{f :: nat ⇒ \'a::zero. ∀⇩∞ n. f n = 0}" morphisms coeff Abs_poly',
+            "      Polynomials, as their coefficient sequences", "      " + OWING_LINE, "      " + construct_line,
             "      " + M.EMPTY_NODE.format(id="typedef_poly"),                      # a block with no child, open to children
             "    - typedef_errorable (unverified definition, proof not started)",
-            '      \'a errorable ("_⇩⊥" [21] 21) = "UNIV :: \'a option set"', "      " + OWING_LINE, "      " + construct_line,
+            '      \'a errorable ("_⇩⊥" [21] 21) = "UNIV :: \'a option set"', "      A type with an error value added",
+            "      " + OWING_LINE, "      " + construct_line,
             "      " + M.EMPTY_NODE.format(id="typedef_errorable"),
             "    - typedef_t2 (unverified definition, proof not started)",          # refusing children: no header, no empty node's line
-            '      t2 = "UNIV :: nat set" morphisms domain Abs_t2', "      Notice:", "        " + LIFTING_NOTICE,
-            "      " + OWING_LINE, "      " + construct_line,
+            '      t2 = "UNIV :: nat set" morphisms domain Abs_t2', "      A copy of the naturals", "      Notice:",
+            "        " + LIFTING_NOTICE, "      " + OWING_LINE, "      " + construct_line,
             "    - typedef_zero_only (unverified definition, proof not started)"]
         assert not recalled.is_error and shown[:len(expected)] == expected, shown
         # a node hung into `t2`'s block: accepted at the edit, refused at its first own operation under `t2`'s full id
@@ -943,7 +950,7 @@ async def test_a_refused_definition_and_a_refused_admission_are_obstacles(std_co
         b, c = s.sub_nodes
         (bad,) = b.sub_nodes
         (g,) = c.sub_nodes
-        [_, failed, _, _, _] = fenced_blocks(TD, "8.")
+        [_, failed, _, _, _, _] = fenced_blocks(TD, "8.")
         assert isinstance(bad.evaluation_status_beginning, M.CannotEvaluate) and not await bad.goal_state.is_initialized()
         assert [m.unicode for m in bad.evaluation_status_beginning.messages] == ["\n".join(line.strip() for line in failed[4:6])]
         assert bad.lifting is None                                                            # nothing recorded (§1)

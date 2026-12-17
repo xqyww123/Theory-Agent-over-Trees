@@ -340,33 +340,36 @@ evaluated` otherwise; it owes nothing after its evaluation, so
 
 ## 8. What it prints
 
-`print_fields` (PRINT.md §3) writes the definition, and only under
-`Recall`; in every mode but the briefing the framework writes the
+`print_fields` (PRINT.md §3) writes the definition and `english`, under
+`Recall` at depths 0 and 1 and at a quickview's focus, once (PRINT.md
+§4); in every mode but the briefing the framework writes the
 evaluation's messages after it:
 
 | mode | `print_fields` writes |
 | --- | --- |
 | `Out_Focus` | not called |
 | `Briefing` | not called |
-| `Relative_Focus`, a focus | nothing |
-| `Recall`, depth 0 | the definition, `english` |
-| `Recall`, depth 1 and 2 | the definition |
-| `Recall`, depth 3 | nothing |
+| `Relative_Focus`, a focus | the definition, `english` |
+| `Recall`, depth 0 and 1 | the definition, `english` |
+| `Recall`, depth 2 and 3 | nothing |
+
+Wherever it writes, the node's line and what it writes hold every
+authored field: `shows_every_field` answers true there.
 
 The definition is one line per type: the type with its parameters and
 its syntax as emitted (§5), `=`, the constructors as emitted, joined by
 ` | `, every further type's line led by `and ` — assembled from the
 stored text, every piece through `print_name` against no keyword
 (SESSION_AND_THEORY §2): every name, an identifier, bare, a sort and
-an argument's type quoted unless an identifier, whatever keywords the
-theory recorded, without a round trip to Isabelle; `english` follows
-at depth 0 alone; no line carries a key. One private helper writes a
+an argument's type quoted unless one token Isabelle reads unquoted,
+whatever keywords the theory recorded, without a round trip to
+Isabelle; `english` follows; no line carries a key. One private helper writes a
 type's head and constructors, given the writer of each piece: the
 theory's `print_name` for emission, the module-level `print_name` here;
 emission and `print_fields` lay its lines out differently.
 
 ```
-'a list = Nil | Cons (hd: "'a") (tl: "'a list") (infixr "#" 65)
+'a list = Nil | Cons (hd: 'a) (tl: "'a list") (infixr "#" 65)
 Finite sequences
 ```
 
@@ -382,10 +385,19 @@ The evaluation's messages are the framework's to print (PRINT.md
 
 ```
 - datatype_stream (failed)
-  'a stream = SCons "'a" "'a stream"
+  'a stream = SCons 'a "'a stream"
   An infinite sequence
   Error:
     Cannot define empty datatype "stream"
+```
+
+The first example's node as a quickview's focus, for an agent whose
+context lacks its fields:
+
+```
+- datatype_list (complete)
+  'a list = Nil | Cons (hd: 'a) (tl: "'a list") (infixr "#" 65)
+  Finite sequences
 ```
 
 ## 9. Id properties

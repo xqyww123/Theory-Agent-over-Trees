@@ -605,7 +605,7 @@ def test_print_fields_is_called_under_recall_and_at_a_focus_whose_fields_the_age
     """PRINT.md §2's table and §4: never in the briefing, out of focus or
     on the path; at a focus while the agent's context lacks the node's
     fields, once, the key then set; under `Recall` at every depth whatever
-    the key, the key set at depths 0 to 2 alone; a cleared set brings the
+    the key, the key set at depths 0 and 1 alone; a cleared set brings the
     fields back; the set is each agent's."""
     f = new_forest()
     x = theory(session(f, "A"), "X", beginning=READY)
@@ -622,7 +622,7 @@ def test_print_fields_is_called_under_recall_and_at_a_focus_whose_fields_the_age
     assert [key(n) in me.seen for n in (s, t, u, w)] == [False, True, False, False]
     assert has_fields(render(f, f, focus(t))) == []                  # once
     assert has_fields(render(f, s, RECALL)) == ["section_S", "section_T", "section_U", "section_V"]
-    assert [key(n) in me.seen for n in (s, t, u, v)] == [True, True, True, False]   # V at depth 3
+    assert [key(n) in me.seen for n in (s, t, u, v)] == [True, True, False, False]  # U at depth 2, V at 3
     me.seen.clear()                                                  # the context replaced
     assert has_fields(render(f, f, focus(t))) == ["section_T"]
     assert has_fields(render(f, f, focus(t), to=other)) == ["section_T"]   # another agent's set
@@ -654,13 +654,13 @@ def test_a_quickviews_print_of_a_part_of_the_fields_shows_once_and_is_not_a_read
 
 
 def test_which_prints_hold_every_authored_field():
-    """PRINT.md §4: a class that says nothing answers for `Recall` above
-    the last printed depth alone; `Session` and `Theory` for a focus too."""
+    """PRINT.md §4: a class that says nothing answers for `Recall` at
+    depths 0 and 1 alone; `Session` and `Theory` for a focus too."""
     f, a, x, s, p = deep_forest()
     at = lambda node: [node.shows_every_field(mode, depth) for mode, depth in (   # noqa: E731
         (focus(node), 0), (RECALL, 0), (RECALL, 2), (RECALL, 3))]
-    assert at(p) == [False, True, True, False]
-    assert at(x) == [True, True, True, False]
+    assert at(p) == [False, True, False, False]
+    assert at(x) == [True, True, False, False]
     assert a.shows_every_field(focus(a), 0) and a.shows_every_field(RECALL, 1)
 
 
@@ -1224,6 +1224,8 @@ def test_the_caption_stands_between_the_id_and_the_mark_where_the_class_answers_
     assert line_of(render(f, f, focus(s)), "section_C") == plain      # beside the path
     assert line_of(render(f, f, BRIEFING), "section_C") == plain
     assert render(f, q, RECALL)[0] == "- lemma_Q (valid statement, proof not started)"    # `Node`'s None
+    c.caption_joiner = " for "                                        # the class's joiner
+    assert render(f, c, RECALL)[0] == "- section_C for heading C (incomplete)"
 
 
 # --- the line telling the agent to call `construct` (PRINT.md §2, §4) -------

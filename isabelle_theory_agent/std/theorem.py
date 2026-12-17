@@ -15,7 +15,8 @@ from ..model import INDENT, RECALL, Leaf, Theory, emit_lines
 from ..plugin import TAT_node
 from .common import Proof_Obligation, require_id_name, text_line
 from .statement import (
-    STATEMENT_DEFS, Any_Premise, Statement, Statement_RawAST, Structure_Premise, Variable, check_statement, statement_of)
+    STATEMENT_DEFS, Any_Premise, Statement, Statement_RawAST, Structure_Premise, Variable, check_statement, statement_of,
+    variables_text)
 
 KINDS = ("lemma", "theorem", "corollary", "proposition")   # the Isar commands Isabelle treats alike
 
@@ -85,13 +86,17 @@ class Theorem(Proof_Obligation, Leaf):
     # --- what it prints (§8)
 
     def print_fields(self, indent, out, mode, depth):
-        """Under `Recall` alone (§8): the proposition at depths 0 to 2,
-        `english` at 0 and 1."""
-        if mode is RECALL and depth <= 2:
-            out.write(INDENT * indent + self.statement.proposition() + "\n")
-        if mode is RECALL and depth <= 1:
-            out.write(INDENT * indent + self.statement.english + "\n")
+        """§8: the statement (`Statement.lines`) and `english`, under
+        `Recall` at depths 0 and 1 and at a quickview's focus."""
+        if mode is RECALL and depth > 1:
+            return False
+        for line in [*self.statement.lines(), self.statement.english]:
+            out.write(INDENT * indent + line + "\n")
         return False
+
+    def shows_every_field(self, mode, depth):
+        """§8: at a quickview's focus too."""
+        return mode is not RECALL or super().shows_every_field(mode, depth)
 
     # --- emission (§5)
 
@@ -120,8 +125,7 @@ def long_form(kind: str, name: str | IsaTerm, for_any: Sequence[Variable],
         return head + write(p.term)
     lines = [f"{kind} {write(name)}:"]
     if for_any:
-        lines.append("  fixes " + " and ".join(
-            write(v.name) + (f" :: {write(v.type)}" if v.type is not None else "") for v in for_any))
+        lines.append("  fixes " + variables_text(for_any, write))
     if premises:
         lines.append("  assumes " + " and ".join(premise(n, p) for n, p in premises))
     lines.append(f"  shows {write(conclusion)}")

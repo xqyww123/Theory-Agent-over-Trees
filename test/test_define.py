@@ -834,7 +834,7 @@ def test_the_two_spellings_are_kept_apart():
     rows = {}
     p.to_store(type("Rows", (), {"put": lambda self, k, v: rows.__setitem__(k, v)})())
     assert rows["constants"] == [{"name": "f", "type": "'α ⇒ 'α"}] and rows["equations"] == [eq("f n = n ⊕ ε", "n ≠ ε", n="'α")]
-    lines = ["f n = n ⊕ ε", '  if "n ≠ ε"', '  for n :: "\'α"']
+    lines = ["f n = n ⊕ ε", '  if "n ≠ ε"', "  for n :: 'α"]
     assert fields(p, M.RECALL, 1)[:4] == ["  f :: 'α ⇒ 'α", *("  " + line for line in lines)]
     assert p.construction_setup(TERMINATION)[0] == ("TAT.termination", (["f"], ["\n".join(lines)]))   # in `unicode`
     evaluated(p, "definition")

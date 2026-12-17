@@ -13,6 +13,7 @@ import re
 
 import jsoncomment
 import pytest
+import stand_ins
 
 import test_model as tm
 import test_session_theory as ts
@@ -287,18 +288,25 @@ def test_eval_opr_sends_the_definition_and_reads_the_messages(monkeypatch):
 def test_print_fields_writes_the_definition_and_english_by_depth():
     f, x = forest(definition(LIST), definition(EXPR, BEXP, english="Arithmetic and boolean expressions", type_parameters=()))
     p, q = x.sub_nodes
-    [one, two, failed] = fenced_blocks(DT, "8.")
+    [one, two, failed, unread] = fenced_blocks(DT, "8.")
+    at_p = M.Relative_Focus(frozenset({p}), 0)
 
     def fields(node, mode, depth):
         out = io.StringIO()
-        node.print_fields(0, out, mode, depth)
+        assert node.print_fields(0, out, mode, depth) is False                  # no line carries a key
         return out.getvalue().splitlines()
-    assert [fields(p, M.RECALL, d) for d in range(4)] == [one, one[:1], one[:1], []]
-    assert [fields(q, M.RECALL, d) for d in range(4)] == [two, two[:2], two[:2], []]
-    assert fields(p, M.OUT_FOCUS, 0) == [] and fields(p, M.Relative_Focus(frozenset({p}), 0), 0) == []
+    assert [fields(p, M.RECALL, d) for d in range(4)] == [one, one, [], []]
+    assert [fields(q, M.RECALL, d) for d in range(4)] == [two, two, [], []]
+    assert fields(p, at_p, 0) == one
+    assert [p.shows_every_field(mode, d) for mode, d in ((at_p, 0), *((M.RECALL, d) for d in range(4)))] == \
+        [True, True, True, False, False]
+    p._status = M.READY_CLEAN                                                   # the last example: the focus, once
+    me = stand_ins.agent(f.conversation)
+    assert f.render(p, at_p, me).splitlines() == unread
+    assert f.render(p, at_p, me).splitlines() == unread[:1]
     (r,) = insert(f, x, 2, [definition(STREAM, english="An infinite sequence")])
-    assert fields(r, M.RECALL, 0) == [line.strip() for line in failed[1:3]]      # §8's last example, under its node line
-    # against no keyword, whatever the theory recorded: every name bare, a sort and a type quoted unless an identifier
+    assert fields(r, M.RECALL, 0) == [line.strip() for line in failed[1:3]]      # §8's failed example, under its node line
+    # against no keyword, whatever the theory recorded: every name bare, a sort and a type quoted unless one token
     (t,) = insert(f, x, 3, [definition(
         {"type_name": "map", "syntax": {"form": "infixr", "symbol": "⇒", "priority": 60},
          "constructors": [{"name": "M", "arguments": [{"type": "nat"}, {"type": "'a ⇒ 'b"}], "syntax": {"form": "mixfix", "template": "⟨_, _⟩"}}]},
@@ -306,7 +314,7 @@ def test_print_fields_writes_the_definition_and_english_by_depth():
     line = ['(\'a :: linorder, \'b) map (infixr "⇒" 60) = M nat "\'a ⇒ \'b" ("⟨_, _⟩")']
     for keywords in (None, frozenset(), frozenset({"list", "Nil", "hd", "nat", "linorder", "map", "M"})):
         x.keywords = keywords
-        assert fields(t, M.RECALL, 1) == line and fields(p, M.RECALL, 1) == one[:1], keywords
+        assert fields(t, M.RECALL, 1)[:1] == line and fields(p, M.RECALL, 1) == one, keywords
 
 
 # --- emission (§5) ------------------------------------------------------------
@@ -380,7 +388,7 @@ def test_the_two_spellings_are_kept_apart():
         {"name": "C⇩1", "arguments": [{"type": "'α", "selector": "ε"}]}]}]
     out = io.StringIO()
     p.print_fields(0, out, M.RECALL, 1)
-    assert out.getvalue() == "('α :: linorder) t = C⇩1 (ε: \"'α\")\n"
+    assert out.getvalue() == "('α :: linorder) t = C⇩1 (ε: 'α)\nGreek\n"
     out = io.StringIO()
     p.emit(0, out)
     assert out.getvalue().splitlines()[1:] == ["datatype ('α :: linorder) t =", "    C⇩1 (ε: \"'α\")"]
@@ -438,20 +446,21 @@ async def test_a_definition_runs_and_a_refused_one_is_an_obstacle(std_conversati
             assert await node.resulting_state().is_initialized()
         assert len(a.sub_nodes) == 7
         assert isinstance(r._status, M.CannotEvaluate)
-        [one, two, failed] = fenced_blocks(DT, "8.")
+        [one, two, failed, _] = fenced_blocks(DT, "8.")
         assert r._status.messages[0].unicode == failed[4].strip(), r._status.messages
         assert isinstance(sort_broken._status, M.CannotEvaluate) and "linorder" in sort_broken._status.messages[0].unicode
-        recalled = await session.call_tool("recall", {"node_id": "theory_TAT_Std_A"})      # the nodes at depth 1: no `english`
+        recalled = await session.call_tool("recall", {"node_id": "theory_TAT_Std_A"})      # the nodes at depth 1 whole
         shown = text_of(recalled).splitlines()
-        assert not recalled.is_error and shown[1:16] == [
+        assert not recalled.is_error and shown[1:22] == [
             "  imports: Main", "  declarations:",
-            "    - datatype_list (complete)", "      " + one[0],
-            "    - datatype_expr_bexp (complete)", *("      " + line for line in two[:2]),
-            "    - datatype_either (complete)", '      (\'a, \'b) either (infixr "⊕" 60) = L "\'a" | R "\'b"',
-            "    - datatype_bot (complete)", '      (\'a :: linorder) bot ("_⇩⊥" [21] 21) = Bot | Val "\'a" ("«_»" [21] 21)',
-            "    - datatype_q (complete)", '      \'a q = N | Q "\'a ⇒ \'a q" (binder "QQ" 10)',
-            "    - codatatype_stream (complete)", "      " + failed[1].strip()], shown
-        assert shown[16] == "    - lemma_uses_the_syntax (valid statement, proof not started)", shown
+            "    - datatype_list (complete)", *("      " + line for line in one),
+            "    - datatype_expr_bexp (complete)", *("      " + line for line in two),
+            "    - datatype_either (complete)", '      (\'a, \'b) either (infixr "⊕" 60) = L \'a | R \'b', "      Sums",
+            "    - datatype_bot (complete)", '      (\'a :: linorder) bot ("_⇩⊥" [21] 21) = Bot | Val \'a ("«_»" [21] 21)',
+            "      Lifted",
+            "    - datatype_q (complete)", '      \'a q = N | Q "\'a ⇒ \'a q" (binder "QQ" 10)', "      Binders",
+            "    - codatatype_stream (complete)", "      " + failed[1].strip(), "      Streams"], shown
+        assert shown[22] == "    - lemma_uses_the_syntax (valid statement, proof not started)", shown
         recalled = await session.call_tool("recall", {"node_id": "datatype_stream"})       # §8's last example whole
         assert not recalled.is_error and text_of(recalled).splitlines() == failed, text_of(recalled)
     rendered = C.render(forest)

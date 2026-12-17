@@ -771,7 +771,7 @@ joined by `and`. Each equation is written in `Theorem`'s form (THEOREM.md
 §8): the equation bare on its first line; one level deeper `if` and its
 conditions, one a line, aligned, when it has any; then a line `for` and
 its `for_any` as `fixes_text` writes them, when it has any; every
-condition and type through `print_name`, quoted unless an identifier.
+condition and type through `print_name` (SESSION_AND_THEORY §2).
 The task's text shows an equation the same way (§7).
 Both stand one level deeper than everything else under the node's line;
 `english` follows at that level, then `auto_reduction: ` and `true` or

@@ -294,32 +294,35 @@ evaluated` otherwise; it owes nothing after its evaluation, so
 
 ## 8. What it prints
 
-`print_fields` (PRINT.md §3) writes the definition, and only under
-`Recall`; in every mode but the briefing the framework writes the
+`print_fields` (PRINT.md §3) writes the definition and `english`, under
+`Recall` at depths 0 and 1 and at a quickview's focus, once (PRINT.md
+§4); in every mode but the briefing the framework writes the
 evaluation's messages after it:
 
 | mode | `print_fields` writes |
 | --- | --- |
 | `Out_Focus` | not called |
 | `Briefing` | not called |
-| `Relative_Focus`, a focus | nothing |
-| `Recall`, depth 0 | the definition, `english` |
-| `Recall`, depth 1 and 2 | the definition |
-| `Recall`, depth 3 | nothing |
+| `Relative_Focus`, a focus | the definition, `english` |
+| `Recall`, depth 0 and 1 | the definition, `english` |
+| `Recall`, depth 2 and 3 | nothing |
+
+Wherever it writes, the node's line and what it writes hold every
+authored field: `shows_every_field` answers true there.
 
 The definition is one line: the type with its parameters as emitted
 (§5), `=`, `parent` and `+` when given, the fields as emitted, joined
 by one space — assembled from the stored text in the `unicode`
-spelling, every piece as `print_name` writes it against no keyword,
-every name bare, without a round trip to Isabelle; `english` follows
-at depth 0 alone; no line carries a key. One private helper writes the
+spelling, every piece as the module-level `print_name` writes it
+(SESSION_AND_THEORY §2), every name bare, without a round trip to
+Isabelle; `english` follows; no line carries a key. One private helper writes the
 type's head, its parent record and its fields, given the writer of each
 piece: the theory's `print_name` for emission, the module-level
 `print_name` here; emission and `print_fields` lay its lines out
 differently.
 
 ```
-'a point = xcoord :: "'a" ycoord :: "'a"
+'a point = xcoord :: 'a ycoord :: 'a
 A point in the plane
 ```
 
@@ -334,11 +337,20 @@ field whose type variable is no parameter of the record:
 
 ```
 - record_pair (failed)
-  'a pair = fst :: "'a" snd :: "'b"
+  'a pair = fst :: 'a snd :: 'b
   A pair of values
   Error:
     Extra free type variable(s) 'b
     Failed to define record "pair"
+```
+
+The first example's node as a quickview's focus, for an agent whose
+context lacks its fields:
+
+```
+- record_point (complete)
+  'a point = xcoord :: 'a ycoord :: 'a
+  A point in the plane
 ```
 
 ## 9. Id properties

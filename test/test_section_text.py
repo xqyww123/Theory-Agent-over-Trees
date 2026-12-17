@@ -287,7 +287,11 @@ def test_the_caption_and_print_fields_by_mode():
     assert all(fields(basics, mode, d) == (False, "") for mode in (M.RECALL, M.OUT_FOCUS, on) for d in range(4))
     assert [fields(intro, M.RECALL, d) for d in range(4)] == [
         (False, "  We start with the two lemmas every later proof uses.\n")] * 2 + [(False, "")] * 2
-    assert fields(intro, M.OUT_FOCUS, 0) == (False, "") and fields(intro, M.Relative_Focus(frozenset({intro}), 0), 0) == (False, "")
+    at_intro = M.Relative_Focus(frozenset({intro}), 0)
+    assert fields(intro, at_intro, 0) == fields(intro, M.RECALL, 0)            # a focus: the text too
+    assert [n.shows_every_field(mode, d) for n in (basics, intro)
+            for mode, d in ((on if n is basics else at_intro, 0), *((M.RECALL, d) for d in range(4)))] == \
+        [True, True, True, False, False] * 2
     (overview,) = insert(f, x, 1, [OVERVIEW])
     assert fields(overview, M.RECALL, 1) == (False, "  Insertion sort, and its correctness.\n  \n  Sortedness is @{const sorted} of the list library.\n")
     (trailing,) = insert(f, x, 2, [passage("trailing", "Ends with a line break.\n\n")])
@@ -295,7 +299,7 @@ def test_the_caption_and_print_fields_by_mode():
 
 
 def test_section_8_s_renderings():
-    [recall_heading, recall_theory, quickview, refused_heading] = fenced_blocks(DOC, "8.")
+    [recall_heading, recall_theory, quickview, refused_heading, unread_text] = fenced_blocks(DOC, "8.")
     f, x, basics, intro, rev_rev, lengths, rev_length = basics_forest()
     me = stand_ins.agent(f.conversation)
     assert f.render(basics, M.RECALL, me).splitlines() == recall_heading
@@ -309,7 +313,12 @@ def test_section_8_s_renderings():
     (s,) = f.sub_nodes
     (y,) = insert(f, s, 1, [theory("Y")])
     y.evaluation_status_beginning = y.evaluation_status_ending = M.READY_CLEAN
+    me.seen.update((n.identity, M.FIELDS) for n in sorting._tree_order())   # the edit's own (PRINT.md §4)
     assert f.render(f, M.Relative_Focus(frozenset({sorting}), -1), me).splitlines() == quickview
+    # the passage as a focus, for an agent without its fields: the text, once
+    other = stand_ins.agent(f.conversation, "a9f3c2d1e4b5", False)
+    assert f.render(intro, M.Relative_Focus(frozenset({intro}), 0), other).splitlines() == unread_text
+    assert f.render(intro, M.Relative_Focus(frozenset({intro}), 0), other).splitlines() == unread_text[:1]
     # a `section` under a `subsection`, refused: the `Error:` block, then the children under `declarations:`
     g = Forest_Under_Test(kinds=KINDS)
     insert(g, g, 0, [session("A", theory("X") | {"children": [
@@ -428,9 +437,9 @@ async def test_headings_and_passages_pass_the_state_through(std_conversation):
         recalled = await session.call_tool("recall", {"node_id": "section_Basics"})
         lines = text_of(recalled).splitlines()
         assert lines[0] == recall_heading[0] and lines[1:3] == recall_heading[1:3], lines
-        assert lines[3].startswith("  - lemma_rev_rev (valid statement, ") and lines[4:6] == recall_heading[4:6]
-        assert lines[6] == "    " + Proof_Job.short_construct_line()               # lemma_rev_rev not started
-        assert lines[7] == recall_heading[6] and lines[8].startswith("    - lemma_rev_length (valid statement, ")
+        assert lines[3].startswith("  - lemma_rev_rev (valid statement, ") and lines[4:7] == recall_heading[4:7]
+        assert lines[7] == "    " + Proof_Job.short_construct_line()               # lemma_rev_rev not started
+        assert lines[8] == recall_heading[7] and lines[9].startswith("    - lemma_rev_length (valid statement, ")
     rendered = C.render(forest)
     file = rendered.files[C.Path("TAT_Suite/TAT_Std_ST.thy")]
     [heading_text, passage_text] = fenced_blocks(DOC, "5.")

@@ -16,7 +16,7 @@ from typing import Annotated, Literal, TypedDict
 from Isabelle_RPC_Host.unicode import IsaTerm
 
 from .. import isabelle_driver
-from ..model import INDENT, NON_EMPTY, RECALL, emit_lines, status_of_errors
+from ..model import NON_EMPTY, RECALL, emit_lines, print_name, status_of_errors
 from ..plugin import TAT_node
 from .common import Lifting_Block, check_dotted_name, lifting_closing_text, normalised
 
@@ -139,12 +139,16 @@ class LiftingContext(Lifting_Block):
         ` and `, `begin`; the bundle's name bare (COMMON.md §6)."""
         return "context includes " + " and ".join(f"{t.unicode}.lifting" for t in self.types) + " begin"
 
-    def print_fields(self, indent, out, mode, depth):
-        """Under `Recall` alone, at depths 0 to 2 (§8): the beginning command,
-        which carries no key."""
-        if mode is RECALL and depth <= 2:
-            out.write(INDENT * indent + self._beginning_text() + "\n")
-        return False
+    caption_joiner = " for "
+
+    def caption(self, mode, depth):
+        """§8: the types, joined by ` and `, where the node is detailed."""
+        return " and ".join(print_name(t) for t in self.types) if self.detailed(mode, depth) else None
+
+    def shows_every_field(self, mode, depth):
+        """§8: the line holds every field where the types are on it, at a
+        quickview's focus too."""
+        return mode is not RECALL or super().shows_every_field(mode, depth)
 
     def emit_beginning(self, indent, out):
         """§5: the command; one empty line when the block has children — the

@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Literal, TypedDict
 
 from ..exceptions import InvalidField
-from ..model import READY_CLEAN, THEORY_CHILDREN_HEADER, StdBlock, emit_lines
+from ..model import READY_CLEAN, RECALL, THEORY_CHILDREN_HEADER, StdBlock, emit_lines
 from ..plugin import TAT_node
 from ..prose import document_cartouche
 from .common import normalised
@@ -92,6 +92,11 @@ class Section(StdBlock):
     def caption(self, mode, depth):
         """The title where the node is detailed (PRINT.md §1)."""
         return self.title if self.detailed(mode, depth) else None
+
+    def shows_every_field(self, mode, depth):
+        """§8: the line holds every field where the title is on it, at a
+        quickview's focus too."""
+        return mode is not RECALL or super().shows_every_field(mode, depth)
 
     def children_header(self):
         """§8: `Theory`'s phrase (SESSION_AND_THEORY §4)."""

@@ -158,7 +158,7 @@ class Record(Leaf, Type_Definition):
         """The head — the type's head by `type_head_text`, `=`, `parent` in
         its applied form and `+` when given — and the fields' texts, every
         piece through `write`: the theory's `print_name` for the file, the
-        module-level one under `recall`, where every name, an identifier,
+        module-level one for the agent, where every name, an identifier,
         comes out bare."""
         head = type_head_text(self.type_parameters, self.name, None, write) + " ="
         parent_type = self.parent_type()
@@ -167,14 +167,18 @@ class Record(Leaf, Type_Definition):
         return head, [f"{write(f.name)} :: {write(f.type)}" for f in self.fields]
 
     def print_fields(self, indent, out, mode, depth):
-        """Under `Recall` alone (§8): the definition, one line, at depths 0
-        to 2, against no keyword; `english` at 0."""
-        if mode is RECALL and depth <= 2:
-            head, fields = self._definition(print_name)
-            out.write(INDENT * indent + " ".join([head, *fields]) + "\n")
-        if mode is RECALL and depth == 0:
-            out.write(INDENT * indent + self.english + "\n")
+        """§8, under `Recall` at depths 0 and 1 and at a quickview's focus:
+        the definition, one line, against no keyword, and `english`."""
+        if mode is RECALL and depth > 1:
+            return False
+        head, fields = self._definition(print_name)
+        out.write(INDENT * indent + " ".join([head, *fields]) + "\n")
+        out.write(INDENT * indent + self.english + "\n")
         return False
+
+    def shows_every_field(self, mode, depth):
+        """§8: at a quickview's focus too."""
+        return mode is not RECALL or super().shows_every_field(mode, depth)
 
     def emit(self, indent, out):
         emit_lines(indent, out, text_line(self.english))

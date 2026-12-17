@@ -12,6 +12,7 @@ import re
 
 import jsoncomment
 import pytest
+import stand_ins
 
 import test_session_theory as ts
 from baselines import DOCS, fenced_blocks, fenced_lines
@@ -217,7 +218,7 @@ def test_eval_opr_sends_the_definition_and_reads_the_messages(monkeypatch):
     (x,) = s.sub_nodes
     p, q, r = x.sub_nodes
     calls = []
-    [*_, failed] = fenced_blocks(RD, "8.")
+    [_, _, failed, _] = fenced_blocks(RD, "8.")
     refusal = "\n".join(line.strip() for line in failed[4:])          # Isabelle's one message of two lines (§8)
 
     async def call(conversation, name, args):
@@ -245,25 +246,32 @@ def test_eval_opr_sends_the_definition_and_reads_the_messages(monkeypatch):
 def test_print_fields_writes_the_definition_and_english_by_depth():
     f, x = forest(definition(), CPOINT)
     p, q = x.sub_nodes
-    [one, two, failed] = fenced_blocks(RD, "8.")
+    [one, two, failed, unread] = fenced_blocks(RD, "8.")
+    at_p = M.Relative_Focus(frozenset({p}), 0)
 
     def fields(node, mode, depth):
         out = io.StringIO()
-        node.print_fields(0, out, mode, depth)
+        assert node.print_fields(0, out, mode, depth) is False                  # no line carries a key
         return out.getvalue().splitlines()
-    assert [fields(p, M.RECALL, d) for d in range(4)] == [one, one[:1], one[:1], []]
-    assert [fields(q, M.RECALL, d) for d in range(4)] == [two, two[:1], two[:1], []]
-    assert fields(p, M.OUT_FOCUS, 0) == [] and fields(p, M.Relative_Focus(frozenset({p}), 0), 0) == []
+    assert [fields(p, M.RECALL, d) for d in range(4)] == [one, one, [], []]
+    assert [fields(q, M.RECALL, d) for d in range(4)] == [two, two, [], []]
+    assert fields(p, at_p, 0) == one
+    assert [p.shows_every_field(mode, d) for mode, d in ((at_p, 0), *((M.RECALL, d) for d in range(4)))] == \
+        [True, True, True, False, False]
+    p._status = M.READY_CLEAN                                                   # the last example: the focus, once
+    me = stand_ins.agent(f.conversation)
+    assert f.render(p, at_p, me).splitlines() == unread
+    assert f.render(p, at_p, me).splitlines() == unread[:1]
     (r,) = insert(f, x, 2, [PAIR])
-    assert fields(r, M.RECALL, 0) == [line.strip() for line in failed[1:3]]      # §8's last example, under its node line
-    # against no keyword, whatever the theory recorded: every name bare, a sort and a type quoted unless an identifier
+    assert fields(r, M.RECALL, 0) == [line.strip() for line in failed[1:3]]      # §8's failed example, under its node line
+    # against no keyword, whatever the theory recorded: every name bare, a sort and a type quoted unless one token
     (t,) = insert(f, x, 3, [definition("entry", type_parameters=({"name": "'a", "sort": "linorder"}, {"name": "'b"}),
                                        fields=({"name": "key", "type": "'a"}, {"name": "value", "type": "'b list"}),
                                        english="Entries", parent="nat")])
-    line = ["('a :: linorder, 'b) entry = \"('a, 'b) nat\" + key :: \"'a\" value :: \"'b list\""]   # a bare parent, applied (§2)
+    line = ["('a :: linorder, 'b) entry = \"('a, 'b) nat\" + key :: 'a value :: \"'b list\""]   # a bare parent, applied (§2)
     for keywords in (None, frozenset(), frozenset({"point", "xcoord", "nat", "linorder", "entry", "key"})):
         x.keywords = keywords
-        assert fields(t, M.RECALL, 1) == line and fields(p, M.RECALL, 1) == one[:1], keywords
+        assert fields(t, M.RECALL, 1)[:1] == line and fields(p, M.RECALL, 1) == one, keywords
 
 
 # --- emission (§5) ------------------------------------------------------------
@@ -316,7 +324,7 @@ def test_the_two_spellings_are_kept_apart():
     assert rows["parent"] == "ε" and rows["fields"] == [{"name": "x⇩1", "type": "'α"}]      # as authored: bare
     out = io.StringIO()
     p.print_fields(0, out, M.RECALL, 1)
-    assert out.getvalue() == "('α :: linorder) t = \"'α ε\" + x⇩1 :: \"'α\"\n"
+    assert out.getvalue() == "('α :: linorder) t = \"'α ε\" + x⇩1 :: 'α\nGreek\n"
     out = io.StringIO()
     p.emit(0, out)
     assert out.getvalue().splitlines()[1:] == ["record ('α :: linorder) t = \"'α ε\" +", "  x⇩1 :: \"'α\""]

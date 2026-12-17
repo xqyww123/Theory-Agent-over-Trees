@@ -42,8 +42,9 @@ keyed line stands above them (PRINT.md §2); below depth 3
 nothing, not even lines.
 What each class writes at each depth is its own table: `Session` and
 `Theory` in node_classes/SESSION_AND_THEORY.md §4, `Theorem` in
-node_classes/THEOREM.md §8. Where a class shows the node's fields at
-depths 0 to 2, it shows every value an amend must resend (PRINT.md §3).
+node_classes/THEOREM.md §8. At depths 0 and 1 a class shows every value
+an amend must resend; at depths 2 and 3 the node's line stands alone
+(PRINT.md §3).
 
 With no id, `Forest.render` of the forest root in `Briefing` (PRINT.md
 §5), the **briefing** (ARCHITECTURE §1; the agent-facing text of §3
@@ -60,7 +61,7 @@ An evaluation's messages follow the framework's rule (PRINT.md §3, §4),
 holds, and at depths 2 and 3 only while the agent has not seen them. Every rendering records what
 it writes into the seen set, a `recall` included, so the quickview after
 a `recall` does not repeat a message the `recall` showed, nor the fields
-it showed at depths 0 to 2 (PRINT.md §4).
+it showed at depths 0 and 1 (PRINT.md §4).
 
 The forest root and the lone session render as PRINT.md §6: a `recall`
 of the whole forest with two or more sessions opens with `Sessions:`, no

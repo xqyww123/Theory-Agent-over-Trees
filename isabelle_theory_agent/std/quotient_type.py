@@ -192,29 +192,31 @@ class QuotientType(Beginning_Proof_Obligation, Lifting_Closing):
 
     # --- what it prints (§8) and emission (§5)
 
-    def _definition(self, write: Callable[[str | IsaTerm], str]) -> tuple[str, str | None]:
-        """The text after the command — the head by `type_head_text`, `=`,
-        the representation type, `/`, `partial:` when `partial`, and the
-        relation, each piece of text through `write` (the theory's
-        `print_name` for the file, the module-level one under `recall`) — and
-        beside it the `morphisms` clause by the shared writer, None when
-        neither function name was given."""
+    def _definition(self, write: Callable[[str | IsaTerm], str]) -> tuple[str, str, str | None]:
+        """The head by `type_head_text`; what follows its `=` — the
+        representation type, `/`, `partial:` when `partial`, and the
+        relation —; and the `morphisms` clause by the shared writer, None
+        when neither function name was given — each piece of text through
+        `write` (the theory's `print_name` for the file, the module-level
+        one for the agent)."""
         head = type_head_text(self.type_parameters, self.name, self.syntax, write)
-        parts = [head, "=", write(self.representation_type), "/"]
-        if self.partial:
-            parts.append("partial:")
-        parts.append(write(self.equiv_relation))
+        quotient = " ".join([write(self.representation_type), "/", *(["partial:"] if self.partial else []),
+                             write(self.equiv_relation)])
         morphisms = morphisms_clause(self.rep_function_name, self.abs_function_name, self.name, _DEFAULT_PREFIXES,
                                      write)
-        return " ".join(parts), morphisms
+        return head, quotient, morphisms
 
     def print_fields(self, indent, out, mode, depth):
-        """Under `Recall` alone (§8): the definition on one line at depths 0
-        to 2, against no keyword; `english` at 0; no line keyed."""
-        if mode is RECALL and depth <= 2:
-            out.write(INDENT * indent + " ".join(filter(None, self._definition(print_name))) + "\n")
-        if mode is RECALL and depth == 0:
-            out.write(INDENT * indent + self.english + "\n")
+        """§8, against no keyword, no line keyed: under `Recall` at depths 0
+        and 1, the definition on one line and `english`; at a quickview's
+        focus, the head and the `morphisms` clause without the relation,
+        and `english`."""
+        if mode is RECALL and depth > 1:
+            return False
+        head, quotient, morphisms = self._definition(print_name)
+        definition = f"{head} = {quotient}" if mode is RECALL else head
+        for line in (" ".join(filter(None, (definition, morphisms))), self.english):
+            out.write(INDENT * indent + line + "\n")
         return False
 
     def emit_beginning(self, indent, out):
@@ -223,8 +225,8 @@ class QuotientType(Beginning_Proof_Obligation, Lifting_Closing):
         — the framework writes the empty lines between siblings."""
         emit_lines(indent, out, text_line(self.english))
         write = self.enclosing(Theory).print_name
-        definition, morphisms = self._definition(write)
-        lines = [f"{self.kind} {definition}"]
+        head, quotient, morphisms = self._definition(write)
+        lines = [f"{self.kind} {head} = {quotient}"]
         if morphisms is not None:
             lines.append(f"  {morphisms}")
         lines.append(f"  {self.proof_text()}")

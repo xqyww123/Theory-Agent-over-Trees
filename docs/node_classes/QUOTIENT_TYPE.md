@@ -592,21 +592,21 @@ and, when the agent refuted it, its refutation sentence,
 
 ## 8. What it prints
 
-`print_fields` (PRINT.md §3) writes the definition, and only under
-`Recall`; in every mode but the briefing the framework writes the two
-operations' messages after it, then the owing line while the definition is
-unverified (§7), then the line telling the agent to call `construct`
-while the construction is not started, then the failure blocks, then
-the children (PRINT.md §2):
+`print_fields` (PRINT.md §3) writes the definition and `english` under
+`Recall` at depths 0 and 1, and the type and `english` at a quickview's
+focus, once (PRINT.md §4); in every mode but the briefing the framework
+writes the two operations' messages after it, then the owing line while
+the definition is unverified (§7), then the line telling the agent to
+call `construct` while the construction is not started, then the
+failure blocks, then the children (PRINT.md §2):
 
 | mode | `print_fields` writes |
 | --- | --- |
 | `Out_Focus` | not called |
 | `Briefing` | not called |
-| `Relative_Focus`, a focus | nothing |
-| `Recall`, depth 0 | the definition, `english` |
-| `Recall`, depth 1 and 2 | the definition |
-| `Recall`, depth 3 | nothing |
+| `Relative_Focus`, a focus | the type, `english` |
+| `Recall`, depth 0 and 1 | the definition, `english` |
+| `Recall`, depth 2 and 3 | nothing |
 
 The definition is one line: the type with its parameters and its
 syntax as emitted (§5), `=`, the representation type, `/`, `partial:`
@@ -614,11 +614,15 @@ when `partial`, the relation, and `morphisms` with the two names when
 either was given — assembled from the stored text, every piece through
 `print_name` against no keyword (SESSION_AND_THEORY §2): every name, an
 identifier, bare, the representation type and the relation quoted
-unless an identifier, whatever keywords the theory recorded, without a
-round trip
-to Isabelle; `english` follows at depth 0 alone; no line carries a key.
-The line is the private helper's that writes the emitted text (§5),
-given the module-level `print_name`.
+unless one token Isabelle reads unquoted, whatever keywords the theory
+recorded, without a round trip to Isabelle; `english` follows; no line
+carries a key. The pieces are the private helper's that writes the
+emitted text (§5), given the module-level `print_name`. At a focus the
+line is the type with its parameters and its syntax, then `morphisms`
+with the two names when either was given — what the node defines —; the
+representation type and the relation are left out, so
+`shows_every_field` answers true under `Recall` at depths 0 and 1
+alone.
 The children are the framework's to print, in the mode PRINT.md §2's
 table gives them: directly under what was written, or one level deeper
 under `lifting context:` — the children header `Lifting_Block`
@@ -645,8 +649,10 @@ free variable:
   lifting context:
     - lift_definition_fempty (not evaluated, proof not started)
       fempty :: "'a fset" is "[]"
+      The empty finite set
     - lift_definition_fmember (not evaluated, proof not started)
       fmember :: "'a ⇒ 'a fset ⇒ bool" is "λx xs. x ∈ set xs"
+      Membership
 ```
 
 A node under `recall` whose definition went through, its proof found,
@@ -661,8 +667,10 @@ and whose ending was refused:
   lifting context:
     - lift_definition_fempty (valid definition)
       fempty :: "'a fset" is "[]"
+      The empty finite set
     - lift_definition_fmember (valid definition)
       fmember :: "'a ⇒ 'a fset ⇒ bool" is "λx xs. x ∈ set xs"
+      Membership
 ```
 
 The owing line and the jobs' blocks are `Proof_Obligation`'s (COMMON.md
@@ -676,8 +684,22 @@ The owing line and the jobs' blocks are `Proof_Obligation`'s (COMMON.md
   The proof no longer holds.
   - lift_definition_fempty (valid definition)
     fempty :: "'a fset" is "[]"
+    The empty finite set
   - lift_definition_fmember (valid definition)
     fmember :: "'a ⇒ 'a fset ⇒ bool" is "λx xs. x ∈ set xs"
+    Membership
+```
+
+The node as a quickview's focus at depth 0, its definition and its
+proof standing, for an agent whose context lacks its fields — its
+children, beside the focus, as lines:
+
+```
+- quotient_type_fset (valid definition)
+  'a fset morphisms list_of_fset fset_of_list
+  Finite sets, as lists up to order and repetition
+  - lift_definition_fempty (valid definition)
+  - lift_definition_fmember (valid definition)
 ```
 
 ## 9. Id properties

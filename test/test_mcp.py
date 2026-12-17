@@ -642,8 +642,7 @@ def test_an_amend_asks_the_callers_context_to_hold_the_nodes_fields():
     """PRINT.md §4, D4 of the plan: refused while the caller has not seen
     the node's current fields — after a compaction, after another agent's
     amend, seen only as a line —, passing after a `recall` of the node or
-    of an ancestor two levels up, and for a node the caller added or
-    amended itself."""
+    of its parent, and for a node the caller added or amended itself."""
     f, thy, sec, c, tools, me, other = fielded()
     a_id = "t_a"
     amend = lambda caller, target: call(tools["edit"], caller, action="amend", target_id=target,   # noqa: E731
@@ -654,9 +653,11 @@ def test_an_amend_asks_the_callers_context_to_hold_the_nodes_fields():
             amend(caller, target)
         assert e.value.id == target
     refused_for(me, "t_c")                                        # a new conversation: nothing seen
-    call(tools["recall"], me, node_id="block_Theory")             # c a child, a a grandchild: both shown
+    call(tools["recall"], me, node_id="block_Theory")             # c a child, shown; a a grandchild, a line
     amend(me, "t_c")
     amend(me, "t_c")                                              # its own amend: still its context
+    refused_for(me, a_id)
+    call(tools["recall"], me, node_id="block_Section")            # a a child
     amend(me, a_id)
     me.seen.clear()                                               # a compaction
     refused_for(me, "t_c")
@@ -666,9 +667,9 @@ def test_an_amend_asks_the_callers_context_to_hold_the_nodes_fields():
     call(tools["recall"], other, node_id="t_c")
     amend(me, "t_c")                                              # `me` amends after `other` saw it
     refused_for(other, "t_c")
-    call(tools["recall"], other, node_id="Sessions")              # a at depth 3: a line alone; c at 2
+    call(tools["recall"], other, node_id="Sessions")              # c at depth 2, a at depth 3: lines alone
+    refused_for(other, "t_c")
     refused_for(other, a_id)
-    amend(me, "t_c")
     call(tools["evaluate_to"], other, node_id="block_Theory")     # c in `Out_Focus`
     refused_for(other, "t_c")
     call(tools["edit"], other, action="append", target_id="block_Theory", constructs=[t("z")], evaluate=False)

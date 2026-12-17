@@ -178,12 +178,13 @@ def test_the_emitted_text_is_section_5_s():
 
 def test_the_for_clause_and_the_proposition_are_section_5_s():
     V, term = statement.Variable, IsaTerm.from_agent
+    write = forest()[1].print_name                                     # the theory's writer, as emission passes it
     untyped = [V(term(n), None) for n in "xyz"]
-    assert concept.for_text(untyped, M.print_name) == "for x y z"
-    assert concept.for_text([V(term("x"), None), V(term("y"), term("'a")), V(term("z"), None)], M.print_name) == \
+    assert concept.for_text(untyped, write) == "for x y z"
+    assert concept.for_text([V(term("x"), None), V(term("y"), term("'a")), V(term("z"), None)], write) == \
         "for x and y :: \"'a\" and z"
-    assert concept.for_text([V(term("y"), term("'a"))], M.print_name) == "for y :: \"'a\""
-    assert concept.for_text([], M.print_name) == ""
+    assert concept.for_text([V(term("y"), term("'a"))], write) == "for y :: \"'a\""
+    assert concept.for_text([], write) == ""
     s = statement.statement_of({"english": "e", "for_any": [{"name": "x"}, {"name": "G", "type": "'a group"}],
                                 "premises": [{"structure": "G", "concept": "'a group"},
                                              {"structure": "\\<S>", "concept": "'a ordered_group"},

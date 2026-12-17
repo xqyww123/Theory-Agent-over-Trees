@@ -415,30 +415,34 @@ nodes not evaluated while its beginning is not evaluated.
 
 ## 8. What it prints
 
-`print_fields` (PRINT.md §3) writes the beginning command, and only
-under `Recall`; in every mode but the briefing the framework writes the
-two operations' messages after it, then the children (PRINT.md §2):
+A `LiftingContext` writes its types on its line and no field under it:
+the **caption** of PRINT.md §1, the types joined by ` and `, each as
+`print_name` writes it (SESSION_AND_THEORY §2), after the id and ` for `,
+the class's `caption_joiner`, before the mark — where the node is
+detailed (PRINT.md's `detailed`: a focus, or `Recall` at depths 0 and
+1), the id alone elsewhere. In every mode but the briefing the framework
+writes the two operations' messages under the line, then the children
+(PRINT.md §2):
 
-| mode | `print_fields` writes |
+| mode | `caption` |
 | --- | --- |
-| `Out_Focus` | not called |
-| `Briefing` | not called |
-| `Relative_Focus`, a focus | nothing |
-| `Recall`, depth 0 to 2 | the beginning command |
-| `Recall`, depth 3 | nothing |
+| `Out_Focus` | nothing |
+| `Briefing` | nothing |
+| `Relative_Focus`, on the path | nothing |
+| `Relative_Focus`, a focus | the types |
+| `Recall`, depth 0 and 1 | the types |
+| `Recall`, depth 2 and 3 | nothing |
 
-The beginning command is one line, the text §5 emits — `context
-includes`, the bundles joined by ` and `, `begin` — assembled from the
-stored text by the one private helper of lifting_context.py that §5's
-line uses too; no line carries a key. The children are the framework's
-to print, in the mode PRINT.md §2's table gives them: directly under
-what was written, or one level deeper under `lifting context:` — the
-children header `Lifting_Block` answers
-(COMMON.md §6) — when a message block stands above them; a block with
-none shows the empty node's line.
+Its `print_fields` writes nothing and answers false; where the types are
+on the line, the line holds every field, and `shows_every_field` answers
+true there, at a focus too. The children are the framework's to print,
+in the mode PRINT.md §2's table gives them: directly under the line, or
+one level deeper under `lifting context:` — the children header
+`Lifting_Block` answers (COMMON.md §6) — when a message block stands
+above them; a block with none shows the empty node's line.
 
 ```
-context includes fset.lifting begin
+- lifting_context_fset_size for fset and dlist (complete)
 ```
 
 The evaluation's messages are the framework's to print (PRINT.md
@@ -447,13 +451,13 @@ under `recall` whose beginning was refused, `fset` having no Lifting
 setup where the block stands:
 
 ```
-- lifting_context_fset_size (failed)
-  context includes fset.lifting begin
+- lifting_context_fset_size for fset (failed)
   Error:
     There is no lifting of `fset` to open here.
   lifting context:
     - lift_definition_fcard (not evaluated, proof not started)
       fcard :: "'a fset ⇒ nat" is "λxs. card (set xs)"
+      The number of elements of a finite set
     - lemma_fcard_fempty (not evaluated, proof not started)
       fcard fempty = 0
       The empty finite set has no element
@@ -463,13 +467,13 @@ A node under `recall` whose beginning went through and whose ending was
 refused:
 
 ```
-- lifting_context_fset_size (failed)
-  context includes fset.lifting begin
+- lifting_context_fset_size for fset (failed)
   Error:
     Interrupt
   lifting context:
     - lift_definition_fcard (valid definition)
       fcard :: "'a fset ⇒ nat" is "λxs. card (set xs)"
+      The number of elements of a finite set
     - lemma_fcard_fempty (valid statement, proven)
       fcard fempty = 0
       The empty finite set has no element

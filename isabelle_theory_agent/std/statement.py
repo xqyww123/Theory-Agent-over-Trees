@@ -6,7 +6,7 @@ node keeps of one, with its reader, which judges nothing, and its check
 under the field's path — `statement` for a `Theorem`, `assumes[i].statement`
 for a concept's axiom, `inductive_rules[i].statement` for an `Inductive`'s
 rule —; the names a lemma gives the premises of the second form; the
-proposition `recall` prints; and the text of a command's item with its
+statement as the agent reads it; and the text of a command's item with its
 premises and variables, an `Inductive`'s rule or a `Define`'s equation."""
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from typing import Any, NotRequired, TypedDict
 
 from Isabelle_RPC_Host.unicode import IsaTerm, is_identifier
 
-from ..model import JSON_Schema
+from ..model import JSON_Schema, print_name
 from .common import (
     TERM_DESCRIPTION, TYPE_DESCRIPTION, Variable_With_Syntax, check_identifier, check_structure_marks, concept_predicate,
     fixes_text, normalised)
@@ -61,9 +61,6 @@ STATEMENT_DEFS: dict[str, JSON_Schema] = {
         "additionalProperties": False,
     },
 }
-
-_RULE_SYMBOLS = ("⋀", "⟹", "\\<And>", "\\<Longrightarrow>")   # what a part is parenthesised for (THEOREM.md §8)
-
 
 class Variable_RawAST(TypedDict):
     name: str
@@ -139,8 +136,8 @@ class Structure_Premise:
         return IsaTerm.from_agent(f"{self.predicate()} ({self.structure.unicode} :: {self.concept.unicode})")
 
     def marked(self) -> str:
-        """The proposition with the mark after it, as a lemma's, an axiom's
-        and a rule's proposition print it (THEOREM.md §8)."""
+        """The proposition with the mark after it, as an axiom's
+        proposition prints it (CONCEPT.md §8)."""
         return f"{self.proposition().unicode} ⟦structure⟧"
 
     def image(self) -> dict[str, Any]:
@@ -199,18 +196,20 @@ class Statement:
                  for n, p in zip(self.premise_names(), self.premises)],
                 self.conclusion.ascii)
 
-    def proposition(self) -> str:
-        """The whole statement in Isabelle's meta form (THEOREM.md §8): one
-        `⋀` per variable, `::T` when typed, one `⟹` per premise, names
-        dropped, a premise of the second form with its mark, a part holding
-        `⋀` or `⟹` itself in parentheses."""
-        def part(term: IsaTerm) -> str:
-            text = term.unicode
-            return f"({text})" if any(s in text for s in _RULE_SYMBOLS) else text
-        binders = "".join(f"⋀{v.name.unicode}{'::' + v.type.unicode if v.type is not None else ''}. "
-                          for v in self.for_any)
-        premises = [p.marked() if isinstance(p, Structure_Premise) else part(p.term) for p in self.premises]
-        return binders + " ⟹ ".join([*premises, part(self.conclusion)])
+    def lines(self) -> list[str]:
+        """The statement as the agent reads it (THEOREM.md §8): the
+        conclusion alone, as written; `if` and the premises, one a line,
+        aligned, each after its written name, a premise of the second form
+        its proposition and `⟦structure⟧`; one `for` line, the variables
+        joined by `and`; every premise, name and type through
+        `print_name`; no `if` without premises, no `for` without
+        variables."""
+        def premise(p: Any_Premise) -> str:
+            head = f"{print_name(p.name)}: " if p.name is not None else ""
+            if isinstance(p, Structure_Premise):
+                return f"{head}{print_name(p.proposition())} ⟦structure⟧"
+            return head + print_name(p.term)
+        return if_for_lines(self.conclusion.unicode, [premise(p) for p in self.premises], self.for_any, print_name)
 
     def image(self) -> dict[str, Any]:
         """The store's row, in the `unicode` spelling (THEOREM.md §2)."""
@@ -247,14 +246,28 @@ def variables_of(raw: Sequence[Variable_RawAST]) -> tuple[Variable, ...]:
     return tuple(variables)
 
 
+def variables_text(variables: Sequence[Variable], write: Callable[[str | IsaTerm], str]) -> str:
+    """The variables as `fixes_text` writes them: joined by `and`, a typed
+    one `x :: <type>`."""
+    return fixes_text([Variable_With_Syntax(v.name, v.type, None) for v in variables], write)
+
+
 def if_for_text(proposition: str, premises: Sequence[str], variables: Sequence[Variable],
                 write: Callable[[str | IsaTerm], str], joiner: str) -> str:
     """A command's item that states its premises and its variables:
     `<proposition> if <premises> for <variables>`, the proposition and the
     premises as given, `if` and `for` each when there are any."""
-    fixes = [Variable_With_Syntax(v.name, v.type, None) for v in variables]
     return " ".join(filter(None, (proposition, "if " + joiner.join(premises) if premises else "",
-                                  "for " + fixes_text(fixes, write) if fixes else "")))
+                                  "for " + variables_text(variables, write) if variables else "")))
+
+
+def if_for_lines(proposition: str, premises: Sequence[str], variables: Sequence[Variable],
+                 write: Callable[[str | IsaTerm], str]) -> list[str]:
+    """`if_for_text`'s item on lines (THEOREM.md §8): the proposition; `if`
+    and the premises, one a line, aligned; one `for` line.  A caller
+    listing several items indents the lines after the first."""
+    return [proposition, *(("if " if i == 0 else "   ") + p for i, p in enumerate(premises)),
+            *(["for " + variables_text(variables, write)] if variables else [])]
 
 
 def check_variables(variables: Sequence[Variable], path: str) -> None:

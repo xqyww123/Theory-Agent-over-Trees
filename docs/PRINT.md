@@ -21,10 +21,10 @@ PrintMode = Out_Focus | Briefing | Relative_Focus | Recall
 
 def print(self, indent: int, out: TextIO, mode: PrintMode, depth: int) -> None         # the framework's: the line, print_fields, the messages, the owing line, the line telling the agent to call `construct`, the jobs' blocks, the children header, the children, the summary
 def print_fields(self, indent: int, out: TextIO, mode: PrintMode, depth: int) -> bool  # the class's: its fields, answering whether it wrote a keyed line (§2); nothing and false by default
-def shows_every_field(self, mode: PrintMode, depth: int) -> bool                       # the class's: whether the node's line and what print_fields writes under it hold every field an amend must resend (§3, §4); by default under Recall at depths 0 to 2 alone
+def shows_every_field(self, mode: PrintMode, depth: int) -> bool                       # the class's: whether the node's line and what print_fields writes under it hold every field an amend must resend (§3, §4); by default under Recall at depths 0 and 1 alone
 def children_header(self) -> str | None                                                # the class's: the phrase over its children where a keyed line stands above them (§2); None by default
 def mark(self, mode: PrintMode, depth: int) -> str                                     # the framework's default (§1); a class may override
-def caption(self, mode: PrintMode, depth: int) -> str | None                           # the class's: a short text on the line, after the id and a colon, before the mark (§1); None by default
+def caption(self, mode: PrintMode, depth: int) -> str | None                           # the class's: a short text on the line, after the id and the class's caption_joiner, before the mark (§1); None by default
 def owing_line(self) -> str | None                                                     # the class's: one sentence on what the node owes, under the line where detailed (§2); None by default
 def detailed(self, mode: PrintMode, depth: int) -> bool                                # a helper: true for a focus and for Recall below depth 2
 ```
@@ -44,9 +44,11 @@ A node's first line is `- <id> (<mark>)`: the id in its shortest form
 framework's tags after it inside the parentheses (CONSTRUCT_INTERACTION
 §6); no node's line is bare. A class may put a **caption** on the line,
 a short text `caption(mode, depth)` answers — `None` on `Node` —, which
-the framework writes after the id and a colon, before the mark: `-
-<id>: <caption> (<mark>)`. `Section` answers its title where the node
-is detailed (node_classes/SECTION_AND_TEXT.md §8). The lone session's
+the framework writes after the id and the class's `caption_joiner`, `: `
+on `Node`, before the mark: `- <id>: <caption> (<mark>)`. `Section`
+answers its title where the node is detailed
+(node_classes/SECTION_AND_TEXT.md §8); `LiftingContext`, joining with
+` for `, its types (node_classes/LIFTING_CONTEXT.md §8). The lone session's
 line carries no dash, and the forest root writes no line of its own:
 `Sessions:` is a header (§6).
 
@@ -226,22 +228,19 @@ under the theory's children header:
 
 A class writes its fields in `print_fields`, one per line, and answers
 whether a line it wrote is keyed (§2). The framework calls it in two
-places (§2's table). Under `Recall` the class chooses by the depth what
-to write: everything at the depths its own document names, a short form
-or nothing deeper. Where it shows the node's fields at depths 0 to 2, it
-shows every value an amend must resend, an amend rebuilding the node
-from the construct alone (MCP_SPECIFICATION §3.1); at depth 0 it always
-shows them, since the refusal of an amend tells the agent to `recall`
-the node. At a quickview's focus whose
+places (§2's table). Under `Recall` it writes at depths 0 and 1 every
+value an amend must resend, an amend rebuilding the node from the
+construct alone (MCP_SPECIFICATION §3.1) — the refusal of an amend tells
+the agent to `recall` the node —, and nothing at depths 2 and 3, where
+the node's line stands alone. At a quickview's focus whose
 fields are not in the agent's context, it writes what it chooses to show
 there once, in a layout of its own: all its authored fields, a part of
 them, or nothing. The class tells the two apart by `mode is RECALL`.
 `shows_every_field(mode, depth)`, the class's too, answers whether the
 node's line and what `print_fields` writes under it hold every authored
 field an amend must resend, which decides whether the agent may amend
-the node (§4). On `Node` it answers true under `Recall` at depths 0 to 2
-and false elsewhere; `Session` and `Theory` answer true at a focus too.
-A class that shows no fields at depth 1 or 2 answers false there.
+the node (§4). On `Node` it answers true under `Recall` at depths 0 and
+1 and false elsewhere; `Session` and `Theory` answer true at a focus too.
 What `Session` and `Theory` write
 is node_classes/SESSION_AND_THEORY.md §4, what `Theorem` writes
 node_classes/THEOREM.md §8.
@@ -280,10 +279,10 @@ str | None]`, reached through the forest (MODULE_STRUCTURE §4.1): after
 writing the thing it adds a key of its own choosing, and before writing
 it checks; `Conversation.forget(key)` removes a key from every agent's
 set. With a key that holds the text itself, a text the agent has not
-been shown yet is shown. A class can so show a part of its mark once; `mark` is
-answered before `print_fields` is called, and `_shows_fields(mode)`
-tells it whether the node's fields are about to be written under the
-line. The framework keys each own operation's messages (§3)
+been shown yet is shown. A class can so show a part of its mark once;
+`mark` and `caption` are answered before `print_fields` is called, and
+`_shows_fields(mode)` tells them whether the node's fields are about to
+be written under the line. The framework keys each own operation's messages (§3)
 `(identity, "beginning")` and `(identity, "ending")` on a nesting node
 and `(identity, None)` on a leaf. An `Error:` shows again after every
 run. A `Notice:` shows again only when it differs from what the
@@ -329,8 +328,8 @@ An amend's commit removes the node's keys first, as the identity passes
 to the replacement. No evaluation or job touches the fields' key or the
 quickview's: they never change a node's authored fields. An `amend` of a node whose key the caller lacks
 is refused before anything is built, `FieldsNotSeen` (EXCEPTIONS.md §3):
-the agent calls `recall` on the node, or on its parent or grandparent
-where the class shows every field there, and amends again. The check sees what the agent had received when the
+the agent calls `recall` on the node, or on its parent, and amends
+again. The check sees what the agent had received when the
 amend runs, not when it wrote the amend: a `recall` of the node sent in
 the same model turn as the amend satisfies it.
 
@@ -381,10 +380,11 @@ included. The agent then reads the briefing itself, `recall` with no id
   after its context was replaced (CONSTRUCT_INTERACTION §8).
 - `recall` with no id is the briefing above. `recall` with an id is
   `Forest.render` of the recalled node in `Recall` (MCP_SPECIFICATION
-  §1.1): the node and its children with everything their classes write when detailed, the
-  grandchildren with their short form, the level below them with what
-  their classes write at depth 3 and, under an `incomplete` nesting node
-  there, the summary of §2, and nothing deeper.
+  §1.1): the node and its children with every field (§3) and everything
+  written where a node is detailed, the grandchildren and the level below
+  them with their lines and the messages the agent has not seen, under an
+  `incomplete` nesting node at depth 3 the summary of §2, and nothing
+  deeper.
 
 ## 6. The forest root
 
@@ -463,4 +463,5 @@ here to fix the block's place.
 `Theorem`'s are node_classes/THEOREM.md §7 and §8, `Define`'s
 node_classes/DEFINE.md §7 and §8, `Inductive`'s node_classes/INDUCTIVE.md
 §7 and §8; `Section`'s caption and `Text`'s text are
-node_classes/SECTION_AND_TEXT.md §8.
+node_classes/SECTION_AND_TEXT.md §8, `LiftingContext`'s caption
+node_classes/LIFTING_CONTEXT.md §8.

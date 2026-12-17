@@ -46,9 +46,9 @@ The owner, 2026-12-13:
      included, once, and the record is set; with the record, it prints
      none.
   3. Nothing is printed for a node in `Out_Focus`.
-  4. `recall` always prints every value an amend must resend, wherever
-     it shows a node's fields: the recalled node, its children, and the
-     grandchildren's short form.
+  4. `recall` prints every value an amend must resend at depths 0 and 1,
+     the recalled node and its children; at depths 2 and 3 a node's line
+     stands alone (the owner's rule G5, CLASS_FIELDS_PLAN.md §1).
 
 - D4 (proposed by the review; the owner, 2026-12-14: 「D4 赞同」). An
   `amend` is refused, before anything is built, when the calling agent
@@ -146,10 +146,9 @@ The owner, 2026-12-13:
   whose authored fields are not in the agent's context and whose
   quickview print the agent has not seen, and the class prints what it
   chooses of its authored fields (D3.2, D5).
-- Under `Recall` it prints as now, never consulting the key (PRINT.md
-  §4: the seen set never abridges a rendering the agent asked for), and
-  where it shows the node's fields at depths 0 to 2 its lines include
-  every value an amend must resend (D3.4).
+- Under `Recall` it never consults the key (PRINT.md §4: the seen set
+  never abridges a rendering the agent asked for); at depths 0 and 1 its
+  lines include every value an amend must resend (D3.4).
 - The operations' messages are still written in every mode but the
   briefing, whether or not `print_fields` is called.
 
@@ -166,7 +165,7 @@ at depth 1 and `Theory`'s at depths 1 and 2 (D3.4).
 - `Node.shows_every_field(mode, depth) -> bool`, the class's: whether
   the node's line and what `print_fields` writes under it hold every
   authored field an amend must resend. By default true under `Recall` at
-  depths 0 to 2 (D3.4) and false at a quickview's focus; `Session` and
+  depths 0 and 1 (D3.4) and false at a quickview's focus; `Session` and
   `Theory` answer true at a focus too. At `Recall`'s depth 0 every class
   answers true: the refusal sends the agent there.
 - After `print_fields`, `Node.print` sets `(identity, "fields")` where
@@ -219,11 +218,10 @@ at depth 1 and `Theory`'s at depths 1 and 2 (D3.4).
   - The given-up call: an `evaluate_to` whose client gives up; the next
     quickview prints the fields and the messages again.
   - D4: an amend after a compaction is refused; after a `recall` of
-    the node, its parent or its grandparent it passes; a retry without a
-    `recall` is refused; agent A's amend after B's of the same node is
-    refused; consecutive amends, and an amend of a node the agent
-    appended, pass; a node seen only at depth 3 or in `Out_Focus` is
-    refused.
+    the node or its parent it passes; a retry without a `recall` is
+    refused; agent A's amend after B's of the same node is refused;
+    consecutive amends, and an amend of a node the agent appended, pass;
+    a node seen only at depth 2 or 3 or in `Out_Focus` is refused.
 
 ## 4. Handed to the plugin classes' sessions, once this plan is cleared
 
@@ -232,13 +230,5 @@ the wording, what its `print_fields` prints, once, for a quickview focus
 whose fields are not seen, in the class's own layout; where that and
 the node's line hold every authored field an amend must resend, it
 overrides `shows_every_field` to say so (§2.5). It also makes its
-`recall` depths 0 to 2 show every value an amend must resend (D3.4), or,
-at a depth 1 or 2 where it shows no fields, answers false. Known gaps: `Define`
-(`auto_reduction`), `Theorem` (premise names), `LiftDefinition`
-(`code_dt`), `Inductive` (a rule's `for_any` entries), `Section`
-(`title`), `Text` (its text, written only at depths 0 and 1), every
-class's `english` beyond depth 0. Their documents' §8 lead sentences,
-which say the messages are written "wherever `print_fields` is called",
-become "in every mode but the briefing", and their tables' `Out_Focus`
-row becomes "not called"; the framework's commit may fix these, since
-they state a framework fact.
+`recall` depths 0 and 1 show every value an amend must resend and
+depths 2 and 3 its line alone (D3.4).

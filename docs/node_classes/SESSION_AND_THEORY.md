@@ -212,24 +212,27 @@ names the holder). Whether an import exists is reported by `begin_theory`
 at evaluation, which also records `import_sessions` and `keywords`.
 
 A piece of Isabelle text — a name, a term, a type, a sort, a
-proposition — is written by one rule, in the `unicode` spelling: bare
-when its `ascii` spelling is an identifier
+proposition — is written in the `unicode` spelling, bare or quoted as
+Isabelle's string token. The theory's `print_name(text)` writes the
+tree's file: bare when its `ascii` spelling is an identifier
 (`Isabelle_RPC_Host.unicode.is_identifier`) that is not among the
-keywords, and quoted otherwise — the rule of Isabelle's own
-`Token.print_name` for an identifier: `lemma open:` is refused by
-Isabelle, so `lemma "open":`, `fixes "for"`; `UNIV` bare, `"{xs.
-distinct xs}"`, `"'a ⇒ 'b"`, `"0"`, `"List.list"` and `"0.5"` quoted. A
-keyword as a name is no failure: Isabelle accepts it quoted at every
-use. The theory's `print_name(text)` writes the tree's file by the
-rule, against the theory's `keywords`, quoting through the always-quoted
-writer, which translates the formal comments inside the text and writes
-a string token (COMPILATION.md §3). The file takes its `\<name>` form
-from the compile's conversion (COMPILATION.md §2).
+theory's `keywords` — the rule of Isabelle's own `Token.print_name` for
+an identifier: `lemma open:` is refused by Isabelle, so `lemma "open":`,
+`fixes "for"`; `UNIV` bare, `"{xs. distinct xs}"`, `"'a ⇒ 'b"`, `"0"`,
+`"List.list"` and `"0.5"` quoted. A keyword as a name is no failure:
+Isabelle accepts it quoted at every use. It quotes through the
+always-quoted writer, which translates the formal comments inside the
+text and writes a string token (COMPILATION.md §3). The file takes its
+`\<name>` form from the compile's conversion (COMPILATION.md §2).
 The module-level `print_name(text)` writes `recall`, read by the agent,
-and every message, against no keyword, quoting with `string_token`: every
-name, an identifier, is bare there, a formal comment shown as written,
-and which other pieces a class writes through it its own document's §8
-says. While
+and every message: bare when its `ascii` spelling is one token of a kind
+Isabelle's `Parse.embedded` reads unquoted, as `Token.explode` cuts it
+against no keyword (`is_embedded_token`) — an identifier, a long
+identifier, a symbolic identifier, a schematic variable, a type
+variable, a natural number: `List.list`, `'a`, `≤`, `0` bare,
+`"0.5"`, `"'a ⇒ 'b"` quoted —, quoting with `string_token`, a formal
+comment shown as written. Which pieces a class writes through it its own
+document's §8 says. While
 `keywords` is `None`, no keyword is known. `Theory.can_emit` is the
 framework's default and `keywords` known: a tree whose keyword table
 is `None` is not written (COMPILATION.md §3, §4). A node of a plugin

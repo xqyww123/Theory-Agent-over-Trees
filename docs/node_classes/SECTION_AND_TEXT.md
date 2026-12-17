@@ -365,15 +365,15 @@ refused.
 ## 8. What it prints
 
 A `Section` writes its title on its line and no field under it; a
-`Text` writes its text under its line, under `Recall` alone (PRINT.md
-§2, §3):
+`Text` writes its text under its line, under `Recall` at depths 0 and 1
+and at a quickview's focus, once (PRINT.md §2–§4):
 
 | mode | `Section`: `caption` | `Text`: `print_fields` writes |
 | --- | --- | --- |
 | `Out_Focus` | nothing | not called |
 | `Briefing` | nothing | not called |
 | `Relative_Focus`, on the path | nothing | — |
-| `Relative_Focus`, a focus | the title | nothing |
+| `Relative_Focus`, a focus | the title | the text |
 | `Recall`, depth 0 and 1 | the title | the text |
 | `Recall`, depth 2 and 3 | nothing | nothing |
 
@@ -382,32 +382,36 @@ on the node's line after its id and a colon, before the mark; `Section`
 answers it where the node is detailed (PRINT.md's `detailed`: a focus,
 or `Recall` at depth 0 and 1), `None` elsewhere, so the briefing and
 the lines beside a focus show the id alone. Its `print_fields` writes
-nothing and answers false; its children header is `declarations`
+nothing and answers false; where the title is on the line, the line
+holds every field, and `shows_every_field` answers true there, at a
+focus too. Its children header is `declarations`
 (PRINT.md §2), the word `Theory` answers, since the children of both
 are the declarations under them: the children stand one level deeper
 under `declarations:` when a message block stands above them — the
 beginning's refusal —, directly under the line otherwise. A `Text`'s
 `print_fields` writes the text, every line at the fields' indent, as
 stored but for its trailing line breaks, which it drops; no key; and
-answers false.
+answers false; `shows_every_field` answers true wherever it writes.
 
 A `recall` of the heading of §2 — its passage, its lemma and its
-subsection at depth 1, the subsection's lemma at depth 2:
+subsection at depth 1, the subsection's lemma at depth 2, its line
+alone:
 
 ```
 - section_Basics: Basic lemmas about reversal (incomplete)
   - text_intro (complete)
     We start with the two lemmas every later proof uses.
   - lemma_rev_rev (valid statement, proven)
-    ⋀xs::'a list. rev (rev xs) = xs
+    rev (rev xs) = xs
+    for xs :: "'a list"
     Reversing twice gives the list back
   - subsection_Lengths: Length is preserved (incomplete)
     - lemma_rev_length (valid statement, proof not started)
-      ⋀xs::'a list. length (rev xs) = length xs
 ```
 
-A `recall` of its theory — the heading at depth 1, the subsection at
-depth 2, where neither its title nor the passage's text is written:
+A `recall` of its theory — the heading at depth 1, its children at
+depth 2, where nothing is written under a line, nor the subsection's
+title on its line:
 
 ```
 - theory_X (incomplete)
@@ -416,14 +420,14 @@ depth 2, where neither its title nor the passage's text is written:
     - section_Basics: Basic lemmas about reversal (incomplete)
       - text_intro (complete)
       - lemma_rev_rev (valid statement, proven)
-        ⋀xs::'a list. rev (rev xs) = xs
       - subsection_Lengths (incomplete)
         - lemma_rev_length (valid statement, proof not started)
 ```
 
 The quickview after an `edit` that appended a heading with a passage
 and a subsection to `theory_X` — the new nodes are focuses to the
-bottom, the heading before them and the other theory are lines beside
+bottom, their fields in the agent's context, which wrote them (PRINT.md
+§4); the heading before them and the other theory are lines beside
 them:
 
 ```
@@ -448,8 +452,17 @@ under a `subsection_Lengths` that stands directly under `theory_X`: the
     A `section` cannot stand under `session_A.theory_X.subsection_Lengths`. Use a lower level, or move it out.
   declarations:
     - lemma_rev_length (not evaluated, proof not started)
-      ⋀xs::'a list. length (rev xs) = length xs
+      length (rev xs) = length xs
+      for xs :: "'a list"
       Reversal keeps the length
+```
+
+The passage as a quickview's focus, for an agent whose context lacks
+its fields:
+
+```
+- text_intro (complete)
+  We start with the two lemmas every later proof uses.
 ```
 
 ## 9. Id properties

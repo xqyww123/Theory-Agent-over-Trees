@@ -321,25 +321,32 @@ def test_the_jobs_sentences_name_the_term():
 def test_print_fields_writes_the_definition_and_english_by_depth():
     f, x = forest(DL_REV, DL_CONS, DL_TL_OPT)
     p, q, r = x.sub_nodes
-    [cons, tl_opt, failed, bad] = fenced_blocks(LD, "8.")
+    [cons, tl_opt, failed, bad, unread] = fenced_blocks(LD, "8.")
     [_, _, _, sentences, _] = fenced_blocks(LD, "6.")
+    at_q, at_r = M.Relative_Focus(frozenset({q}), 0), M.Relative_Focus(frozenset({r}), 0)
 
     def fields(node, mode, depth):
         out = io.StringIO()
-        node.print_fields(0, out, mode, depth)
+        assert node.print_fields(0, out, mode, depth) is False                  # no line carries a key
         return out.getvalue().splitlines()
-    assert [fields(q, M.RECALL, d) for d in range(4)] == [cons, cons[:1], cons[:1], []]
-    assert fields(q, M.OUT_FOCUS, 0) == [] and fields(q, M.Relative_Focus(frozenset({q}), 0), 0) == []
-    # `(code_dt)` at depth 0 alone, from the authored field: the recorded one is not printed
-    bare = tl_opt[0].removeprefix("(code_dt) ")
-    assert [fields(r, M.RECALL, d) for d in range(4)] == [tl_opt, [bare], [bare], []]
+    assert [fields(q, M.RECALL, d) for d in range(4)] == [cons, cons, [], []]
+    # `(code_dt)` from the authored field: the recorded one is not printed
+    assert [fields(r, M.RECALL, d) for d in range(4)] == [tl_opt, tl_opt, [], []]
     q.with_code_dt = True
     assert fields(q, M.RECALL, 0) == cons
-    # against no keyword, whatever the theory recorded: the name bare, the type and the term quoted unless an identifier
+    # at a focus, the constant and `english`, without the term and `(code_dt)`: not every field
+    assert fields(r, at_r, 0) == [tl_opt[0].removeprefix("(code_dt) ").split(" is ")[0], tl_opt[1]]
+    assert [q.shows_every_field(mode, d) for mode, d in ((at_q, 0), *((M.RECALL, d) for d in range(4)))] == \
+        [False, True, True, False, False]
+    # against no keyword, whatever the theory recorded: the name bare, the type and the term quoted unless one token
     for keywords in (None, frozenset(), frozenset({"dl_rev", "rev", "dl_cons"})):
         x.keywords = keywords
-        assert fields(p, M.RECALL, 1) == ['dl_rev :: "\'a dlist ⇒ \'a dlist" is rev'] and fields(q, M.RECALL, 1) == cons[:1], keywords
+        assert fields(p, M.RECALL, 1)[:1] == ['dl_rev :: "\'a dlist ⇒ \'a dlist" is rev'] and fields(q, M.RECALL, 1) == cons, keywords
     me = stand_ins.agent(f.conversation)
+    with_proof(q, M.READY_CLEAN, PROVED, PASSED)                                            # §8's focus, once
+    assert f.render(q, at_q, me).splitlines() == unread
+    assert f.render(q, at_q, me).splitlines() == unread[:1]
+    with_proof(q, M.NOT_EVALUATED, NOT_STARTED)
     with_proof(p, M.CannotEvaluate((IsaTerm.from_agent(sentences[0]),)), NOT_STARTED)      # §8's `Error:` example whole
     assert f.render(p, M.RECALL, me).splitlines() == failed
     with_proof(p, M.READY_CLEAN, PROVED, BAD)                                               # §8's last example whole
@@ -409,7 +416,7 @@ def test_the_two_spellings_are_kept_apart():
     assert rows["syntax"] == {"form": "infix", "symbol": "∈⇩d", "priority": 50}
     out = io.StringIO()
     p.print_fields(0, out, M.RECALL, 1)
-    assert out.getvalue() == 'dl_mem :: "\'α ⇒ \'α dlist ⇒ bool" (infix "∈⇩d" 50) is "λx xs. x ∈ set xs"\n'
+    assert out.getvalue() == 'dl_mem :: "\'α ⇒ \'α dlist ⇒ bool" (infix "∈⇩d" 50) is "λx xs. x ∈ set xs"\nMembership\n'
     out = io.StringIO()
     p.with_code_dt = False
     p.emit(0, out)
@@ -473,25 +480,21 @@ async def test_a_function_is_lifted_the_option_tried_and_a_proof_constructed(std
         (pair,) = with_dlist.sub_nodes
         assert isinstance(pair, LiftDefinition) and isinstance(pair._status, M.Ready) and pair._status.messages == ()
         assert (pair.code_dt, pair.with_code_dt) == (True, False)          # the trial refused: the option dropped, nothing said
-        [cons_block, tl_opt_block, _, _] = fenced_blocks(LD, "8.")
+        [_, tl_opt_block, _, _, _] = fenced_blocks(LD, "8.")
         recalled = await session.call_tool("recall", {"node_id": "lift_definition_dl_tl_opt"})      # §8's second block
         lines = text_of(recalled).splitlines()
         assert not recalled.is_error and lines == [
             "- lift_definition_dl_tl_opt (unverified definition, proof not started)", *("  " + line for line in tl_opt_block),
             "  " + OWING_LINE, "  " + common.Proof_Job.short_construct_line()], lines
-        recalled = await session.call_tool("recall", {"node_id": "theory_X"})       # the nodes at depth 2: no `english`, no option,
+        recalled = await session.call_tool("recall", {"node_id": "theory_X"})       # the nodes at depth 2: their lines alone,
         shown = text_of(recalled).splitlines()                                       # no owing line (PRINT §2)
-        assert not recalled.is_error and shown[6:18] == [
+        assert not recalled.is_error and shown[7:14] == [
             "      " + common.Proof_Job.short_construct_line(),
             "      - lift_definition_dl_rev (unverified definition, proof not started)",
-            '        dl_rev :: "\'a dlist ⇒ \'a dlist" is rev',
-            "      - lift_definition_dl_cons (unverified definition, proof not started)", "        " + cons_block[0],
+            "      - lift_definition_dl_cons (unverified definition, proof not started)",
             "      - lift_definition_dl_tl_opt (unverified definition, proof not started)",
-            "        " + tl_opt_block[0].removeprefix("(code_dt) "),
             "      - lift_definition_dl_length (unverified definition, proof not started)",
-            '        dl_length :: "\'a dlist ⇒ nat" is length',
             "      - lift_definition_dl_wrap (unverified definition, proof not started)",
-            '        dl_wrap :: "\'a dlist ⇒ \'a dlist dlist" is "λxs. [xs]"',
             "    - lemma_uses_the_definitions (valid statement, proof not started)"], shown
         # the theory rendered as §5 shows, with `sorry`, and its body read back whole under what it imports
         rendered = C.render(forest)

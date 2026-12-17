@@ -253,10 +253,11 @@ lift_definition dl_length :: "'a dlist ⇒ nat" is length by aoa
 - The `syntax`, when given, after the type and before `is`, in
   parentheses as Isabelle writes it, by the plugin's `mixfix_text`
   (COMMON.md §4): `(infixr "##" 65)`, `(binder "⨆" 10)`, `("⟨_⟩")`.
-- `is`, then the term through `print_name`. The name, `::`, the type,
-  the syntax, `is` and the term are written by one private helper of
-  lift_definition.py, which §8's line uses too, given the writer of each
-  piece: here the theory's `print_name`.
+- `is`, then the term through `print_name`. The constant — the name,
+  `::`, the type, the syntax — and the term are written by one private
+  helper of lift_definition.py, which §8's lines use too, given the
+  writer of each piece: here the theory's `print_name`; `is` stands
+  between them.
 - The terminal proof, `by aoa` or `sorry`, after the term on the same
   line, is `Proof_Obligation`'s `proof_text()` (COMMON.md §3); the `aoa`
   method's import is the plugin's (PLUGIN_SYSTEM §1; SESSION_AND_THEORY
@@ -599,29 +600,32 @@ and, when the agent refuted it, its refutation sentence,
 
 ## 8. What it prints
 
-`print_fields` (PRINT.md §3) writes the definition, and only under
-`Recall`; in every mode but the briefing the framework writes the
-evaluation's messages after it:
+`print_fields` (PRINT.md §3) writes the definition and `english` under
+`Recall` at depths 0 and 1, and the constant and `english` at a
+quickview's focus, once (PRINT.md §4); in every mode but the briefing
+the framework writes the evaluation's messages after it:
 
 | mode | `print_fields` writes |
 | --- | --- |
 | `Out_Focus` | not called |
 | `Briefing` | not called |
-| `Relative_Focus`, a focus | nothing |
-| `Recall`, depth 0 | the definition with `(code_dt)` before it when the authored `code_dt` is true, `english` |
-| `Recall`, depth 1 and 2 | the definition |
-| `Recall`, depth 3 | nothing |
+| `Relative_Focus`, a focus | the constant, `english` |
+| `Recall`, depth 0 and 1 | the definition with `(code_dt)` before it when the authored `code_dt` is true, `english` |
+| `Recall`, depth 2 and 3 | nothing |
 
-The definition is one line: the name, `::`, the type, the syntax as
-emitted (§5) when given, `is` and the term — assembled from the stored
-text, every piece through `print_name` against no keyword
-(SESSION_AND_THEORY §2): the name, an identifier, bare, the type and
-the term quoted unless an identifier, whatever keywords the theory
-recorded, without a round trip to Isabelle; `english` follows at depth
-0 alone; no line carries a key. The line is §5's private helper's,
-given the module-level `print_name`. At depth 0 the line begins with `(code_dt)` when
-the authored `code_dt` is true, what the agent wrote; the recorded
-`with_code_dt` is not printed.
+The definition is one line: the constant — the name, `::`, the type,
+the syntax as emitted (§5) when given —, `is` and the term — assembled
+from the stored text, every piece through `print_name` against no
+keyword (SESSION_AND_THEORY §2): the name, an identifier, bare, the type
+and the term quoted unless one token Isabelle reads unquoted, whatever
+keywords the theory recorded, without a round trip to Isabelle;
+`english` follows; no line carries a key. The constant and the term are
+§5's private helper's, given the module-level `print_name`. Under
+`Recall` the line begins with `(code_dt)` when the authored `code_dt` is
+true, what the agent wrote; the recorded `with_code_dt` is not printed.
+At a focus the line is the constant alone, what the node defines; the
+term and `code_dt` are left out, so `shows_every_field` answers true
+under `Recall` at depths 0 and 1 alone.
 
 ```
 dl_cons :: "'a ⇒ 'a dlist ⇒ 'a dlist" (infixr "##" 65) is "λx xs. if x ∈ set xs then xs else x # xs"
@@ -656,6 +660,15 @@ The jobs' blocks are `Proof_Obligation`'s (COMMON.md §3); a node under
   Reversal of a list without repetition
   The definition is unverified until the term is proven to respect the representation.
   The proof no longer holds.
+```
+
+The first example's node as a quickview's focus, for an agent whose
+context lacks its fields:
+
+```
+- lift_definition_dl_cons (valid definition)
+  dl_cons :: "'a ⇒ 'a dlist ⇒ 'a dlist" (infixr "##" 65)
+  Insertion at the front, unless the element is already there
 ```
 
 ## 9. Id properties

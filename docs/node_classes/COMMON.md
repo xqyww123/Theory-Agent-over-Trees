@@ -595,7 +595,7 @@ judges nothing — `statement_of(raw)` normalises a construct's `english`
 on top of it —; its check `check_statement(statement, path)` under the
 field's path, `statement` for a `Theorem`, `assumes[i].statement` for a
 concept's axiom, `inductive_rules[i].statement` for an inductive rule;
-and the proposition `Theorem` prints under `recall`.
+and the lines the agent reads a statement in (`Statement.lines`).
 Beside it, `variables_of(raw)` reads a `for_any` list into `Variable`s,
 each name and type normalised, and judges nothing, and
 `check_variables(variables, path)` judges the `Variable`s — each name by

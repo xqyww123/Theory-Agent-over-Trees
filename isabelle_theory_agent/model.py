@@ -18,7 +18,7 @@ import re
 import stat
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Container, Coroutine, Iterator, Mapping, Sequence
+from collections.abc import Callable, Coroutine, Iterator, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -331,22 +331,40 @@ def string_token(text: str) -> str:
 
 def print_name(text: str | IsaTerm) -> str:
     """A piece of Isabelle text — a name, a term, a type, a sort — as
-    `recall` and every message write it (SESSION_AND_THEORY §2): the bare
-    rule against no keyword, quoted as Isabelle's string token, in the
-    `unicode` spelling; a `str` is the text's `ascii`.  A tree's file is
-    written by its theory's `print_name`."""
-    return _print_name(text, (), lambda t: string_token(t.unicode))
-
-
-def _print_name(text: str | IsaTerm, keywords: Container[str], quoted: Callable[[IsaTerm], str]) -> str:
-    """The bare rule (SESSION_AND_THEORY §2): `text` bare, in the `unicode`
-    spelling, when its `ascii` is an Isabelle identifier not in
-    `keywords`, through `quoted` otherwise; a `str` is the text's
-    `ascii`.  It decides on the authored text: an identifier holds no
-    comment symbol and no cartouche mark."""
+    `recall` and every message write it (SESSION_AND_THEORY §2), in the
+    `unicode` spelling: bare when its `ascii` is one token `Parse.embedded`
+    reads unquoted (`is_embedded_token`), Isabelle's string token
+    otherwise; a `str` is the text's `ascii`.  A tree's file is written by
+    its theory's `print_name`."""
     if isinstance(text, str):
         text = IsaTerm.from_isabelle(text)
-    return text.unicode if is_identifier(text.ascii) and text.ascii not in keywords else quoted(text)
+    return text.unicode if is_embedded_token(text.ascii) else string_token(text.unicode)
+
+
+_SYMBOLIC_CHARS = frozenset("!#$%&*+-/<=>?@^_|~")   # `Symbol.is_symbolic_char`
+
+
+def is_embedded_token(ascii: str) -> bool:
+    """`ascii` one token of a kind Isabelle's `Parse.embedded` reads
+    unquoted, as `Token.explode` cuts it against no keyword (token.ML,
+    lexicon.ML): an identifier, a long identifier (`List.list`), a symbolic
+    identifier (`+`, `\\<le>`), a schematic variable (`?x`, `?x.1`), a type
+    variable (`'a`, `?'a`), a natural number."""
+    def indexed(text: str) -> bool:     # `Lexicon.scan_id_nat`
+        name, dot, index = text.partition(".")
+        return is_identifier(name) and (not dot or index.isascii() and index.isdigit())
+
+    def symbolic(symbol: str) -> bool:  # `Symbol.is_symbolic`, less the comment symbol, a comment's start
+        return (symbol.startswith("\\<") and symbol.endswith(">") and not symbol.startswith("\\<^")
+                and symbol not in ("\\<open>", "\\<close>", "\\<comment>"))
+    symbols = symbol_explode(ascii)
+    return (all(map(is_identifier, ascii.split(".")))
+            or ascii[:2] == "?'" and indexed(ascii[2:])
+            or ascii[:1] == "?" and indexed(ascii[1:])
+            or ascii[:1] == "'" and is_identifier(ascii[1:])
+            or ascii.isascii() and ascii.isdigit()
+            or len(symbols) == 1 and symbolic(symbols[0])
+            or bool(symbols) and all(s in _SYMBOLIC_CHARS for s in symbols))
 
 
 def _always_quoted(text: str | IsaTerm) -> str:
@@ -439,6 +457,9 @@ class Node(ABC):
     # unless the class names its beginning: a class that declares nothing has
     # jobs depending on every operation.
     job_operation: ClassVar[Any]
+
+    # What joins the id and the caption on the node's line (PRINT.md §1).
+    caption_joiner: ClassVar[str] = ": "
 
     @classmethod
     async def gen(cls, config: NodeConfig, raw: Any) -> Self:
@@ -958,8 +979,9 @@ class Node(ABC):
     # may say more in `mark`.
 
     def print(self, indent: int, out: TextIO, mode: PrintMode, depth: int) -> None:
-        """The line at `indent` — the id, the caption after a colon, the mark
-        and the framework's tags inside the parentheses — then
+        """The line at `indent` — the id, the caption after the class's
+        `caption_joiner`, the mark and the framework's tags inside the
+        parentheses — then
         `print_fields` where `_shows_fields` says so, the
         messages, the owing line, the line telling the agent to call
         `construct`, the failure blocks, the children — one
@@ -974,7 +996,7 @@ class Node(ABC):
         mark = self.mark(mode, depth)
         caption = self.caption(mode, depth)
         inside = [part for part in (mark, *self._tags(forest.agent)) if part]
-        line = (forest.id_of(self) + (f": {caption}" if caption else "")
+        line = (forest.id_of(self) + (self.caption_joiner + caption if caption else "")
                 + (f" ({', '.join(inside)})" if inside else ""))
         alone = self.parent is forest and len(forest.sub_nodes) == 1 and depth >= 1
         out.write(INDENT * indent + ("" if alone else "- ") + line + "\n")
@@ -1146,10 +1168,10 @@ class Node(ABC):
 
     def print_fields(self, indent: int, out: TextIO, mode: PrintMode, depth: int) -> bool:
         """The class's: its fields, one per line at `indent` — under
-        `Recall`, chosen by depth; otherwise at a quickview's focus whose
-        fields the agent has not seen, what the class chooses to show
-        there once; whether a line it wrote is keyed, a `key: value`
-        (PRINT.md §2, §3).  The framework calls it only there
+        `Recall`, every field an amend must resend at depths 0 and 1,
+        nothing deeper; otherwise at a quickview's focus whose fields the
+        agent has not seen, what the class chooses to show there once;
+        whether a line it wrote is keyed, a `key: value` (PRINT.md §2, §3).  The framework calls it only there
         (`_shows_fields`).  Nothing and false by default."""
         return False
 
@@ -1157,8 +1179,8 @@ class Node(ABC):
         """The class's: whether the node's line and what `print_fields`
         writes under it hold every authored field an amend must resend, so
         that the agent may amend the node (PRINT.md §3, §4).  By default,
-        under `Recall` above the last printed depth and nowhere else."""
-        return mode is RECALL and depth < LAST_PRINTED_DEPTH
+        under `Recall` at depths 0 and 1 and nowhere else."""
+        return mode is RECALL and depth < 2
 
     def children_header(self) -> str | None:
         """The class's: the phrase the framework writes, with a colon, over
@@ -1203,9 +1225,10 @@ class Node(ABC):
         return self._default_mark()
 
     def caption(self, mode: PrintMode, depth: int) -> str | None:
-        """The class's: a short text on the node's line, after the id and a
-        colon, before the mark (PRINT.md §1) — `Section`'s title where the
-        node is detailed; None, the default, leaves the line `- <id> (<mark>)`."""
+        """The class's: a short text on the node's line, after the id and
+        `caption_joiner`, before the mark (PRINT.md §1) — `Section`'s title
+        where the node is detailed; None, the default, leaves the line
+        `- <id> (<mark>)`."""
         return None
 
     @final
@@ -3019,11 +3042,16 @@ class Theory(StdBlock):
 
     def print_name(self, text: str | IsaTerm) -> str:
         """A piece of Isabelle text as the tree's file writes it
-        (SESSION_AND_THEORY §2): the bare rule against the theory's
-        `keywords`, none known while they are None, quoted through the
-        always-quoted writer, which translates the formal comments inside
-        it (COMPILATION.md §3); a `str` is the text's `ascii`."""
-        return _print_name(text, self.keywords or (), _always_quoted)
+        (SESSION_AND_THEORY §2): bare, in the `unicode` spelling, when its
+        `ascii` is an identifier not among the theory's `keywords` (none
+        known while they are None), else through the always-quoted writer,
+        which translates the formal comments inside it (COMPILATION.md §3);
+        a `str` is the text's `ascii`.  An identifier holds no comment
+        symbol and no cartouche mark."""
+        if isinstance(text, str):
+            text = IsaTerm.from_isabelle(text)
+        return text.unicode if is_identifier(text.ascii) and text.ascii not in (self.keywords or ()) \
+            else _always_quoted(text)
 
     def _set_ending(self, ev, new, duration):
         """ARCHITECTURE §3.4's rule, a property of the stored status: whenever
