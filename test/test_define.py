@@ -710,7 +710,7 @@ def test_print_fields_writes_the_definition_and_english_by_depth():
         {"name": "odd", "type": "nat ⇒ bool"}]})
     p, fib, even_odd = x.sub_nodes
     [layout, focused, quickview, valid, invalid, _, _, _] = fenced_blocks(DD, "8.")
-    assert fields(p, M.RECALL, 0) == fields(p, M.RECALL, 1) == fields(p, M.RECALL, 2) == layout and fields(p, M.RECALL, 3) == []
+    assert fields(p, M.RECALL, 0) == fields(p, M.RECALL, 1) == layout and fields(p, M.RECALL, 2) == fields(p, M.RECALL, 3) == []
     assert fields(p, M.Relative_Focus(frozenset({p}), 0), 0) == [layout[0], layout[-2]]
     assert fields(even_odd, M.RECALL, 1)[:-2] == [
         '  even :: nat ⇒ bool (infixl "⊕" 65) and odd :: nat ⇒ bool', "  even 0 = True", "  even (Suc n) = odd n",

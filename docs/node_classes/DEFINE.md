@@ -762,8 +762,8 @@ briefing the framework writes the evaluation's messages after it:
 | `Out_Focus` | not called |
 | `Briefing` | not called |
 | `Relative_Focus`, a focus the agent has not read | the constants, `english` |
-| `Recall`, depth 0 to 2 | the constants, the equations, `english`, `auto_reduction` |
-| `Recall`, depth 3 | nothing |
+| `Recall`, depth 0 and 1 | the constants, the equations, `english`, `auto_reduction` |
+| `Recall`, depth 2 and 3 | nothing |
 
 The constants are one line, `constants_recall()` (COMMON.md §4): each
 name, `:: T`, then its syntax and its subscript syntax where it has them,
@@ -786,7 +786,7 @@ The sum of the naturals from i to N
 auto_reduction: false
 ```
 
-An amend is written from what `recall` shows, which at depths 0 to 2 is
+An amend is written from what `recall` shows, which at depths 0 and 1 is
 every field: `shows_every_field` (PRINT.md §3) is the framework's. A
 focus shows the constants and `english` alone, once, so it does not count as
 having read the node: an amend is refused until the agent has called

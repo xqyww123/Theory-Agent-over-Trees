@@ -27,7 +27,7 @@ from .common import (
     CONSTANT_DEFS, MIXFIX_DEFS, TERM_DESCRIPTION, Construction_Setup, Defining_Constants, Proof_Check, Proof_Job,
     Variable_With_Syntax, VariableWithSyntax_RawAST, check_not_bound_twice, check_structure_marks, constants_of,
     fixes_text, normalised, proof_wire, text_line, unverified)
-from .statement import VARIABLE_DEFS, Variable, Variable_RawAST, check_variables, if_for_text, variables_of
+from .statement import VARIABLE_DEFS, Variable, Variable_RawAST, check_variables, if_for_lines, if_for_text, variables_of
 
 KINDS = ("definition",)
 DEFINITION, SEQUENTIAL, PLAIN = "definition", "function (sequential, no_partials)", "function"
@@ -167,9 +167,8 @@ class Equation:
         first line; one level deeper `if` and the conditions, one a line,
         aligned, then `for` and the variables joined by `and`; every
         condition and type through `print_name`."""
-        conditions = [("if " if i == 0 else "   ") + print_name(c) for i, c in enumerate(self.conditions)]
-        variables = ["for " + fixes_text([Variable_With_Syntax(v.name, v.type, None) for v in self.for_any], print_name)]
-        return [self.equation.unicode, *(INDENT + line for line in [*conditions, *(variables if self.for_any else [])])]
+        first, *rest = if_for_lines(self.equation.unicode, [print_name(c) for c in self.conditions], self.for_any, print_name)
+        return [first, *(INDENT + line for line in rest)]
 
 
 class Define_RawAST(TypedDict):
@@ -467,10 +466,11 @@ class Define(Defining_Constants, Leaf):
 
     def print_fields(self, indent, out, mode, depth):
         """§8: the constants with their subscript syntaxes, one level
-        deeper, and `english`; under `Recall`, at depths 0 to 2 alone, the
-        equations after the constants, and `auto_reduction` last."""
+        deeper, and `english`; under `Recall` the equations after the
+        constants and `auto_reduction` last; nothing under `Recall` below
+        depth 1."""
         recalled = mode is RECALL
-        if recalled and depth > 2:
+        if recalled and depth > 1:
             return False
         definition = [self.constants_recall(), *(line for e in self.equations if recalled for line in e.recalled())]
         for line in [*(INDENT + line for line in definition), self.english,
