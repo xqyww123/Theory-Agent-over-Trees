@@ -12,22 +12,29 @@ Reviewed a third time on 2026-12-14 and again, focused, on 2026-12-15
 (ai-artifacts/review/attribute_plan_2026-12-14/, …_2026-12-15_rereview/, never committed): the
 bar is met; every finding is entered. O18's first point was ruled in the session "extended
 cong" as recommended, which changes no text the agent sees, so no re-review is due.
+Ruled after the focused re-review and not reviewed: `rule_format` before `cong "R"` (D15, run in
+F29); where the check of D14 assumes the premises (run in F30); the check going by the number of
+rules alone, with the sentence of two to ten rules (D14, O10). They go to the code review of the
+implementation.
 Maintained by the session "TAT attribute", a fork of the session "TAT concept" made on 2026-12-09.
 
 Where to read first: §1 for what the design is; D20 for how a relation is registered; D8 for
-`cong_rule`; O18 for what waits for the owner; F23, F24, F26 and F27 for what the packages do with
-a relation today.
+`cong_rule`; D14 and O10 for the check of a `concept_rule`; F23, F24, F26 and F27 for what the
+packages do with a relation today.
 
 What comes next, by the owner's word of 2026-12-11 06:59:44 (「你是否应该先聚焦于 attribute 那边，走方案
-评审，然后开始实现。查询工具这边我会交给你的 fork」): a review of what came after the reviews of
-2026-12-11; the implementation. The lookup of D14 is
+评审，然后开始实现。查询工具这边我会交给你的 fork」): the implementation, in the order `simp`,
+`cong_rule`, `concept_rule`, an axiom's marks with the session "TAT concept"; then its code
+review. The lookup of D14 is
 designed in ai-artifacts/QUERY_TOOLS_PLAN.md by the session "TAT query", a fork of this session, and
 was no part of the reviews.
 
 What the code waits for.
-- TAT on Isabelle2026. TAT's ML does not load on the Isabelle installed (ISABELLE2026_PORT_PLAN.md, a
-  plan under review; nothing of it is in the tree), so no evaluation runs and no Isabelle-backed
-  test.
+- TAT on Isabelle2026, the session "TAT 2026"'s port (ISABELLE2026_PORT_PLAN.md). On 2026-12-17
+  it is built and tested on cslh19 on the concept tree of Isabelle2026 (concept a5c8348, its tree
+  6c4e600), where all three marks can work, and its code review is done; it is not committed,
+  waiting for the owner (a live check, two items of the review). Until it is committed TAT's ML
+  does not load here, and work in TAT's tree would mix with the port's uncommitted changes.
 - (this session's) No part is put into the tree before that. A mark reaches Isabelle through
   `Theorem`'s message to `TAT.Theorem.evaluate`, which every lemma sends: the Python half with the
   message changed and the ML as it is would fail every lemma at the port's first run; with the
