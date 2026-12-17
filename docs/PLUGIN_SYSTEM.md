@@ -63,8 +63,8 @@ A plugin's package may also declare imports: theories that the forest's
 theories import besides what the agent wrote — `Isabelle_Std`'s declares
 `TAT_Std.TAT_Std`, the one theory of TAT's session `TAT_Std`, which
 imports `Minilang_AoA.Minilang_AoA`, where the `aoa` method is defined,
-and `Light_Locale.Light_Locale`, where the `light_locale` command is
-defined (node_classes/LOCALE.md),
+and `Concept.Concept`, where the `concept` command is defined
+(node_classes/CONCEPT.md),
 registers the AoA tasks `Define`'s and `Inductive`'s constructions run
 under (node_classes/COMMON.md §3, DEFINE.md §7, INDUCTIVE.md §7), and
 sets the configuration
@@ -433,8 +433,8 @@ registration, per class:
   behind a `$ref`: by a choosing field, by its values; by their fields,
   by the fields they declare —, an arm `{"type":
   "null"}`, JSON null, pairing with `None`: the one place null is
-  admitted, as an arm of an `anyOf` and nowhere else (node_classes/LOCALE.md
-  §2); and no schema carries a keyword besides
+  admitted, as an arm of an `anyOf` and nowhere else (MODULE_STRUCTURE
+  §4.4); and no schema carries a keyword besides
   these, `description`, and `$defs` at the top alone. Values, fields
   and arms are compared as
   sets, never by position, since an annotation does not reliably keep

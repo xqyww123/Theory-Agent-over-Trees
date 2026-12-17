@@ -306,8 +306,8 @@ async def test_commands_run_in_order_with_output_routed_to_their_own_records(pro
 async def test_sorry_passes_with_quick_and_dirty_on_and_off(probes):
     """Each run declares the option's value itself (`isabelle TAT_mcp` leaves
     it off).  With it on, `sorry` passes as anywhere; with it off, `sorry` still
-    passes: the interactive flag of Toplevel.command_errors is what admits
-    it, and that is what the second run pins."""
+    passes: the interactive flag TAT_Framework.apply_transition sets is what
+    admits it, and that is what the second run pins."""
     t = await probes.begun("theory TAT_Test_A imports Main begin")
     s = probes.slot()
     await t.copy_to(s)
@@ -351,27 +351,6 @@ async def test_a_failing_command_stops_the_run_and_deletes_the_target(probes):
     assert not await f.is_initialized()
 
 
-async def test_a_failed_fork_fails_the_command_and_a_succeeding_one_keeps_the_state(probes):
-    """A failed fork's error lands in the record and the committed state is
-    withheld; the succeeding fork is the control."""
-    t = await probes.begun("theory TAT_Test_A imports Main begin")
-    g = probes.slot()
-    await t.copy_to(g)
-    recs = await probes.run(t, g, (
-        'ML \\<open>ignore (Execution.fork {name = "tat_test_fork", '
-        'pos = Position.thread_data (), pri = 0} '
-        '(fn () => error "tat-fork-boom"))\\<close>'))
-    assert len(recs) == 1, recs
-    assert any("tat-fork-boom" in e for e in recs[0][1]), recs
-    assert not await g.is_initialized()
-    await t.copy_to(g)
-    recs = await probes.run(t, g, (
-        'ML \\<open>ignore (Execution.fork {name = "tat_test_fork_ok", '
-        'pos = Position.thread_data (), pri = 0} (fn () => ()))\\<close>'))
-    assert len(recs) == 1 and not errors(recs), recs
-    assert await g.is_initialized()
-
-
 async def test_end_and_the_theory_table(probes):
     # `end` and the theory table: a second tree's import resolves to the
     # first tree through the conversation's own table (EVALUATOR_DESIGN §2)
@@ -399,20 +378,21 @@ async def test_end_and_the_theory_table(probes):
     recs = await probes.run(d, d, 'lemma "tat_test_x2 = 42" by (simp add: tat_test_x2_def)')
     assert not errors(recs), recs
 
-    # a refused `end`, its theory still inside a context: Isabelle's message
-    # as data, the keyword markup around the command's name stripped
+    # a refused `end`, its theory still inside a context: `end` ends that
+    # context, and the theory table refuses the state still open -- Isabelle's
+    # message as data
     n = await probes.begun("theory TAT_Test_N imports Main begin")
     recs = await probes.run(n, n, "context begin")
     assert len(recs) == 1 and not errors(recs), recs
     dst = probes.slot()
     assert await call(probes.conversation, "TAT.Theory.end", (n.to_msgpack(), dst.to_msgpack())) \
-        == ['Bad context for command "end"']
+        == ['Malformed theory']
     assert not await dst.is_initialized()
 
 
 async def test_output_is_isolated_between_concurrent_runs(probes):
-    """Two run_commands in two futures: each run's messages land in its own
-    records only."""
+    """Two run_commands on two threads of their own: each run's messages
+    land in its own records only."""
     u = await probes.begun("theory TAT_Test_B imports Main begin")
     pa, pb = probes.slot(), probes.slot()
     await u.copy_to(pa)
@@ -437,7 +417,7 @@ async def test_output_is_isolated_between_concurrent_runs(probes):
 async def test_an_import_in_no_heap_loads_from_source_by_its_session_qualified_name(conversation, probes):
     """TAT_Lib_Helper.thy next to this file, which the Isabelle session
     layout knows through the repository ROOT's `directories "test"`.
-    `Thy_Info` is the process's (TEST_HARNESS_PLAN §2): no other case loads
+    The loaded theories are the process's (TEST_HARNESS_PLAN §2): no other case loads
     this theory, and if one did the load arm would silently be skipped, so
     fail loudly instead."""
     helper = "Theory_Agent_over_Trees.TAT_Lib_Helper"
@@ -627,7 +607,7 @@ async def test_the_theory_node_class_end_to_end(conversation, probes, monkeypatc
     assert await probes.is_toplevel(ta._state_before_ending) is False    # the theory, open
     assert ta.resulting_state() is ta._state_after_ending
     assert await probes.is_toplevel(ta._state_after_ending) is True      # after `end`
-    assert await probes.short_name("TAT_E2E_A") == isabelle_driver.Free()   # the table, not Thy_Info
+    assert await probes.short_name("TAT_E2E_A") == isabelle_driver.Free()   # the table, not PIDE_Loader
     # the header's run made the session's folder, and recorded the session
     # of each import as Isabelle answers it (COMPILATION.md §2): a global
     # theory's, a qualified name's in the parent session and in another

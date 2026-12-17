@@ -30,7 +30,7 @@ fun judge ctxt name =
 (*the command's own transition, what `context includes ... begin` parses to
   (Pure.thy): the bundles in the names' order, no context element*)
 fun begin_transition names =
-  Toplevel.make "context" Position.none
+  TAT_Framework.transition "context"
   |> Toplevel.begin_nested_target
       (Target_Context.context_begin_nested_cmd
         (map (fn name => ((true, Position.none), (TAT_Lifting_Closing.bundle_name name, Position.none))) names) [])
@@ -49,16 +49,16 @@ fun open_block names st =
     else Refused refused
   end
 
-(*the ending: `end`, what it parses to after a `context` block (Pure.thy), then each
-  opened name's setup closed in the state after `end`*)
-val end_transition = Toplevel.make "end" Position.none |> Toplevel.end_nested_target
+(*the ending: `end`, what it parses to (pure_syn.ML), then each opened name's setup closed
+  in the state after `end`*)
+val end_transition = TAT_Framework.transition "end" |> Toplevel.end_context
 
 fun close_block opened st =
   fold (TAT_Framework.bind_answer o TAT_Lifting_Closing.close) opened
     (TAT_Framework.apply_transition end_transition st)
 
-val _ = Theory.setup (TAT_Framework.register_callback {python_packages = ["isabelle_theory_agent.std"]} (fn env =>
-  {name = "TAT.LiftingContext.open",
+val _ = Theory.setup (TAT_Framework.register_callback {python_packages = [\<^unchecked_name>\<open>isabelle_theory_agent.std\<close>]} (fn env =>
+  {name = \<^unchecked_name>\<open>TAT.LiftingContext.open\<close>,
     on_interrupt = Remote_Procedure_Calling.Reraise,
     arg_schema = unpackTuple3 (#slot_unpacker env, #slot_unpacker env, unpackList unpackString),
     ret_schema = TAT_Framework.pack_answer (packList packString),
@@ -66,8 +66,8 @@ val _ = Theory.setup (TAT_Framework.register_callback {python_packages = ["isabe
       TAT_Common_Nodes.operation' result (fn () => open_block names (#get input ())),
     timeout = NONE}))
 
-val _ = Theory.setup (TAT_Framework.register_callback {python_packages = ["isabelle_theory_agent.std"]} (fn env =>
-  {name = "TAT.LiftingContext.close",
+val _ = Theory.setup (TAT_Framework.register_callback {python_packages = [\<^unchecked_name>\<open>isabelle_theory_agent.std\<close>]} (fn env =>
+  {name = \<^unchecked_name>\<open>TAT.LiftingContext.close\<close>,
     on_interrupt = Remote_Procedure_Calling.Reraise,
     arg_schema = unpackTuple3 (#slot_unpacker env, #slot_unpacker env, unpackList unpackString),
     ret_schema = packList packString,

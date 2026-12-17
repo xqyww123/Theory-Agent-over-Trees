@@ -114,7 +114,7 @@ creates a `Session`; every other action on it is refused (`ProtectedNode`).
 
 A theory's name must also be unique against everything already loaded. Isabelle
 compares theory identities by **short name** — the part after the last dot
-(`contrib/Isabelle2025-2/src/Pure/context.ML:380-383`) — so a tree named `List`
+(`contrib/Isabelle2026/src/Pure/context.ML:380-383`) — so a tree named `List`
 builds without complaint and then kills the first theory that imports it, one
 level downstream, with `Duplicate theory name` and no useful location.
 `Theory.gen` therefore rejects a name whose short name already appears in

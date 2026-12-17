@@ -25,15 +25,15 @@ language. A concept that needs a name gets one here first.
 | **segment** | one Isabelle span in an emitted file |
 | **state slot** | a name standing for one `Toplevel.state` held on the Isabelle side |
 | **state slot table** | the Isabelle-side map from state slot names to their `Toplevel.state` values, one per conversation (EVALUATOR_DESIGN §1.1) |
-| **base heap** | the heap TAT's prover runs on, chosen by the launcher, with nothing of TAT in it (§8, §9) |
+| **base heap** | the heap TAT's prover runs on, chosen by the launcher (§8, §9) |
 | **Isabelle session layout** | the Isabelle process's map from each known Isabelle session to its directories, and the theories a ROOT marks `(global)`: what the launcher hands `Resources.init_session` at start (MODULE_STRUCTURE §5), and what `Resources.find_theory_file` and `Resources.global_theory` read (EVALUATOR_DESIGN §2, §7) |
 | **tree order** | depth-first, a node before its children, children in their own order |
 | **evaluate** | running a node's commands in Isabelle and recording what happened (§3) |
 | **emit** | a node writing its own Isar text (§4) |
 | **compile** | turning the forest into `.thy` files and a ROOT on disk, by `isabelle TAT_compile` (§4, §9) |
 | **conversation** | one run of TAT, from Isabelle's call into Python — or, within that call, from `TAT.reset` beginning a fresh conversation on the same Isabelle process — until either process stops, the connection between them closes, a bug, a `TAT_DisasterError` or a `TAT_StartupError` refusing the client (§9) ends it from inside, or its host ends it to begin a fresh one; one per working directory (§9); a compile (§4) is not one |
-| **launcher** | the Isabelle tools of `tat.scala`: `TAT_new`, which makes a working directory, and `TAT_mcp`, `TAT_compile` and `TAT`, which start the Isabelle process on the chosen base heap through the boot and call `TAT_Framework.start` or its compile counterpart — `TAT` making the working directory first when needed, and starting the agent client once the conversation is served (§9) |
-| **boot** | `ML/TAT_Boot.ML`, the one ML file the launcher loads into the Isabelle process before TAT's theory exists; it defines the protocol command `TAT.boot` (MODULE_STRUCTURE §5) |
+| **launcher** | the Isabelle tools of `tat.scala`: `TAT_new`, which makes a working directory, and `TAT_mcp`, `TAT_compile` and `TAT`, which start the Isabelle process on the chosen base heap, load TAT's theory into it (the boot) and call `TAT_Framework.start` or its compile counterpart — `TAT` making the working directory first when needed, and starting the agent client once the conversation is served (§9) |
+| **boot** | the launcher's loading of TAT's own theory into the Isabelle process, through its session's PIDE document, before it sends `TAT.start` or `TAT.compile` (MODULE_STRUCTURE §5) |
 | **working directory** | the one directory TAT is started on; it holds the forest's database, the lock file that claims it for one conversation or one compile (§4, §9), each conversation's or compile's log (LOGGING.md), the ROOT, one folder per `Session` for its trees' `.thy` files (§4), and the agent directory; with their own tools the agents read and write nothing of it but the agent directory, short of the gaps listed at the end of CLIENT_HOOKS.md §5 |
 | **agent directory** | `<working directory>/TAT.agents/`, the directory the agent client is started in: it holds the client's files, which the server's `configure` writes at launch — the guidance the plugins and the framework register among them (PLUGIN_SYSTEM §1) — and whatever the agents write, and apart from it the agents' shell and file tools read and write no file of the user's, short of the gaps listed at the end of CLIENT_HOOKS.md §5; `TAT_new` does not make it |
 | **edit** | any change to the forest — the `edit`, `move` and `delete` tools all make edits; the tool named `edit` (MCP_SPECIFICATION §1) is the narrow sense |
@@ -659,7 +659,7 @@ one reads as off.
 ## 5. Segments *(decided)*
 
 A segment is exactly one Isabelle span, mirroring Isabelle's own partition of a
-theory file (`contrib/Isabelle2025-2/src/Pure/PIDE/command_span.ML:35`, where the
+theory file (`contrib/Isabelle2026/src/Pure/PIDE/command_span.ML:37`, where the
 three kinds of span are `Command_Span`, `Ignored_Span` and `Malformed_Span`).
 That partition is total — whitespace and comments are spans, not gaps.
 
@@ -778,8 +778,8 @@ structure (THEOREM.md §6). The texts parsed at run time are a
 and a mixfix annotation as `mixfix_text` writes it, read with
 `Parse.mixfix` (node_classes/COMMON.md §4).
 
-The prover runs on one **base heap** — chosen by the launcher (§9), with
-nothing of TAT in it — and the forest sits on top of it, no tree
+The prover runs on one **base heap** — chosen by the launcher (§9) — and
+the forest sits on top of it, no tree
 in any heap
 (EVALUATOR_DESIGN §2). A `Session`'s `parent_session` is ROOT metadata, not a
 constraint on the heap: a library theory the base heap lacks is loaded from
@@ -814,10 +814,10 @@ bound to on the Isabelle side is its state — the state slot table and the
 theory table: both are empty when the conversation begins and gone when it
 ends, whether because the Isabelle process went or because a fresh
 conversation began on the same process through `TAT.reset`
-(MODULE_STRUCTURE §2.6). A theory loaded from source stays in `Thy_Info`,
-the process's cache, so a later conversation's import of it is answered by
-`Thy_Info.lookup_theory`, as a base-heap theory is (EVALUATOR_DESIGN §2),
-with the same theory value. The next conversation on the same working
+(MODULE_STRUCTURE §2.6). A theory loaded from source stays loaded for the
+life of the process (EVALUATOR_DESIGN §6), so a later conversation's import
+of it is answered by `PIDE_Loader.lookup_theory`, as a base-heap theory is
+(EVALUATOR_DESIGN §2), with the same theory value. The next conversation on the same working
 directory starts from the database, `not_evaluated` throughout in
 `evaluation_status` (§4.1). One conversation per working directory: a
 second conversation, or a compile, on a directory whose lock file another

@@ -123,7 +123,7 @@ Kind: `theory`.
 Every tree's root is a `Theory` node; it owns the theory header, the
 `imports` list and the `end` (ARCHITECTURE §2). Its evaluator runs
 the header through the framework's `begin_theory`, writing the first child's
-slot, and `end` through an ML-built `Toplevel.exit` transition into a
+slot, and `end` through an ML-built `Toplevel.end_context` transition into a
 resulting slot of its own,
 putting the theory value into the theory table through `end_theory`
 (MODULE_STRUCTURE §3; the slot, ai-artifacts/FIRST_END_TO_END_RUN_PLAN.md

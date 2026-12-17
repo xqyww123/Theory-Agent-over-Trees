@@ -50,13 +50,13 @@ driving Isabelle one command at a time.
 Once, from the repository root, register the seven Isabelle components
 TAT's sessions build on:
 
-    isabelle components -u contrib/Theory-Agent-over-Trees -u contrib/Isabelle_RPC -u contrib/Performant_Isabelle_ML -u contrib/auto_sledgehammer -u contrib/Isa-Mini -u contrib/Semantic_Embedding -u contrib/light_locale
+    isabelle components -u contrib/Theory-Agent-over-Trees -u contrib/Isabelle_RPC -u contrib/Performant_Isabelle_ML -u contrib/auto_sledgehammer -u contrib/Isa-Mini -u contrib/Semantic_Embedding -u contrib/concept
 
-The Isabelle in use must be Isabelle2025-2 with the light locale's patches to the Isabelle tree applied (contrib/light_locale/patches/Isabelle2025-2/).
+The Isabelle in use must be the concept feature's Isabelle2026 tree: contrib/concept/worktrees/Isabelle2026-concept, branch Isabelle2026/concept.
 
 Then:
 
-    isabelle TAT -P TAT_Isabelle_Std.TAT_Isabelle_Std -l Minilang_AoA [-c claude-code|codex] WORKING_DIRECTORY [CLIENT_ARGS ...]
+    isabelle TAT -P TAT_Isabelle_Std.TAT_Isabelle_Std -l TAT_Std [-c claude-code|codex] WORKING_DIRECTORY [CLIENT_ARGS ...]
 
 `-P` records the plugin of Isabelle's standard commands (`Theorem` among
 them) in WORKING_DIRECTORY: this launch and every later one load it,

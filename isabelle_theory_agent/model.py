@@ -2662,7 +2662,7 @@ def is_theory_name_item(item: str) -> bool:
     that the AFP's hyphenated theory names (`AList-Utils`) can be imported;
     no quotes, no path, no `.thy`.  Isabelle's two steps in Isabelle's
     order — the `.thy` suffix refused on the whole item before the halves
-    are read (`Thy_Header.import_name`, Pure/Thy/thy_header.ML:131-134),
+    are read (`Thy_Header.import_name`, Pure/Thy/thy_header.ML:141-144),
     since `thy` is itself a legal half — so that on this domain
     `Thy_Header.import_name` is the identity and the forest's reading of
     an item (`Forest._import_of`) agrees with Isabelle's."""

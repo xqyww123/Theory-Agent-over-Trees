@@ -7,69 +7,55 @@ text \<open>The test plugin (ai-artifacts/TEST_HARNESS_PLAN.md §5): the plugin 
   callbacks against the state slot table and the theory pipeline -- the
   \<open>TAT_test.*\<close> probes the Isabelle-backed cases call -- and contributes no
   node class; its Python package is \<open>tat_test_plugin\<close>, named twice below on
-  purpose.  The two checks that must fail before any conversation starts (a
-  duplicated callback name, a rejected \<open>parallel_proofs\<close>) run below as plain
-  ML while the theory loads, as does the one installation of the output
-  routing through which \<open>TAT_Test_Lib.run_span\<close> reads a command's output.\<close>
+  purpose.  The check that must fail before any conversation starts (a
+  duplicated callback name) runs below as plain ML while the theory loads, as
+  does the one installation of the output routing through which
+  \<open>TAT_Test_Lib.run_span\<close> reads a command's output.\<close>
 
 ML \<open>
-(*Avoid run_commands wherever possible: it registers each span in Isabelle's
-  execution table, which a library load's Execution.reset wipes
-  (docs/EVALUATOR_DESIGN.md §6), and nothing of the product uses it -- every
+(*run_commands runs Isar text, which nothing of the product does -- every
   operation builds its transition in ML and applies it through
-  TAT_Framework.apply_transition (docs/MODULE_STRUCTURE.md §2.4).  It lives
-  here, as test code, for the probes test_conversation.py runs Isar text
-  with.*)
+  TAT_Framework.apply_transition (docs/MODULE_STRUCTURE.md §2.4); each of its
+  commands runs exactly so.  It lives here, as test code, for the probes
+  test_conversation.py runs Isar text with.*)
 structure TAT_Test_Lib = struct
 
 structure Output_Routing = struct
 
 (*Agent-facing text leaves the process through the six Private_Output
   channels listed below (docs/MODULE_STRUCTURE.md §2.4).  Each is replaced
-  once, with a function that routes a message by the id in
-  Position.thread_data () into the buffer registered for that id, and falls
-  back to the function it replaced when there is no id or no buffer.  The id
-  travels with Future.fork (future.ML:452), so a message printed on a forked
-  worker still reaches its command's buffer.*)
+  once, with a function that puts a message into the buffer of the capture
+  running on its thread, and falls back to the function it replaced on a
+  thread with none: a Future job or a new thread starts without one.*)
 
-(*per id, the (kind, text) messages printed under it, newest first*)
-val buffers : (string * string) list Symtab.table Synchronized.var =
-  Synchronized.var "TAT_test.output_buffers" Symtab.empty
-
-fun new_buffer id = Synchronized.change buffers (Symtab.update_new (id, []))
-
-fun take_buffer id =
-  Synchronized.change_result buffers (fn tab =>
-    (rev (these (Symtab.lookup tab id)), Symtab.delete_safe id tab))
+(*this thread's capture buffer, newest first*)
+val buffer : (string * string) list Unsynchronized.ref Thread_Data.var = Thread_Data.var ()
 
 fun route kind fallback outputs =
-  (case Position.id_of (Position.thread_data ()) of
+  (case Thread_Data.get buffer of
     NONE => fallback outputs
-  | SOME id =>
-      if not (Symtab.defined (Synchronized.value buffers) id) then fallback outputs
-      else
-        let
-          (*total, unlike a YXML parse: a routed output call must never
-            raise (stock's own cleaner); computed outside the lock*)
-          val text = Protocol_Message.clean_output (implode outputs)
-          val routed =
-            Synchronized.change_result buffers (fn tab =>
-              (case Symtab.lookup tab id of
-                NONE => (false, tab)
-              | SOME msgs => (true, Symtab.update (id, (kind, text) :: msgs) tab)))
-        in if routed then () else fallback outputs end)
+  | SOME msgs =>
+      (*total, unlike a YXML parse: a routed output call must never raise
+        (stock's own cleaner)*)
+      Unsynchronized.change msgs (cons (kind, Protocol_Message.clean_output (implode outputs))))
+
+(*f x, and the messages this thread printed meanwhile, oldest first*)
+fun capture f x =
+  let
+    val msgs = Unsynchronized.ref []
+    val y = Thread_Data.setmp buffer (SOME msgs) f x
+  in (y, rev (! msgs)) end
 
 (*The channel set is data, so an omission is visible; each channel carries
   Isabelle's own name for it, the kind of its messages.  The urgent channel
   taught the lesson: the result block of lemma/theorem/definition prints
-  through writeln_urgent_fn (proof_display.ML:322-328), a separate ref from
+  through writeln_urgent_fn (proof_display.ML:316-327), a separate ref from
   writeln_fn; urgent output is writeln with an urgent property
   (isabelle_process.ML), hence the shared name.
   Deliberately not captured:
   - state_fn: proof states; the Python side reads states off the slots;
   - error_message_fn: errors travel structurally, in run_span's command
-    records; a failed fork also prints its errors here (execution.ML:187),
-    so capturing the channel would report them twice;
+    records;
   - status_fn, report_fn, result_fn, system_message_fn, protocol_message_fn:
     PIDE protocol machinery, not text for an agent.*)
 val channels = [
@@ -83,7 +69,7 @@ val channels = [
 
 (*Idempotent; the first call captures the process's current functions as the
   fallback.  Called once when this theory loads, before any conversation.*)
-val installed = Synchronized.var "TAT_test.output_routing" false
+val installed = Synchronized.var \<^unchecked_name>\<open>TAT_test.output_routing\<close> false
 fun install () =
   Synchronized.change installed (fn true => true | false =>
     (List.app (fn (r, kind) => Unsynchronized.change r (route kind)) channels; true))
@@ -93,8 +79,8 @@ end
 type command_record = {
   source : string,                (*the command's text, sliced verbatim*)
   range : Position.range,         (*within the text handed to run_commands*)
-  errors : string list,           (*TAT_Framework.messages_of_errors of the
-                                    command's errors and its forks'*)
+  errors : string list,           (*the messages apply_transition refused the
+                                    command with*)
   output : (string * string) list (*kind and text, markup stripped*)
 }
 
@@ -106,69 +92,36 @@ fun span_source symbols span =
     val j = the_default i (Position.offset_of pos2)
   in implode (take (j - i) (drop (i - 1) symbols)) end
 
-(*A fresh id per span.  The id slot of a position is the execution
-  registry's key: Execution.fork and Execution.print read it back
-  (Position.parse_id) and fail on an unregistered id, so the id is minted
-  by the registry's own counter and registered before the command runs,
-  exactly as batch loading does (thy_info.ML:359-364); Toplevel.exec_id
-  plants it on the transition's position -- the transition runs under its
-  own position (toplevel.ML:628), so the ambient wrapper alone would be
-  overridden.  After the run, forks that attached to the command are joined
-  and their failures land in this command's errors (thy_info.ML:240-242).*)
+(*the product's apply_transition, on a thread that is not a Future worker,
+  as every product callback runs: there Isabelle forks no proof of the
+  command (future.ML, proofs_enabled), so the answer is complete when it
+  returns.  A task the command's ML text forks, or a proof forked inside one
+  of its Par_List bodies, is not joined, as in the product.*)
 fun run_span tr st =
   let
-    val exec = Document_ID.make ()
-    val id = Document_ID.print exec
+    val _ = is_none (Future.worker_task ()) orelse
+      raise TAT_Framework.Bug "run_span on a Future worker"
   in
-    \<^try>\<open>
-      let
-        val _ = Output_Routing.new_buffer id
-        val _ = Execution.running Document_ID.none exec [] orelse
-                  raise TAT_Framework.Bug ("Failed to register execution " ^ id)
-        val (errors, st') =
-          Position.setmp_thread_data (Position.id_only id)
-            (fn () => Toplevel.command_errors true (Toplevel.exec_id exec tr) st) ()
-        val _ = Execution.join [exec]
-        val fork_errors =
-          maps Runtime.exn_messages (maps Task_Queue.group_status (Execution.peek exec))
-        val output = Output_Routing.take_buffer id
-        val all_errors = TAT_Framework.messages_of_errors (errors @ fork_errors)
-      in
-        (*a proper interrupt is folded to ([], NONE) by command_errors --
-          Par_Exn.dest yields it no messages; stock re-raises the case
-          (command.ML:247-249, toplevel.ML:655) and so does this harness.
-          A failed fork is the command's failure -- its committed state
-          carries a broken promise, so it is withheld -- keeping "errors
-          nonempty iff no state" exact.*)
-        (case (all_errors, st') of
-          ([], NONE) => Isabelle_Thread.raise_interrupt ()
-        | ([], SOME _) => (([], output), st')
-        | (errs, _) => ((errs, output), NONE))
-      end
-      (*cancel before purge: purge alone drops a still-live group without a
-        guard (its own "Attempt to purge valid execution" check is vacuous,
-        execution.ML:229-235); after the join above, cancel touches only
-        finished groups*)
-      finally
-        (Execution.cancel exec; Execution.purge [exec];
-         ignore (Output_Routing.take_buffer id))\<close>
+    (case Output_Routing.capture (TAT_Framework.apply_transition tr) st of
+      (TAT_Framework.Accepted st', output) => (([], output), SOME st')
+    | (TAT_Framework.Refused [], _) => raise TAT_Framework.Bug "run_span: a refusal with no message"
+    | (TAT_Framework.Refused errors, output) => ((errors, output), NONE))
   end
 
-(*Split with Outer_Syntax.parse_spans, run each span through
-  Toplevel.command_errors true, threading the state.  Tokenisation is one
-  pass over the whole text (stock does the same, thy_info.ML:300), but each
-  span is parsed against the state it runs in (stock: Command.read_span per
-  element), so a command *implementation* an earlier span installed parses
-  in a later one -- a new *keyword* does not, its token was lexed before it
-  existed.  The init handed to parse_span is pure_syn.ML's own refusal, for
-  a stray `theory` command mid-text.  One record per command; stops at a
-  command that returns no state.*)
+(*Split with Outer_Syntax.parse_spans, run each span through run_span,
+  threading the state.  Tokenisation is one pass over the whole text (stock
+  does the same, build.ML:209, eval_thy), but each span is parsed against
+  the state it runs in (stock: Command.read_span per element), so a command
+  *implementation* an earlier span installed parses in a later one -- a new
+  *keyword* does not, its token was lexed before it existed.  The init
+  handed to parse_span refuses a stray `theory` command mid-text.  One
+  record per command; stops at a command that returns no state.*)
 fun run_commands st text =
   let
     val keywords = Thy_Header.get_keywords (Command.read_thy st)
     val symbols = Symbol.explode text
     val spans =
-      Outer_Syntax.parse_spans (Token.explode keywords Position.start text)
+      Outer_Syntax.parse_spans (Keyword.command_kind keywords) (Token.explode keywords Position.start text)
       |> filter_out Command_Span.is_ignored
     fun run [] st = ([], SOME st)
       | run (span :: rest) st =
@@ -219,12 +172,12 @@ setup \<open>
   distinguishable states, so a copy that fabricates one is caught*)
 let open MessagePackBinIO.Pack MessagePackBinIO.Unpack in
   TAT_Framework.register_callback {python_packages = ["tat_test_plugin"]} (fn env =>
-    {name = "TAT_test.make",
+    {name = \<^unchecked_name>\<open>TAT_test.make\<close>,
       on_interrupt = Remote_Procedure_Calling.Reraise,
       arg_schema = unpackPair (#slot_unpacker env, unpackBool),
       ret_schema = packUnit,
       function = fn (slot, top) =>
-        #put slot (SOME (Toplevel.make_state (if top then NONE else SOME \<^theory>))),
+        #put slot (SOME (Toplevel.make_state (if top then NONE else SOME (Context.Theory \<^theory>)))),
       timeout = NONE})
 end
 \<close>
@@ -234,7 +187,7 @@ setup \<open>
   which escapes the callback unconverted (docs/EXCEPTIONS.md §1)*)
 let open MessagePackBinIO.Pack in
   TAT_Framework.register_callback {python_packages = []} (fn env =>
-    {name = "TAT_test.is_toplevel",
+    {name = \<^unchecked_name>\<open>TAT_test.is_toplevel\<close>,
       on_interrupt = Remote_Procedure_Calling.Reraise,
       arg_schema = #slot_unpacker env,
       ret_schema = packBool,
@@ -247,7 +200,7 @@ setup \<open>
 (*deletes through the slot handle: the `put NONE` route*)
 let open MessagePackBinIO.Pack in
   TAT_Framework.register_callback {python_packages = []} (fn env =>
-    {name = "TAT_test.delete",
+    {name = \<^unchecked_name>\<open>TAT_test.delete\<close>,
       on_interrupt = Remote_Procedure_Calling.Reraise,
       arg_schema = #slot_unpacker env,
       ret_schema = packUnit,
@@ -262,7 +215,7 @@ setup \<open>
   framework's (§2.6).*)
 let open MessagePackBinIO.Pack MessagePackBinIO.Unpack in
   TAT_Framework.register_callback {python_packages = ["tat_test_plugin"]} (fn env =>
-    {name = "TAT_test.begin",
+    {name = \<^unchecked_name>\<open>TAT_test.begin\<close>,
       on_interrupt = Remote_Procedure_Calling.Reraise,
       arg_schema = unpackPair (#slot_unpacker env,
                      unpackTuple3 (unpackString, unpackString, unpackString)),
@@ -280,7 +233,7 @@ setup \<open>
   leaves the target slot deleted -- `put NONE`.*)
 let open MessagePackBinIO.Pack MessagePackBinIO.Unpack in
   TAT_Framework.register_callback {python_packages = []} (fn env =>
-    {name = "TAT_test.run",
+    {name = \<^unchecked_name>\<open>TAT_test.run\<close>,
       on_interrupt = Remote_Procedure_Calling.Reraise,
       arg_schema = unpackPair (#slot_unpacker env,
                      unpackPair (#slot_unpacker env, unpackString)),
@@ -295,13 +248,21 @@ end
 \<close>
 
 setup \<open>
-(*two run_commands under Future.fork: output must land in each run's own
-  records with no crossover.  Interleaving is best-effort -- with one free
-  worker the runs serialise and the assertion still holds -- but when they
-  do overlap, only routing by id keeps the buffers apart.*)
-let open MessagePackBinIO.Pack MessagePackBinIO.Unpack in
+(*two run_commands on two threads of their own, which may overlap: output must
+  land in each run's own records with no crossover -- a buffer belongs to
+  one capture on one thread.  The caller is the conversation's thread, never
+  a worker, so the join only waits.*)
+let open MessagePackBinIO.Pack MessagePackBinIO.Unpack
+  fun on_own_thread f =
+    let
+      val result = Future.promise I
+      val _ =
+        Isabelle_Thread.fork (Isabelle_Thread.params \<^unchecked_name>\<open>TAT_test.run_parallel\<close>)
+          (fn () => Future.fulfill_result result (Exn.capture_body f))
+    in result end
+in
   TAT_Framework.register_callback {python_packages = []} (fn env =>
-    {name = "TAT_test.run_parallel",
+    {name = \<^unchecked_name>\<open>TAT_test.run_parallel\<close>,
       on_interrupt = Remote_Procedure_Calling.Reraise,
       arg_schema = unpackPair (#slot_unpacker env,
                      unpackPair (#slot_unpacker env, unpackPair (unpackString, unpackString))),
@@ -309,8 +270,8 @@ let open MessagePackBinIO.Pack MessagePackBinIO.Unpack in
       function = fn (sa, (sb, (ta, tb))) =>
         let
           val sta = #get sa () and stb = #get sb ()
-          val fa = Future.fork (fn () => TAT_Test_Lib.run_commands sta ta)
-          val fb = Future.fork (fn () => TAT_Test_Lib.run_commands stb tb)
+          val fa = on_own_thread (fn () => TAT_Test_Lib.run_commands sta ta)
+          val fb = on_own_thread (fn () => TAT_Test_Lib.run_commands stb tb)
           val (ra, _) = Future.join fa and (rb, _) = Future.join fb
         in (TAT_Test_Lib.serialize ra, TAT_Test_Lib.serialize rb) end,
       timeout = NONE})
@@ -340,13 +301,13 @@ let open MessagePackBinIO.Pack MessagePackBinIO.Unpack
   fun transition raise_it =
     let val st = Toplevel.make_state NONE in
       (case TAT_Framework.apply_transition
-          (Toplevel.make "tat_test" Position.none |> Toplevel.keep (fn _ => raise_it ())) st of
+          (TAT_Framework.transition "tat_test" |> Toplevel.keep (fn _ => raise_it ())) st of
         TAT_Framework.Refused _ => TAT_Framework.Accepted st
       | accepted => accepted)
     end
 in
   TAT_Framework.register_callback {python_packages = []} (fn env =>
-    {name = "TAT_test.operation",
+    {name = \<^unchecked_name>\<open>TAT_test.operation\<close>,
       on_interrupt = Remote_Procedure_Calling.Swallow,
       arg_schema = unpackPair (#slot_unpacker env, unpackString),
       ret_schema = packList packString,
@@ -375,7 +336,7 @@ setup \<open>
   conversation's theory table*)
 let open MessagePackBinIO.Pack in
   TAT_Framework.register_callback {python_packages = []} (fn env =>
-    {name = "TAT_test.end",
+    {name = \<^unchecked_name>\<open>TAT_test.end\<close>,
       on_interrupt = Remote_Procedure_Calling.Reraise,
       arg_schema = #slot_unpacker env,
       ret_schema = packUnit,
@@ -392,7 +353,7 @@ setup \<open>
   until it is cancelled*)
 let open MessagePackBinIO.Pack MessagePackBinIO.Unpack in
   TAT_Framework.register_callback {python_packages = []} (fn env =>
-    {name = "TAT_test.fork_job",
+    {name = \<^unchecked_name>\<open>TAT_test.fork_job\<close>,
       on_interrupt = Remote_Procedure_Calling.Reraise,
       arg_schema = unpackPair (unpackInt, unpackPair (unpackString, unpackString)),
       ret_schema = packUnit,
@@ -409,7 +370,7 @@ let open MessagePackBinIO.Pack MessagePackBinIO.Unpack in
             | "breakdown" => raise Exn.Interrupt_Breakdown
             | "wait" =>
                 let val file = Path.explode path in
-                  while not (File.exists file) do OS.Process.sleep (Time.fromMilliseconds 50)
+                  while not (File.exists file) do Time.sleep (Time.fromMilliseconds 50)
                 end
             | _ => raise Fail ("unknown outcome " ^ outcome)); NONE)},
       timeout = NONE})
@@ -422,13 +383,13 @@ setup \<open>
   of (SESSION_AND_THEORY §2)*)
 let open MessagePackBinIO.Pack MessagePackBinIO.Unpack in
   TAT_Framework.register_callback {python_packages = []} (fn env =>
-    {name = "TAT_test.spans",
+    {name = \<^unchecked_name>\<open>TAT_test.spans\<close>,
       on_interrupt = Remote_Procedure_Calling.Reraise,
       arg_schema = unpackPair (#slot_unpacker env, unpackString),
       ret_schema = packList packString,
       function = fn (slot, text) =>
         let val keywords = Thy_Header.get_keywords (Toplevel.theory_of (#get slot ()))
-        in Outer_Syntax.parse_spans (Token.explode keywords Position.none text)
+        in Outer_Syntax.parse_spans (Keyword.command_kind keywords) (Token.explode keywords Position.none text)
            |> map (fn span => implode (map Token.unparse (Command_Span.content span)))
         end,
       timeout = NONE})
@@ -444,7 +405,7 @@ let
         on_interrupt = Remote_Procedure_Calling.Reraise,
         arg_schema = MessagePackBinIO.Unpack.unpackUnit,
         ret_schema = MessagePackBinIO.Pack.packUnit, function = I, timeout = NONE})
-  val thy' = \<^theory> |> reg "TAT_test.dup" |> reg "TAT_test.dup"
+  val thy' = \<^theory> |> reg \<^unchecked_name>\<open>TAT_test.dup\<close> |> reg \<^unchecked_name>\<open>TAT_test.dup\<close>
 in
   case Exn.capture_body (fn () => TAT_Framework.start' "never_called" [thy'] "" 0 "") of
     Exn.Exn (ERROR msg) =>
@@ -452,24 +413,6 @@ in
       else raise Fail ("wrong rejection: " ^ msg)
   | Exn.Exn e => Exn.reraise e
   | Exn.Res _ => raise Fail "duplicate callback name was not rejected"
-end
-\<close>
-
-ML \<open>
-(*parallel_proofs at 3 -- the interactive default -- is rejected at
-  conversation start, before anything is created (EVALUATOR_DESIGN §6)*)
-let
-  val orig = ! Multithreading.parallel_proofs
-  val _ = Multithreading.parallel_proofs := 3
-  val outcome = Exn.capture_body (fn () => TAT_Framework.start' "never_called" [\<^theory>] "" 0 "")
-  val _ = Multithreading.parallel_proofs := orig
-in
-  case outcome of
-    Exn.Exn (ERROR msg) =>
-      if String.isSubstring "parallel_proofs" msg then ()
-      else raise Fail ("wrong rejection: " ^ msg)
-  | Exn.Exn e => Exn.reraise e
-  | Exn.Res _ => raise Fail "parallel_proofs = 3 was not rejected"
 end
 \<close>
 

@@ -38,7 +38,7 @@ val unpack_message = unpackPair (unpack_definition, unpackOption unpackBool)
   the option off: the forest's theories have `typedef_overloaded` set (TAT_Std.thy;
   COMMON.md §4); the annotation read under the local theory's keywords*)
 fun typedef_transition ((name, syntax, rep, abs, parameters, set) : definition) =
-  Toplevel.make "typedef" Position.none
+  TAT_Framework.transition "typedef"
   |> Toplevel.local_theory_to_proof NONE NONE (fn lthy =>
       Typedef.typedef_cmd {overloaded = false} (Binding.name name, parameters, TAT_Mixfix.read lthy syntax) set
         (SOME (Typedef.make_morphisms (Binding.name name) (SOME (Binding.name rep, Binding.name abs)))) lthy)
@@ -52,7 +52,7 @@ fun open_goal ((definition, _) : definition * bool option) =
   read by its name and no attribute, the lookup the command's own
   Attrib.eval_thms makes (lifting_setup.ML, setup_lifting_cmd)*)
 fun lifting_transition name =
-  Toplevel.make "setup_lifting" Position.none
+  TAT_Framework.transition "setup_lifting"
   |> Toplevel.local_theory NONE NONE (fn lthy =>
       Lifting_Setup.setup_by_typedef_thm Lifting_Setup.default_config
         (Proof_Context.get_fact_single lthy (Facts.named ("type_definition_" ^ name))) lthy
@@ -75,7 +75,7 @@ fun after_admission (((name, _, _, _, _, _), recorded) : definition * bool optio
   end
 
 val _ = Theory.setup (TAT_Proof_Obligation.register
-  {name = "TAT.Typedef.evaluate",
+  {name = \<^unchecked_name>\<open>TAT.Typedef.evaluate\<close>,
    message = unpack_message,
    open_goal = open_goal,
    after_admission = after_admission,

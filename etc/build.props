@@ -5,7 +5,8 @@ title = Isabelle/Scala/TAT
 module = lib/tat.jar
 no_build = true
 requirements = \
-  env:ISABELLE_SCALA_JAR
+  env:ISABELLE_SCALA_JAR \
+  env:ISABELLE_RPC_JAR
 sources = \
   src/scala/tat.scala
 services = \

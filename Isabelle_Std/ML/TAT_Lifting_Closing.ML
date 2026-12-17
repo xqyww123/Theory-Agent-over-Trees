@@ -34,11 +34,11 @@ fun pointer ctxt = try (the_pointer ctxt)
 
 (*the two commands' own transitions on the pointer (lifting_setup.ML)*)
 fun update pointer =
-  Toplevel.make "lifting_update" Position.none
+  TAT_Framework.transition "lifting_update"
   |> Toplevel.local_theory NONE NONE (Lifting_Setup.update_transfer_rules pointer)
 
 fun forget pointer =
-  Toplevel.make "lifting_forget" Position.none
+  TAT_Framework.transition "lifting_forget"
   |> Toplevel.local_theory NONE NONE (Lifting_Setup.lifting_forget pointer)
 
 (*the ending's two transitions on the pointer, `lifting_update` then `lifting_forget`*)
@@ -50,8 +50,8 @@ fun close_setup pointer st =
   then the two transitions*)
 fun close t st = close_setup (the_pointer (Toplevel.context_of st) (bundle_name t)) st
 
-val _ = Theory.setup (TAT_Framework.register_callback {python_packages = ["isabelle_theory_agent.std"]} (fn env =>
-  {name = "TAT.Lifting_Closing.close",
+val _ = Theory.setup (TAT_Framework.register_callback {python_packages = [\<^unchecked_name>\<open>isabelle_theory_agent.std\<close>]} (fn env =>
+  {name = \<^unchecked_name>\<open>TAT.Lifting_Closing.close\<close>,
     on_interrupt = Remote_Procedure_Calling.Reraise,
     arg_schema = unpackTuple3 (#slot_unpacker env, #slot_unpacker env, unpackString),
     ret_schema = packList packString,

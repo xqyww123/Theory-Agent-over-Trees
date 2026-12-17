@@ -38,8 +38,8 @@ datatype answer = datatype TAT_Framework.answer
   however wrapped (TAT_Framework.bug_message, TAT_Framework.interrupted), is
   re-raised as it arrived -- a wrapper holding one beside a genuine error
   propagates whole, the error not reported as data; anything else (a failing
-  import load arrives as whatever Thy_Info raised, released through Par_Exn
-  by TAT_Framework.Loader.load) is a refusal of its messages,
+  import load arrives as PIDE_Loader's error, `Failed to load theories ...`
+  with the nodes' errors) is a refusal of its messages,
   Runtime.exn_messages through TAT_Framework.messages_of_errors as a
   transition's errors are read.  A refusal with no message -- the run's own,
   or an exception rendering to no message at all -- would read as success
@@ -100,7 +100,7 @@ fun keywords st =
   answers the header's error messages and, when it passed, the session of
   each import and the keywords*)
 val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn env =>
-  {name = "TAT.Theory.begin",
+  {name = \<^unchecked_name>\<open>TAT.Theory.begin\<close>,
     on_interrupt = Remote_Procedure_Calling.Reraise,
     arg_schema = unpackPair (#slot_unpacker env,
                    unpackTuple3 (unpackString, unpackString, unpackString)),
@@ -118,17 +118,19 @@ val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn
 (*`end`, from the slot after the children into the resulting slot, and the
   result into the theory table -- before the slot is written, so a table
   write that fails leaves no state the framework does not know of.  The
-  transition is Toplevel.exit, the one the `end` span parses to at theory
-  level (EVALUATOR_DESIGN §1); on a state still inside a context or a proof
-  it fails, and the failure is the node's messages.*)
+  transition is Toplevel.end_context, the one the `end` span parses to
+  (EVALUATOR_DESIGN §1); on a state still inside a proof it fails, and on one
+  still inside a context it ends that context and the table write fails
+  (`Malformed theory`): either failure is the node's messages.*)
 val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn env =>
-  {name = "TAT.Theory.end",
+  {name = \<^unchecked_name>\<open>TAT.Theory.end\<close>,
     on_interrupt = Remote_Procedure_Calling.Reraise,
     arg_schema = unpackPair (#slot_unpacker env, #slot_unpacker env),
     ret_schema = packList packString,
     function = fn (src, dst) =>
       operation dst (fn () =>
-        TAT_Framework.apply_transition (Toplevel.make "end" Position.none |> Toplevel.exit) (#get src ())
+        TAT_Framework.apply_transition
+          (TAT_Framework.transition Thy_Header.endN |> Toplevel.end_context) (#get src ())
         |> TAT_Framework.map_answer (tap (#end_theory env))),
     timeout = NONE}))
 

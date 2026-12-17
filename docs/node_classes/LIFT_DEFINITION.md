@@ -480,10 +480,10 @@ The sentence names each type of a set — its first occurrence in `type`
 as read, as `Syntax.string_of_typ` prints it in the local theory — and
 its constructor by `Proof_Context.extern_type`. With one set of one type,
 it names the node that defines the type when the type is the forest's —
-declared in a theory `Thy_Info` does not hold (`Thy_Info.defined_theory`
-false of the theory `Name_Space.theory_name {long = true}` gives on the
-type space), since library theories live in `Thy_Info`'s table and the
-forest's in the framework's (EVALUATOR_DESIGN §6), by `quotient_type`
+declared in a theory of which the Isabelle session layout knows neither a
+heap theory nor a file (`Resources.loaded_theory` and
+`Resources.find_theory_file` both refuse the theory `Name_Space.theory_name
+{long = true}` gives on the type space; EVALUATOR_DESIGN §2), by `quotient_type`
 (`Quotient_Info.lookup_quotients`) or else by `typedef`
 (`Typedef.get_info`, which a `quotient_type` fills too) — and a
 `LiftingContext`; for a type that is not the forest's, a

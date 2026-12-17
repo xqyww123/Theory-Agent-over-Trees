@@ -1009,7 +1009,7 @@ async def test_the_detection_answers_the_table(std_harness, tmp_path):
     cases.write_text(DETECT_CASES)
     files = ", ".join(ml_string(f) for f in [*DETECT_ML, str(cases)])
     r = await ml_process(std_harness, f"val _ = in_theory thy0 [{files}];",
-                         logic="Minilang_AoA", base="Minilang_AoA.Minilang_AoA")
+                         logic="TAT_Std", base="TAT_Std.TAT_Std")
     lines = r.stdout.splitlines()
     assert r.returncode == 0 and "DETECT DONE" in lines, (r.stdout[-3000:], r.stderr[-3000:])
     assert [line for line in lines if line[:1] in "abcdefghijklmnopqrs" and line[1:3] == ": "] == DETECTED, lines
@@ -1086,7 +1086,7 @@ async def test_the_variable_checks_answer_the_table(std_harness, tmp_path):
     cases.write_text(RUN_CASES)
     files = ", ".join(ml_string(f) for f in [*DETECT_ML, str(cases)])
     r = await ml_process(std_harness, f"val _ = in_theory thy0 [{files}];",
-                         logic="Minilang_AoA", base="Minilang_AoA.Minilang_AoA")
+                         logic="TAT_Std", base="TAT_Std.TAT_Std")
     lines = r.stdout.splitlines()
     assert r.returncode == 0 and "RUN DONE" in lines, (r.stdout[-3000:], r.stderr[-3000:])
 
@@ -1283,7 +1283,7 @@ async def test_the_monotonicity_facts_answer_the_table(std_harness, tmp_path):
     cases.write_text(MONOS_CASES)
     files = ", ".join(ml_string(f) for f in [*DETECT_ML, str(cases)])
     r = await ml_process(std_harness, f"val _ = in_theory thy0 [{files}];",
-                         logic="Minilang_AoA", base="Minilang_AoA.Minilang_AoA")
+                         logic="TAT_Std", base="TAT_Std.TAT_Std")
     lines = r.stdout.splitlines()
     assert r.returncode == 0 and "MONOS DONE" in lines, (r.stdout[-3000:], r.stderr[-3000:])
     rows = [line for line in lines
@@ -1485,7 +1485,7 @@ async def test_structures_and_a_concept_s_block_answer_the_table(std_harness, tm
     cases.write_text(CONCEPT_CASES)
     files = ", ".join(ml_string(f) for f in [*DETECT_ML, str(cases)])
     r = await ml_process(std_harness, f"val _ = in_theory thy0 [{files}];",
-                         logic="Minilang_AoA", base="Minilang_AoA.Minilang_AoA")
+                         logic="TAT_Std", base="TAT_Std.TAT_Std")
     lines = r.stdout.splitlines()
     assert r.returncode == 0 and "CONCEPT DONE" in lines, (r.stdout[-3000:], r.stderr[-3000:])
     labels = {line.split(": ", 1)[0] for line in CONCEPT_TABLE}

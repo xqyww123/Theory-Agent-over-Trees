@@ -27,12 +27,13 @@ TAT_STD = ROOT / "Isabelle_Std" / "TAT_Std" / "TAT_Std.thy"
 
 AFTER = """
   fun state_after thy text =
-    fold (Toplevel.command_exception true)
-      (Outer_Syntax.parse_text thy (K thy) Position.start text) (Toplevel.make_state (SOME thy));
+    Interactive.setmp true (fold Toplevel.command_exception
+      (Outer_Syntax.parse_text thy (K {skip_theory = false, theory = thy}) Position.start text))
+      (Toplevel.make_state (SOME (Context.Theory thy)));
   fun after thy text = Toplevel.theory_of (state_after thy text);
 """
 
-# A theory text read as a build reads it (thy_info.ML `eval_thy`), from no
+# A theory text read as a build reads it (build.ML `eval_thy`), from no
 # theory, its header beginning `thy`: every span through `Command.read_span`,
 # whose token check refuses a malformed symbol; the comment check an
 # interactive session adds (command.ML `check_span_comments`); one
@@ -51,22 +52,22 @@ BUILD_READER = """
       val keywords = Thy_Header.get_keywords thy;
       fun read span (st, segments) =
         let
-          val tr = Command.read_span keywords st Path.current (K thy) span;
-          val st' = Toplevel.command_exception false tr st;
+          val tr = Command.read_span keywords st Path.current (K {skip_theory = false, theory = thy}) span;
+          val st' = Toplevel.command_exception tr st;
           val _ = Command_Span.content span |> List.app (fn tok =>
             Document_Output.check_comments (Toplevel.presentation_context st')
               (Input.source_explode (Token.input_of tok)));
         in (st', {span = span, command = tr, prev_state = st, state = st'} :: segments) end;
       val (_, segments) =
-        fold read (Outer_Syntax.parse_spans (Token.explode keywords Position.start text))
+        fold read (Outer_Syntax.parse_spans (Keyword.command_kind keywords) (Token.explode keywords Position.start text))
           (Toplevel.make_state NONE, []);
-    in exported (Document_Output.present_thy (Options.default ()) keywords (Context.theory_base_name thy) (rev segments)) end;
+    in exported (Document_Output.present_thy (Options.default []) keywords (Context.theory_base_name thy) (rev segments)) end;
 """
 
 
 def probe(base: str) -> str:
     return f"""
-  val thy0 = Theory.begin_theory ("Probe", Position.none) [Thy_Info.get_theory {string_token(base)}];
+  val thy0 = Theory.begin_theory ("Probe", Position.none) [Build.get_theory {string_token(base)}];
   fun in_theory thy files =
     ML_Context.exec (fn () => List.app (ML_Context.eval_file ML_Compiler.flags o Path.explode) files)
       (Context.Theory thy);
@@ -91,25 +92,16 @@ async def ml_process(harness, ml: str, logic: str = "HOL", base: str = "Main", o
                                    "-e", probe(base) + ml])
 
 
-def body_of(theory: str) -> str:
-    """A theory's text between its `begin` line and its `end` line."""
-    return theory[theory.index("begin\n") + len("begin\n"):theory.rindex("end\n")]
-
-
 async def read_back(harness, file: str, tmp_path) -> None:
     """An emitted file read back by Isabelle under what it imports, as a
-    build reads it: TAT_Std.thy's body run on a raw process of the base
-    heap `Minilang_AoA` begun on `Minilang_AoA.Minilang_AoA`, then the
-    file whole — the text before its header, its header, its body —
-    through `read_as_built` on that theory, under `quick_and_dirty`, which
-    a build of a file holding `sorry` needs (COMPILATION.md §2); asserted
-    to go through."""
-    std, emitted = tmp_path / "read_back_std.thy", tmp_path / "read_back.thy"
-    std.write_text(body_of(TAT_STD.read_text()))
+    build reads it: on a raw process of the base heap `TAT_Std` begun on
+    `TAT_Std.TAT_Std`, the file whole — the text before its header, its
+    header, its body — through `read_as_built` on that theory, under
+    `quick_and_dirty`, which a build of a file holding `sorry` needs
+    (COMPILATION.md §2); asserted to go through."""
+    emitted = tmp_path / "read_back.thy"
     emitted.write_text(file)
-
-    def read(path): return f"File.read (Path.explode {ml_string(str(path))})"
-    r = await ml_process(harness, f"val _ = read_as_built (after thy0 ({read(std)})) ({read(emitted)});\n"
-                                  'writeln "read back";', logic="Minilang_AoA", base="Minilang_AoA.Minilang_AoA",
+    r = await ml_process(harness, f"val _ = read_as_built thy0 (File.read (Path.explode {ml_string(str(emitted))}));\n"
+                                  'writeln "read back";', logic="TAT_Std", base="TAT_Std.TAT_Std",
                          options=("quick_and_dirty",))
     assert r.returncode == 0 and "read back" in r.stdout.splitlines(), (r.stdout, r.stderr)

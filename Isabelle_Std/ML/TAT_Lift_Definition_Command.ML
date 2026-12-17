@@ -139,15 +139,17 @@ fun first_occurrence T c =
 fun quoted text = "`" ^ text ^ "`"
 
 (*the command that defines the type, when the type is a node's -- declared in
-  a theory Thy_Info does not hold, the heap's theories and every import loaded
-  from source being Thy_Info's --: quotient_type, which fills Typedef's table
-  too, or else typedef; NONE otherwise*)
+  a theory of which the session layout knows neither a heap theory nor a file
+  (EVALUATOR_DESIGN §2) --: quotient_type, which fills Typedef's table too, or
+  else typedef; NONE otherwise*)
 fun defining ctxt c =
-  if Thy_Info.defined_theory (Name_Space.theory_name {long = true} (Proof_Context.type_space ctxt) c)
-  then NONE
-  else if is_some (Quotient_Info.lookup_quotients ctxt c) then SOME "quotient_type"
-  else if not (null (Typedef.get_info ctxt c)) then SOME "typedef"
-  else NONE
+  let val thy_name = Name_Space.theory_name {long = true} (Proof_Context.type_space ctxt) c in
+    if Resources.loaded_theory thy_name orelse is_some (Resources.find_theory_file thy_name)
+    then NONE
+    else if is_some (Quotient_Info.lookup_quotients ctxt c) then SOME "quotient_type"
+    else if not (null (Typedef.get_info ctxt c)) then SOME "typedef"
+    else NONE
+  end
 
 fun sentence ctxt qty sets =
   let

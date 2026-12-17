@@ -158,11 +158,11 @@ async def test_a_reset_cancels_the_jobs_and_their_records_stay_in_their_conversa
 
 
 async def test_a_library_theory_loads_from_source_beside_a_running_work(conversation, tmp_path):
-    """EVALUATOR_DESIGN §6, verified: the load of a theory in no heap, with
-    its `Execution.reset`, neither waits for a job's work nor cancels it —
+    """EVALUATOR_DESIGN §6, verified: the load of a theory in no heap
+    neither waits for a job's work nor cancels it —
     the load completes while the work still runs, and the work then ends
-    as it would have.  TAT_Lib_Job_Helper.thy is this case's alone: `Thy_Info`
-    is the process's, so a second load would be skipped."""
+    as it would have.  TAT_Lib_Job_Helper.thy is this case's alone: the
+    loaded theories are the process's, so a second load would be skipped."""
     conv, log = conversation.forest.conversation, conversation.log.directory
     probes = Probes(conv)
     helper = "Theory_Agent_over_Trees.TAT_Lib_Job_Helper"

@@ -374,9 +374,8 @@ limit. The work applies no Toplevel
 transition and registers nothing in Isabelle's execution table — a
 construction's, AoA's search and its store's write-back, forks Future
 tasks under the job's group alone, every call inside it synchronous
-(node_classes/COMMON.md §3) — so a library load's `Execution.reset`
-(EVALUATOR_DESIGN §6), which empties that table and collects its
-groups' errors, never meets it; no lock orders the jobs against a load. `Proof_Check`'s work replays the stored product on the goal
+(node_classes/COMMON.md §3) — and a library load beside it touches none
+of it (EVALUATOR_DESIGN §6), so no lock orders the jobs against a load. `Proof_Check`'s work replays the stored product on the goal
 `goal_state` holds, through the function AoA exports (node_classes/COMMON.md §3).
 
 **The report.** `finished` answers at once. Its body is synchronous and

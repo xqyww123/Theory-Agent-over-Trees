@@ -36,7 +36,7 @@ val unpack_message = unpackPair (unpack_definition, unpackOption unpackBool)
   annotation read under the local theory's keywords; the two refusals at the open
   goal rendered by TAT_Lift_Definition_Command*)
 fun transition with_code_dt (name, syntax, typ, is) =
-  Toplevel.make "lift_definition" Position.none
+  TAT_Framework.transition "lift_definition"
   |> Toplevel.local_theory_to_proof NONE NONE (fn lthy =>
       TAT_Lift_Definition_Command.lift_def_cmd_with_err_handling
         (if with_code_dt then ["code_dt"] else [], (Binding.name name, SOME typ, TAT_Mixfix.read lthy syntax), is)
@@ -67,7 +67,7 @@ fun open_goal ((name, syntax, code_dt, typ, is) : definition, with_code_dt) st =
   end
 
 val _ = Theory.setup (TAT_Proof_Obligation.register
-  {name = "TAT.LiftDefinition.evaluate",
+  {name = \<^unchecked_name>\<open>TAT.LiftDefinition.evaluate\<close>,
    message = unpack_message,
    open_goal = open_goal,
    after_admission = K (fn st => Accepted (st, ())),

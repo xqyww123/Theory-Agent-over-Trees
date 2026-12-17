@@ -13,10 +13,9 @@ repository, one version number for both.
 Theory_Agent_over_Trees.thy   ML_file "ML/TAT_Framework.ML"; ML_file "ML/TAT_Common_Nodes.ML"
 ML/TAT_Framework.ML           structure TAT_Framework (§2)
 ML/TAT_Common_Nodes.ML        structure TAT_Common_Nodes (§3)
-ML/TAT_Boot.ML                the boot: the protocol command `TAT.boot`, loaded before TAT's theory (§5)
 src/scala/tat.scala           the launcher: the Isabelle tools `TAT`, `TAT_new`, `TAT_mcp` and `TAT_compile`, and the Scala functions `TAT.reserved_name` and `TAT.check_options` (§5)
 lib/tat.jar                   the launcher compiled by `isabelle scala_build`; committed, as Isabelle_RPC's jar is
-etc/build.props               what `isabelle scala_build` builds into lib/tat.jar, and the classes that register the tools and the Scala function
+etc/build.props               what `isabelle scala_build` builds into lib/tat.jar against Isabelle_RPC's jar, and the classes that register the tools and the Scala functions
 ROOT                          declares the Isabelle session `Theory_Agent_over_Trees`, by which the launcher loads TAT's theory (§5), and `directories "test"`; its heap is a compile check nothing runs on
 etc/settings                  the Isabelle component: TAT_HOME="$COMPONENT", lib/tat.jar on the classpath
 Isabelle_Std/                 the plugin of Isabelle's standard commands (§4.5): TAT_Isabelle_Std.thy and ML/ with the plugin's shared ML — TAT_Proof_Obligation.ML, TAT_Mixfix.ML, TAT_Lifting_Closing.ML, TAT_Subscript_Syntax.ML — and one file per node class whose evaluation runs a command, LiftDefinition's with TAT_Lift_Definition_Command.ML beside it, the `lift_definition` command with its refusals rendered, the search for the Lifting setups a refused definition needs and the verdict on `(code_dt)`; TAT_Std/TAT_Std.thy, the theory every forest theory imports (PLUGIN_SYSTEM §1); TAT's own ROOT declares its sessions `TAT_Std in "Isabelle_Std/TAT_Std"` and `TAT_Isabelle_Std in Isabelle_Std`
@@ -33,8 +32,7 @@ COPYING, COPYING.LIB, COPYRIGHT   LGPL-2.1-or-later, as in Isa-Mini
 The `ROOT` declares one Isabelle session, `Theory_Agent_over_Trees`.
 Nothing ever runs on its heap: the entry exists so that the launcher can
 load `Theory_Agent_over_Trees.Theory_Agent_over_Trees` by that name (§5),
-and as a compile check of the sources — the boot excepted, which only a
-starting process compiles (§5). A running conversation never sits
+and as a compile check of the sources. A running conversation never sits
 on that heap: `Theory_Agent_over_Trees.thy`, and the theory defining each
 plugin the working directory records, are loaded from source on the base
 heap when the process starts (ARCHITECTURE §8). Its `directories "test"`
@@ -43,11 +41,10 @@ puts `test/` among the session's theory search directories, so that a
 found by its session-qualified name, `Theory_Agent_over_Trees.<name>`,
 while declaring no theory there.
 
-One structure per file except the boot, which defines none, and two
-structures in TAT's own theory. Inside a file the body is
+One structure per file, and two structures in TAT's own theory. Inside a file the body is
 divided by Isabelle's sectioning comments — `(*** section ***)`,
 `(** subsection **)`, `(* subsubsection *)` — following
-`contrib/Isabelle2025-2/src/Doc/Implementation/ML.thy:60-97`.
+`contrib/Isabelle2026/src/Doc/Implementation/ML.thy:60-97`.
 
 `TAT_Framework` knows no node class. `TAT_Common_Nodes` is its first client and
 carries `Theory`'s callbacks and the helper a node class writes its
@@ -98,12 +95,10 @@ Import resolution in the order of EVALUATOR_DESIGN §2, behind one
   under the name Isabelle resolved it to, with RENDER_BASELINES §3's
   sentence. Also how the theories the launcher names are fetched (§5),
   before any conversation exists;
-- `load` — the `Thy_Info.use_theories` wrapper of EVALUATOR_DESIGN §6, under
-  one lock, one theory per call, with `parallel_proofs` below 3, which the
-  boot sets from the option before its first load (§5) and every load and
-  the conversation's start assert (`check_parallel_proofs`); handed the
-  name `find_theory_file` answered for, under the empty qualifier, which
-  leaves such a name unchanged;
+- `load` — the `PIDE_Loader.use_theories` wrapper of EVALUATOR_DESIGN §6,
+  under one lock, one theory per call, recording each theory it added;
+  handed the name `find_theory_file` answered for, under the empty
+  qualifier, which leaves such a name unchanged;
 - `check_new_theory_short_name` — one of three answers about a new theory's
   short name — the part after the last dot, which is what Isabelle
   compares (EVALUATOR_DESIGN §7) — in this order: taken by a loaded
@@ -112,7 +107,7 @@ Import resolution in the order of EVALUATOR_DESIGN §2, behind one
   (`FOL` on a HOL heap), so that Isabelle would leave a tree so named
   unqualified, or Isabelle refusing it as a file or theory name — the
   Scala function `TAT.reserved_name` of `lib/tat.jar` (§5), asked
-  through `Scala.function1`, which answers `Path.is_reserved`,
+  through Isabelle's `\<^scala>` antiquotation, which answers `Path.is_reserved`,
   `Sessions.illegal_theory` and `Sessions.illegal_session`; free. The
   forest side of the check (MCP_SPECIFICATION §2) is Python's, and so is
   every rejection;
@@ -139,11 +134,15 @@ The mechanism of EVALUATOR_DESIGN §1, for any node.
   working directory (ARCHITECTURE §1): the name qualifies every import
   resolution (EVALUATOR_DESIGN §7). The header's text is read with
   `Thy_Header.read` by the caller; `begin_theory` resolves each import
-  through §2.3, builds the header's transition in ML (`Toplevel.make` …
-  `|> Toplevel.init_theory`, its init `Resources.begin_theory`) and runs
+  through §2.3, builds the header's transition in ML (`transition` …
+  `|> Toplevel.provide_init`, its init `Resources.begin_theory`) and runs
   it from `Toplevel.make_state NONE`.
+- `transition` — an empty transition of the named command, as every
+  operation starts the one it builds: its kind marks `theory` and `end`,
+  which `Toplevel.make` checks and `provide_init` requires.
 - `apply_transition` — one transition, built in ML by its operation,
-  applied through `Toplevel.command_exception true`; the answer is a
+  applied through `Toplevel.command_exception` in interactive mode
+  (`Interactive.setmp true`, which `sorry` needs); the answer is a
   `Toplevel.state answer` — `datatype 'a answer = Accepted of 'a |
   Refused of string list`, a run's answer: `Accepted` with the state, or
   `Refused` with the messages of the command's error, at least one — the
@@ -153,14 +152,13 @@ The mechanism of EVALUATOR_DESIGN §1, for any node.
   of the command's error. `messages_of_errors`, exported beside it, reads
   the errors: a `Runtime.error list` to the messages, markup stripped.
   `Theory`'s header goes through
-  `apply_transition` (`begin_theory`), its `end` is an ML-built `Toplevel.exit`
-  transition through it, and a proof obligation's evaluation runs every
+  `apply_transition` (`begin_theory`), its `end` is an ML-built
+  `Toplevel.end_context` transition through it, and a proof obligation's evaluation runs every
   transition of the class's two steps and `sorry`'s half through it
   (node_classes/COMMON.md §3) — `Typedef`'s `typedef` and its
   `setup_lifting` among them (node_classes/TYPEDEF.md §6).
   Nothing splits a node's text into
-  spans or registers anything in Isabelle's execution table, which a
-  library load's `Execution.reset` wipes (EVALUATOR_DESIGN §6).
+  spans or registers anything in Isabelle's execution table.
   `map_answer`, `bind_answer` and `pack_answer`
   are exported beside the datatype: `map_answer` applies a function to
   what `Accepted` carries, `bind_answer` one that answers an `answer`
@@ -207,26 +205,27 @@ The mechanism of EVALUATOR_DESIGN §1, for any node.
   fork (LOGGING.md §5). Its
   counterpart is the callback `TAT.job_cancel(ids)` (§2.6),
   which looks the ids up and cancels the futures. A job's work applies no
-  Toplevel transition and calls nothing that forks a proof, so nothing of
-  it is ever registered in Isabelle's execution table (EVALUATOR_DESIGN
-  §6).
+  Toplevel transition and calls nothing that forks a proof.
 
 **Output.** Agent-facing text leaves the process through six `Private_Output`
-channels (`contrib/Isabelle2025-2/src/Pure/General/output.ML`):
+channels (`contrib/Isabelle2026/src/Pure/General/output.ML`):
 `writeln_fn`, `writeln_urgent_fn` — a proof's or definition's result block
-prints through this one (`Pure/Isar/proof_display.ML:322-328`) —
+prints through this one (`Pure/Isar/proof_display.ML`) —
 `tracing_fn`, `warning_fn`, `information_fn` and `legacy_fn`. TAT leaves
 the six as the process has them: what a command prints on them, Isabelle's
 warnings among it, goes to the process's own output and reaches no status;
 what a class reports beside its state is its callback's own, in its answer
 (ARCHITECTURE §3.2). The test library `TAT_Test_Lib` of the test plugin
 `Test_TAT_Framework` (§1) replaces the six once, as the plugin loads, with
-functions that deliver a message to the buffer registered under the id in
-`Position.thread_data ()`, and to the function they replaced when there is
-no id, or no buffer under it; its `run_span` runs each span under an id of
-its own, with a buffer registered under that id, so that the command
-records `TAT_test.run` and `TAT_test.run_parallel` return carry each
-command's output. The test library leaves the remaining channels
+functions that deliver a message to the buffer of the capture running on
+its thread, and to the function they replaced on a thread with none; its
+`run_span` runs each command through `apply_transition` inside a capture of
+its own, on a thread that is no Future worker, so that the command records
+`TAT_test.run` and `TAT_test.run_parallel` return carry what each command
+printed on its own thread. A task the command's ML text forks, or a proof
+Isabelle forks inside a `Par_List` body of the command, is neither in the
+record nor joined, as in the product; `TAT_test.run_parallel` runs its two
+texts on two threads of their own. The test library leaves the remaining channels
 untouched: proof states are read off the states themselves, a span's
 errors travel structurally, in its command record's `errors`, and the rest
 is PIDE protocol machinery.
@@ -384,16 +383,17 @@ Isabelle.
 
 `start` is reached through the protocol command `TAT.start`, and the
 compile through `TAT.compile`, both of which `TAT_Framework.ML` defines
-as it is loaded (`Protocol_Command.define`, a Pure API) and the boot runs
-once TAT's theory is loaded, the one its first argument names (§5).
+as it is loaded (`Protocol_Command.define`, a Pure API) and the launcher
+sends once TAT's theory is loaded (§5).
 `TAT.start`'s arguments are the working directory, the port, the
 client's name, then the plugins' theory names; `TAT.compile`'s the
 working directory, then the plugins' theory names. The two share one
 handler, one ML function: it forks a plain Isabelle thread — no Future
-worker, and inside no theory — whose whole body is captured with
+worker, and inside no theory, and off the protocol thread, which delivers
+Scala's answers (to `Scala.function` calls and to PIDE_Loader's loads and
+lookups), so nothing that may call Scala runs on it — whose whole body is captured with
 `Exn.capture_body` and runs under `Future.interruptible_task`: it fetches
-TAT's own theory and each plugin's through `Loader.fetch` (§2.3) — a
-load asserting `parallel_proofs` below 3, as `start` does — and calls
+TAT's own theory and each plugin's through `Loader.fetch` (§2.3) and calls
 `start` or the compile; then, on every path, it answers the launcher
 with the protocol message `TAT.finished`, carrying a code and messages
 in the shape `build_session_finished` uses, each command supplying its
@@ -423,7 +423,7 @@ after the plugin's shared structures, `TAT_Proof_Obligation`
 | section | what it runs |
 | --- | --- |
 | `operation` | not a class: the helper of §2.5 — a run's state into the slot, its failure as messages — a proper interrupt's the one message `Interrupt` —, a `Bug` and every other interrupt through; `operation'`, its general form, a value beside the state |
-| `Theory` | the header through §2.4's `begin_theory`, writing the first child's slot and answering, beside its messages, the session of each import — `Resources.theory_qualifier` of the resolved name — which the class records as `import_sessions` (COMPILATION.md §2), and the identifier-shaped words of the theory's keyword table, the two lexicons of `Thy_Header.get_keywords`, which it records as `keywords` (node_classes/SESSION_AND_THEORY.md §2); `end` through an ML-built `Toplevel.exit` transition, writing the tree's resulting slot, and the theory value into the theory table through `end_theory` |
+| `Theory` | the header through §2.4's `begin_theory`, writing the first child's slot and answering, beside its messages, the session of each import — `Resources.theory_qualifier` of the resolved name — which the class records as `import_sessions` (COMPILATION.md §2), and the identifier-shaped words of the theory's keyword table, the two lexicons of `Thy_Header.get_keywords`, which it records as `keywords` (node_classes/SESSION_AND_THEORY.md §2); `end` through an ML-built `Toplevel.end_context` transition, writing the tree's resulting slot, and the theory value into the theory table through `end_theory` |
 | `Proof_Obligation` | the plugin's shared base, `TAT_Proof_Obligation` (§4.5), for the classes that derive from `Proof_Obligation` (node_classes/COMMON.md §3): it builds a class's evaluation callback from its two steps — `open_goal`, from the input state to the state with the goal open together with what the class records, or to the messages of its failure; `after_admission`, from the admitted state, likewise — and the packer of what they yield: the arguments are the three slots and the class's message; `open_goal` runs under `operation'` into the node's `goal_state` slot, then `sorry`'s half, `Toplevel.end_proof Proof.global_skip_proof`, and `after_admission` as one operation into the resulting slot; the answer is the messages and, when there are none, the pair of what the two steps yielded; beside `admit`, the admission a step may try on a state of its own, `decide`, a command's option under the recorded-choice convention (node_classes/COMMON.md §3, §5): a value given — the recorded choice, or one the class decided beforehand — run once, none decided by a probe run with the option, the class's `needed` on the probe's state and the real run with the option so decided; `TAT.Proof_Obligation.construct`: the proof construction — AoA's `hammer_or_AoA'`, the entry with the replay times beside the text, on the `goal_state` slot's goal under the call's setup (its task, its goal hint, its tactic whitelist and whether its goal is kept as it stands, the three declared on the goal's context for the call alone; node_classes/DEFINE.md §7), forked through §2.4's `fork_job`, the construction reported — the proof, or the agent's give-up, its reason and its message; `TAT.Proof_Obligation.check`: the proof check — a list of goals, each with its stored product, replayed in order through the function AoA exports, no Toplevel transition — forked the same way; the setup unpacked into a built AoA task; and, exported for a class with callbacks of its own, the construction loop over a list of goals, each under its setup, stopping at the first give-up, reporting one proof per goal or the failed goal's index with the give-up, and the check loop over a list of goals with their proofs |
 | `Theorem` | `TAT.Theorem.evaluate`: built by `TAT_Proof_Obligation` from the statement's transition with, on the open goal, the undeclared-variable check and the unused-variable check (node_classes/COMMON.md §4), yielding nothing, and the identity after the admission (THEOREM.md §6) |
 | `Define` | `TAT.Define.evaluate`: the arguments the input slot, the two goal slots, the resulting slot and the definition with its recorded form or none; one `operation'` into the resulting slot — the equations, each with its conditions and its variables, parsed and read as the command parses and reads them, the definition refused when an equation uses a variable its `for_any` does not declare, or declares one it does not use (node_classes/COMMON.md §4); with no recorded form the command decided on that reading, `definition` by the equations' shape, else plain `function` where an equation has conditions, else `function (sequential, no_partials)`, `fun`'s configuration, and, when that command refuses them, plain `function`; with a recorded form that command alone (node_classes/COMMON.md §5) —, then `definition`'s `declare`, or the function command and `termination`, each goal closed by `fun`'s own method as a terminal proof, or put into its slot, the completeness goal split by `pat_completeness` where that applies, and admitted through `TAT_Proof_Obligation.admit`, then the `declare` of the `simps`; answering the command run, the two methods and each constant's subscript syntax or none (node_classes/COMMON.md §4); a refusal empties both goal slots (node_classes/DEFINE.md §6); its jobs are `TAT_Proof_Obligation`'s, one call per open obligation under the call's setup |
@@ -433,7 +433,7 @@ after the plugin's shared structures, `TAT_Proof_Obligation`
 | `LiftDefinition` | `TAT.LiftDefinition.evaluate`: built by `TAT_Proof_Obligation` from `open_goal` — the `lift_definition` transition through `TAT_Lift_Definition_Command`, its structure built inside the local theory's function, the function's mixfix annotation read as the plugin wrote it through `TAT_Mixfix`, its option `(code_dt)` decided through `decide` under the recorded-choice convention: as recorded, or, with none, without it when `code_dt` is false and otherwise by `TAT_Lift_Definition_Command.code_dt_verdict` on the function with its type and the term — not needed or without effect, without the option; undecided, the probe with the option, the admission tried on its state through `admit`, and the real run as the trial decided —; the command's two refusals at the open goal rendered as the class's sentence naming the Lifting setups the definition needs or as Isabelle renders them; yielding `with_code_dt` — and `after_admission`, the identity (node_classes/LIFT_DEFINITION.md §6) |
 | `Lifting_Closing` | the plugin's shared base of a block whose ending closes a type's Lifting setup, `TAT_Lifting_Closing` (§4.5; node_classes/COMMON.md §6): `TAT.Lifting_Closing.close`, the two transitions of `lifting_update` and `lifting_forget` on the bundle's pointer, read from the bundle `t.lifting`'s one attribute as the two commands read it, as one `operation` from the slot after the last child into the block's resulting slot, answering its messages |
 | `QuotientType` | `TAT.QuotientType.evaluate`: built by `TAT_Proof_Obligation` from `open_goal` — the `quotient_type` transition, its mixfix read through `TAT_Mixfix`, yielding nothing — and `after_admission` — the identity, `Accepted` with the state it was given and `()` (node_classes/QUOTIENT_TYPE.md §6); its ending is `Lifting_Closing`'s |
-| `LiftingContext` | `TAT.LiftingContext.open`: each entry's pointer read from the bundle `t.lifting` as `Lifting_Closing`'s is, and its restore data looked up, the class's sentence answered for an entry with none; an entry whose quotient is registered already left out of `opened`, silently; then the `context` transition, `Toplevel.begin_nested_target` of `Target_Context.context_begin_nested_cmd` on every entry's bundle, under `operation'` into the beginning's resulting slot, answering `opened` beside the messages; `TAT.LiftingContext.close`: the `end` transition, `Toplevel.end_nested_target`, then, for each entry of `opened`, the pointer read again and `Lifting_Closing`'s two transitions on it, as one operation into the block's resulting slot (node_classes/LIFTING_CONTEXT.md §6) |
+| `LiftingContext` | `TAT.LiftingContext.open`: each entry's pointer read from the bundle `t.lifting` as `Lifting_Closing`'s is, and its restore data looked up, the class's sentence answered for an entry with none; an entry whose quotient is registered already left out of `opened`, silently; then the `context` transition, `Toplevel.begin_nested_target` of `Target_Context.context_begin_nested_cmd` on every entry's bundle, under `operation'` into the beginning's resulting slot, answering `opened` beside the messages; `TAT.LiftingContext.close`: the `end` transition, `Toplevel.end_context`, then, for each entry of `opened`, the pointer read again and `Lifting_Closing`'s two transitions on it, as one operation into the block's resulting slot (node_classes/LIFTING_CONTEXT.md §6) |
 | `Concept` | `TAT.Concept.open`: in one `operation'`, the components' types read and told concepts' types or not, the declaration through `Concept_Package.declare'` with ATTRIBUTE_PLAN.md's function asked of each axiom, and the block opened in the same transition into the beginning's resulting slot; then the undeclared and unused variables of the axioms, `defining_type`, and the readings of the axioms in the block, answering `parenthesised_conclusions`, `rule_attributes` and the notice of the declaration beside the messages; `TAT.Concept.close`: the `end` transition, `Toplevel.end_main_target`, under `operation` into the block's resulting slot (node_classes/CONCEPT.md §6) |
 | `Context`, … | unspecified (OPEN_QUESTIONS §1) |
 
@@ -1412,7 +1412,8 @@ forest's structure, are the framework's and live in `model.py`
 (ai-artifacts/FIRST_END_TO_END_RUN_PLAN.md §6). The plugin's theories
 and ML live under `Isabelle_Std/`. TAT's own `ROOT` declares two
 sessions whose parent is `Minilang_AoA`: `TAT_Std in
-"Isabelle_Std/TAT_Std"`, one theory importing `Minilang_AoA.Minilang_AoA`,
+"Isabelle_Std/TAT_Std"`, one theory importing `Minilang_AoA.Minilang_AoA` and
+`Concept.Concept`,
 registering the AoA tasks `Define`'s and
 `Inductive`'s constructions run under and setting the configuration option
 `typedef_overloaded` (node_classes/COMMON.md §4), nothing of the
@@ -1422,8 +1423,8 @@ and `TAT_Std`. The parent being `Minilang_AoA`, TAT's whole session
 structure requires `Minilang_AoA` to resolve — so TAT requires Isa-Mini
 present, which is no loss, since the `aoa` proof method the plugin needs
 lives there and TAT without it does nothing (EVALUATOR_DESIGN §5); and
-TAT requires the light locale component (contrib/light_locale) with its
-patches to the Isabelle tree. Its
+TAT requires the concept component (contrib/concept), whose session
+`Concept` `TAT_Std` imports, on the concept feature's Isabelle2026 tree. Its
 theory `TAT_Isabelle_Std` imports
 `Theory_Agent_over_Trees.Theory_Agent_over_Trees` and `TAT_Std.TAT_Std`
 and loads from `Isabelle_Std/ML/` the plugin's shared ML —
@@ -1432,17 +1433,15 @@ and loads from `Isabelle_Std/ML/` the plugin's shared ML —
 then one ML file per node class whose evaluation runs a command,
 `TAT_Lift_Definition.ML` after `TAT_Lift_Definition_Command.ML`, which
 runs the `lift_definition` command with its refusals rendered
-(node_classes/LIFT_DEFINITION.md §6), `TAT_Inductive.ML` after
+(node_classes/LIFT_DEFINITION.md §6), and `TAT_Inductive.ML` after
 `TAT_Theorem.ML`, whose unused-variable check and the writer of its
 sentence (node_classes/COMMON.md §4), whose `lemma` transition and whose
-printers of a term and a type it calls, and `TAT_Locale.ML` after
-`TAT_Theorem.ML`, whose writer of the head of `Theorem`'s sentence on
-undeclared variables it calls (node_classes/LOCALE.md §6); the Python half is the subpackage `isabelle_theory_agent.std`, which the theory's
+printers of a term and a type it calls; the Python half is the subpackage `isabelle_theory_agent.std`, which the theory's
 registrations name (§2.5), `common.py` and one module per class
 (node_classes/COMMON.md). A working directory takes the plugin with `-P
 TAT_Isabelle_Std.TAT_Isabelle_Std` to `isabelle TAT_new` or `isabelle
-TAT` (§5) and is launched on the base heap `Minilang_AoA` (`-l`), so
-that AoA's theory is not loaded from source at every launch;
+TAT` (§5) and is launched on the base heap `TAT_Std` (`-l`), so
+that neither AoA's theory nor `TAT_Std` is loaded from source at every launch;
 `TAT_Isabelle_Std` being on the session search path, no `-d` is needed.
 The plugin declares the import `TAT_Std.TAT_Std` for the forest's
 theories (PLUGIN_SYSTEM §1; node_classes/SESSION_AND_THEORY.md §2), so a
@@ -1843,7 +1842,10 @@ descriptor.
 `TAT.reserved_name` and `TAT.check_options` (§2.3), registered through
 `etc/build.props` the way `contrib/Isabelle_RPC` registers its Scala
 functions — the tools through `Isabelle_Scala_Tools`, the functions
-through a `Scala.Functions` service; `lib/tat.jar` is
+through a `Scala.Functions` service. TAT's ML names the functions through
+Isabelle's `\<^scala>` antiquotation, so the session
+`Theory_Agent_over_Trees` builds only against a jar that registers them.
+`lib/tat.jar` is
 committed, and `etc/build.props` sets `no_build`, so no `isabelle`
 invocation on a user's machine rebuilds it; after a change the jar is
 rebuilt by removing that line, running `isabelle scala_build`, and
@@ -1902,11 +1904,7 @@ exiting `2` — the lookup `TAT_mcp` and `TAT` share — in order:
    and last the two TAT sets itself, which therefore win —
    `isabelle_rpc_dialogue=absent` and `editor_tracing_messages=0`, since
    no dialogue can be answered in a headless process, and the second is
-   Isabelle's own tracing limiter, which asks one; refuses
-   `parallel_proofs` at 3 or above, with
-   `TAT requires parallel_proofs below 3, but the options give <n>`,
-   exiting `2` — the boot restores the option's value, and every load
-   asserts it below 3 (§2.3);
+   Isabelle's own tracing limiter, which asks one;
 3. the `Sessions.Background` for `BASE` over the `-d` directories, checked
    for errors — the Isabelle session layout (ARCHITECTURE §1) — and,
    before anything is built or started, the refusal of a launch whose
@@ -1923,20 +1921,30 @@ exiting `2` — the lookup `TAT_mcp` and `TAT` share — in order:
    session fails to build, the tool exiting `2` with Isabelle's `Failed
    to build Isabelle/<BASE>`; then `Store.session_heaps` on the background; then
    `Isabelle_Process.start`
-   on those heaps with an `isabelle.Session` that echoes nothing the
-   process prints — whatever ends the conversation arrives in
-   `TAT.finished` — with `ML/TAT_Boot.ML` as `use_prelude` and Isabelle's own
+   on those heaps with a `PIDE_Loader.Session` of Isabelle_RPC — its own
+   Resources, non-interactive, its theory loader loading every theory not
+   in the base heap through the session's PIDE document — that echoes
+   nothing the process prints, with Isabelle's own
    `Command_Line.ML_tool(List("Isabelle_Process.init_build ()"))` as
    `eval_main`; then waits for the process to be ready, reporting a failed
    start with the process's own syslog and exiting `2`;
-4. sends `TAT.boot` with `TAT.start`, the working directory, the port —
+4. the boot: on an Isabelle thread of its own, loads
+   `Theory_Agent_over_Trees.Theory_Agent_over_Trees` through the session's
+   loader (found by its session name wherever a registered component or a
+   ROOT under a `-d` directory declares that session; nothing to load when
+   the base heap holds it), and then sends `TAT.start` with the working directory, the port —
    `PORT`, else `0`, for one the system assigns — the client's name, and
-   the plugins' theory names;
+   the plugins' theory names; a load that fails ends the launch with `2`
+   and the loader's messages, `Failed to load theories
+   "Theory_Agent_over_Trees.Theory_Agent_over_Trees"` and the errors. Its
+   own thread, because the loader's wait does not end when the process
+   dies, while step 5's wait does;
 5. waits for the first of the conversation's end and, under `TAT`, the
    client's exit (below), read once — the conversation's end being
-   `TAT.finished` (§2.6), the Isabelle process's termination, or a
-   failure of the launcher's own `TAT.finished` or `TAT.serving`
-   handler, each of which turns its own failure into an end — meanwhile
+   `TAT.finished` (§2.6), a failed load of TAT's theory (step 4), the
+   Isabelle process's termination, or a failure of the launcher's own
+   `TAT.finished` or `TAT.serving` handler, each of which turns its own
+   failure into an end — meanwhile
    printing where the conversation's log is, once the protocol message
    `TAT.log_directory` names it, each `warning` record written to it
    (LOGGING.md §7), and, once the protocol message `TAT.serving` (§2.6)
@@ -2058,10 +2066,10 @@ the lock once unwound, and the end of the tool's group does not wait for
 that.
 
 `TAT_compile [-l BASE] [-d DIR]... [-o OPTION]... WORKING_DIRECTORY`
-(COMPILATION.md) shares steps 1 to 3; its step 4 sends `TAT.boot` with
-`TAT.compile`, the working directory and the plugins' theory names, no
-port and no client; its step 5 waits for `TAT.finished` or the
-process's termination — meanwhile printing the log's path once
+(COMPILATION.md) shares steps 1 to 3; its step 4 loads TAT's theory as
+`TAT`'s does and then sends `TAT.compile` with the working directory and
+the plugins' theory names, no port and no client; its step 5 waits for `TAT.finished`, the
+failed load of its step 4 or the process's termination — meanwhile printing the log's path once
 `TAT.log_directory` names it, and each `warning` record (LOGGING.md §7)
 — prints the lines it carried — with
 `progress.echo` on `0` and `1`, as errors otherwise — then, on `0` or
@@ -2072,24 +2080,9 @@ Isabelle's message when they refuse it, else with the code: `0` when
 every tree was written, `1` when the compile completed and some tree
 was not, `2` when it did not complete (COMPILATION.md §2).
 
-`ML/TAT_Boot.ML` is the boot: the one ML file the launcher loads before
-TAT's theory exists. A `--use` file is compiled by Poly/ML's own compiler,
-outside any theory, against the name space the base heap leaves behind, so
-the boot is Standard ML over Isabelle's structures — no antiquotations —
-and what it defines is visible to theory ML and theory ML's to it. It
-defines no structure and one protocol command, `TAT.boot`. Its handler forks a plain Isabelle thread whose whole body is
-captured with `Exn.capture_body`: it restores `parallel_proofs` from the
-option — the `isabelle.Session`'s handshake, `Prover.options`, runs
-`Isabelle_Process.init_options_interactive ()`, which sets
-`Multithreading.parallel_proofs` to 3 for any positive option value; the
-boot sets it back to `Options.default_int "parallel_proofs"`
-(EVALUATOR_DESIGN §6) — loads `Theory_Agent_over_Trees.Theory_Agent_over_Trees`
-with `Thy_Info.use_theories`, and then runs the protocol command its
-first argument names, `TAT.start` or `TAT.compile` (§2.6), through
-`Protocol_Command.run` with the rest; a failure before that hand-off is
-answered with `TAT.finished` carrying `2` and the failure's messages. The Isabelle session layout lists every known
-Isabelle session's directories, so a theory is found by its session name
-wherever a registered component or a ROOT under a `-d` directory declares
-that session; a heap-resident theory costs nothing to load. The handler
-forks because the protocol loop reads one message at a time and a loaded
-theory's `Scala.function` calls are answered through that loop.
+Nothing the JVM loads when Isabelle constructs `TAT_Tools` or
+`TAT_Functions` names an Isabelle_RPC type: only `object TAT_Process`, which
+holds `launch` and the session class, does, and `object TAT` reaches it
+through `launch` alone, whose signature names none. Isabelle constructs
+every tool service at startup, so a missing or outdated Isabelle_RPC jar
+breaks TAT's own tools and no other Isabelle tool.

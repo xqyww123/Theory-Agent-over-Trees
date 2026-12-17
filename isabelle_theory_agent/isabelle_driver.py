@@ -124,7 +124,8 @@ async def reset(conn: Connection) -> None:
     """Empty the state slot table and the theory table: a fresh conversation
     begins on the same Isabelle process (ARCHITECTURE §9).  The first act of
     every conversation the test harness hands out, and called by nothing
-    else; `Thy_Info`, the process's cache, stays.  On a bare connection,
+    else; the theories loaded from source stay loaded (EVALUATOR_DESIGN §6).
+    On a bare connection,
     before any `Conversation` exists: recorded nowhere on this side."""
     await _call(conn, "TAT.reset", None, None)
 

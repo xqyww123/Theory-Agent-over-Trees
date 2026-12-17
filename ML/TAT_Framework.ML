@@ -45,10 +45,12 @@ sig
                                         answering an answer may use*)
   val messages_of_errors : Runtime.error list -> string list
                                       (*the errors as messages, markup stripped*)
+  val transition : string -> Toplevel.transition
+                                      (*an empty transition of the named command*)
   val apply_transition : Toplevel.transition -> Toplevel.state -> Toplevel.state answer
-                                          (*one transition through Toplevel.command_exception
-                                            true: accepted with the state, or refused with
-                                            messages_of_errors of its error; an interrupt
+                                          (*one transition through Toplevel.command_exception,
+                                            interactive: accepted with the state, or refused
+                                            with messages_of_errors of its error; an interrupt
                                             propagates*)
 
   (*** Node classes (§2.5) ***)
@@ -99,7 +101,7 @@ struct
   callback's exception handling lets through.*)
 exception Bug of string
 
-(*A Bug may arrive wrapped: inside the Par_Exn a parallel load releases, or
+(*A Bug may arrive wrapped: inside the Par_Exn of a parallel computation, or
   inside an Exn.EXCEPTIONS.  One test for `operation`, the callback wrapper
   and fork_job; a Bug beside an interrupt is still a Bug.*)
 fun bug_message (Bug message) = SOME message
@@ -109,9 +111,9 @@ fun bug_message (Bug message) = SOME message
         SOME exns => get_first bug_message exns
       | NONE => NONE)
 
-(*An interrupt of either kind -- bare, or hidden in the Par_Exn a parallel
-  load releases (Par_Exn keeps a breakdown, dropping only a proper interrupt)
-  or in an Exn.EXCEPTIONS.  One test for `operation` and fork_job.*)
+(*An interrupt of either kind -- bare, or hidden in the Par_Exn of a
+  parallel computation (Par_Exn keeps a breakdown, dropping only a proper
+  interrupt) or in an Exn.EXCEPTIONS.  One test for `operation` and fork_job.*)
 fun interrupted (Exn.EXCEPTIONS exns) = exists interrupted exns
   | interrupted exn =
       Exn.is_interrupt exn orelse
@@ -165,12 +167,12 @@ fun timestamp () =
 datatype state = Held of string list | Writing of Path.T
 type T = state Synchronized.var
 
-fun create () : T = Synchronized.var "TAT.log" (Held [])
+fun create () : T = Synchronized.var \<^unchecked_name>\<open>TAT.log\<close> (Held [])
 
 (*The process's current log, an empty one from this file's load, so the
   theories a start loads before the conversation begins are recorded;
   TAT.reset installs a fresh one; a job keeps the one it found at its fork.*)
-val current : T Synchronized.var = Synchronized.var "TAT.log.current" (create ())
+val current : T Synchronized.var = Synchronized.var \<^unchecked_name>\<open>TAT.log.current\<close> (create ())
 fun get_current () = Synchronized.value current
 fun renew () = Synchronized.change current (K (create ()))
 
@@ -192,7 +194,7 @@ fun record (log : T) {event, level, data} =
   records held so far go there first*)
 fun tell (log : T) directory =
   never_raising (fn () =>
-    let val path = Path.append directory (Path.basic "isabelle.jsonl") in
+    let val path = Path.append directory (Path.basic \<^unchecked_name>\<open>isabelle.jsonl\<close>) in
       Synchronized.change log
         (fn Held lines => (if null lines then () else File.append_list path (rev lines); Writing path)
           | Writing _ => Writing path)
@@ -212,7 +214,7 @@ structure Slots = struct
   locked operation can nest another; a read takes an atomic snapshot.*)
 type T = Toplevel.state Symtab.table Synchronized.var
 
-fun create () : T = Synchronized.var "TAT.slots" Symtab.empty
+fun create () : T = Synchronized.var \<^unchecked_name>\<open>TAT.slots\<close> Symtab.empty
 
 fun get (slots : T) name =
   (case Symtab.lookup (Synchronized.value slots) name of
@@ -251,7 +253,7 @@ structure Theories = struct
   re-evaluates on every edit (EVALUATOR_DESIGN §3).*)
 type T = theory Symtab.table Synchronized.var
 
-fun create () : T = Synchronized.var "TAT.theories" Symtab.empty
+fun create () : T = Synchronized.var \<^unchecked_name>\<open>TAT.theories\<close> Symtab.empty
 
 fun lookup (theories : T) name = Symtab.lookup (Synchronized.value theories) name
 
@@ -270,45 +272,18 @@ end
 
 structure Loader = struct
 
-(*Thy_Info is process-global and has no internal mutual exclusion, so the
-  lock is process-global too (EVALUATOR_DESIGN §6: one lock around every
-  call).*)
-val lock = Synchronized.var "TAT.thy_load" ()
+(*One load at a time (EVALUATOR_DESIGN §6), so that a `theory_loaded`
+  record names the load that added the theory.*)
+val lock = Synchronized.var \<^unchecked_name>\<open>TAT.thy_load\<close> ()
 
-(*EVALUATOR_DESIGN §6, measured: at 3 -- the interactive default -- a theory
-  whose proof fails commits, and the error surfaces later; below 3 a failing
-  load raises and commits nothing.  Checked by every load and at conversation
-  start.*)
-fun check_parallel_proofs () =
-  let val n = ! Multithreading.parallel_proofs
-  in if n < 3 then ()
-     else error ("TAT requires parallel_proofs below 3, but this process runs at " ^
-                 string_of_int n)
-  end
-
-(*The Thy_Info.use_theories wrapper of EVALUATOR_DESIGN §6, one theory per
-  call by signature.
-
-  Thy_Info.use_theories ends with Execution.reset () (thy_info.ML:284), which
-  empties the process-global execution table and turns the failures it finds
-  there into the exception of the call that produced them.  When a theory fails
-  under more than one thread with parallel proofs, the exception escapes earlier
-  -- at :275, out of the uncaptured "present ()" in present_theory (:247) -- so
-  that reset never runs.  The residue then stays in the table until the next
-  call resets, which therefore raises with the previous call's error, after
-  committing its own theories.
-  Running the reset here makes a failing load leave exactly the state a
-  successful load leaves, so every exception describes the call that raised it.
-  It also recovers errors that the callee dropped: on a batch where two theories
-  fail, the raw call reports one and strands the other.
-  Exn.capture_body rather than Exn.result: result re-raises an interrupt on
-  the spot, so a cancelled load would skip the reset below and leave exactly
-  the residue this wrapper exists to drain.  The drain, run uninterruptibly
-  once the call has returned, therefore always completes; a cancellation is
-  then re-raised explicitly -- Par_Exn treats an interrupt as a neutral
-  element (par_exn.ML) and release_all would swallow it whenever the residue
-  holds real errors -- and residue errors are released only when the call
-  was not cancelled.
+(*A theory loaded from source through the launcher's PIDE document
+  (PIDE_Loader), one per call by signature: it is loaded only if it and
+  every import of it check cleanly, forks included; a failing load raises
+  with the nodes' errors.  The record `theory_loaded` (LOGGING.md §4), one
+  per theory the load added, each with the load's whole duration, is written
+  on both outcomes: the clean nodes of a failing load stay loaded; those of an
+  interrupted load, which PIDE_Loader pins after the interrupt has returned, a
+  later load records, or none does.
 
   The import is the one name the Isabelle session layout gives the file
   (EVALUATOR_DESIGN §6): <session>.<short name>, or the short name alone when
@@ -316,32 +291,24 @@ fun check_parallel_proofs () =
   name, never a qualified name whose short name is global.  Under the empty
   qualifier use_theories' own import_name leaves such a name unchanged, so
   the theory loads under exactly this name.*)
-fun load import =
-  Synchronized.change lock (fn () =>
+fun load name =
+  Synchronized.change_result lock (fn () =>
     let
-      val _ = check_parallel_proofs ()
-      val loaded_before = Thy_Info.get_names ()
+      val loaded_before = PIDE_Loader.all_theories ()
       val start = Time.now ()
-      val result =
-        Exn.capture_body (fn () => Thy_Info.use_theories (Options.default ()) "" [import])
-      val residue =
+      val result = Exn.capture_body (fn () => PIDE_Loader.use_theories "" Path.current [name])
+      val _ =
         Thread_Attributes.uninterruptible (fn _ => fn () =>
-          map Exn.Exn (maps Task_Queue.group_status (Execution.reset ()))) ()
-      val _ =
-        (case Exn.get_exn result of
-          SOME exn => if Exn.is_interrupt_proper exn then Exn.reraise exn else ()
-        | NONE => ())
-      val _ = Par_Exn.release_all (result :: residue)
-      (*the record `theory_loaded` (LOGGING.md §4), one per theory the load
-        added, each with the load's whole duration*)
-      val duration = Log.seconds (Time.now () - start)
-      val log = Log.get_current ()
-      val _ =
-        List.app (fn name =>
-            Log.record log {event = "theory_loaded", level = "info",
-              data = [("name", Log.String name), ("duration", duration)]})
-          (subtract (op =) loaded_before (Thy_Info.get_names ()))
-    in () end)
+          let
+            val duration = Log.seconds (Time.now () - start)
+            val log = Log.get_current ()
+          in
+            List.app (fn added =>
+                Log.record log {event = "theory_loaded", level = "info",
+                  data = [("name", Log.String added), ("duration", duration)]})
+              (subtract (op =) loaded_before (PIDE_Loader.all_theories ()))
+          end) ()
+    in (the_single (Exn.release result), ()) end)
 
 (*The last two steps of EVALUATOR_DESIGN §2's order: the base heap, then a
   load from source -- of a theory whose file the Isabelle session layout
@@ -351,27 +318,27 @@ fun load import =
   importing both dies of the duplicate short name (EVALUATOR_DESIGN §7).
   Also how a theory named to the launcher (§5) is fetched, before any
   conversation -- so no theory table here.  Wording: RENDER_BASELINES.md.*)
-fun fetch pos theory_name =
+fun fetch theory_name =
   let
     val global_short_name =
       Long_Name.is_qualified theory_name andalso
       is_some (Resources.global_theory (Long_Name.base_name theory_name))
   in
-    (case Thy_Info.lookup_theory theory_name of
+    (case PIDE_Loader.lookup_theory theory_name of
       SOME thy => thy
     | NONE =>
         if is_some (Resources.find_theory_file theory_name) andalso not global_short_name
-        then (load (theory_name, pos); Thy_Info.get_theory theory_name)
+        then load theory_name
         else error ("Fail to load `" ^ theory_name ^ "` because it is not found."))
   end
 
 (*Import resolution in the order of EVALUATOR_DESIGN §2, behind one
   Resources.import_name call (§7).*)
-fun resolve theories {session_name, master_dir} (import, pos) =
+fun resolve theories {session_name, master_dir} (import, _) =
   let val {theory_name, ...} = Resources.import_name session_name master_dir import in
     (case Theories.lookup theories theory_name of
       SOME thy => thy
-    | NONE => fetch pos theory_name)
+    | NONE => fetch theory_name)
   end
 
 (*a theory the launcher names (§5), by its SESSION.THEORY name: the guard
@@ -380,7 +347,7 @@ fun resolve theories {session_name, master_dir} (import, pos) =
   refusals of a `.thy` suffix and of a path-shaped name.*)
 fun fetch_named name =
   if Long_Name.is_qualified name
-  then fetch Position.none (#theory_name (Resources.import_name "" Path.current name))
+  then fetch (#theory_name (Resources.import_name "" Path.current name))
   else error ("The plugin theory must be fully qualified (SESSION.THEORY), but provided " ^
               quote name)
 
@@ -389,9 +356,9 @@ fun fetch_named name =
   lib/tat.jar answers the words of those that hold -- `file`
   (Path.is_reserved), `theory` (Sessions.illegal_theory), `session`
   (Sessions.illegal_session).  The launcher's process answers the call
-  through its protocol loop (§5).*)
+  through its protocol loop (MODULE_STRUCTURE §2.6).*)
 fun reserved kinds name =
-  exists (member (op =) kinds) (space_explode " " (Scala.function1 "TAT.reserved_name" name))
+  exists (member (op =) kinds) (space_explode " " (\<^scala>\<open>TAT.reserved_name\<close> name))
 
 (*The Isabelle half of the short-name check (§2.3), one of three answers in
   this order: a loaded theory bears the short name -- its long name, which
@@ -404,7 +371,7 @@ datatype short_name_answer = Taken of string | Reserved | Free
 
 fun check_new_theory_short_name name =
   let val short = Long_Name.base_name name in
-    (case List.find (fn n => Long_Name.base_name n = short) (Thy_Info.get_names ()) of
+    (case List.find (fn n => Long_Name.base_name n = short) (PIDE_Loader.all_theories ()) of
       SOME long => Taken long
     | NONE =>
         if is_some (Resources.global_theory short) orelse reserved ["file", "theory"] short
@@ -432,7 +399,7 @@ datatype session_answer =
 fun check_session (name, parent, options) =
   let
     fun refused () =
-      (case Scala.function "TAT.check_options" (maps (fn (option, value) => [option, value]) options) of
+      (case \<^scala>\<open>TAT.check_options\<close> (maps (fn (option, value) => [option, value]) options) of
         [] => NONE
       | [i, msg] => SOME (Value.parse_int i, msg)
       | answer => raise Fail ("TAT.check_options answered " ^ commas_quote answer))
@@ -473,32 +440,44 @@ fun pack_answer p =
   in a message -- a position, a pretty-printed term -- is YXML.*)
 fun messages_of_errors errors = map (Protocol_Message.clean_output o #2 o #1) errors
 
+(*an empty transition of the command `name`: the kind marks `theory` and
+  `end`, which Toplevel.make checks and provide_init requires; on TAT's path
+  nothing else reads it*)
+fun transition name =
+  Toplevel.make {name = name, is_begin = false, pos = Position.none,
+    kind =
+      if name = Thy_Header.theoryN then Keyword.thy_begin
+      else if name = Thy_Header.endN then Keyword.thy_end
+      else ""}
+
 (*§2.4: one transition, built in ML by its operation, applied through
-  Toplevel.command_exception true.  The first argument `true` is Isabelle's
-  interactive flag and load-bearing: `sorry` is refused without it
-  (EVALUATOR_DESIGN §1).  command_exception re-raises a proper interrupt
-  itself and raises every other failure as EXCURSION_FAIL (exn, _), exn the
-  command's error: a bare breakdown is re-raised, since a breakdown
-  propagates (MODULE_STRUCTURE §2.5); anything else is read by
-  messages_of_errors.  A breakdown inside a wrapper is the command's error,
-  as in stock: on a state with a context command_transition wraps it in
-  Runtime's CONTEXT, and no load, which would release one in a Par_Exn,
-  runs inside a transition.*)
+  Toplevel.command_exception in interactive mode, which is load-bearing:
+  `sorry` is refused without it (Pure/Isar/method.ML, EVALUATOR_DESIGN §1).
+  command_exception re-raises a proper interrupt itself and raises every
+  other failure as EXCURSION_FAIL (exn, _), exn the command's error: a bare
+  breakdown is re-raised, since a breakdown propagates (MODULE_STRUCTURE
+  §2.5); anything else is read by messages_of_errors.  A breakdown inside a
+  wrapper (a Par_Exn, an Exn.EXCEPTIONS) is the command's error, as in stock:
+  on a state with a context command_transition wraps such an exception in
+  Runtime's CONTEXT, while it leaves a bare interrupt bare
+  (Runtime.exn_context); and no load runs inside a transition.*)
 fun apply_transition tr st =
-  Accepted (Toplevel.command_exception true tr st)
+  Accepted (Interactive.setmp true (Toplevel.command_exception tr) st)
   handle Runtime.EXCURSION_FAIL (exn, _) =>
     if Exn.is_interrupt exn then Exn.reraise exn
     else Refused (messages_of_errors (Runtime.exn_messages exn))
 
 (*§2.4.  The header's name is qualified through the same one import_name call
-  as every import (EVALUATOR_DESIGN §7), as batch loading does
-  (thy_info.ML:386): the theory value's long name is then the string
-  resolution produces, which is what the theory table keys by.
+  as every import (EVALUATOR_DESIGN §7), as Isabelle's own loading does: the
+  theory value's long name is then the string resolution produces, which is
+  what the theory table keys by.
   The transition is the one the `theory` span parses to -- its parser is
-  Thy_Header.args >> (fn _ => Toplevel.init_theory (fn () => error ...))
-  (pure_syn.ML), everything but the init discarded -- with our init planted
-  where Outer_Syntax.parse_span's second argument would plant it
-  (EVALUATOR_DESIGN §1), run from Toplevel.make_state NONE.*)
+  Thy_Header.args >> K Toplevel.prepare_init (pure_syn.ML), everything but
+  the init discarded -- with our init provided where Outer_Syntax.parse_span's
+  second argument would provide it (EVALUATOR_DESIGN §1), run from
+  Toplevel.make_state NONE.  The header carries no options (TAT's headers
+  name the theory and its imports alone), and Resources.begin_theory reads
+  only the name, the position and the keywords of its record.*)
 fun begin_theory theories (context as {session_name, master_dir}) (header : Thy_Header.header) =
   let
     val (name, name_pos) = #name header
@@ -511,10 +490,15 @@ fun begin_theory theories (context as {session_name, master_dir}) (header : Thy_
       else ()
     val qualified = #theory_name (Resources.import_name session_name master_dir name)
     val parents = map (Loader.resolve theories context) (#imports header)
-    val header' = Thy_Header.make (qualified, name_pos) (#imports header) (#keywords header)
+    val thy : Resources.thy =
+      {name = {node = "", master_dir = master_dir, theory = qualified}, pos = name_pos,
+       imports = [], options = [], keywords = #keywords header, condition_bad = (false, ""),
+       errors = [], initiators = []}
     val tr =
-      Toplevel.make Thy_Header.theoryN name_pos
-      |> Toplevel.init_theory (fn () => Resources.begin_theory master_dir header' parents)
+      transition Thy_Header.theoryN
+      |> Toplevel.position name_pos
+      |> Toplevel.provide_init (fn () =>
+          {skip_theory = false, theory = Resources.begin_theory thy parents})
   in
     (case apply_transition tr (Toplevel.make_state NONE) of
       Accepted st => st
@@ -531,7 +515,7 @@ fun tell_finished (answer : int * string list) =
   answer
   |> let open XML.Encode in pair int (list string) end
   |> single
-  |> Output.protocol_message [Markup.function "TAT.finished"]
+  |> Output.protocol_message [Markup.function \<^unchecked_name>\<open>TAT.finished\<close>]
 
 (*** Evaluation jobs (§2.4; docs/CONSTRUCT_INTERACTION.md §3.3) ***)
 
@@ -598,7 +582,7 @@ datatype phase = Pending | Running | Cancelled | Ended
 type job = {future : unit future, phase : phase Synchronized.var, log : Log.T}
 type T = job Inttab.table Synchronized.var
 
-fun create () : T = Synchronized.var "TAT.jobs" Inttab.empty
+fun create () : T = Synchronized.var \<^unchecked_name>\<open>TAT.jobs\<close> Inttab.empty
 
 fun ended (log : Log.T) id outcome duration =
   Log.record log {event = "job_ended", level = "info",
@@ -643,7 +627,7 @@ fun report (log : Log.T) id outcome =
 fun fork (jobs : T) {id, work} =
   let
     val log = Log.get_current ()
-    val phase = Synchronized.var "TAT.job" Pending
+    val phase = Synchronized.var \<^unchecked_name>\<open>TAT.job\<close> Pending
     fun task () =
       Thread_Attributes.uninterruptible_body (fn run =>
         if Synchronized.change_result phase (fn Pending => (true, Running) | p => (false, p)) then
@@ -675,7 +659,7 @@ fun fork (jobs : T) {id, work} =
           let
             val _ = Log.record log {event = "job_forked", level = "info", data = [("id", Log.Int id)]}
             val params =
-              {name = "TAT.job", group = SOME (Future.new_group NONE), deps = [], pri = 0,
+              {name = \<^unchecked_name>\<open>TAT.job\<close>, group = SOME (Future.new_group NONE), deps = [], pri = 0,
                interrupts = true}
             val future = singleton (Future.forks params) task
           in Inttab.update (id, {future = future, phase = phase, log = log}) tab end))
@@ -792,13 +776,13 @@ fun pack_session_answer answer =
   carries too (COMPILATION.md §5).*)
 val log_directory =
   make_callback
-    {name = "TAT.log_directory",
+    {name = \<^unchecked_name>\<open>TAT.log_directory\<close>,
      on_interrupt = Remote_Procedure_Calling.Reraise,
      arg_schema = unpackString,
      ret_schema = packUnit,
      function = fn directory =>
        (Log.tell (Log.get_current ()) (Path.explode directory);
-        Output.protocol_message [Markup.function "TAT.log_directory"] [XML.Encode.string directory]),
+        Output.protocol_message [Markup.function \<^unchecked_name>\<open>TAT.log_directory\<close>] [XML.Encode.string directory]),
      timeout = NONE}
 
 (*The Python side is serving (docs/MODULE_STRUCTURE.md §4.6): the URL, the
@@ -807,7 +791,7 @@ val log_directory =
   TAT.finished is; a conversation's alone, never a compile's.*)
 val serving =
   make_callback
-    {name = "TAT.serving",
+    {name = \<^unchecked_name>\<open>TAT.serving\<close>,
      on_interrupt = Remote_Procedure_Calling.Reraise,
      arg_schema = unpackTuple3 (unpackString, unpackString, unpackList unpackString),
      ret_schema = packUnit,
@@ -815,38 +799,38 @@ val serving =
        served
        |> let open XML.Encode in triple string string (list string) end
        |> single
-       |> Output.protocol_message [Markup.function "TAT.serving"],
+       |> Output.protocol_message [Markup.function \<^unchecked_name>\<open>TAT.serving\<close>],
      timeout = NONE}
 
 fun framework_callbacks (slots : Slots.T) (theories : Theories.T) (jobs : Jobs.T) = [
   make_callback
-    {name = "TAT.state_copy",
+    {name = \<^unchecked_name>\<open>TAT.state_copy\<close>,
      on_interrupt = Remote_Procedure_Calling.Reraise,
      arg_schema = unpackPair (unpackString, unpackString),
      ret_schema = packUnit, function = Slots.copy slots, timeout = NONE},
   make_callback
-    {name = "TAT.state_delete",
+    {name = \<^unchecked_name>\<open>TAT.state_delete\<close>,
      on_interrupt = Remote_Procedure_Calling.Reraise,
      arg_schema = unpackList unpackString,
      ret_schema = packUnit, function = Slots.delete slots, timeout = NONE},
   make_callback
-    {name = "TAT.state_exists",
+    {name = \<^unchecked_name>\<open>TAT.state_exists\<close>,
      on_interrupt = Remote_Procedure_Calling.Reraise,
      arg_schema = unpackString,
      ret_schema = packBool, function = Slots.exists slots, timeout = NONE},
   make_callback
-    {name = "TAT.theory_delete",
+    {name = \<^unchecked_name>\<open>TAT.theory_delete\<close>,
      on_interrupt = Remote_Procedure_Calling.Reraise,
      arg_schema = unpackList unpackString,
      ret_schema = packUnit, function = Theories.delete theories, timeout = NONE},
   make_callback
-    {name = "TAT.check_new_theory_short_name",
+    {name = \<^unchecked_name>\<open>TAT.check_new_theory_short_name\<close>,
      on_interrupt = Remote_Procedure_Calling.Reraise,
      arg_schema = unpackString,
      ret_schema = pack_short_name_answer, function = Loader.check_new_theory_short_name,
      timeout = NONE},
   make_callback
-    {name = "TAT.check_session",
+    {name = \<^unchecked_name>\<open>TAT.check_session\<close>,
      on_interrupt = Remote_Procedure_Calling.Reraise,
      arg_schema = unpackTuple3 (unpackString, unpackOption unpackString,
                                 unpackList (unpackPair (unpackString, unpackString))),
@@ -855,7 +839,7 @@ fun framework_callbacks (slots : Slots.T) (theories : Theories.T) (jobs : Jobs.T
   serving,
   (*the futures of the evaluation jobs whose ids it is given, cancelled (§2.4)*)
   make_callback
-    {name = "TAT.job_cancel",
+    {name = \<^unchecked_name>\<open>TAT.job_cancel\<close>,
      on_interrupt = Remote_Procedure_Calling.Reraise,
      arg_schema = unpackList unpackInt,
      ret_schema = packUnit, function = Jobs.cancel_ids jobs, timeout = NONE},
@@ -864,7 +848,7 @@ fun framework_callbacks (slots : Slots.T) (theories : Theories.T) (jobs : Jobs.T
     log, which a fresh one then replaces (LOGGING.md §5); a cancelled job's
     task ends later, into the log it found at its fork*)
   make_callback
-    {name = "TAT.reset",
+    {name = \<^unchecked_name>\<open>TAT.reset\<close>,
      on_interrupt = Remote_Procedure_Calling.Reraise,
      arg_schema = unpackUnit,
      ret_schema = packUnit,
@@ -890,15 +874,16 @@ fun collect theories =
   in (regs, distinct (op =) (maps (#python_packages o #2) regs)) end
 
 (*What both entries end on (§2.6): the Python package loaded, its procedure
-  called, a failure of the call an ERROR*)
+  called, a failure of the call an ERROR -- its message the Python traceback
+  without the line end it ends in, which the launcher would print as a line
+  of its own*)
 fun call_python command arg =
   (Remote_Procedure_Calling.load ["isabelle_theory_agent"];
    Remote_Procedure_Calling.call_command command arg
-     handle Remote_Procedure_Calling.Remote_Calling_Failure {message, ...} => error message)
+     handle Remote_Procedure_Calling.Remote_Calling_Failure {message, ...} => error (trim_line message))
 
 fun start' procedure theories working_directory port client =
   let
-    val _ = Loader.check_parallel_proofs ()
     (*the bound on the construction jobs running at once, as text: empty when
       unset, which the Python side takes as no bound (§4.6)*)
     val max_concurrent_construction_jobs = getenv "TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS"
@@ -949,8 +934,8 @@ end
 
 val start = start' "launch_TAT"
 
-(*The handler of the two protocol commands the boot runs once this theory is
-  loaded (§2.6, §5).  `entry` reads the command's arguments into the
+(*The handler of the two protocol commands the launcher sends once this
+  theory is loaded (§2.6, §5).  `entry` reads the command's arguments into the
   plugins' theory names and what to run on the loaded theories, which
   answers the code and the lines of a normal result.  Forked off the
   protocol loop -- which reads one message at a time, and answers the
@@ -964,7 +949,7 @@ fun define_entry name (entry : string list -> string list * (theory list -> int 
   Protocol_Command.define name (fn args =>
     let
       (*by name: \<^theory> here is this theory before TAT_Common_Nodes registers
-        its node classes; Thy_Info holds the finished value*)
+        its node classes; PIDE_Loader holds the finished value*)
       val own_theory_name = Context.theory_long_name \<^theory>
       fun body () =
         let val (plugins, run) = entry args
@@ -989,7 +974,7 @@ fun define_entry name (entry : string list -> string list * (theory list -> int 
 (*TAT.start: the working directory, the port, the client's name, then the
   plugins' theory names; 0 when the conversation ended by start returning*)
 val _ =
-  define_entry "TAT.start"
+  define_entry \<^unchecked_name>\<open>TAT.start\<close>
     (fn working_directory :: port :: client :: plugins =>
           (plugins, fn theories =>
             (start theories working_directory (Value.parse_int port) client; (0, [])))
@@ -998,7 +983,7 @@ val _ =
 (*TAT.compile: the working directory, then the plugins' theory names; the
   report's lines, with 0 when every tree was written and 1 when one was not*)
 val _ =
-  define_entry "TAT.compile"
+  define_entry \<^unchecked_name>\<open>TAT.compile\<close>
     (fn working_directory :: plugins =>
           (plugins, fn theories =>
             let val (written, lines) = compile theories working_directory

@@ -381,8 +381,8 @@ the block and the ending, never the beginning (CONSTRUCT_INTERACTION
 block's resulting slot — and `opened`, each entry as its `ascii`. The
 callback runs, as
 one operation into the resulting slot, first the `end` transition,
-`Toplevel.end_nested_target`, what `end` parses to after a `context`
-block (Pure.thy): it closes the nested target and drops the opening —
+`Toplevel.end_context`, what `end` parses to (pure_syn.ML): after a
+`context` block it closes the nested target and drops the opening —
 the included bundles' declarations are the block's context's alone
 (bundle.ML, `includes` through `Attrib.local_notes`) — while the facts
 the children noted, their attributes applied, outlive it, as every fact

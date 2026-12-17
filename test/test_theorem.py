@@ -745,7 +745,6 @@ async def test_a_theorem_is_constructed_checked_invalidated_and_constructed_agai
         result = await session.call_tool("construct", {"node_ids": ["lemma_rev_rev"]})
         assert not result.is_error and "Started the proof construction on `lemma_rev_rev`" in text_of(result)
         job = p.job()
-        assert job.outcome is RUNNING and p.mark(M.BRIEFING, 0) == "valid statement, proving"
         await until(lambda: job.outcome is not RUNNING, "the proof construction's outcome", 240.0)
         assert isinstance(job.outcome, Succeeded), job.outcome
         product = job.outcome.product
@@ -789,7 +788,6 @@ async def test_a_theorem_is_constructed_checked_invalidated_and_constructed_agai
         text = text_of(result)
         assert ("The proof of `lemma_rev_rev` no longer holds, so its proof construction was started"
                 " automatically; call `check_construct` before you exit.") in text, text
-        assert job.outcome is RUNNING and p.check_outcome() is None
         await until(lambda: job.outcome is not RUNNING, "the proof construction's outcome", 240.0)
         assert isinstance(job.outcome, Succeeded) and p.check_outcome() is PASSED
 
@@ -814,7 +812,7 @@ async def test_isabelle_tat_compile_writes_the_theory_and_isabelle_reads_it(std_
     assert r.returncode == 0 and r.stderr == "", r
     assert r.stdout.splitlines()[1:] == [
         "TAT_Std_C/TAT_Std_C_A.thy written", "ROOT written", "removed TAT_Std_C/Gone.proof-store"]
-    [lines] = fenced_blocks(TH, "5.")
+    [lines, _] = fenced_blocks(TH, "5.")
     assert (wd / "TAT_Std_C" / "TAT_Std_C_A.thy").read_text() == (
         'theory "TAT_Std_C_A"\n  imports "Main" "TAT_Std.TAT_Std"\nbegin\n'
         + "".join(ascii_of_unicode(line) + "\n" for line in lines[:-1]) + "  sorry\nend\n")

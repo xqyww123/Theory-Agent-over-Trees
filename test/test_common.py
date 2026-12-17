@@ -678,7 +678,7 @@ DECIDE_ML = [str(ROOT / "ML" / "TAT_Framework.ML"), str(ROOT / "ML" / "TAT_Commo
 DECIDE_CASES = r"""
   datatype answer = datatype TAT_Framework.answer;
   val thy0 = Context.the_theory (Context.the_generic_context ());
-  fun state name = Toplevel.make_state (SOME (Theory.begin_theory (name, Position.none) [thy0]));
+  fun state name = Toplevel.make_state (SOME (Context.Theory (Theory.begin_theory (name, Position.none) [thy0])));
   val (st_0, st_T, st_F) = (state "Input", state "T", state "F");
   fun same (st, st') = Context.eq_thy (Toplevel.theory_of st, Toplevel.theory_of st');
   val runs = Unsynchronized.ref ([] : bool list);
@@ -721,7 +721,7 @@ async def test_tat_proof_obligation_decide_runs_a_recorded_value_once_and_probes
     cases.write_text(DECIDE_CASES)
     files = ", ".join(ml_string(f) for f in [*DECIDE_ML, str(cases)])
     r = await ml_process(std_harness, f"val _ = in_theory thy0 [{files}];",
-                         logic="Minilang_AoA", base="Minilang_AoA.Minilang_AoA")
+                         logic="TAT_Std", base="TAT_Std.TAT_Std")
     lines = r.stdout.splitlines()
     assert r.returncode == 0 and "DECIDE DONE" in lines, (r.stdout[-3000:], r.stderr[-3000:])
     assert [line for line in lines if line[:1] in "12345678" and line[1:3] == ": "] == [
@@ -952,7 +952,7 @@ async def test_tat_mixfix_refuses_a_malformed_symbol_as_the_build_does(std_harne
                                                  for i, (t, typ, _) in enumerate(READ_TEXTS)))
     files = ", ".join(ml_string(f) for f in [str(TAT_MIXFIX_ML), str(cases)])
     r = await ml_process(std_harness, f"val _ = in_theory thy0 [{files}];",
-                         logic="Minilang_AoA", base="Minilang_AoA.Minilang_AoA")
+                         logic="TAT_Std", base="TAT_Std.TAT_Std")
     lines = r.stdout.splitlines()
     assert r.returncode == 0 and "READ DONE" in lines, (r.stdout[-3000:], r.stderr[-3000:])
     said = {int(m[1]): (m[2], m[3]) for m in (re.fullmatch(r"READ (\d+): (.*) \| (.*)", line) for line in lines) if m}

@@ -520,7 +520,8 @@ async def test_a_block_opens_setups_again_and_its_ending_stores_the_rules_and_cl
     `fempty`'s, stored by a block's ending —, every check `PASSED`.  Last,
     the callbacks alone: the beginning's answer `[[], names]` on the wire,
     a refusal's `[[…], nil]`;
-    `end` refused at theory level, where a block's ending leaves the state;
+    `end` at theory level, where a block's ending leaves the state, ending
+    the theory as the `end` span does there;
     `TAT.Lifting_Closing.close` on a name no bundle bears, Isabelle's own
     message."""
     forest = std_conversation.forest
@@ -617,8 +618,8 @@ async def test_a_block_opens_setups_again_and_its_ending_stores_the_rules_and_cl
         messages = await isabelle_driver.call(
             forest.conversation, "TAT.LiftingContext.close",
             (int_swap.resulting_state().to_msgpack(), resulting.to_msgpack(), []))
-        assert len(messages) == 1 and messages[0].startswith("Bad context for command"), messages
-        assert not await resulting.is_initialized()
+        assert messages == [] and await resulting.is_initialized(), messages
+        resulting = M.Isar_State_Slot.assign(forest.conversation)
         messages = await isabelle_driver.call(
             forest.conversation, "TAT.Lifting_Closing.close",
             (int_swap.resulting_state().to_msgpack(), resulting.to_msgpack(), "nosuch"))

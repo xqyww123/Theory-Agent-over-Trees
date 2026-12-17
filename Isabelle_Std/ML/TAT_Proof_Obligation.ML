@@ -83,7 +83,7 @@ local open MessagePackBinIO.Pack MessagePackBinIO.Unpack in
 
 (*the half of `sorry` that ends a toplevel goal (Isar_Cmd.global_skip_proof)*)
 val admit_transition =
-  Toplevel.make "sorry" Position.none |> Toplevel.end_proof Proof.global_skip_proof
+  TAT_Framework.transition "sorry" |> Toplevel.end_proof Proof.global_skip_proof
 
 val admit = TAT_Framework.apply_transition admit_transition
 
@@ -108,7 +108,7 @@ fun evaluate (input, goal, result) open_goal after_admission message =
   in answer end
 
 fun register {name, message, open_goal, after_admission, records} =
-  TAT_Framework.register_callback {python_packages = ["isabelle_theory_agent.std"]} (fn env =>
+  TAT_Framework.register_callback {python_packages = [\<^unchecked_name>\<open>isabelle_theory_agent.std\<close>]} (fn env =>
     {name = name,
      on_interrupt = Remote_Procedure_Calling.Reraise,
      arg_schema = unpackTuple4 (#slot_unpacker env, #slot_unpacker env, #slot_unpacker env, message),
@@ -193,7 +193,7 @@ fun declared ((_, hint, tactics, kept) : setup) (ctxt, sequent) =
           (map (fn (name, interpretation) => (name, {interpretation = interpretation, in_prompt = true})) tactics)))
   |> (case (kept, Thm.prems_of sequent) of
         (true, goal :: _) =>
-          Context.proof_map (Auto_Intro.add_hook ("TAT.Proof_Obligation.construct", fn _ => fn g =>
+          Context.proof_map (Auto_Intro.add_hook (\<^unchecked_name>\<open>TAT.Proof_Obligation.construct\<close>, fn _ => fn g =>
             if g aconv goal then SOME Auto_Intro.No_Intro else NONE))
       | _ => I)
 
@@ -231,7 +231,7 @@ fun construct_each goals () =
   construction.  AoA's Python half is served by this process: the plugin's
   package imports it.*)
 val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn env =>
-  {name = "TAT.Proof_Obligation.construct",
+  {name = \<^unchecked_name>\<open>TAT.Proof_Obligation.construct\<close>,
     on_interrupt = Remote_Procedure_Calling.Reraise,
     arg_schema = unpackPair (unpackPair (#slot_unpacker env, unpack_setup), unpackInt),    (*`forked`'s (args, id)*)
     ret_schema = packUnit,
@@ -262,7 +262,7 @@ fun check_each goals () = if forall replays goals then NONE else error ""
   for a Proof_Obligation, one per open obligation for a Define (DEFINE.md §7)
   --, the check loop as the job's work*)
 val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn env =>
-  {name = "TAT.Proof_Obligation.check",
+  {name = \<^unchecked_name>\<open>TAT.Proof_Obligation.check\<close>,
     on_interrupt = Remote_Procedure_Calling.Reraise,
     arg_schema = unpackPair (unpackList (unpackPair (#slot_unpacker env, unpackOption unpack_product)), unpackInt),
     ret_schema = packUnit,

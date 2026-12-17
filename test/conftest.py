@@ -67,7 +67,7 @@ async def harness(anyio_backend, tmp_path_factory):
 @pytest.fixture(scope="session")
 async def std_harness(anyio_backend, tmp_path_factory):
     """The run of the plugin `Isabelle_Std` (MODULE_STRUCTURE §4.5): on the
-    base heap `Minilang_AoA`, the conversations loading the package the
+    base heap `TAT_Std`, the conversations loading the package the
     plugin's registrations name.  AoA's level-1 proof store — a cache in
     the user's directory, served by this process — is redirected into the
     run's directory: a proof found here is not found again elsewhere, and
@@ -80,7 +80,7 @@ async def std_harness(anyio_backend, tmp_path_factory):
     try:
         async with started(H.Harness(logging.getLogger("tat.test.std_harness"), tmp_path_factory.mktemp("std_harness"),
                                      plugin="TAT_Isabelle_Std.TAT_Isabelle_Std",
-                                     registered=["isabelle_theory_agent.std"], logic="Minilang_AoA")) as h:
+                                     registered=["isabelle_theory_agent.std"], logic="TAT_Std")) as h:
             yield h
     finally:
         patch.undo()

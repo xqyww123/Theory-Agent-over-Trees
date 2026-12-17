@@ -574,7 +574,7 @@ async def test_refused_definitions_and_a_refused_admission_are_obstacles(std_con
                 ts.theory("Z") | {"children": [
                     {**DLIST, "children": [definition("dl_f", "'a dlist ⇒ 'a dlist", "λxs. g xs", "A term with a free variable")]}]},
                 ts.theory("W") | {"children": [
-                    tdf.definition("dl_rev", ("dl_rev = 0",), "A natural named dl_rev", type="nat", auto_reduction=True),
+                    tdf.definition("dl_rev", (tdf.eq("dl_rev = 0"),), "A natural named dl_rev", type="nat", auto_reduction=True),
                     {**DLIST, "children": [DL_REV]}]},
                 ts.theory("V") | {"children": [definition("dl_open", "'a dlist ⇒", "rev", "A type that does not parse")]},
                 ts.theory("U") | {"children": [
@@ -605,8 +605,8 @@ async def test_refused_definitions_and_a_refused_admission_are_obstacles(std_con
 
 
 # The cases of TAT_Lift_Definition_Command on a raw ML process on HOL (§6): a
-# theory `Probe` begun on `Complex_Main` — for `rat`; a theory `Thy_Info` does
-# not hold, so that its types are a node's — declaring `'a dlist` by typedef,
+# theory `Probe` begun on `Complex_Main` — for `rat`; a theory of which the
+# session layout knows no file, so that its types are a node's — declaring `'a dlist` by typedef,
 # `'a fset` by quotient_type, the phantom `'a ph` and `'a wrap`, each setup
 # closed again; the function with its type and the term read as the command
 # reads them, through the structure's `read`; then the verdict on `(code_dt)`
@@ -617,7 +617,7 @@ async def test_refused_definitions_and_a_refused_admission_are_obstacles(std_con
 # declared beyond the plain definition counted; every answer `writeln`ed for
 # the test to read from stdout.
 CASES = r"""
-val probe = Theory.begin_theory ("Probe", Position.none) [Thy_Info.get_theory "Complex_Main"];
+val probe = Theory.begin_theory ("Probe", Position.none) [Build.get_theory "Complex_Main"];
 val thy = after probe (cat_lines [
   "typedef 'a dlist = \"{xs :: 'a list. distinct xs}\" morphisms list_of_dlist dlist_of_list by (rule exI[of _ \"[]\"]) simp",
   "setup_lifting type_definition_dlist", "lifting_update dlist.lifting", "lifting_forget dlist.lifting",
@@ -662,7 +662,7 @@ val _ = refusal "ph" ("natural ph => nat ph", "id");
 val _ = refusal "dl_hd" ("'a => 'b dlist => 'b", "%(y::'b) (xs::'a list). hd xs");
 val _ = refusal "dl_int" ("'a dlist => int", "id");
 
-val verdicts = after (Theory.begin_theory ("Verdicts", Position.none) [Thy_Info.get_theory "Complex_Main"]) (cat_lines [
+val verdicts = after (Theory.begin_theory ("Verdicts", Position.none) [Build.get_theory "Complex_Main"]) (cat_lines [
   "typedef 'a dlist = \"{xs :: 'a list. distinct xs}\" morphisms list_of_dlist dlist_of_list by (rule exI[of _ \"[]\"]) simp",
   "setup_lifting type_definition_dlist",
   "quotient_type 'a fset = \"'a list\" / \"\<lambda>xs ys. set xs = set ys\" by (auto intro!: equivpI reflpI sympI transpI)",

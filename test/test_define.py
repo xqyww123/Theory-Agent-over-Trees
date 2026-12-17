@@ -643,7 +643,8 @@ def test_the_theory_tat_std_registers_the_two_tasks_under_the_names_the_python_c
     `TAT.<obligation>`, and besides them only `Inductive`'s task under its
     module's (INDUCTIVE.md §7); each a key of AoA's registry."""
     thy = TAT_STD.read_text()
-    registered = re.findall(r'register_task \{python_packages = \["([^"]+)"\]\}\s*\{name = "([^"]+)"\}', thy)
+    literal = r'\\<\^unchecked_name>\\<open>([^\\]+)\\<close>'     # a dotted name's ML string, as an antiquotation
+    registered = re.findall(rf'register_task \{{python_packages = \[{literal}\]\}}\s*\{{name = {literal}\}}', thy)
     assert sorted(registered) == sorted([(Termination_Task.__module__, f"TAT.{o}") for o in OBLIGATIONS]
                                         + [(Monotonicity_Task.__module__, "TAT.monotonicity")])
     assert all(name in TASK_REGISTRY for _, name in registered)
@@ -963,14 +964,14 @@ DEFINE_ML = [str(ROOT / "ML" / f) for f in ("TAT_Framework.ML", "TAT_Common_Node
 
 BLOCK_CASES = r"""
   val thy0 = Context.the_theory (Context.the_generic_context ());
-  val in_block = fold (Toplevel.command_exception true)
-    (Outer_Syntax.parse_text thy0 (K thy0) Position.start (cat_lines [
+  val in_block = fold (Interactive.setmp true o Toplevel.command_exception)
+    (Outer_Syntax.parse_text thy0 (K {skip_theory = false, theory = thy0}) Position.start (cat_lines [
       "declare [[quick_and_dirty]]",
       "concept 'a monoid = carrier :: \"'a set\" + mult :: \"'a \<Rightarrow> 'a \<Rightarrow> 'a\" (infixl \"**\" 70) + unit :: 'a",
       "  + assumes closed: \"x \<in> carrier \<Longrightarrow> y \<in> carrier \<Longrightarrow> x ** y \<in> carrier\" for x y",
       "context monoid begin",
       "definition double :: \"'a \<Rightarrow> 'a\" where \"double x = x ** x\" for x"]))
-    (Toplevel.make_state (SOME thy0));
+    (Toplevel.make_state (SOME (Context.Theory thy0)));
   fun slot () =
     let val state = Unsynchronized.ref (NONE : Toplevel.state option)
     in {get = fn () => the (! state), put = fn st => state := st} end;
@@ -1019,7 +1020,7 @@ async def test_a_concept_s_block_answers_the_table(std_harness, tmp_path):
     cases.write_text(BLOCK_CASES)
     files = ", ".join(ml_string(f) for f in [*DEFINE_ML, str(cases)])
     r = await ml_process(std_harness, f"val _ = in_theory thy0 [{files}];",
-                         logic="Minilang_AoA", base="Minilang_AoA.Minilang_AoA")
+                         logic="TAT_Std", base="TAT_Std.TAT_Std")
     lines = r.stdout.splitlines()
     assert r.returncode == 0 and "BLOCK DONE" in lines, (r.stdout[-3000:], r.stderr[-3000:])
     labels = {line.split(": ", 1)[0] for line in BLOCK_TABLE}

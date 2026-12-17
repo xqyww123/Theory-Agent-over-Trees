@@ -190,14 +190,14 @@ def test_a_usage_error_of_tat_creates_nothing(fake_clients, tmp_path):
 def test_a_refusal_of_the_launch_leaves_the_directory_made_and_starts_no_client(fake_clients, tmp_path):
     """MODULE_STRUCTURE §5: `isabelle TAT` creates the directory as `TAT_new`
     does, the plugins recorded, and then a refusal of the launch — here
-    the options' — exits 2 before any process and before the client."""
+    the session layout's — exits 2 before any process and before the client."""
     wd = tmp_path / "wd"
     report = tmp_path / "report.json"
-    r = tat("-o", "parallel_proofs=3", "-P", "Some.Plugin", str(wd),
+    r = tat("-l", "TAT_No_Such_Session", "-P", "Some.Plugin", str(wd),
             env={**fake_clients.env, **fake.variables("exit_on_marker", report)})
     assert r.returncode == 2 and r.stdout == "", r
     assert r.stderr.splitlines() == [WAITING_LINE,
-                                     "*** TAT requires parallel_proofs below 3, but the options give 3"]
+                                     '*** Undefined session(s): "TAT_No_Such_Session"']
     with sqlite3.connect(wd / "TAT.sqlite") as db:
         assert db.execute("SELECT theory FROM plugins").fetchall() == [("Some.Plugin",)]
     assert not report.exists()

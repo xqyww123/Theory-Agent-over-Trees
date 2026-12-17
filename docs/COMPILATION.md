@@ -131,7 +131,7 @@ reports a tree with `sorry` as written *(decided)*.
 
 **The ROOT.** One entry per `Session`, in the forest's order, in
 Isabelle's own grammar (`Sessions.Parsers.session_entry`,
-`contrib/Isabelle2025-2/src/Pure/Build/sessions.scala`), the clauses in
+`contrib/Isabelle2026/src/Pure/Build/sessions.scala`), the clauses in
 the order the grammar fixes; the example is the forest of the report
 below, where `Sorting`, `Merge` and `Late` are the written trees:
 
@@ -189,9 +189,10 @@ and `Sessions.illegal_session` reserve, `ROOT`, `ROOTS`, `bib`,
 predicates, not a copy of its lists *(decided)*. The asking is one
 Isabelle/Scala function in `lib/tat.jar`, `TAT.reserved_name`, a
 `Scala.Fun_String` registered through a `Scala.Functions` service in
-`etc/build.props` beside `TAT_Tools`, called from ML as
-`Scala.function1` — the launcher's process answers such calls through
-its protocol loop (MODULE_STRUCTURE §5). `Theory.gen` asks it through
+`etc/build.props` beside `TAT_Tools`, called from ML through Isabelle's
+`\<^scala>` antiquotation, which checks the name when the session builds —
+the launcher's process answers such calls through
+its protocol loop (MODULE_STRUCTURE §2.6). `Theory.gen` asks it through
 `TAT.check_new_theory_short_name`, whose answer `reserved` and its
 sentence are unchanged (RENDER_BASELINES §2); `Session.gen` asks it
 through `TAT.check_session` (below) and answers with a sentence of the
@@ -488,13 +489,13 @@ but the body of a `\<comment>`, and is refused only for a malformed symbol
 or an unbalanced mark (document_antiquotations.ML, latex.ML); the filter
 takes out the other comment symbols and the items too, for LaTeX and
 layout. No control character of `latex_of`'s output reaches the YXML
-export, whose markup characters are U+0005 and U+0006 (thy_info.ML), and
+export, whose markup characters are U+0005 and U+0006 (thy_presentation.ML), and
 no string the store takes holds either (MCP_SPECIFICATION §1), so none
 reaches the export through any other writer. The
 build's token check finds every `\<` opening a well-formed symbol. So a
 `text` command (Markdown on), the `text` block before the header, a
 heading (Markdown off), a formal comment inside a command and the
-`\<comment>` bodies inside Isabelle text all pass. These are Isabelle2025-2's implementation, not
+`\<comment>` bodies inside Isabelle text all pass. These are Isabelle2026's implementation, not
 its documented guarantees; test/test_prose.py asks Isabelle on every run.
 
 **The reader and the renderer.** `latex_of(text, lists=False)` first cuts
@@ -1293,10 +1294,7 @@ function both entries call. A second protocol command, `TAT.compile`, shares
 its mapping from a normal result to a code: `TAT.start` `0`,
 `TAT.compile` `0` with the report's lines when every tree was written
 and `1` with them when one was not; every exception, in either command,
-`2` with its messages *(decided)*. The boot answers every failure before
-the hand-off with `2` likewise. The boot's first argument becomes the
-protocol command to run, `TAT.start` or `TAT.compile`, the rest passed
-through as before.
+`2` with its messages *(decided)*.
 
 **`src/scala/tat.scala`**: a third tool beside `TAT_new` and `TAT_mcp`.
 
@@ -1311,7 +1309,7 @@ instead of exiting, `Getopts` in its `internal` mode, the process
 terminating without `TAT.finished`; `Command_Line.tool` turns the error
 into `2` — so that a `1` from `TAT_compile` can come only from
 `compile_TAT`'s report *(decided)*. The one exception is §2's `130`.
-Step 4 sends `TAT.boot` with `TAT.compile` and no port; step 5 waits for
+Step 4 loads TAT's theory, a load that fails exiting `2`, and sends `TAT.compile`, with no port; step 5 waits for
 `TAT.finished` — meanwhile printing the log's path once
 `TAT.log_directory` names it, and each `warning` record (LOGGING.md §7)
 — prints its lines — with `progress.echo` on `0` and `1`,

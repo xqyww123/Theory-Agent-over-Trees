@@ -35,7 +35,7 @@ val unpack_message =
   the local theory's keywords; no parametricity theorem*)
 fun quotient_type_transition
       (((name, parameters, syntax, rep, abs), (representation_type, partial, equiv_relation)) : message) =
-  Toplevel.make "quotient_type" Position.none
+  TAT_Framework.transition "quotient_type"
   |> Toplevel.local_theory_to_proof NONE NONE (fn lthy =>
       Quotient_Type.quotient_type_cmd {overloaded = false}
         ((((((parameters, Binding.name name), TAT_Mixfix.read lthy syntax), representation_type),
@@ -47,7 +47,7 @@ fun open_goal message =
   TAT_Framework.apply_transition (quotient_type_transition message) #> TAT_Framework.map_answer (rpair ())
 
 val _ = Theory.setup (TAT_Proof_Obligation.register
-  {name = "TAT.QuotientType.evaluate",
+  {name = \<^unchecked_name>\<open>TAT.QuotientType.evaluate\<close>,
    message = unpack_message,
    open_goal = open_goal,
    after_admission = K (fn st => Accepted (st, ())),

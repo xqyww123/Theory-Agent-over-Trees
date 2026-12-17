@@ -111,40 +111,41 @@ fun is_definition (([(name, _, _)], [(_, conditions, _)], _, _) : definition) ({
 (*** the transitions ***)
 
 fun definition_transition ((constants, equations, _, _) : definition) =
-  Toplevel.make "definition" Position.none
+  TAT_Framework.transition "definition"
   |> Toplevel.local_theory NONE NONE (fn lthy =>
       let val (spec, conditions, variables) = the_single (specs equations) in
-        Specification.definition_cmd (SOME (the_single (TAT_Mixfix.fixes lthy constants))) variables conditions
-          spec false lthy |> #2
+        Specification.definition_cmd {verbose = true} (SOME (the_single (TAT_Mixfix.fixes lthy constants)))
+          variables conditions spec lthy |> #2
       end)
 
 (*`function (sequential, no_partials)` under `fun`'s configuration (fun.ML,
   fun_config), or plain `function` under the default one*)
 fun function_transition command ((constants, equations, _, _) : definition) =
-  Toplevel.make "function" Position.none
+  TAT_Framework.transition "function"
   |> Toplevel.local_theory_to_proof NONE NONE (fn lthy =>
-      Function.function_cmd (TAT_Mixfix.fixes lthy constants) (specs equations) (config_of command) false lthy)
+      Function.function_cmd {verbose = true} (TAT_Mixfix.fixes lthy constants) (specs equations)
+        (config_of command) lthy)
 
 val termination_transition =
-  Toplevel.make "termination" Position.none
+  TAT_Framework.transition "termination"
   |> Toplevel.local_theory_to_proof NONE NONE (Function.termination_cmd NONE)
 
 (*`by <methods>` as the terminal proof of the toplevel goal `st` holds*)
 fun by_transition methods st =
-  Toplevel.make "by" Position.none
-  |> Toplevel.end_proof (K (Proof.global_terminal_proof (read_methods (Toplevel.context_of st) methods)))
+  TAT_Framework.transition "by"
+  |> Toplevel.end_proof (Proof.global_terminal_proof (read_methods (Toplevel.context_of st) methods))
 
 (*`apply <method>` on the toplevel goal `st` holds*)
 fun apply_transition method st =
-  Toplevel.make "apply" Position.none
+  TAT_Framework.transition "apply"
   |> Toplevel.proofs (Proof.apply (#1 (read_methods (Toplevel.context_of st) method)))
 
 (*`declare <facts> <attributes>` (Pure.thy's command, Specification.theorems_cmd)*)
 fun declare_transition facts attributes =
-  Toplevel.make "declare" Position.none
+  TAT_Framework.transition "declare"
   |> Toplevel.local_theory NONE NONE (fn lthy =>
-      Specification.theorems_cmd ""
-        [(Binding.empty_atts, map (fn fact => (Facts.named fact, read_attribs lthy attributes)) facts)] [] false lthy
+      Specification.theorems_cmd {verbose = true, kind = ""}
+        [(Binding.empty_atts, map (fn fact => (Facts.named fact, read_attribs lthy attributes)) facts)] [] lthy
       |> #2)
 
 (*** the evaluation (DEFINE.md §6) ***)
@@ -217,8 +218,8 @@ fun run (definition as (constants, equations, auto_reduction, mode) : definition
 (*the callback: the input slot, the two goal slots, the resulting slot and the
   definition; one operation into the resulting slot, a failure anywhere its
   messages, both goal slots emptied*)
-val _ = Theory.setup (TAT_Framework.register_callback {python_packages = ["isabelle_theory_agent.std"]} (fn env =>
-  {name = "TAT.Define.evaluate",
+val _ = Theory.setup (TAT_Framework.register_callback {python_packages = [\<^unchecked_name>\<open>isabelle_theory_agent.std\<close>]} (fn env =>
+  {name = \<^unchecked_name>\<open>TAT.Define.evaluate\<close>,
    on_interrupt = Remote_Procedure_Calling.Reraise,
    arg_schema =
      unpackTuple5 (#slot_unpacker env, #slot_unpacker env, #slot_unpacker env, #slot_unpacker env, unpack_definition),

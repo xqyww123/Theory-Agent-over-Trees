@@ -39,9 +39,10 @@ fun premise (name, prop, is_structure) =
   the kind names the transition alone, Isabelle's kind being Thm.theoremK for
   every one of the four commands*)
 fun statement_transition ((kind, name, for_any, premises, conclusion) : statement) =
-  Toplevel.make kind Position.none
-  |> Toplevel.local_theory_to_proof' NONE NONE
-      (Specification.theorem_cmd true Thm.theoremK NONE (K I) (Binding.name name, []) []
+  TAT_Framework.transition kind
+  |> Toplevel.local_theory_to_proof NONE NONE
+      (Specification.theorem_cmd {verbose = true, long = true, kind = Thm.theoremK} NONE (K I)
+        (Binding.name name, []) []
         [Element.Fixes (map (fn (v, T) => (Binding.name v, T, NoSyn)) for_any),
          Element.Assumes (map premise premises)]
         (Element.Shows [(Binding.empty_atts, [(conclusion, [])])]))
@@ -166,12 +167,12 @@ fun open_goal (statement as (_, _, for_any, _, _) : statement) st =
         val frees = goal_frees ctxt0 st'
         val messages =
           undeclared_sentence (undeclared for_any ctxt0 frees) @
-          unused_sentence [("statement.for_any", unused_in frees (map #1 for_any))]
+          unused_sentence [(\<^unchecked_name>\<open>statement.for_any\<close>, unused_in frees (map #1 for_any))]
       in if null messages then Accepted (st', ()) else Refused messages end)
 
 (*`after_admission` the identity, `Accepted` with the state and nothing*)
 val _ = Theory.setup (TAT_Proof_Obligation.register
-  {name = "TAT.Theorem.evaluate",
+  {name = \<^unchecked_name>\<open>TAT.Theorem.evaluate\<close>,
    message = unpack_statement,
    open_goal = open_goal,
    after_admission = K (fn st => Accepted (st, ())),

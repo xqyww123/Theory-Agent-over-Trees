@@ -852,7 +852,7 @@ refused:
     Conclusion of introduction rule must be an inductive predicate
 ```
 
-(Isabelle's own message, measured in Isabelle2025-2.)
+(Isabelle's own message, measured in Isabelle2026.)
 
 After the fields the framework writes the evaluation's messages, while
 the node is unverified its owing line (§7), and, while its construction

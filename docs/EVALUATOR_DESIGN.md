@@ -1,7 +1,8 @@
 # TAT's evaluator
 
-Paths are relative to `contrib/Isabelle2025-2/src/` unless prefixed; Isa-REPL
-paths are relative to `contrib/Isa-REPL/library/`, except `IsaREPL.py`
+Paths are relative to `contrib/Isabelle2026/src/` unless prefixed; Isa-REPL
+paths and lines are those of Isa-REPL d12051f, relative to
+`contrib/Isa-REPL/library/`, except `IsaREPL.py`
 (`contrib/Isa-REPL/IsaREPL/`) and `repl_server.sh` (`contrib/Isa-REPL/`).
 
 TAT drives Isabelle itself, command by command. Isa-REPL (`contrib/Isa-REPL`)
@@ -10,14 +11,13 @@ lists the hazards its review exposed.
 
 ## 1. The mechanism
 
-Measured on a stock Isabelle2025-2, using only functions in the public
-signatures of unpatched files.
+The mechanism uses only functions that stock Isabelle2026 exports.
 
 Every `Toplevel.state` lives in a state slot (§1.1), and a node's evaluator is
 handed the slot it starts from and the slot it writes (ARCHITECTURE §3.1). No
 file is read, and every operation builds its transition in ML and applies
-it through `Toplevel.command_exception true`, threading the state from the
-input slot to the resulting slot.
+it through `Toplevel.command_exception` in interactive mode, threading the
+state from the input slot to the resulting slot.
 
 For the `Theory` root node's header:
 
@@ -26,14 +26,17 @@ For the `Theory` root node's header:
   (ARCHITECTURE §7)
 - resolve each import to a `theory` value (§2)
 - do not pre-create the theory: build the transition the `theory` span
-  would parse to, `Toplevel.make Thy_Header.theoryN pos |>
-  Toplevel.init_theory`, its `unit -> theory` performing
-  `Resources.begin_theory master_dir header parents`, and run it from
-  `Toplevel.make_state NONE`
+  would parse to, a `theory` transition of kind `thy_begin` with
+  `Toplevel.provide_init`, its init performing `Resources.begin_theory` on
+  the header's name, position and keywords with the resolved parents, and run
+  it from `Toplevel.make_state NONE`. The header carries no options: TAT's
+  headers name the theory and its imports alone
 
-For the root node's `end`: an ML-built `Toplevel.exit` transition, then
-`Toplevel.end_theory`, which yields the `theory` value that goes into the
-theory table (§3). A `Theorem` builds one transition from its statement's
+For the root node's `end`: the ML-built transition the `end` span parses to,
+`Toplevel.end_context`, then `Toplevel.end_theory`, which yields the `theory`
+value that goes into the theory table (§3). On a state still inside a context,
+`end_context` ends that context and `end_theory` refuses the state with
+`Malformed theory`. A `Theorem` builds one transition from its statement's
 structure (THEOREM.md §6). Nothing splits a node's text with
 `Outer_Syntax.parse_spans` and runs the spans: every operation applies
 the one transition it built (MODULE_STRUCTURE §2.4, §6 below).
@@ -44,12 +47,12 @@ re-raises a proper interrupt and raises every other failure as
 are `Runtime.exn_messages exn`. Batch loading lets the exception stop the
 theory; `apply_transition` catches it (MODULE_STRUCTURE §2.4).
 
-Its first argument is Isabelle's interactive flag and must be `true`. `sorry` is
-`Method.cheating`, which raises `Cheating requires quick_and_dirty mode!` unless
-that flag is set or `quick_and_dirty` is on (`Pure/Isar/method.ML:155-158`).
-PIDE passes `true` (`Pure/PIDE/command.ML:234`); batch loading passes `false`
-(`Pure/Isar/toplevel.ML:733`), so a batch build admits `sorry` only under
-`quick_and_dirty`.
+Interactive mode is required: `sorry` is `Method.cheating`, which raises
+`Cheating requires interactive or quick_and_dirty mode!` unless `Interactive.enabled ()` or
+`quick_and_dirty` is on (`Pure/Isar/method.ML:155-158`). `apply_transition`
+sets it for the one command, `Interactive.setmp true`
+(`Pure/PIDE/interactive.ML`), as PIDE runs every command; batch loading runs
+without it, so a batch build admits `sorry` only under `quick_and_dirty`.
 
 `Resources.begin_theory` does not touch the filesystem. It stores `master_dir`
 as data, which matters only for body commands like `ML_file` that resolve
@@ -87,8 +90,8 @@ Import resolution, in order:
 ```
 resolve name =
     our own table            (* trees this conversation evaluated to their end *)
-  | Thy_Info.lookup_theory   (* the base heap *)
-  | load from source (§6)    (* a theory whose file the Isabelle session layout knows *)
+  | PIDE_Loader.lookup_theory   (* the base heap, and what a load from source added *)
+  | load from source (§6)        (* a theory whose file the Isabelle session layout knows *)
 ```
 
 One producer means one slot per name, so two distinct `theory` values with one
@@ -132,21 +135,24 @@ Each of these is a defect found in Isa-REPL by review, and a hazard of this
 design.
 
 **One flag must not gate several effects.** `register_theory'`
-(`REPL.ML:521`, `:679-686`) gates the theory-table insertion, the `Thy_Info`
-registration and the writing of `.thy` files together. Nobody can have one
+(`REPL.ML:521`, `:679-686`) gates the theory-table insertion, the
+registration with Isabelle's theory loader and the writing of `.thy` files
+together. Nobody can have one
 without the others.
 
 **Per-connection state must not live in `Thread_Data`.** `Future.fork`
-propagates `Position.thread_data` and the generic context, nothing else
-(`Pure/Concurrent/future.ML:452`). Isa-REPL keeps its session id and its theory
-table in `Thread_Data` (`REPL.ML:243`, `:315`), so any message produced on a
-forked worker cannot find its session and falls through to the global output
-function instead of reaching its client (`REPL.ML:268-273`). Route
-by `Position.id` as PIDE does, or pass the identity explicitly.
+propagates `Position.thread_data`, the options update and the generic context,
+nothing else (`Pure/Concurrent/future.ML:442-459`). Isa-REPL keeps its session
+id and its theory table in `Thread_Data` (`REPL.ML:243`, `:315`), so any message
+produced on a forked worker cannot find its session and falls through to the
+global output function instead of reaching its client (`REPL.ML:268-273`).
+Route by `Position.id` as PIDE does, or pass the identity explicitly. The test
+plugin's output capture (`test/Test_TAT_Framework.thy`) is the one exception:
+a buffer of one call on one thread, it captures only what that thread prints.
 
 **Do not let one name have two producers.** Isa-REPL evaluates some theories
-itself into its own table and loads others through `Thy_Info.use_theories` into
-`Thy_Info`'s graph, with nothing keeping a name out of both. TAT also has two
+itself into its own table and loads others through Isabelle's theory loader,
+with nothing keeping a name out of both. TAT also has two
 tables (§6), and what makes that safe is §2's resolution order: our table is
 consulted first, so a name that we produced is never requested from the
 other one.
@@ -172,100 +178,59 @@ too many.
 The `aoa` proof method is defined in `Minilang_AoA.Minilang_AoA`, which
 the plugin's `TAT_Std.TAT_Std` imports (PLUGIN_SYSTEM §1). §2 holds only
 if that theory is in the base heap, so a working directory that uses the
-plugin `Isabelle_Std` is launched on the base heap `Minilang_AoA`
-(node_classes/THEOREM.md); `TAT_Std` is loaded from source on it.
+plugin `Isabelle_Std` is launched on the base heap `TAT_Std`
+(MODULE_STRUCTURE §4.5), which holds it.
 
 ## 6. Loading a library theory that is not in the base heap
 
-Through `Thy_Info.use_theories`, behind one wrapper that is the only entry
-point (MODULE_STRUCTURE §2.3); the boot's load of TAT's own theory, before
-the wrapper exists, is the one call outside it (MODULE_STRUCTURE §5).
+Through `PIDE_Loader` of Isabelle_RPC (`Tools/pide_loader.ML`,
+`src/scala/pide_loader.scala`): the theory loader of the launcher's session,
+which loads theories through that session's PIDE document. It answers only when
+every command of every requested node has terminated, forks included; a node
+counts as loaded only if it and every import of it is clean, and a request
+with an unclean node raises `Failed to load theories ...` with the nodes'
+errors, those nodes leaving the document. A clean node is pinned: its text is
+read from disk once, and its theory value never changes for the rest of the
+process. TAT calls it behind one wrapper, the only entry point
+(MODULE_STRUCTURE §2.3); the launcher's load of TAT's own theory, before the
+wrapper exists, is the one call outside it (MODULE_STRUCTURE §5).
 
 ```ml
-(*Thy_Info.use_theories ends with Execution.reset () (thy_info.ML:284), which
-  empties the process-global execution table and turns the failures it finds
-  there into the exception of the call that produced them.  When a theory fails
-  under more than one thread with parallel proofs, the exception escapes earlier
-  -- at :275, out of the uncaptured "present ()" in present_theory (:247) -- so
-  that reset never runs.  The residue then stays in the table until the next
-  call resets, which therefore raises with the previous call's error, after
-  committing its own theories.
-  Running the reset here makes a failing load leave exactly the state a
-  successful load leaves, so every exception describes the call that raised it.
-  It also recovers errors that the callee dropped: on a batch where two theories
-  fail, the raw call reports one and strands the other.
-  Exn.capture_body rather than Exn.result: result re-raises an interrupt on
-  the spot, so a cancelled load would skip the reset below and leave exactly
-  the residue this wrapper exists to drain.  The drain, run uninterruptibly
-  once the call has returned, therefore always completes; a cancellation is
-  then re-raised explicitly -- Par_Exn treats an interrupt as a neutral
-  element (par_exn.ML) and release_all would swallow it whenever the residue
-  holds real errors -- and residue errors are released only when the call
-  was not cancelled.*)
-fun load import =
-  Synchronized.change lock (fn () =>
+fun load name =
+  Synchronized.change_result lock (fn () =>
     let
-      val _ = check_parallel_proofs ()
-      val result =
-        Exn.capture_body (fn () => Thy_Info.use_theories (Options.default ()) "" [import])
-      val residue =
-        Thread_Attributes.uninterruptible (fn _ => fn () =>
-          map Exn.Exn (maps Task_Queue.group_status (Execution.reset ()))) ()
-      val _ =
-        (case Exn.get_exn result of
-          SOME exn => if Exn.is_interrupt_proper exn then Exn.reraise exn else ()
-        | NONE => ())
-      val _ = Par_Exn.release_all (result :: residue)
-    in () end)
+      val loaded_before = PIDE_Loader.all_theories ()
+      val start = Time.now ()
+      val result = Exn.capture_body (fn () => PIDE_Loader.use_theories "" Path.current [name])
+      val _ = (*uninterruptibly: a `theory_loaded` record per theory the load added*)
+    in (the_single (Exn.release result), ()) end)
 ```
 
-`lock` is the one loader lock (below), and `check_parallel_proofs` asserts
-the first condition below (`ML/TAT_Framework.ML`).
-
-Four conditions, all required together:
-
-- **`parallel_proofs` below 3**, refused by the launcher when the options
-  give more, set from the option by the boot before its first load, and
-  asserted by every load and at the conversation's start (MODULE_STRUCTURE
-  §5, §2.3). Measured on Isabelle2025-2 with `Thy_Info.use_theories` on a theory
-  whose proof fails, terminal or structured: at 0, 1 and 2 the call raises
-  and the theory is not committed; at 3 — the value
-  `init_options_interactive` sets (`Pure/System/isabelle_process.ML:212`) —
-  the call raises too, but the theory is committed with its false theorem
-  in it, and so is a theory importing it, so the correspondence between
-  committing and succeeding breaks. At 1 and 2 a failing load also leaves
-  one residual failure in the execution table, which makes the next call
-  raise with the previous theory's error while committing its own; the
-  drain in `load` above removes it. The setting governs the theories this
-  loader loads, whose bodies run on Future workers; the conversation's own
-  thread is no worker (MODULE_STRUCTURE §2.6), so `Future.proofs_enabled`
-  is false there and no goal of a node's commands forks whatever the option
-  says. A job's work does run on a worker (CONSTRUCT_INTERACTION §3.3),
-  and forks none either: it applies no Toplevel transition and calls no
-  `Goal.prove_future` or `Goal.prove_sorry`.
-- **One theory per call.** In a mixed batch the successful siblings of a failing
-  theory are not committed, because the escape also skips the commit.
-- **One lock around every call.** `Thy_Info` has no internal mutual exclusion;
-  two concurrent calls over overlapping sets each produce their own `theory`
-  value for a shared name.
-- **No command may be running anywhere in the process while a load runs.**
-  The call ends in `Execution.reset ()`, a wholesale wipe of the
-  process-global execution table each running span is registered in
-  (MODULE_STRUCTURE §2.4): a concurrent span would lose its entry, stranding
-  its forks and making a later `Execution.fork` under its id fail. Nothing
-  of TAT's collides with it: the conversation runs on a thread inside no
-  theory, started only after the boot has finished loading TAT's theory
-  and `TAT.start` has loaded the plugins' (MODULE_STRUCTURE §2.6, §5), so
-  those loads never overlap it; its dispatch is one synchronous loop;
-  `begin_theory` resolves every import before it runs anything; and TAT
-  registers nothing in the table itself (MODULE_STRUCTURE §2.4). The
-  jobs, which do run beside a
-  load (CONSTRUCT_INTERACTION §3.3), never reach the table either: a job's
-  work applies no Toplevel transition and calls nothing that forks a
-  proof — `Goal.prove_future`, `Goal.prove_sorry` — and the tactics a
-  replay runs prove through `Goal.prove`, which never forks;
-  `Proof_Check`'s work is a goal built in ML and `eval_prf_str`
-  (node_classes/COMMON.md §3). So no lock orders the jobs against a load.
+- **One theory per call, under one lock**, so that a `theory_loaded`
+  record (LOGGING.md §4) names the load that added the theory. The records
+  are written whether the load succeeds or not: the clean nodes of a failing
+  request stay loaded. Those of an interrupted request, which PIDE_Loader
+  pins after the interrupt has returned, a later load records, or none does.
+- **A failing proof is never loaded, whatever `parallel_proofs` says.**
+  Measured on Isabelle2026 at `parallel_proofs` 0, 1 and 3: a theory whose
+  proof fails, terminal or structured, is refused and not loaded, and so is a
+  theory importing it.
+- **No goal of a node's commands forks on the conversation's thread.**
+  Isabelle forks a proof only on a Future worker
+  (`Pure/Concurrent/future.ML`, `proofs_enabled`), and the conversation's
+  thread is none (MODULE_STRUCTURE §2.6), so a failing proof there is the
+  command's error. A proof Isabelle proves inside a `Par_List` body of a
+  command runs on a worker, where `apply_transition`'s interactive mode makes
+  `parallel_proofs` read 3 whenever the option is above 0
+  (`Pure/PIDE/interactive.ML`): it forks, and its failure is not the
+  command's — measured with `Goal.prove_sorry` on `False` in `Par_List.map`,
+  an error at `parallel_proofs` 0, none at 1 and 3. A job's work runs on a
+  worker too (CONSTRUCT_INTERACTION §3.3) and forks no proof: it applies no
+  Toplevel transition and calls no `Goal.prove_future` or `Goal.prove_sorry`.
+- **A job's work runs beside a load.** A load changes only the launcher's
+  PIDE document: its update discontinues and purges that document's
+  executions (`Pure/PIDE/protocol.ML`), and TAT registers nothing in
+  Isabelle's execution table; a pinned node is never re-read.
 
 `load` is handed the one name the Isabelle session layout gives the
 file: `<session>.<short name>`, or the short name alone when the layout
@@ -274,18 +239,8 @@ never a qualified name whose short name is global (§7) — under the empty
 qualifier, so that `use_theories`'s own resolution leaves it unchanged and
 the theory loads under exactly that name.
 
-Two hazards remain, both avoided by not doing something rather than by shape:
-
-- Requesting a theory already loaded from source, whose file has since changed,
-  evicts it **and every successor** from `Thy_Info` (`thy_info.ML:371`, `:185-193`).
-  Our table is consulted first, so we never re-request. The eviction announces
-  itself on the output channel if it ever happens.
-- Library theories live in `Thy_Info`'s table and forest theories in ours. Two
-  tables are safe only under §7.
-
-The defect is a missing capture at `Pure/Thy/thy_info.ML:247`: `present ()`
-should be inside the `Exn.capture_body` that follows it. A fix there would
-turn the drain above into a no-op.
+Library theories live in the loader's table and forest theories in ours. Two
+tables are safe only under §7.
 
 ## 7. One name-resolution rule
 
@@ -295,9 +250,9 @@ last dot; Isabelle's own sources call it the base name (`theory_base_name`,
 in identity raise `Duplicate theory name` from the first theory that imports
 either, one level downstream of the mistake.
 
-Importing in one direction only does not prevent it. It was measured to arise
-from loading one file under two names, from a forest theory taking a short name
-the heap already uses, from two concurrent loads, and from staleness eviction.
+Importing in one direction only does not prevent it. It arises from loading
+one file under two names and from a forest theory taking a short name the heap
+already uses.
 
 So: every import, forest or library, resolves through one
 `Resources.import_name` call, with the importing tree's `Session` `name` as

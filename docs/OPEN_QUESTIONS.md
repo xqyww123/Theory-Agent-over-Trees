@@ -47,7 +47,7 @@ method text AoA writes to its proof store with its times
 
 `sorry` leaves a `skip_proof` oracle on the theorem, and
 `Thm_Deps.has_skip_proof`
-(`contrib/Isabelle2025-2/src/Pure/thm_deps.ML:35-36`) finds it. In TAT's
+(`contrib/Isabelle2026/src/Pure/thm_deps.ML:35-36`) finds it. In TAT's
 own process every `Theorem` carries that oracle, since evaluation always
 admits the statement (THEOREM.md §6); the account would have to be taken
 of a build of the emitted files, where `by aoa` proves the theorems again

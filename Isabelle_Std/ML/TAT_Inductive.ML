@@ -405,7 +405,7 @@ fun facts_to_add ctxt ((cs, _, rules) : reading) : monos =
 (*steps 2 and 6: the call the command's parser makes (inductive.ML,
   gen_ind_decl), the marks of its bracket, the monotonicity facts `monos`*)
 fun definition_transition coind marks ((cnames_syn, pnames_syn, specs) : args) monos =
-  Toplevel.make "inductive" Position.none
+  TAT_Framework.transition "inductive"
   |> Toplevel.bracket (SOME (marks, Position.none))
   |> Toplevel.local_theory NONE NONE
       (snd o Inductive.add_inductive_cmd true coind cnames_syn pnames_syn specs monos)
@@ -481,8 +481,8 @@ fun run (definition as (kind, constants, _, rules, recorded, monos) : definition
 
 (*the callback: the input slot, the resulting slot and the definition; one
   operation into the resulting slot*)
-val _ = Theory.setup (TAT_Framework.register_callback {python_packages = ["isabelle_theory_agent.std"]} (fn env =>
-  {name = "TAT.Inductive.evaluate",
+val _ = Theory.setup (TAT_Framework.register_callback {python_packages = [\<^unchecked_name>\<open>isabelle_theory_agent.std\<close>]} (fn env =>
+  {name = \<^unchecked_name>\<open>TAT.Inductive.evaluate\<close>,
    on_interrupt = Remote_Procedure_Calling.Reraise,
    arg_schema = unpackTuple3 (#slot_unpacker env, #slot_unpacker env, unpack_definition),
    ret_schema = TAT_Framework.pack_answer
@@ -506,13 +506,13 @@ fun goals input (lemmas : lemma list) =
   head, the positions and the head's type, no hint, no whitelist, the goal not
   kept*)
 fun setup ({head, positions, typ, ...} : lemma) : TAT_Proof_Obligation.setup =
-  ({name = "TAT.monotonicity", payload = packTuple3 (packString, packList packInt, packOption packString)
+  ({name = \<^unchecked_name>\<open>TAT.monotonicity\<close>, payload = packTuple3 (packString, packList packInt, packOption packString)
       (head, positions, typ)}, NONE, [], false)
 
 (*the proof construction: the input slot and the record; the construction loop
   over the lemmas' goals, each under its setup, as the job's work*)
 val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn env =>
-  {name = "TAT.Inductive.construct",
+  {name = \<^unchecked_name>\<open>TAT.Inductive.construct\<close>,
    on_interrupt = Remote_Procedure_Calling.Reraise,
    arg_schema = unpackPair (unpackPair (#slot_unpacker env, unpack_monos), unpackInt),    (*`forked`'s (args, id)*)
    ret_schema = packUnit,
@@ -525,7 +525,7 @@ val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn
 (*the proof check: the input slot, the record and each lemma's stored proof, or
   none; the check loop over the lemmas' goals as the job's work*)
 val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn env =>
-  {name = "TAT.Inductive.check",
+  {name = \<^unchecked_name>\<open>TAT.Inductive.check\<close>,
    on_interrupt = Remote_Procedure_Calling.Reraise,
    arg_schema = unpackPair (unpackTuple3 (#slot_unpacker env, unpack_monos,
      unpackList (unpackOption TAT_Proof_Obligation.unpack_product)), unpackInt),
