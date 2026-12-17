@@ -24,6 +24,7 @@ import test_model as tm
 import test_session_theory as ts
 from baselines import DOCS, fenced_blocks, fenced_lines
 from harness import text_of
+from Isabelle_RPC_Host import rpc
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
 from IsaMini.AoA.model import Role_Major, Role_Worker
 from IsaMini.AoA.task import TASK_REGISTRY
@@ -33,7 +34,7 @@ from isabelle_theory_agent.jobs import NOT_STARTED, PASSED, RUNNING, Failed, Suc
 from isabelle_theory_agent.std import common, inductive, statement
 from isabelle_theory_agent.std.common import Variable_With_Syntax
 from isabelle_theory_agent.std.inductive import Inductive, Inductive_Rule, Mono_Lemma, Monos
-from isabelle_theory_agent.std.statement import Variable
+from isabelle_theory_agent.std.statement import Premise, Statement, Structure_Premise, Variable
 from isabelle_theory_agent.store import Forest_Store
 from ml_process import ROOT, ml_process, ml_string, read_back
 from std_forest import KINDS, assert_a_missing_row_is_refused_at_start, field_check, forest, insert, inv, refused, reloaded
@@ -44,26 +45,39 @@ from test_theorem import BAD, INVALID, lemma, with_proof
 
 table = ts.table                    # the fake state slot table and the fake wire, per test
 DI = DOCS / "node_classes" / "INDUCTIVE.md"
-STAR = json.loads("\n".join(fenced_blocks(DI, "2.")[0]))         # §2's example
+STAR, GEN = (json.loads("\n".join(b)) for b in fenced_blocks(DI, "2.")[:2])          # §2's examples
 STAR_T = "('a ⇒ 'a ⇒ bool) ⇒ 'a ⇒ 'a ⇒ bool"
 
 
 def rule(name, conclusion, english="A rule", premises=(), for_any=()):
-    return {"name": name, "english": english, "conclusion": conclusion,
-            **({"premises": list(premises)} if premises else {}), **({"for_any": list(for_any)} if for_any else {})}
+    """A rule of the construct: a premise a term or, as a dict, as given; a
+    `for_any` variable a name or as given."""
+    return {"name": name, "statement": {
+        "english": english, "conclusion": conclusion,
+        **({"premises": [{"term": p} if isinstance(p, str) else p for p in premises]} if premises else {}),
+        **({"for_any": [{"name": v} if isinstance(v, str) else v for v in for_any]} if for_any else {})}}
 
 
 def definition(*rules, constants=({"name": "star", "type": STAR_T},), english="A definition", kind="inductive"):
     return {"kind": kind, "english": english, "constants": list(constants), "inductive_rules": list(rules)}
 
 
-# §8's node drawing the notice, `r` last
-STAR_LAST = definition(rule("refl", "star x x r"), rule("step", "star x z r", premises=("r x y", "star y z r")),
+# §8's node drawing the notice of an optimization, `r` last
+STAR_LAST = definition(rule("refl", "star x x r", for_any=("r", "x")),
+                       rule("step", "star x z r", premises=("r x y", "star y z r"), for_any=("r", "x", "y", "z")),
                        constants=({"name": "star", "type": "'a ⇒ 'a ⇒ ('a ⇒ 'a ⇒ bool) ⇒ bool"},))
-EVEN_ODD = definition(rule("zero", "even 0"), rule("even_suc", "even (Suc n)", premises=("odd n",)),
-                      rule("odd_suc", "odd (Suc n)", premises=("even n",)),
+EVEN_ODD = definition(rule("zero", "even 0"), rule("even_suc", "even (Suc n)", premises=("odd n",), for_any=("n",)),
+                      rule("odd_suc", "odd (Suc n)", premises=("even n",), for_any=("n",)),
                       constants=({"name": "even", "type": "nat ⇒ bool"}, {"name": "odd", "type": "nat ⇒ bool"}),
                       english="Even and odd naturals")
+GROUP_G = {"structure": "G", "concept": "'a group"}              # premises of the form `{structure, concept}`
+ORDER_H = {"structure": "H", "concept": "'b group"}
+
+# §8's node whose rules Isabelle refuses
+REFUSED_CONCLUSION = definition(
+    rule("refl", "star r x x", english="Every element reaches itself", for_any=("r", "x")),
+    rule("step", "r x z", english="A step of r followed by a path is a path", premises=("r x y", "star r y z"),
+         for_any=("r", "x", "y", "z")), english=STAR["english"])
 
 # §5's lemma, as the evaluation prints it (measured)
 MYORF_LEMMA = Mono_Lemma(
@@ -101,16 +115,14 @@ def term(text):
 # --- the schema and the descriptions (§2, §3) ------------------------------
 
 def test_the_schema_and_the_descriptions_are_the_documents():
-    [_, schema] = fenced_blocks(DI, "2.")
+    [_, _, schema] = fenced_blocks(DI, "2.")
     text = "\n".join(line for line in schema if not line.lstrip().startswith("..."))    # the spreads
     expected = jsoncomment.JsonComment().loads(text)
-    expected["$defs"] = {**expected["$defs"], **common.CONSTANT_DEFS, **statement.VARIABLE_DEFS, **common.MIXFIX_DEFS}
+    expected["$defs"] = {**expected["$defs"], **common.CONSTANT_DEFS, **statement.STATEMENT_DEFS, **common.MIXFIX_DEFS}
     assert Inductive.construct_schema == expected
     assert list(inductive.KINDS) == ["inductive", "coinductive"]
-    assert expected["$defs"]["InductiveRule"]["properties"]["premises"]["items"]["description"] == common.TERM_DESCRIPTION
-    shared = descriptions(common.CONSTANT_DEFS) + descriptions(statement.VARIABLE_DEFS) + descriptions(common.MIXFIX_DEFS)
-    assert sorted(descriptions(Inductive.construct_schema)) == sorted(
-        fenced_lines(DI, "3.") + shared + [common.TERM_DESCRIPTION])
+    shared = descriptions(common.CONSTANT_DEFS) + descriptions(statement.STATEMENT_DEFS) + descriptions(common.MIXFIX_DEFS)
+    assert sorted(descriptions(Inductive.construct_schema)) == sorted(fenced_lines(DI, "3.") + shared)
     assert STAR["constants"] == [{"name": "star", "type": STAR_T}] and [r["name"] for r in STAR["inductive_rules"]] == [
         "refl", "step"]
 
@@ -119,7 +131,7 @@ def test_the_schema_and_the_descriptions_are_the_documents():
 
 def test_gen_keeps_the_definition_normalised_as_isaterms_and_names_the_node():
     f, x = forest(definition(rule(" refl ", " star  r\n x x ", english=" Every element\n reaches  itself"),
-                             rule("step", "star r x z", premises=(" r x\ny ", "star r y z"),
+                             rule("step", "star r x z", premises=({"name": "h", "term": " r x\ny "}, "star r y z"),
                                   for_any=({"name": " x ", "type": " 'a\n"}, {"name": "y", "type": ""})),
                              english=" The reflexive\n transitive closure ",
                              constants=({"name": "star", "type": " ('a ⇒ 'a ⇒ bool) ⇒\n'a ⇒ 'a ⇒ bool "},)))
@@ -128,10 +140,12 @@ def test_gen_keeps_the_definition_normalised_as_isaterms_and_names_the_node():
     assert p.english == "The reflexive transitive closure"
     assert p.constants == (Variable_With_Syntax(term("star"), term(STAR_T), None),)
     refl, step = p.inductive_rules
-    assert refl == Inductive_Rule(term("refl"), "Every element reaches itself", (), (), term("star r x x"))
-    assert step == Inductive_Rule(term("step"), "A rule", (Variable(term("x"), term("'a")), Variable(term("y"), None)),
-                                  (term("r x y"), term("star r y z")), term("star r x z"))
-    assert p.fixed_parameters is None and p.monos is None and p.message()[4:] == (None, None)   # nothing recorded (§1, §6)
+    assert refl == Inductive_Rule(term("refl"), Statement("Every element reaches itself", (), (), term("star r x x")))
+    assert step == Inductive_Rule(term("step"), Statement(                              # the premise's name dropped (§2)
+        "A rule", (Variable(term("x"), term("'a")), Variable(term("y"), None)),
+        (Premise(None, term("r x y")), Premise(None, term("star r y z"))), term("star r x z")))
+    assert p.fixed_parameters is None and p.monos is None and p.message()[5:] == (None, None)   # nothing recorded (§1, §6)
+    assert p.subscript_syntaxes is None
     (q, c) = insert(f, x, 1, [EVEN_ODD, EVEN_ODD | {"kind": "coinductive", "constants": [{"name": "ev", "type": "nat ⇒ bool"},
                                                                      {"name": "od", "type": "nat ⇒ bool"}]}])
     assert q.name == "even_and_odd" and f.id_of(q) == "inductive_even_and_odd"
@@ -153,19 +167,22 @@ def test_gen_refuses_only_a_constant_name_outside_the_grammar():
     run(locked(f, edit.delete(p)))
     for raw in ({k: v for k, v in STAR.items() if k != "english"}, STAR | {"fixed_parameters": ["r"]},
                 STAR | {"constants": []}, STAR | {"inductive_rules": []},
-                STAR | {"inductive_rules": [{"name": "refl", "conclusion": "star r x x"}]},       # a rule's `english`
-                STAR | {"inductive_rules": [rule("refl", "star r x x") | {"premises": [{"name": "p", "term": "P"}]}]}):
+                STAR | {"inductive_rules": [{"name": "refl", "statement": {"conclusion": "star r x x"}}]},   # no `english`
+                STAR | {"inductive_rules": [{"name": "refl", "english": "Reflexive", "conclusion": "star r x x"}]},
+                STAR | {"inductive_rules": [rule("refl", "star r x x", premises=({"structure": "G"},))]}):
         refused(f, x, [raw], RawASTError)
     assert x.sub_nodes == []
     inv(f)
 
 
 def test_the_field_check_refuses_as_section_4_says():
-    """§4's three sentences and THEOREM §4's for a `for_any` variable, each
-    under its field, in §4's order."""
+    """§4's sentences, THEOREM §4's for a `for_any` variable and COMMON
+    §4's for a term writing the structure mark, each under its field, in
+    §4's order."""
     f, x = forest()
     twice, blank, not_identifier, repeated = fenced_blocks(DI, "4.")[0]
     [for_any_sentence, _] = fenced_blocks(DOCS / "node_classes" / "THEOREM.md", "4.")[0]
+    one_begins, _ = fenced_blocks(DI, "4.")[1]
     cases = [
         (EVEN_ODD | {"constants": [{"name": "even", "type": "nat ⇒ bool"}, {"name": "even", "type": "nat ⇒ bool"}]},
          twice, "constants[1].name"),
@@ -173,56 +190,106 @@ def test_the_field_check_refuses_as_section_4_says():
          "constants[0].type"),
         (definition(rule("refl", "star r x x"), rule("1st", "star r x x")), not_identifier, "inductive_rules[1].name"),
         (definition(rule("refl", "star r x x"), rule("refl", "star r x z")), repeated, "inductive_rules[1].name"),
-        (definition(rule("refl", "star r x x", for_any=({"name": "x_"},))),
-         for_any_sentence.replace("statement.", "inductive_rules[0]."), "inductive_rules[0].for_any[0].name"),
-        (definition(rule("refl", "star r x x", for_any=({"name": "x"}, {"name": "x"}))),
-         "The field `inductive_rules[0].for_any[1].name` repeats `x`.", "inductive_rules[0].for_any[1].name"),
-        # the order: the constants before the rule names, the rule names before any `for_any`
+        (definition(rule("refl", "star r x x", for_any=("x_",))),
+         for_any_sentence.replace("statement.", "inductive_rules[0].statement."),
+         "inductive_rules[0].statement.for_any[0].name"),
+        (definition(rule("refl", "star r x x", for_any=("x", "x"))),
+         "The field `inductive_rules[0].statement.for_any[1].name` repeats `x`.",
+         "inductive_rules[0].statement.for_any[1].name"),
+        (definition(rule("refl", "star r x x"),
+                    rule("step", "star r x z", premises=("r x y", "group (G :: 'a group) ⟦structure⟧"))),
+         "The field `inductive_rules[1].statement.premises[1].term` must not use `⟦structure⟧`: give this premise as"
+         " `{\"structure\": \"G\", \"concept\": \"'a group\"}`.", "inductive_rules[1].statement.premises[1].term"),
+        # the order: the constants before the rule names, the rule names before any statement, the statements before
+        # what the rules begin with
         (definition(rule("refl", "star r x x"), rule("1st", "star r x x"), constants=({"name": "star", "type": STAR_T}, {"name": "star", "type": STAR_T})),
          twice.replace("even", "star"), "constants[1].name"),
-        (definition(rule("refl", "star r x x", for_any=({"name": "x_"},)), rule("1st", "star r x x")),
-         not_identifier, "inductive_rules[1].name")]
+        (definition(rule("refl", "star r x x", for_any=("x_",)), rule("1st", "star r x x")),
+         not_identifier, "inductive_rules[1].name"),
+        (definition(rule("refl", "star r x x", premises=(GROUP_G,)), rule("step", "star r x z", for_any=("x_",))),
+         for_any_sentence.replace("statement.", "inductive_rules[1].statement."),
+         "inductive_rules[1].statement.for_any[0].name"),
+        (definition(rule("refl", "star r x x", premises=(GROUP_G,)), rule("step", "star r x z")), one_begins,
+         "inductive_rules[1].statement.premises")]
     for raw, sentence, field in cases:
         e = field_check(f, x, [raw])
         assert e is not None and str(e) == sentence and e.field == field, (raw, e)
     assert field_check(f, x, [definition(rule("refl_", "star r x x"))]) is None       # a fact's name may end with `_`
-    assert field_check(f, x, [STAR]) is None and field_check(f, x, [EVEN_ODD]) is None
+    assert field_check(f, x, [STAR]) is None and field_check(f, x, [EVEN_ODD]) is None and field_check(f, x, [GEN]) is None
     assert x.sub_nodes == []
+    inv(f)
+
+
+def test_every_rule_begins_with_the_same_structure_premises():
+    """§4: `structure_premises()`, the longest of the rules' own lists, the
+    first rule's among equals; the rules that do not begin with it refused
+    by one sentence, in rule order; names and spacing decide nothing."""
+    f, x = forest()
+    one, two = fenced_blocks(DI, "4.")[1]
+    named_h = {"structure": "H", "concept": "'a group"}
+    spaced = {"name": "g", "structure": " G ", "concept": "'a\n group"}
+
+    def rules(*premises):
+        return definition(*(rule(f"r{i}", "star r x x", premises=p) for i, p in enumerate(premises)))
+
+    def structures(*premises):
+        (p,) = insert(f, x, 0, [rules(*premises)])
+        shared = [(s.structure.unicode, s.concept.unicode) for s in p.structure_premises()]
+        run(locked(f, edit.delete(p)))
+        return shared
+    g, h = ("G", "'a group"), ("H", "'b group")
+    assert structures(["P"], []) == []
+    assert structures([GROUP_G], [spaced, "P"]) == structures([GROUP_G, GROUP_G], [GROUP_G]) == [g]
+    assert structures([GROUP_G], [GROUP_G, ORDER_H], [ORDER_H, GROUP_G]) == [g, h]
+    assert structures(["P", GROUP_G], []) == [g]
+    for premises, sentence in (
+            ([[GROUP_G], []], one),                                                  # one that lacks it
+            ([[GROUP_G], ["P", GROUP_G]], one),                                      # an ordinary premise before it
+            ([[GROUP_G], [named_h]], one),                                           # another structure in its place
+            ([[GROUP_G], [{"structure": "G", "concept": "'b group"}]], one),         # the same one of another concept
+            ([["P"], [GROUP_G, ORDER_H], [ORDER_H, GROUP_G]], two),                  # one lacks both, one in another order
+            ([[GROUP_G], [GROUP_G, ORDER_H], [GROUP_G, "P", ORDER_H]], two)):        # one lacks the second, one has it late
+        e = field_check(f, x, [rules(*premises)])
+        assert isinstance(e, inductive.Rules_Begin_Differently) and str(e) == sentence, (premises, e)
+    for premises in ([[GROUP_G], [spaced]], [[GROUP_G, ORDER_H, "P"], [GROUP_G, ORDER_H]], [[GROUP_G, "P", GROUP_G], [GROUP_G]]):
+        assert field_check(f, x, [rules(*premises)]) is None, premises
     inv(f)
 
 
 # --- the store (§1) ------------------------------------------------------------
 
 def test_the_definition_is_stored_and_read_back_as_it_was(tmp_path):
-    """Every field, the recorded ones `None`, empty or set — `monos` with an
-    equation and a lemma —, each loading as itself; a missing row refused
-    at start."""
+    """Every field, a premise of the form `{structure, concept}` too, the
+    recorded ones `None`, empty or set — `monos` with an equation and a
+    lemma —, each loading as itself; a missing row refused at start."""
     path = tmp_path / "TAT.sqlite"
-    f, x = forest(STAR, renamed(STAR_LAST, "walk"), EVEN_ODD, store=Forest_Store(path, ts.stand_ins.log()))
-    star, last, even_odd = x.sub_nodes
+    f, x = forest(STAR, renamed(STAR_LAST, "walk"), EVEN_ODD, GEN, store=Forest_Store(path, ts.stand_ins.log()))
+    star, last, even_odd, gen = x.sub_nodes
     star.fixed_parameters, last.fixed_parameters = (term("r"),), ()
     star.monos, last.monos = Monos((term("myor_def"),), (MYORF_LEMMA,)), Monos((), ())
     star.failed_obligation = MYORF_LEMMA.goal()
+    star.subscript_syntaxes, even_odd.subscript_syntaxes = (None,), (term("even⇘𝒮⇙"), None)
     with f.store.transaction():
         for n in x.sub_nodes:
             f._store_node(n)
     rows = f.store.fields(star.identity)
     assert "name" not in rows and rows["english"] == STAR["english"] and rows["constants"] == STAR["constants"]
     assert rows["inductive_rules"] == [
-        {"name": "refl", "english": "Every element reaches itself", "for_any": [], "premises": [], "conclusion": "star r x x"},
-        {"name": "step", "english": "A step of r followed by a path is a path", "for_any": [],
-         "premises": ["r x y", "star r y z"], "conclusion": "star r x z"}]
+        {"name": "refl", "statement": STAR["inductive_rules"][0]["statement"] | {"premises": []}}, STAR["inductive_rules"][1]]
+    assert f.store.fields(gen.identity)["inductive_rules"] == GEN["inductive_rules"]
     assert rows["fixed_parameters"] == ["r"] and f.store.fields(last.identity)["fixed_parameters"] == []
     assert f.store.fields(even_odd.identity)["fixed_parameters"] is None
     assert rows["monos"] == {"equations": ["myor_def"], "lemmas": [MYORF_LEMMA.image()]}
     assert rows["failed_obligation"] == MYORF_LEMMA.goal() and f.store.fields(last.identity)["monos"] == {
         "equations": [], "lemmas": []}
     assert f.store.fields(even_odd.identity)["monos"] is None
+    assert rows["subscript_syntaxes"] == [None] and f.store.fields(last.identity)["subscript_syntaxes"] is None
+    assert f.store.fields(even_odd.identity)["subscript_syntaxes"] == ["even⇘𝒮⇙", None]
     f.store.close()
 
     def held(n):
         return (n.name, n.kind, n.english, n.constants, n.inductive_rules, n.fixed_parameters, n.monos,
-                n.failed_obligation)
+                n.failed_obligation, n.subscript_syntaxes)
     before = [held(n) for n in x.sub_nodes]
     f2 = Forest_Under_Test(store=Forest_Store(path, ts.stand_ins.log()), kinds=KINDS)
     loaded = f2.sub_nodes[0].sub_nodes[0].sub_nodes
@@ -230,7 +297,8 @@ def test_the_definition_is_stored_and_read_back_as_it_was(tmp_path):
     assert [held(n) for n in loaded] == before and loaded[1].fixed_parameters == () and loaded[2].fixed_parameters is None
     assert loaded[0].monos == Monos((term("myor_def"),), (MYORF_LEMMA,)) and loaded[2].monos is None
     assert_a_missing_row_is_refused_at_start(path, star.identity, ("english", "constants", "inductive_rules",
-                                                                   "fixed_parameters", "monos", "failed_obligation"))
+                                                                   "fixed_parameters", "monos", "failed_obligation",
+                                                                   "subscript_syntaxes"))
 
 
 def test_a_node_stored_with_a_bad_field_loads_and_the_field_check_refuses_it(tmp_path):
@@ -238,7 +306,7 @@ def test_a_node_stored_with_a_bad_field_loads_and_the_field_check_refuses_it(tmp
     field check refuses each loaded node with §4's sentence."""
     _, _, not_identifier, repeated = fenced_blocks(DI, "4.")[0]
     inserted, loaded = reloaded(tmp_path / "TAT.sqlite",
-                                definition(rule("1st", "star r x x", for_any=({"name": "x_"},))),
+                                definition(rule("1st", "star r x x", for_any=("x_",))),
                                 renamed(definition(rule("refl", "star r x x"), rule("refl", "star r x z")), "other"))
     assert [n.inductive_rules for n in loaded] == [n.inductive_rules for n in inserted]
     for node, sentence, field in ((loaded[0], not_identifier.replace("[1]", "[0]"), "inductive_rules[0].name"),
@@ -251,34 +319,38 @@ def test_a_node_stored_with_a_bad_field_loads_and_the_field_check_refuses_it(tmp
 # --- the message, the status and the recorded parameters (§6); the mark (§7) -----
 
 def notices():
-    return fenced_blocks(DI, "6.")[:3]
+    """§6's notice in its three forms."""
+    return [block for block in fenced_blocks(DI, "6.") if block[0].startswith("An optimization")]
 
 
 def test_eval_opr_sends_the_definition_and_records_the_parameters(monkeypatch):
     """§6: the callback with the input slot, the resulting slot and the
     message, in the order pinned; a clean answer records the parameters run
-    — `[]` as `[]` —, `monos`, and the notice its variables call for;
-    Isabelle's messages an obstacle, the records untouched and sent again;
-    the mark's words; an amend's node sends no parameters and, its goal
-    structure kept, the `monos` it carried."""
+    — `[]` as `[]` —, `monos` and the subscript syntaxes, the status
+    carrying the notice its variables call for; Isabelle's messages an
+    obstacle, the records untouched and sent again; the mark's words; an
+    amend's node sends no parameters and, its goal structure kept, the
+    `monos` it carried."""
     f = Forest_Under_Test(kinds=KINDS)
     (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [
-        renamed(STAR_LAST, "walk"), EVEN_ODD, definition(rule("refl", "two x x r"), rule("step", "two x z r s",
-                                                                                         premises=("two y z r s",)),
-                                                               constants=({"name": "two", "type": "'a ⇒ 'a ⇒ 'r ⇒ 's ⇒ bool"},)), STAR]})])
+        renamed(STAR_LAST, "walk"), EVEN_ODD, definition(
+            rule("refl", "two x x r s", for_any=("x", "r", "s")),
+            rule("step", "two x z r s", premises=("two y z r s",), for_any=("x", "y", "z", "r", "s")),
+            constants=({"name": "two", "type": "'a ⇒ 'a ⇒ 'r ⇒ 's ⇒ bool"},)), STAR]})])
     (x,) = s.sub_nodes
     last, even_odd, two, star = x.sub_nodes
     calls = []
-    answers = {"refl": [[], [["r"], [], NO_MONOS]], "zero": [[], [[], ["n"], NO_MONOS]]}
-    refusal = "\n".join(line.strip() for line in fenced_blocks(DI, "8.")[2][8:])     # §8's, `⟦…⟧` in it
+    answers = {"walk": [[], ["r"]], "two": [[], ["r", "s"]], "even": [[], ["n"]], "star": [["r"], []]}
+    [refused_by_isabelle] = [b for b in fenced_blocks(DI, "8.") if "    Ill-formed introduction rule \"step\"" in b]
+    refusal = "\n".join(line.strip() for line in refused_by_isabelle[refused_by_isabelle.index("  Error:") + 1:])   # `⟦…⟧` in it
 
     async def call(conversation, name, args):
         calls.append((name, args))
-        first_rule = args[2][1][0]
-        constant = args[2][2][0][0]
-        if constant in ("walk", "two"):
-            return [[], [[], ["r"] if constant == "walk" else ["r", "s"], NO_MONOS]]
-        return answers[first_rule] if args[2][4] is None else [[ascii_of_unicode(refusal)], None]   # Isabelle's spelling
+        constants, recorded = args[2][2], args[2][5]
+        if constants[0][0] == "star" and recorded is not None:
+            return [[ascii_of_unicode(refusal)], None]                        # Isabelle's spelling
+        parameters, variables = answers[constants[0][0]]
+        return [[], [parameters, variables, NO_MONOS, [None for _ in constants]]]
     monkeypatch.setattr(isabelle_driver, "call", call)
     star.fixed_parameters, star.monos = (term("x"),), Monos((), ())            # an earlier run's record, refused now
     run(x.evaluate_to(None, False))
@@ -287,33 +359,52 @@ def test_eval_opr_sends_the_definition_and_records_the_parameters(monkeypatch):
                                                for n in (last, even_odd, two, star)]
     assert calls[3][1][2] == star.message() == (
         "inductive", ["refl", "step"],
-        [("star", "('a \\<Rightarrow> 'a \\<Rightarrow> bool) \\<Rightarrow> 'a \\<Rightarrow> 'a \\<Rightarrow> bool", None)],
-        [("star r x x", [], []), ("star r x z", ["r x y", "star r y z"], [])], ["x"], ([], []))
-    assert star.message()[2:4] == star.goal_structure()
+        [("star", "('a \\<Rightarrow> 'a \\<Rightarrow> bool) \\<Rightarrow> 'a \\<Rightarrow> 'a \\<Rightarrow> bool", None)], [],
+        [("star r x x", [], [("r", None), ("x", None)]),
+         ("star r x z", ["r x y", "star r y z"], [("r", None), ("x", None), ("y", None), ("z", None)])], ["x"], ([], []))
+    assert star.message()[2:5] == star.goal_structure()
     assert isinstance(star._status, M.CannotEvaluate) and [m.unicode for m in star._status.messages] == [refusal]
     assert star.fixed_parameters == (term("x"),) and star.monos == Monos((), ())
     assert star.mark(M.BRIEFING, 0) == "invalid definition"
     one, two_names, two_constants = notices()
-    assert last.fixed_parameters == () and last.message()[4] == [] and last.monos == Monos((), ())
+    assert last.fixed_parameters == () and last.message()[5] == [] and last.monos == Monos((), ())
     assert isinstance(last._status, M.Ready) and [m.unicode for m in last._status.messages] == [
         one[0].replace("`star`", "`walk`")]
     assert [m.unicode for m in two._status.messages] == [two_names[0].replace("`star`", "`two`")]
     assert [m.unicode for m in even_odd._status.messages] == [two_constants[0].replace("`r`", "`n`")]
+    assert last.subscript_syntaxes == (None,) and even_odd.subscript_syntaxes == (None, None) and star.subscript_syntaxes is None
     assert last.mark(M.BRIEFING, 0) == "valid definition" and last.is_finished() and last._unfinished() is None
     (t,) = insert(f, x, 4, [renamed(STAR, "later")])
-    assert t.mark(M.BRIEFING, 0) == "not evaluated, proof not started" and t.message()[4:] == (None, None)
+    assert t.mark(M.BRIEFING, 0) == "not evaluated, proof not started" and t.message()[5:] == (None, None)
     # the record kept through a refusal is sent again; an amend's node sends None, and its clean answer records
+    answers["later"] = [["r"], []]
     calls.clear()
     run(tm._invalidate(star))
     run(x.evaluate_to(None, False))
-    assert [args[2][4:] for _, args in calls] == [(["x"], ([], []))] and star.fixed_parameters == (term("x"),)
+    assert [args[2][5:] for _, args in calls] == [(["x"], ([], []))] and star.fixed_parameters == (term("x"),)
     (star2,) = run(locked(f, edit.amend(star, [STAR])))
-    assert star2.fixed_parameters is None and star2.message()[4:] == (None, ([], []))
+    assert star2.fixed_parameters is None and star2.message()[5:] == (None, ([], []))
     calls.clear()
     run(x.evaluate_to(None, False))
-    assert [args[2][4] for _, args in calls if args[2][2][0][0] == "star"] == [None]
-    assert star2.fixed_parameters == (term("r"),) and star2._status == M.READY_CLEAN and star2.message()[4] == ["r"]
+    assert [args[2][5] for _, args in calls if args[2][2][0][0] == "star"] == [None]
+    assert star2.fixed_parameters == (term("r"),) and star2._status == M.READY_CLEAN and star2.message()[5] == ["r"]
     assert f.store.fields(star2.identity)["fixed_parameters"] == ["r"]
+
+
+def test_the_structure_premises_are_sent_and_the_rules_carry_their_propositions():
+    """§4, §6: the message's structure premises, each its structure and its
+    concept, once for all rules; in a rule's premises each its
+    proposition."""
+    f, x = forest(GEN, definition(rule("a", "p G H", premises=(GROUP_G, ORDER_H)),
+                                  rule("b", "p G H", premises=(GROUP_G, ORDER_H, "P")),
+                                  constants=({"name": "p", "type": "'a group ⇒ 'b group ⇒ bool"},)))
+    gen, p = x.sub_nodes
+    base, mult = gen.goal_structure()[2]
+    assert gen.goal_structure()[1] == [("G", "'a group")]
+    assert base == ("gen G A x", ["group (G :: 'a group)", "x \\<in> A"], [("G", None), ("A", None), ("x", None)])
+    assert mult[1] == ["group (G :: 'a group)", "gen G A x", "gen G A y"]
+    assert p.message()[3] == [("G", "'a group"), ("H", "'b group")]
+    assert p.message()[4][1][1] == ["group (G :: 'a group)", "group (H :: 'b group)", "P"]
 
 
 def test_the_notice_s_three_forms():
@@ -326,79 +417,149 @@ def test_the_notice_s_three_forms():
 
 def test_the_two_spellings_are_kept_apart(monkeypatch):
     """The message in Isabelle ASCII; the answer read from it; the stored
-    rows, the records — `monos`'s lemma text too —, the notice and the
-    recall line in Unicode."""
-    greek = definition(rule("refl", "star ρ x x", for_any=({"name": "ρ", "type": "'α ⇒ 'α ⇒ bool"}, {"name": "x"})),
+    rows, the records — `monos`'s lemma text and the subscript syntax too
+    —, the notice and the recall line in Unicode."""
+    greek = definition(rule("refl", "star ρ x x", for_any=({"name": "ρ", "type": "'α ⇒ 'α ⇒ bool"}, "x")),
                        constants=({"name": "star", "type": "('α ⇒ 'α ⇒ bool) ⇒ 'α ⇒ 'α ⇒ bool"},))
     f = Forest_Under_Test(kinds=KINDS)
     (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [greek]})])
     (x,) = s.sub_nodes
     (p,) = x.sub_nodes
     assert p.message() == ("inductive", ["refl"], [("star", "('\\<alpha> \\<Rightarrow> '\\<alpha> \\<Rightarrow> bool)"
-                                                            " \\<Rightarrow> '\\<alpha> \\<Rightarrow> '\\<alpha> \\<Rightarrow> bool", None)],
+                                                            " \\<Rightarrow> '\\<alpha> \\<Rightarrow> '\\<alpha> \\<Rightarrow> bool", None)], [],
                            [("star \\<rho> x x", [], [("\\<rho>", "'\\<alpha> \\<Rightarrow> '\\<alpha> \\<Rightarrow> bool"),
                                                     ("x", None)])], None, None)
 
     async def call(conversation, name, args):
-        return [[], [["\\<rho>"], ["\\<sigma>"], [["myor_def"], [MYORF_LEMMA.wire()]]]]
+        return [[], [["\\<rho>"], ["\\<sigma>"], [["myor_def"], [MYORF_LEMMA.wire()]],
+                     ["star\\<^bsub>\\<S>\\<^esub>"]]]
     monkeypatch.setattr(isabelle_driver, "call", call)
     run(x.evaluate_to(None, False))
-    assert p.fixed_parameters is not None and p.fixed_parameters[0].unicode == "ρ" and p.message()[4] == ["\\<rho>"]
+    assert p.fixed_parameters is not None and p.fixed_parameters[0].unicode == "ρ" and p.message()[5] == ["\\<rho>"]
     assert [m.unicode for m in p._status.messages] == [inductive.notice([term("σ")], [term("star")])]
     assert "`σ`" in p._status.messages[0].unicode
+    assert p.subscript_syntaxes == (term("star⇘𝒮⇙"),) and p.subscript_syntaxes[0].unicode == "star⇘𝒮⇙"
+    assert f.store.fields(p.identity)["subscript_syntaxes"] == ["star⇘𝒮⇙"]
     assert f.store.fields(p.identity)["fixed_parameters"] == ["ρ"]
     assert MYORF_LEMMA.wire()[1] == "\\<lbrakk>P1 \\<le> Q1; P2 \\<le> Q2\\<rbrakk> \\<Longrightarrow> myorf P1 P2 \\<le> myorf Q1 Q2"
-    assert p.monos == Monos((term("myor_def"),), (MYORF_LEMMA,)) and p.message()[5] == (["myor_def"], [MYORF_LEMMA.wire()])
+    assert p.monos == Monos((term("myor_def"),), (MYORF_LEMMA,)) and p.message()[6] == (["myor_def"], [MYORF_LEMMA.wire()])
     assert f.store.fields(p.identity)["monos"]["lemmas"][0]["statement"] == "⟦P1 ≤ Q1; P2 ≤ Q2⟧ ⟹ myorf P1 P2 ≤ myorf Q1 Q2"
-    assert f.store.fields(p.identity)["inductive_rules"][0]["for_any"][0] == {"name": "ρ", "type": "'α ⇒ 'α ⇒ bool"}
-    assert fields(p, M.RECALL, 1)[1][0] == "    star :: ('α ⇒ 'α ⇒ bool) ⇒ 'α ⇒ 'α ⇒ bool for ρ"
-    assert fields(p, M.RECALL, 1)[1][1] == "    refl: star ρ x x for x"
+    assert f.store.fields(p.identity)["inductive_rules"][0]["statement"]["for_any"][0] == {"name": "ρ", "type": "'α ⇒ 'α ⇒ bool"}
+    assert [f.render(p, M.RECALL, stand_ins.agent(f.conversation)).splitlines()[i] for i in (1, 2)] == [
+        "    star :: ('α ⇒ 'α ⇒ bool) ⇒ 'α ⇒ 'α ⇒ bool (subscript syntax \"star⇘𝒮⇙\")",
+        "    refl: star ρ x x for ρ :: 'α ⇒ 'α ⇒ bool and x"]
 
 
 # --- what it prints (§8) -----------------------------------------------------
 
 def test_print_fields_writes_the_definition_and_english_by_depth():
-    layout, notice, failed, *_ = fenced_blocks(DI, "8.")
+    layout, structures = fenced_blocks(DI, "8.")[:2]
+    notice, failed = (next(b for b in fenced_blocks(DI, "8.") if line in b) for line in ("  Notice:", "  Error:"))
     f, x = forest(STAR)
     (star,) = x.sub_nodes
-    star.fixed_parameters = (term("r"),)
+    star.fixed_parameters = (term("r"),)                                        # shown nowhere
     me = stand_ins.agent(f.conversation)
     star._status = M.READY_CLEAN
     assert f.render(star, M.RECALL, me).splitlines() == layout
+    focus = M.Relative_Focus(frozenset({star}), 0)
     assert fields(star, M.RECALL, 0) == (False, layout[1:])
     assert fields(star, M.RECALL, 1) == fields(star, M.RECALL, 2) == (False, [layout[1], layout[2], layout[4]])
-    assert fields(star, M.RECALL, 3) == (False, []) and fields(star, M.OUT_FOCUS, 0) == (False, [])
-    assert fields(star, M.Relative_Focus(frozenset({star}), 0), 0) == (False, [])
+    assert fields(star, M.RECALL, 3) == (False, []) and fields(star, focus, 0) == (False, [layout[1], layout[-1]])
+    assert [star.shows_every_field(M.RECALL, d) for d in range(4)] == [True, False, False, False]
+    assert not star.shows_every_field(focus, 0)
     for keywords in (None, frozenset(), frozenset({"star", "refl", "r"})):       # the stored text, whatever the theory
         x.keywords = keywords
         assert fields(star, M.RECALL, 0) == (False, layout[1:])
+    # a premise of the form `{structure, concept}` with its mark
+    f, x = forest(GEN)
+    (gen,) = x.sub_nodes
+    gen.fixed_parameters, gen._status = (term("G"), term("A")), M.READY_CLEAN
+    assert f.render(gen, M.RECALL, stand_ins.agent(f.conversation)).splitlines() == structures
     f, x = forest(STAR_LAST)
     (last,) = x.sub_nodes
     last.fixed_parameters = ()
     assert fields(last, M.RECALL, 1) == (False, notice[1:4])
-    last._status = M.Ready((term(notice[5].strip()),))
+    last._status = M.Ready((term(notice[-1].strip()),))
     rendered = f.render(x, M.RECALL, stand_ins.agent(f.conversation)).splitlines()     # the node at depth 1
     start = rendered.index("    " + notice[0])
     assert [line[4:] for line in rendered[start:start + len(notice)]] == notice
-    f, x = forest(definition(rule("refl", "star r x x", english="Every element reaches itself"),
-                             rule("step", "r x z", english="A step of r followed by a path is a path",
-                                  premises=("r x y", "star r y z")),
-                             english=STAR["english"]))
+    f, x = forest(REFUSED_CONCLUSION)
     (bad,) = x.sub_nodes
     me = stand_ins.agent(f.conversation)
-    bad._status = M.CannotEvaluate((term("\n".join(line.strip() for line in failed[8:])),))     # one message, three lines
+    message = failed[failed.index("  Error:") + 1:]                              # one message, three lines
+    bad._status = M.CannotEvaluate((term("\n".join(line.strip() for line in message)),))
     assert f.render(bad, M.RECALL, me).splitlines() == failed
-    # the recall of a rule's own variables, less the fixed parameters, typed bare
+    # a rule's variables typed bare, a fixed parameter among them
     (r,) = insert(f, x, 1, [definition(rule("refl", "star r x x", for_any=({"name": "r", "type": "T"}, {"name": "x", "type": "'a"})),
                                        constants=({"name": "s2", "type": "T ⇒ 'a ⇒ 'a ⇒ bool"},))])
     r.fixed_parameters = (term("r"),)
-    assert fields(r, M.RECALL, 1) == (False, ["    s2 :: T ⇒ 'a ⇒ 'a ⇒ bool for r", "    refl: star r x x for x :: 'a"])
+    assert fields(r, M.RECALL, 1) == (False, ["    s2 :: T ⇒ 'a ⇒ 'a ⇒ bool", "    refl: star r x x for r :: T and x :: 'a"])
+
+
+DVD = definition(rule("refl", "x ≼ x", english="Every element divides itself", premises=("x ∈ carrier",), for_any=("x",)),
+                 rule("step", "x ≼ y * z", english="A divisor of y divides a multiple of y",
+                      premises=("x ≼ y", "z ∈ carrier"), for_any=("x", "y", "z")),
+                 constants=({"name": "dvd", "type": "'a ⇒ 'a ⇒ bool",
+                             "syntax": {"form": "infix", "symbol": "≼", "priority": 50}},), english="Divisibility in a monoid")
+
+
+def test_the_subscript_syntax_is_shown_as_common_section_4_says():
+    """COMMON §4, §8: under `recall` in the constants' line; in a quickview
+    last in the mark, once for an agent until its context is replaced, for
+    the node's writer too, focus or not, again when it changed; at a focus
+    whose fields the agent has not seen in the constants' line alone; never
+    in the briefing, nor while the definition does not stand."""
+    recalled, first, later, lost = fenced_blocks(DI, "8.")[2:6]
+    recall_lines, marks = ([line for line in b] for b in fenced_blocks(DOCS / "node_classes" / "COMMON.md", "4.")
+                           if any("subscript syntax" in line for line in b))
+    f, x = forest(CONCEPT_BLOCK | {"children": [DVD, EVEN_ODD, GENERATED]}, STAR)
+    (block, star) = x.sub_nodes
+    dvd, even_odd, gen = block.sub_nodes
+    for node, syntaxes in ((dvd, ("≼⇘𝒮⇙",)), (even_odd, ("even⇘𝒮⇙", "odd⇘𝒮⇙")), (gen, ("gen⇘𝒮⇙",)), (star, (None,))):
+        evaluated(node, Monos((), ()))
+        node.subscript_syntaxes = tuple(term(s) if s is not None else None for s in syntaxes)
+    me = stand_ins.agent(f.conversation)
+
+    def quickview(node):
+        return f.render(node, M.Relative_Focus(frozenset({node}), 0), me).splitlines()
+
+    def out_of_focus(*nodes):
+        """The nodes' lines in a quickview of their theory whose focus is
+        the theory, the nodes' siblings out of focus."""
+        lines = f.render(block, M.Relative_Focus(frozenset({block}), 0), me).splitlines()
+        return [line.strip() for line in lines if any(f.id_of(n) + " " in line for n in nodes)]
+
+    def wrote(*nodes):
+        me.seen.clear()                                              # the context replaced, then the nodes written
+        me.seen.update((n.identity, "fields") for n in nodes)
+
+    def constants_line(node):
+        return f.render(node, M.RECALL, me).splitlines()[1].strip()
+    assert f.render(dvd, M.RECALL, me).splitlines() == recalled and quickview(dvd) == later    # `recall` showed it
+    even_odd.constants = tuple(replace(c, type=term("'a ⇒ bool")) for c in even_odd.constants)
+    assert [constants_line(n) for n in (gen, dvd, even_odd)] == recall_lines
+    wrote(dvd, star)
+    assert quickview(dvd) == first and quickview(dvd) == later
+    assert quickview(star) == ["- inductive_star (valid definition)"]
+    wrote()
+    assert out_of_focus(dvd) == first and out_of_focus(dvd) == later
+    me.seen.clear()
+    assert quickview(dvd) == lost and quickview(dvd) == later                                  # the context replaced
+    wrote(dvd, even_odd)
+    assert f.render(dvd, M.BRIEFING, me).splitlines() == later
+    assert [line.split("(", 1)[1][:-1] for line in out_of_focus(dvd, even_odd)] == marks
+    dvd.subscript_syntaxes = (term("⊑⇘𝒮⇙"),)                          # another one after a later evaluation
+    assert quickview(dvd) == [first[0].replace("≼", "⊑")] and quickview(dvd) == later
+    wrote(dvd)
+    dvd._status = INVALID
+    assert quickview(dvd)[0] == later[0].replace("valid", "invalid")
+    assert constants_line(dvd) == "dvd :: 'a ⇒ 'a ⇒ bool (infix \"≼\" 50)"
 
 
 # --- emission (§5) ------------------------------------------------------------
 
 def test_the_emitted_text_is_section_5_s():
-    [block, _] = fenced_blocks(DI, "5.")
+    [block, _, structures] = fenced_blocks(DI, "5.")
     f, x = forest(STAR)
     (star,) = x.sub_nodes
     x.keywords = frozenset()
@@ -406,6 +567,21 @@ def test_the_emitted_text_is_section_5_s():
     assert emitted(star) == block
     star.fixed_parameters = ()
     assert emitted(star)[1] == block[1].replace(" for r where", " where")
+    # the bracket: one structure, two, one that is a compound term or a keyword
+    (gen,) = insert(f, x, 1, [GEN])
+    gen.fixed_parameters, gen.monos = (term("G"), term("A")), Monos((), ())
+    assert emitted(gen) == structures
+    x.keywords = frozenset({"G"})
+    assert emitted(gen)[2] == """  (structure "G" :: "'a group")"""
+    x.keywords = frozenset()
+    run(locked(f, edit.delete(gen)))
+    ring = {"structure": "ring.add R", "concept": "'a group"}
+    (both,) = insert(f, x, 1, [definition(rule("a", "p R H", premises=(ring, ORDER_H)),
+                                          constants=({"name": "p", "type": "'a ring ⇒ 'b group ⇒ bool"},))])
+    both.fixed_parameters, both.monos = (), Monos((), ())
+    assert emitted(both)[2:4] == ["""  (structure "ring.add R" :: "'a group" and H :: "'b group")""",
+                                  """  a: "p R H" if "group (ring.add R :: 'a group)" "group (H :: 'b group)\""""]
+    run(locked(f, edit.delete(both)))
     # prose through `english_cartouche`; coinductive; several predicates; no `for` when none is recorded
     (c, eo) = insert(f, x, 1, [definition(rule("step", "alw P xs", english="Sums of n²", premises=("P (xs 0)",)),
                                           constants=({"name": "alw", "type": "('a ⇒ bool) ⇒ (nat ⇒ 'a) ⇒ bool"},), english="Always", kind="coinductive"),
@@ -418,7 +594,7 @@ def test_the_emitted_text_is_section_5_s():
                                'inductive even :: "nat ⇒ bool" and odd :: "nat ⇒ bool" where', '  zero: "even 0"',
                                "    ―‹A rule.›"]
     # keywords quoted: a constant's name, a fixed parameter's, a rule's name, a `for_any` variable's name
-    (k,) = insert(f, x, 3, [definition(rule("refl", "k r x x", for_any=({"name": "x", "type": "'a"},)),
+    (k,) = insert(f, x, 3, [definition(rule("refl", "k r x x", for_any=("r", {"name": "x", "type": "'a"})),
                                        constants=({"name": "k", "type": "('a ⇒ 'a ⇒ bool) ⇒ 'a ⇒ 'a ⇒ bool"},))])
     k.fixed_parameters, k.monos = (term("r"),), Monos((), ())
     x.keywords = frozenset({"k", "refl", "x", "r"})
@@ -429,7 +605,7 @@ def test_the_emitted_text_is_section_5_s():
     n.fixed_parameters, n.monos = (), Monos((), ())
     assert emitted(n)[1:3] == ["inductive Q :: bool where", "  b: Q if P"]
     # the first type a rule's `for_any` gives a parameter; no rule's `for` keeps it
-    (t,) = insert(f, x, 5, [definition(rule("a", "tc r x x", for_any=({"name": "r"}, {"name": "x"})),
+    (t,) = insert(f, x, 5, [definition(rule("a", "tc r x x", for_any=("r", "x")),
                                        rule("b", "tc r x x", for_any=({"name": "r", "type": "T1"},)),
                                        rule("c", "tc r x x", for_any=({"name": "r", "type": "T2"},)),
                                        constants=({"name": "tc", "type": "T1 ⇒ 'a ⇒ 'a ⇒ bool"},))])
@@ -443,8 +619,15 @@ def test_the_emitted_text_is_section_5_s():
 
 EV = definition(rule("zero", "ev 0", english="Zero is even"),
                 rule("suc", "ev (Suc n)", english="The successor of an even number is even",
-                     premises=("myorf (ev n) (ev n)",)),
+                     premises=("myorf (ev n) (ev n)",), for_any=("n",)),
                 constants=({"name": "ev", "type": "nat ⇒ bool"},), english="The even numbers")
+GENERATED = definition(rule("base", "gen A x", premises=("x ∈ A",), for_any=("A", "x")),
+                       constants=({"name": "gen", "type": "'a set ⇒ 'a ⇒ bool"},))
+EV5 = EV | {"inductive_rules": [EV["inductive_rules"][0], rule(
+    "suc", "ev (Suc n)", english="The successor of an even number is even",
+    premises=("myorf (ev n) (ev n)", "myor (ev n) False"), for_any=("n",))]}           # §5's
+CONCEPT_BLOCK = {"kind": "concept", "english": "A monoid", "name": "monoid", "type_parameters": [{"name": "'a"}],
+                 "defining_type": True, "components": [{"name": "mult", "type": "'a ⇒ 'a ⇒ 'a"}]}
 FIRST = replace(MYORF_LEMMA, positions=(0,))
 CHOOSE = Mono_Lemma(term("ev_mono_2_"), term("P ≤ Q ⟹ choose c1 P c3 ≤ choose c1 Q c3"),
                     (Variable(term("c1"), term("bool")), Variable(term("P"), term("bool")),
@@ -585,6 +768,7 @@ def test_a_failure_block_stands_only_while_the_lemma_it_names_is_recorded():
     f, x = forest(EV)
     (p,) = x.sub_nodes
     me = stand_ins.agent(f.conversation)
+    me.seen.add((p.identity, "fields"))                                              # the agent wrote the node
     failure = Failed("The proof agent ran out of its budget.")
     focus = M.Relative_Focus(frozenset({p}), 0)
     assert p.job().failure_header(failure) == "No proof was found:"                   # no record yet
@@ -681,7 +865,7 @@ def test_an_amend_with_the_same_goal_structure_carries_the_record_and_the_proofs
         (p2,) = run(locked(f, edit.amend(x.sub_nodes[0], [kept])))
         assert p2.goal_structure() == p.goal_structure() and p2.job().outcome == Failed("gave up", "refute")
         assert (p2.monos, p2.failed_obligation, p2.fixed_parameters) == (p.monos, CHOOSE.goal(), None)
-        assert p2.message()[5] == p.monos.wire() and p2.job().failure_header(p2.job().outcome) == (
+        assert p2.message()[6] == p.monos.wire() and p2.job().failure_header(p2.job().outcome) == (
             "`choose :: bool ⇒ bool ⇒ bool ⇒ bool` may not be monotone in its second argument, which"
             " `coinductive_ev` requires:" if kept["kind"] == "coinductive" else
             "`choose :: bool ⇒ bool ⇒ bool ⇒ bool` may not be monotone in its second argument, which"
@@ -705,6 +889,7 @@ def test_the_jobs_blocks_and_the_owing_line_print_as_section_8_shows():
     f, x = forest(EV)
     (p,) = x.sub_nodes
     me = stand_ins.agent(f.conversation)
+    me.seen.add((p.identity, "fields"))                                              # the agent wrote the node
     evaluated(p, Monos((), (MYORF_LEMMA,)))
     assert f.render(p, M.Relative_Focus(frozenset({p}), 0), me).splitlines() == quickview
     p.failed_obligation = MYORF_LEMMA.goal()
@@ -712,7 +897,7 @@ def test_the_jobs_blocks_and_the_owing_line_print_as_section_8_shows():
     assert f.render(p, M.RECALL, me).splitlines() == failed
     f, x = forest(EV | {"inductive_rules": [EV["inductive_rules"][0],
                                             rule("suc", "ev (Suc n)", english="The successor of an even number is even",
-                                                 premises=("myimpf (ev n) False",))]})
+                                                 premises=("myimpf (ev n) False",), for_any=("n",))]})
     (q,) = x.sub_nodes
     evaluated(q, Monos((), (replace(FIRST, head=term("myimpf")),)))
     q.failed_obligation = q.monos.lemmas[0].goal()
@@ -724,11 +909,10 @@ def test_the_jobs_blocks_and_the_owing_line_print_as_section_8_shows():
 def test_the_emitted_lemmas_and_monos_line_are_section_5_s():
     """§5's second block: the lemma in `Theorem`'s long form, `sorry` until
     the proof stands, `by aoa` for every lemma then; the `monos` line, the
-    equations first; under the empty set no `monos` line."""
-    [_, block] = fenced_blocks(DI, "5.")
-    f, x = forest(EV | {"inductive_rules": [EV["inductive_rules"][0], rule(
-        "suc", "ev (Suc n)", english="The successor of an even number is even",
-        premises=("myorf (ev n) (ev n)", "myor (ev n) False"))]})
+    equations first, inside a `Concept` each lemma in its local form; under
+    the empty set no `monos` line."""
+    [_, block, _] = fenced_blocks(DI, "5.")
+    f, x = forest(EV5)
     (p,) = x.sub_nodes
     x.keywords = frozenset()
     evaluated(p, Monos((term("myor_def"),), (MYORF_LEMMA,)))
@@ -740,6 +924,10 @@ def test_the_emitted_lemmas_and_monos_line_are_section_5_s():
     assert lines[5:9] == ["lemma ev_mono_2_:", "  fixes c1 :: bool and P :: bool and Q :: bool and c3 :: bool",
                           '  shows "P ≤ Q ⟹ choose c1 P c3 ≤ choose c1 Q c3"', "  by aoa"]
     assert lines[-1] == "monos ev_mono_ ev_mono_2_"
+    (block_of_monoid,) = insert(f, x, 1, [CONCEPT_BLOCK | {"children": [EV5]}])
+    (q,) = block_of_monoid.sub_nodes
+    evaluated(q, Monos((term("myor_def"),), (MYORF_LEMMA, CHOOSE)))
+    assert emitted(q)[-1] == "monos myor_def ev_mono_[of_concept] ev_mono_2_[of_concept]"
     evaluated(p, Monos((), ()))
     assert emitted(p)[1].startswith("inductive ev") and not any(line.startswith("monos") for line in emitted(p))
 
@@ -748,16 +936,17 @@ def test_the_emitted_lemmas_and_monos_line_are_section_5_s():
 
 DETECT_ML = [str(ROOT / "ML" / f) for f in ("TAT_Framework.ML", "TAT_Common_Nodes.ML")] + [
     str(ROOT / "Isabelle_Std" / "ML" / f)
-    for f in ("TAT_Proof_Obligation.ML", "TAT_Mixfix.ML", "TAT_Theorem.ML", "TAT_Inductive.ML")]
+    for f in ("TAT_Proof_Obligation.ML", "TAT_Mixfix.ML", "TAT_Subscript_Syntax.ML", "TAT_Theorem.ML",
+              "TAT_Inductive.ML")]
 
 DETECT_CASES = r"""
   val thy0 = Context.the_theory (Context.the_generic_context ());
-  fun lthy text = Toplevel.context_of (fold (Toplevel.command_exception true)
-    (Outer_Syntax.parse_text thy0 (K thy0) Position.start text) (Toplevel.make_state (SOME thy0)));
+  fun lthy text = Toplevel.context_of (fold (Interactive.setmp true o Toplevel.command_exception)
+    (Outer_Syntax.parse_text thy0 (K {skip_theory = false, theory = thy0}) Position.start text) (Toplevel.make_state (SOME (Context.Theory thy0))));
   val top = lthy "";
   val in_L = lthy "locale L = fixes r :: \"'a \<Rightarrow> 'a \<Rightarrow> bool\"\ncontext L begin";
   fun case' recorded label ctxt constants rules =
-    let val definition = ("inductive", map (fn (n, T) => (n, SOME T, NONE)) constants, rules, SOME recorded, NONE)
+    let val definition = ("inductive", map (fn (n, T) => (n, SOME T, NONE)) constants, [], rules, SOME recorded, NONE)
         val args = TAT_Inductive.args ctxt definition recorded
         val (run, notice) = TAT_Inductive.detect (TAT_Inductive.read ctxt args) (TAT_Inductive.parsed ctxt args)
     in writeln (label ^ ": [" ^ commas run ^ "] [" ^ commas notice ^ "]") end;
@@ -824,62 +1013,73 @@ async def test_the_detection_answers_the_table(std_harness, tmp_path):
     assert [line for line in lines if line[:1] in "abcdefghijklmnopqrs" and line[1:3] == ": "] == DETECTED, lines
 
 
-# --- the parse and the unused-variable check (§6; COMMON.md §4), on a raw ML process
+# --- the variable checks (§6; COMMON.md §4), on a raw ML process
 
 RUN_CASES = r"""
   val thy0 = Context.the_theory (Context.the_generic_context ());
-  fun state text = fold (Toplevel.command_exception true)
-    (Outer_Syntax.parse_text thy0 (K thy0) Position.start text) (Toplevel.make_state (SOME thy0));
+  fun state text = fold (Interactive.setmp true o Toplevel.command_exception)
+    (Outer_Syntax.parse_text thy0 (K {skip_theory = false, theory = thy0}) Position.start text) (Toplevel.make_state (SOME (Context.Theory thy0)));
   val top = state "";
   fun case' recorded label st constants rules =
-    let val definition = ("inductive", map (fn (n, T) => (n, SOME T, NONE)) constants, rules, recorded, NONE)
+    let val definition = ("inductive", map (fn (n, T) => (n, SOME T, NONE)) constants, [], rules, recorded, NONE)
     in writeln (label ^ ": " ^
       ((case TAT_Inductive.run definition st of
-         TAT_Framework.Accepted (_, (run, notice, _)) => "Accepted [" ^ commas run ^ "] [" ^ commas notice ^ "]"
+         TAT_Framework.Accepted (_, (run, notice, _, _)) => "Accepted [" ^ commas run ^ "] [" ^ commas notice ^ "]"
        | TAT_Framework.Refused messages => "Refused " ^ space_implode " | " messages)
        handle ERROR m => "ERROR " ^ m))
     end;
   val case_ = case' NONE;
+  fun vars names = map (fn x => (x, NONE : string option)) names;
   val p = [("p", "nat \<Rightarrow> bool")];
   val ord = [("x", SOME "'a::order")];
-  val length_w = ("b", "p (length (w :: 'a list))", [], []);
+  val length_w = ("b", "p (length (w :: 'a list))", [] : string list, vars ["w"]);
   val _ = case_ "A" top p [("a", "p 0", [], ord), length_w];
   val _ = case_ "B" top p [("a", "p (size [x])", [], ord)];
   val _ = case_ "C" top p [("a", "p (size [x])", [], ord), length_w];
   val _ = case_ "D" top p [("a", "p (if _ then x else 1)", [], [("x", SOME "nat")])];
   val _ = case_ "E" top p [("a", "p (if _ then x else 1)", [], [("x", SOME "nat"), ("y", NONE)])];
   val _ = case_ "F" top p [("a", "p w", [], [("w", SOME "nat")]), ("b", "p 0", [], [("w", SOME "nat")])];
-  val _ = case_ "G" top p [("a", "p 0", ["x > (0::nat)"], [("x", NONE)])];
-  val _ = case_ "H" top p [("a", "\<And>r. p r", [], [("r", NONE)])];
-  val _ = case_ "I" top p [("a", "\<And>r. p r", ["p r"], [("r", NONE)])];
-  val _ = case_ "J" top p [("a", "p u", [], [("x", NONE), ("u", NONE), ("y", NONE)]), ("b", "p 0", [], []),
-                           ("c", "p 1", [], [("z", NONE)])];
+  val _ = case_ "G" top p [("a", "p 0", ["x > (0::nat)"], vars ["x"])];
+  val _ = case_ "H" top p [("a", "\<And>r. p r", [], vars ["r"])];
+  val _ = case_ "I" top p [("a", "\<And>r. p r", ["p r"], vars ["r"])];
+  val _ = case_ "J" top p [("a", "p u", [], vars ["x", "u", "y"]), ("b", "p 0", [], []), ("c", "p 1", [], vars ["z"])];
   val pr = [("p", "nat \<Rightarrow> nat \<Rightarrow> bool")];
   val recorded_r = [("a", "p r 0", [], [("r", NONE), ("w", SOME "nat")])];
   val _ = case' (SOME ["r"]) "K" top pr recorded_r;
   val _ = case' (SOME ["r"]) "L" (state "consts r :: nat") pr recorded_r;
   val _ = case_ "M" top p [("a", "p size", [], [("size", SOME "nat")])];
-  val _ = case_ "N" top p [("a", "p u", [], [("b", NONE), ("u", NONE), ("a", NONE)]), ("b", "p 0", [], [("d", NONE)]),
-                           ("c", "p 1", [], [("c", NONE)])];
+  val _ = case_ "N" top p [("a", "p u", [], vars ["b", "u", "a"]), ("b", "p 0", [], vars ["d"]),
+                           ("c", "p 1", [], vars ["c"])];
+  val _ = case_ "O" top p [("a", "p 0", [], []), ("b", "p (Suc n)", ["is_evn n"], vars ["n"])];
+  val _ = case_ "P" top p [("a", "p 0", [], []), ("b", "p x", ["y < x"], [])];
+  val _ = case_ "Q" top p [("a", "p m", [], vars ["n"]), ("b", "p n", ["k < n"], vars ["n"])];
+  val _ = case_ "R" top p [("a", "p (if _ then x else 1)", [], [])];
+  val _ = case_ "S" top p [("a", "\<And>r. p r", [], [])];
+  val _ = case_ "T" (state "context fixes k :: nat begin") p [("a", "p k", [], [])];
   val _ = writeln "RUN DONE";
 """
 
 
 @pytest.mark.isabelle(deadline=300)
-async def test_the_parse_and_the_unused_variable_check_answer_the_table(std_harness, tmp_path):
-    """§6's parse and COMMON §4's unused-variable check, through
-    `TAT_Inductive.run`: (A) a rule's unused `x :: 'a::order` beside a
-    rule on `'a list`, refused by the check, not by a sort clash; (B, C)
-    the same `x` used, alone and beside that rule, accepted; (D) a dummy
-    pattern beside a used variable, and (E) with an unused one; (F) a
-    rule's unused `w` while another rule uses a `w`; (G) a variable a
-    premise alone uses; (H) a variable only under the conclusion's own
-    `⋀`, and (I) the same used by a premise; (J) COMMON §4's sentence of
-    two rules; (K, L) under recorded `[r]`, `r` used and `w` not, in a
-    context with and without a constant `r`; (M) a variable named like a
-    constant; (N) three groups, each in its list's order."""
+async def test_the_variable_checks_answer_the_table(std_harness, tmp_path):
+    """§6's variable checks, through `TAT_Inductive.run`.  Unused, COMMON
+    §4: (A) a rule's `x :: 'a::order` beside a rule on `'a list`, refused
+    by the check, not by a sort clash; (B, C) the same `x` used, alone and
+    beside that rule, accepted; (D) a dummy pattern beside a used variable,
+    and (E) with an unused one; (F) a rule's unused `w` while another rule
+    uses a `w`; (G) a variable a premise alone uses; (H) a variable only
+    under the conclusion's own `⋀`, and (I) the same used by a premise; (J)
+    COMMON §4's sentence of two rules; (K, L) under recorded `[r]`, `r`
+    used and `w` not, in a context with and without a constant `r`; (M) a
+    variable named like a constant; (N) three groups, each in its list's
+    order.  Undeclared: (O) §6's sentence of one variable and (P) of two,
+    alphabetical; (Q) two rules, one line each, before the unused
+    variable's; (R) beside a dummy pattern, which is none; (S) a variable
+    the conclusion's own `⋀` binds is none, (T) nor one the context
+    fixes."""
     [two_rules] = [line for line in fenced_lines(DOCS / "node_classes" / "COMMON.md", "4.")
                    if line.startswith("The field `inductive_rules")]
+    [[one_undeclared, two_undeclared]] = [b for b in fenced_blocks(DI, "6.") if b[0].startswith("Undeclared")]
     cases = tmp_path / "run_cases.ML"
     cases.write_text(RUN_CASES)
     files = ", ".join(ml_string(f) for f in [*DETECT_ML, str(cases)])
@@ -889,22 +1089,29 @@ async def test_the_parse_and_the_unused_variable_check_answer_the_table(std_harn
     assert r.returncode == 0 and "RUN DONE" in lines, (r.stdout[-3000:], r.stderr[-3000:])
 
     def unused(rule, name):
-        return f"Refused The field `inductive_rules[{rule}].for_any` declares `{name}`, but it is not used."
-    assert [line for line in lines if line[:1] in "ABCDEFGHIJKLMN" and line[1:3] == ": "] == [
-        "A: " + unused(0, "x"), "B: Accepted [] []", "C: Accepted [] []", "D: Accepted [] []",
-        "E: " + unused(0, "y"), "F: " + unused(1, "w"), "G: Accepted [] []", "H: " + unused(0, "r"),
-        "I: Accepted [] []", "J: Refused " + two_rules, "K: " + unused(0, "w"), "L: " + unused(0, "w"),
+        return f"The field `inductive_rules[{rule}].statement.for_any` declares `{name}`, but it is not used."
+
+    def undeclared(rule, name):
+        return one_undeclared.replace("is_evn", name).replace("[1]", f"[{rule}]")
+    assert [line for line in lines if line[:1] in "ABCDEFGHIJKLMNOPQRST" and line[1:3] == ": "] == [
+        "A: Refused " + unused(0, "x"), "B: Accepted [] []", "C: Accepted [] []", "D: Accepted [] []",
+        "E: Refused " + unused(0, "y"), "F: Refused " + unused(1, "w"), "G: Accepted [] []", "H: Refused " + unused(0, "r"),
+        "I: Accepted [] []", "J: Refused " + two_rules, "K: Refused " + unused(0, "w"), "L: Refused " + unused(0, "w"),
         "M: Accepted [size] []",
-        "N: Refused The field `inductive_rules[0].for_any` declares `b` `a`, the field `inductive_rules[1].for_any` "
-        "declares `d`, and the field `inductive_rules[2].for_any` declares `c`, but they are not used."], lines
+        "N: Refused The field `inductive_rules[0].statement.for_any` declares `b` `a`, the field "
+        "`inductive_rules[1].statement.for_any` declares `d`, and the field `inductive_rules[2].statement.for_any` "
+        "declares `c`, but they are not used.",
+        "O: Refused " + one_undeclared, "P: Refused " + two_undeclared,
+        "Q: Refused " + " | ".join((undeclared(0, "m"), undeclared(1, "k"), unused(0, "n"))),
+        "R: Refused " + undeclared(0, "x"), "S: Accepted [] []", "T: Accepted [] []"], lines
 
 
 # --- the monotonicity facts (§6), on a raw ML process
 
 MONOS_CASES = r"""
   val thy0 = Context.the_theory (Context.the_generic_context ());
-  fun more st text = fold (Toplevel.command_exception true) (Outer_Syntax.parse_text thy0 (K thy0) Position.start text) st;
-  val st1 = more (Toplevel.make_state (SOME thy0)) (cat_lines [
+  fun more st text = fold (Interactive.setmp true o Toplevel.command_exception) (Outer_Syntax.parse_text thy0 (K {skip_theory = false, theory = thy0}) Position.start text) st;
+  val st1 = more (Toplevel.make_state (SOME (Context.Theory thy0))) (cat_lines [
     "definition myor :: \"bool \<Rightarrow> bool \<Rightarrow> bool\" where \"myor a b = (a \<or> b)\"",
     "definition myimp :: \"bool \<Rightarrow> bool \<Rightarrow> bool\" where \"myimp a b = (a \<longrightarrow> b)\"",
     "fun myorf :: \"bool \<Rightarrow> bool \<Rightarrow> bool\" where \"myorf a b = (a \<or> b)\"",
@@ -915,28 +1122,29 @@ MONOS_CASES = r"""
     "fun le_or :: \"'a::linorder \<Rightarrow> 'a \<Rightarrow> bool \<Rightarrow> bool\" where \"le_or x y b = (x \<le> y \<and> b)\"",
     "fun h :: \"bool \<Rightarrow> 'b \<Rightarrow> bool\" where \"h b x = b\"",
     "definition wrap :: \"bool \<Rightarrow> bool\" where \"wrap a = myorf a False\""]);
-  val st_fun = more (Toplevel.make_state (SOME thy0))
+  val st_fun = more (Toplevel.make_state (SOME (Context.Theory thy0)))
     "fun myor :: \"bool \<Rightarrow> bool \<Rightarrow> bool\" where \"myor a b = (a \<or> b)\"";
-  fun definition kind constants ps rules recorded monos =
-    (kind, map (fn (n, T) => (n, SOME T, NONE)) constants,
-     map (fn (n, c, p) => (n, c, p, map (fn v => (v, NONE)) ps)) rules, recorded, monos);
+  fun definition kind constants rules recorded monos =
+    (kind, map (fn (n, T) => (n, SOME T, NONE)) constants, [],
+     map (fn (n, c, p, vs) => (n, c, p, map (rpair NONE) vs)) rules, recorded, monos);
   val E = [("ev", "nat \<Rightarrow> bool")];
-  fun one p = (E, [], [("zero", "ev 0", []), ("suc", "ev (Suc n)", [p])]);
-  fun two p1 p2 = (E, [], [("zero", "ev 0", []), ("s1", "ev (Suc n)", [p1]), ("s2", "ev (Suc (Suc n))", [p2])]);
-  fun bare kind (cs, ps, rules) st =
+  fun one' vs p = (E, [("zero", "ev 0", [], []), ("suc", "ev (Suc n)", [p], "n" :: vs)]);
+  fun one p = one' [] p;
+  fun two p1 p2 = (E, [("zero", "ev 0", [], []), ("s1", "ev (Suc n)", [p1], ["n"]), ("s2", "ev (Suc (Suc n))", [p2], ["n"])]);
+  fun bare kind (cs, rules) st =
     let val ctxt = Toplevel.context_of st
-        val d = definition kind cs ps rules NONE NONE
+        val d = definition kind cs rules NONE NONE
         val args0 = TAT_Inductive.args ctxt d []
         val (found, _) = TAT_Inductive.detect (TAT_Inductive.read ctxt args0) (TAT_Inductive.parsed ctxt args0)
-    in TAT_Framework.apply_transition (TAT_Inductive.definition_transition (kind = "coinductive")
+    in TAT_Framework.apply_transition (TAT_Inductive.definition_transition (kind = "coinductive") []
          (TAT_Inductive.args ctxt d found) []) st end;
   fun lemma_line ({name, statement, variables, head, positions, typ} : TAT_Inductive.lemma) =
     "  " ^ name ^ ": fixes " ^ space_implode " and " (map (fn (x, T) => x ^ " :: " ^ T) variables) ^
     " shows " ^ statement ^ " | " ^ head ^ " at " ^ commas (map string_of_int positions) ^
     (case typ of SOME T => " :: " ^ T | NONE => "");
-  fun show label kind (a as (cs, ps, rules)) recorded monos st =
-    (case TAT_Inductive.run (definition kind cs ps rules recorded monos) st of
-      TAT_Framework.Accepted (_, (_, _, (eqs, lemmas))) =>
+  fun show label kind (a as (cs, rules)) recorded monos st =
+    (case TAT_Inductive.run (definition kind cs rules recorded monos) st of
+      TAT_Framework.Accepted (_, (_, _, (eqs, lemmas), _)) =>
         writeln (cat_lines ((label ^ ": Accepted [" ^ commas eqs ^ "]") :: map lemma_line lemmas))
     | TAT_Framework.Refused messages =>
         writeln (label ^ ": Refused, " ^
@@ -952,24 +1160,28 @@ MONOS_CASES = r"""
   val _ = case_ "I" (one "myor2 (ev n) False");
   val _ = case_ "K" (two "myall (\<lambda>m. ev m) [n]" "myall (\<lambda>b. b \<and> ev n) [True]");
   val _ = case_ "L" (one "myorf (ev n) (ev n)");
-  val _ = case_ "O" ([("evr", "(bool \<Rightarrow> bool) \<Rightarrow> nat \<Rightarrow> bool")], [],
-    [("zero", "evr r 0", []), ("suc", "evr r (Suc n)", ["r (evr r n)"])]);
+  val _ = case_ "O" ([("evr", "(bool \<Rightarrow> bool) \<Rightarrow> nat \<Rightarrow> bool")],
+    [("zero", "evr r 0", [], ["r"]), ("suc", "evr r (Suc n)", ["r (evr r n)"], ["r", "n"])]);
   val _ = case_ "S1" (one "n \<in> {m. ev m}");
   val _ = case_ "T" (one "sup (ev n) False");
-  val _ = case_ "X1" ([("pa", "nat \<Rightarrow> nat \<Rightarrow> bool"), ("pb", "nat \<Rightarrow> nat \<Rightarrow> bool")], [],
-    [("a0", "pa 0 0", []), ("b0", "pb 0 0", []),
+  val _ = case_ "X1" ([("pa", "nat \<Rightarrow> nat \<Rightarrow> bool"), ("pb", "nat \<Rightarrow> nat \<Rightarrow> bool")],
+    [("a0", "pa 0 0", [], []), ("b0", "pb 0 0", [], []),
      ("main", "pa (length xs) (length ys)",
-       ["\<forall>i<length xs. case_sum (pa \<circ> (f::nat\<Rightarrow>nat)) (pb \<circ> (g::nat\<Rightarrow>nat)) (xs ! i) (ys ! i)"])]);
-  val _ = case_ "X6" (one "case xs of [] \<Rightarrow> True | y # ys \<Rightarrow> ev y");
+       ["\<forall>i<length xs. case_sum (pa \<circ> (f::nat\<Rightarrow>nat)) (pb \<circ> (g::nat\<Rightarrow>nat)) (xs ! i) (ys ! i)"],
+       ["xs", "ys", "f", "g"])]);
+  val _ = case_ "X6" (one' ["xs"] "case xs of [] \<Rightarrow> True | y # ys \<Rightarrow> ev y");
   val _ = case_ "X7" (one "pick n (ev n) False");
   val _ = case_ "X13" (one "sup ev (\<lambda>_. False) n");
   val _ = case_ "Y2" (one "case n of 0 \<Rightarrow> True | Suc m \<Rightarrow> ev m");
-  val _ = case_ "J2a" ([("evp", "'a list \<Rightarrow> bool")], [], [("nil", "evp []", []), ("cons", "evp (x # xs)", ["myall (wrq evp) [xs]"])]);
-  val _ = case_ "C1" ([("sorted_p", "'a::linorder list \<Rightarrow> bool")], [],
-    [("nil", "sorted_p []", []), ("one", "sorted_p [x]", []), ("cons", "sorted_p (x # y # ys)", ["le_or x y (sorted_p (y # ys))"])]);
-  val _ = case_ "C2" ([("evp", "'a::order list \<Rightarrow> bool")], [],
-    [("nil", "evp []", []), ("cons", "evp (x # xs)", ["case xs of [] \<Rightarrow> True | y # ys \<Rightarrow> evp ys"])]);
-  val _ = case_ "LA" (one "list_all (h (ev n)) (xs :: nat list)");
+  val _ = case_ "J2a" ([("evp", "'a list \<Rightarrow> bool")],
+    [("nil", "evp []", [], []), ("cons", "evp (x # xs)", ["myall (wrq evp) [xs]"], ["x", "xs"])]);
+  val _ = case_ "C1" ([("sorted_p", "'a::linorder list \<Rightarrow> bool")],
+    [("nil", "sorted_p []", [], []), ("one", "sorted_p [x]", [], ["x"]),
+     ("cons", "sorted_p (x # y # ys)", ["le_or x y (sorted_p (y # ys))"], ["x", "y", "ys"])]);
+  val _ = case_ "C2" ([("evp", "'a::order list \<Rightarrow> bool")],
+    [("nil", "evp []", [], []),
+     ("cons", "evp (x # xs)", ["case xs of [] \<Rightarrow> True | y # ys \<Rightarrow> evp ys"], ["x", "xs"])]);
+  val _ = case_ "LA" (one' ["xs"] "list_all (h (ev n)) (xs :: nat list)");
   val _ = show "L'" "coinductive" (one "myorf (ev n) (ev n)") NONE NONE st1;
   val _ = show "U" "inductive" (one "myor (ev n) False") (SOME []) (SOME (["myor_def"], [])) st_fun;
   val _ = show "V" "inductive" (one "ev n \<and> True") (SOME []) (SOME (["myor_def"], [])) st_fun;
@@ -978,9 +1190,9 @@ MONOS_CASES = r"""
   val _ = show "W" "inductive" (one "myorf (ev n) (ev n)") (SOME []) (SOME ([], [lemma_about "myorg"])) st1;
   val _ = show "X" "inductive" (one "myor (ev n) False") (SOME []) (SOME ([], [lemma_about "myor"])) st1;
   val _ = show "Y" "inductive" (one "myor (ev n) False") (SOME []) (SOME ([], [])) st1;
-  val TAT_Framework.Accepted (_, (_, _, (_, K_lemmas))) =
-    TAT_Inductive.run (let val (cs, ps, rules) = two "myall (\<lambda>m. ev m) [n]" "myall (\<lambda>b. b \<and> ev n) [True]"
-                       in definition "inductive" cs ps rules NONE NONE end) st1;
+  val TAT_Framework.Accepted (_, (_, _, (_, K_lemmas), _)) =
+    TAT_Inductive.run (let val (cs, rules) = two "myall (\<lambda>m. ev m) [n]" "myall (\<lambda>b. b \<and> ev n) [True]"
+                       in definition "inductive" cs rules NONE NONE end) st1;
   val TAT_Framework.Accepted (K_goals, _) = TAT_Inductive.open_lemmas K_lemmas st1;
   fun admitted (ctxt, _) = can (Proof_Context.get_fact ctxt) (Facts.named "ev_mono_");
   val _ = writeln ("opened: " ^ commas (map (Value.print_bool o admitted) K_goals));
@@ -1076,12 +1288,216 @@ async def test_the_monotonicity_facts_answer_the_table(std_harness, tmp_path):
             if re.match(r"[A-Z][A-Za-z0-9']*: |  [a-z_0-9]+_mono_[0-9_]*: |opened: ", line)]
     assert rows == MONOS_TABLE, rows
 
+
+# --- structures and a concept's block (§5, §6; COMMON.md §4), on a raw ML process
+
+CONCEPT_CASES = r"""
+  val thy0 = Context.the_theory (Context.the_generic_context ());
+  fun more st text = fold (Interactive.setmp true o Toplevel.command_exception) (Outer_Syntax.parse_text thy0 (K {skip_theory = false, theory = thy0}) Position.start text) st;
+  val st0 = more (Toplevel.make_state (SOME (Context.Theory thy0))) (cat_lines [
+    "declare [[quick_and_dirty]]",
+    "concept 'a monoid = carrier :: \"'a set\" + mult :: \"'a \<Rightarrow> 'a \<Rightarrow> 'a\" (infixl \"*\" 70)",
+    "  + assumes closed: \"x \<in> carrier \<Longrightarrow> y \<in> carrier \<Longrightarrow> x * y \<in> carrier\" for x y",
+    "concept 'a group = \"'a monoid\" + inv :: \"'a \<Rightarrow> 'a\"",
+    "fun myorf :: \"bool \<Rightarrow> bool \<Rightarrow> bool\" where \"myorf True b = True\" | \"myorf False b = b\""]);
+  val in_block = more st0 (cat_lines [
+    "context monoid begin",
+    "definition both :: \"bool \<Rightarrow> 'a \<Rightarrow> bool\" where \"both P x = (P \<and> x \<in> carrier)\"",
+    "fun inside :: \"bool \<Rightarrow> 'a \<Rightarrow> bool\" where \"inside True x = (x \<in> carrier)\" | \"inside False x = False\""]);
+  fun vars names = map (fn x => (x, NONE : string option)) names;
+  fun definition constants structures rules recorded monos =
+    ("inductive", map (fn (n, T, mx) => (n, SOME T, mx)) constants, structures, rules, recorded, monos)
+    : TAT_Inductive.definition;
+  fun syntax_line syntaxes = "  syntax " ^ commas (map (the_default "none") syntaxes);
+  fun lemma_line ({name, statement, head, positions, ...} : TAT_Inductive.lemma) =
+    "  " ^ name ^ ": " ^ statement ^ " | " ^ head ^ " at " ^ commas (map string_of_int positions);
+  fun tried label st d =
+    ((case TAT_Inductive.run d st of
+       TAT_Framework.Accepted (st', (params, notice, (equations, lemmas), syntaxes)) =>
+         (writeln (cat_lines ((label ^ ": Accepted [" ^ commas params ^ "] [" ^ commas notice ^ "] [" ^
+            commas equations ^ "]") :: map lemma_line lemmas @ [syntax_line syntaxes]));
+          SOME (st', (params, (equations, lemmas))))
+     | TAT_Framework.Refused messages => (writeln (label ^ ": Refused " ^ space_implode " | " messages); NONE))
+     handle ERROR m => (writeln (label ^ ": ERROR " ^ m); NONE));
+  fun case_ label st d = ignore (tried label st d);
+  fun same_rule st name s =
+    let val ctxt = Toplevel.context_of st
+    in writeln ("  " ^ name ^ ": " ^
+         Value.print_bool (Thm.prop_of (Proof_Context.get_thm ctxt name) aconv Logic.varify_global (Syntax.read_prop ctxt s)))
+    end;
+
+  (*the bracket*)
+  val G = ("G", "'a group") and H = ("H", "'b group");
+  val group_G = "group (G :: 'a group)" and group_H = "group (H :: 'b group)";
+  val genT = "'a group \<Rightarrow> 'a set \<Rightarrow> 'a \<Rightarrow> bool";
+  fun gen prems x =
+    [("base", "gen G A x", prems @ ["x \<in> A"], vars (["G", "A", "x"])),
+     ("mult", "gen G A (" ^ x ^ ")", prems @ ["gen G A x", "gen G A y"], vars ["G", "A", "x", "y"])];
+  val gen_rules = gen [group_G] "x * y";
+  fun gen_definition recorded monos = definition [("gen", genT, NONE)] [G] gen_rules recorded monos;
+  val _ =
+    (case tried "gen" st0 (gen_definition NONE NONE) of
+      SOME (st', (params, monos)) =>
+        (same_rule st' "gen.mult" "group G \<Longrightarrow> gen G A x \<Longrightarrow> gen G A y \<Longrightarrow> gen G A (x *\<^bsub>G\<^esub> y)";
+         case_ "gen, recorded" st0 (gen_definition (SOME params) (SOME monos)))
+    | NONE => ());
+  val _ = case_ "a bare name" st0 (definition [("gen", genT, NONE)] [G]
+    [("base", "gen G A x", [group_G, "x \<in> carrier"], vars ["G", "A", "x"])] NONE NONE);
+  val _ = case_ "a bare name, no structure" st0 (definition [("gen", genT, NONE)] []
+    [("base", "gen G A x", ["x \<in> carrier"], vars ["G", "A", "x"])] NONE NONE);
+  val _ = case_ "G undeclared" st0 (definition [("gen", genT, NONE)] [G]
+    [("base", "gen G A x", [group_G, "x \<in> A"], vars ["A", "x"])] NONE NONE);
+  val _ = case_ "G last" st0 (definition [("gen", "'a set \<Rightarrow> 'a \<Rightarrow> 'a group \<Rightarrow> bool", NONE)] [G]
+    [("base", "gen A x G", [group_G, "x \<in> A"], vars ["G", "A", "x"]),
+     ("mult", "gen A (x * y) G", [group_G, "gen A x G", "gen A y G"], vars ["G", "A", "x", "y"])] NONE NONE);
+  val _ =
+    (case tried "two structures" st0 (definition
+        [("pairs", "'a group \<Rightarrow> 'b group \<Rightarrow> 'a \<Rightarrow> 'b \<Rightarrow> bool", NONE)] [G, H]
+        [("base", "pairs G H x u", [group_G, group_H, "x \<in> carrier", "u \<in> carrier"], vars ["G", "H", "x", "u"]),
+         ("mult", "pairs G H (x * y) (u * v)", [group_G, group_H, "pairs G H x u", "pairs G H y v"],
+          vars ["G", "H", "x", "y", "u", "v"])] NONE NONE) of
+      SOME (st', _) => same_rule st' "pairs.mult" ("group (G :: 'a group) \<Longrightarrow> group (H :: 'b group) \<Longrightarrow> " ^
+        "pairs G H x u \<Longrightarrow> pairs G H y v \<Longrightarrow> pairs G H (x *\<^bsub>G\<^esub> y) (u *\<^bsub>H\<^esub> v)")
+    | NONE => ());
+  val _ =    (*`G` fixed, `H` not: a bare operator is `G`'s all the same, the first of the bracket*)
+    (case tried "two structures of one type" st0 (definition
+        [("rel", "'a group \<Rightarrow> 'a \<Rightarrow> 'a group \<Rightarrow> bool", NONE)] [G, ("H", "'a group")]
+        [("base", "rel G x H", [group_G, "group (H :: 'a group)"], vars ["G", "H", "x"]),
+         ("mult", "rel G (x * y) H", [group_G, "group (H :: 'a group)", "rel G x H", "rel G y H"],
+          vars ["G", "H", "x", "y"])] NONE NONE) of
+      SOME (st', _) => same_rule st' "rel.mult" ("group (G :: 'a group) \<Longrightarrow> group (H :: 'a group) \<Longrightarrow> " ^
+        "rel G x H \<Longrightarrow> rel G y H \<Longrightarrow> rel G (x *\<^bsub>G\<^esub> y) H")
+    | NONE => ());
+  val _ = case_ "a compound structure" st0 (definition [("gen", genT, NONE)] [("group.monoid G", "'a monoid")]
+    (gen ["monoid (group.monoid G :: 'a monoid)"] "x * y") NONE NONE);
+  val _ = case_ "a conclusion's own binder" st0 (definition [("gen", genT, NONE)] [G]
+    [("base", "\<And>x. gen G A (x * x)", [group_G], vars ["G", "A"])] NONE NONE);
+  val _ = case_ "unused under a bracket" st0 (definition [("gen", genT, NONE)] [G]
+    [("base", "gen G A x", [group_G], vars ["G", "A", "x", "y"])] NONE NONE);
+
+  (*a concept's block*)
+  fun p_rules step prem =
+    [("base", "p x", ["x \<in> carrier"], vars ["x"]), ("step", "p (" ^ step ^ ")", [prem], vars ["x"])];
+  val pT = "'a \<Rightarrow> bool";
+  val _ =
+    (case tried "block, a lemma" in_block (definition [("p", pT, NONE)] [] (p_rules "x * x" "myorf (p x) False") NONE NONE) of
+      SOME (st', (params, monos)) =>
+        (writeln ("  p.step: " ^ string_of_int (Thm.nprems_of (Proof_Context.get_thm (Toplevel.context_of st') "p.step")));
+         case_ "block, a lemma, recorded" in_block
+           (definition [("p", pT, NONE)] [] (p_rules "x * x" "myorf (p x) False") (SOME params) (SOME monos)))
+    | NONE => ());
+  val _ = case_ "block, an equation" in_block (definition [("p", pT, NONE)] [] (p_rules "x * x" "both (p x) x") NONE NONE);
+  val _ = case_ "block, a lemma about a function of S" in_block
+    (definition [("p", pT, NONE)] [] (p_rules "x * x" "inside (p x) x") NONE NONE);
+  val _ = case_ "block, an annotation" in_block
+    (definition [("le", "'a \<Rightarrow> 'a \<Rightarrow> bool", SOME "(infix \"\<preceq>\" 50)")] []
+      [("refl", "x \<preceq> x", ["x \<in> carrier"], vars ["x"])] NONE NONE);
+  val _ = case_ "block, an annotation, no S" in_block
+    (definition [("le", "nat \<Rightarrow> nat \<Rightarrow> bool", SOME "(infix \"\<preceq>\" 50)")] []
+      [("refl", "x \<preceq> x", [], vars ["x"])] NONE NONE);
+  val _ = case_ "block, no S" in_block
+    (definition [("q", "nat \<Rightarrow> bool", NONE)] [] [("zero", "q 0", [], [])] NONE NONE);
+  val _ = case_ "block, two predicates" in_block (definition [("q", pT, NONE), ("e", "nat \<Rightarrow> bool", NONE)] []
+    [("q0", "q x", ["x \<in> carrier"], vars ["x"]), ("e0", "e 0", [], []), ("e1", "e (Suc n)", ["e n"], vars ["n"])] NONE NONE);
+  val _ = case_ "block, S is not a rule's variable" in_block
+    (definition [("le", "'a monoid \<Rightarrow> 'a \<Rightarrow> bool", NONE)] [] [("a", "le \<S> x", ["le \<S> x"], vars ["x"])] NONE NONE);
+  val _ = case_ "block, undeclared" in_block
+    (definition [("p", pT, NONE)] [] [("base", "p x", ["x \<in> carier"], vars ["x"])] NONE NONE);
+  val _ = case_ "block, a structure" in_block (definition [("gen", genT, NONE)] [G]
+    [("base", "gen G A x", [group_G, "x \<in> A"], vars ["G", "A", "x"]),
+     ("mult", "gen G A (x *\<^bsub>G\<^esub> y)", [group_G, "gen G A x", "gen G A y"], vars ["G", "A", "x", "y"])] NONE NONE);
+  val _ = writeln "CONCEPT DONE";
+"""
+
+
+# each row measured on the concept tree; a lemma's line: its statement, then what the texts name
+CONCEPT_TABLE = r"""
+gen: Accepted [G, A] [] []
+  syntax none
+  gen.mult: true
+gen, recorded: Accepted [G, A] [] []
+  syntax none
+a bare name: Accepted [G, A, x] [] []
+  syntax none
+a bare name, no structure: Refused Undeclared variable `carrier` in `inductive_rules[0]`: if it is a variable, declare it in that rule's `for_any`.
+G undeclared: Refused Undeclared variable `G` in `inductive_rules[0]`: if it is a variable, declare it in that rule's `for_any`.
+G last: Accepted [A] [G] []
+  syntax none
+two structures: Accepted [G, H] [] []
+  syntax none
+  pairs.mult: true
+two structures of one type: Accepted [G] [H] []
+  syntax none
+  rel.mult: true
+a compound structure: Accepted [G, A] [] []
+  syntax none
+a conclusion's own binder: Accepted [G, A] [] []
+  syntax none
+unused under a bracket: Refused The field `inductive_rules[0].statement.for_any` declares `y`, but it is not used.
+block, a lemma: Accepted [] [] []
+  p_mono_: P \<le> Q \<Longrightarrow> myorf P c2 \<le> myorf Q c2 | myorf at 0
+  syntax p\<^bsub>\<S>\<^esub>
+  p.step: 2
+block, a lemma, recorded: Accepted [] [] []
+  p_mono_: P \<le> Q \<Longrightarrow> myorf P c2 \<le> myorf Q c2 | myorf at 0
+  syntax p\<^bsub>\<S>\<^esub>
+block, an equation: Accepted [] [] [both_def]
+  syntax p\<^bsub>\<S>\<^esub>
+block, a lemma about a function of S: Accepted [] [] []
+  p_mono_: P \<le> Q \<Longrightarrow> inside P c3 \<le> inside Q c3 | monoid.inside at 1
+  syntax p\<^bsub>\<S>\<^esub>
+block, an annotation: Accepted [x] [] []
+  syntax \<preceq>\<^bsub>\<S>\<^esub>
+block, an annotation, no S: Accepted [x] [] []
+  syntax none
+block, no S: Accepted [] [] []
+  syntax none
+block, two predicates: Accepted [] [] []
+  syntax q\<^bsub>\<S>\<^esub>, e\<^bsub>\<S>\<^esub>
+block, S is not a rule's variable: Accepted [] [x] []
+  syntax le\<^bsub>\<S>\<^esub>
+block, undeclared: Refused Undeclared variable `carier` in `inductive_rules[0]`: if it is a variable, declare it in that rule's `for_any`.
+block, a structure: Accepted [G, A] [] []
+  syntax none
+""".strip().splitlines()
+
+
+@pytest.mark.isabelle(deadline=600)
+async def test_structures_and_a_concept_s_block_answer_the_table(std_harness, tmp_path):
+    """§6 under a bracket and in a concept's block, through
+    `TAT_Inductive.run`, each row the parameters, the notice's variables and
+    the equations, then the lemmas and the subscript syntaxes (COMMON §4).
+    The bracket: §2's `gen`, an operator read as `G`'s, run again as
+    recorded; a component's bare name read as the structure's, and without
+    a structure refused as undeclared; `G` undeclared; `G` last, the
+    notice; two structures of different types, each operator its own; two
+    of one type, only the first fixed, a bare operator the first's; a
+    compound structure; a conclusion's own `⋀` apart from the rule's
+    variables; an unused variable.  A block: a lemma cited in its local form,
+    run again as recorded; a definition's equation found; a lemma about a
+    function that uses `𝒮`; a symbol, with `𝒮` and without; a predicate
+    without `𝒮`; two predicates, one of them using it, both with the
+    syntax; `𝒮` itself as an argument, no rule's variable; a misspelt
+    component; a bracket inside a block."""
+    cases = tmp_path / "concept_cases.ML"
+    cases.write_text(CONCEPT_CASES)
+    files = ", ".join(ml_string(f) for f in [*DETECT_ML, str(cases)])
+    r = await ml_process(std_harness, f"val _ = in_theory thy0 [{files}];",
+                         logic="Minilang_AoA", base="Minilang_AoA.Minilang_AoA")
+    lines = r.stdout.splitlines()
+    assert r.returncode == 0 and "CONCEPT DONE" in lines, (r.stdout[-3000:], r.stderr[-3000:])
+    labels = {line.split(": ", 1)[0] for line in CONCEPT_TABLE}
+    rows = [line for line in lines if line.split(": ", 1)[0] in labels or line.startswith("  syntax ")]
+    assert rows == CONCEPT_TABLE, rows
+
+
 # --- the evaluation, in the plugin's run of the harness (§5, §6, §8) --------
 
-ACC = definition(rule("intro", "acc r x", english="Sums of n²", premises=("∀y. r y x ⟶ acc r y",)),
+ACC = definition(rule("intro", "acc r x", english="Sums of n²", premises=("∀y. r y x ⟶ acc r y",),
+                      for_any=("r", "x")),
                  constants=({"name": "acc", "type": "('a ⇒ 'a ⇒ bool) ⇒ 'a ⇒ bool"},), english="The accessible part")
 ALW = definition(rule("step", "alw P xs", english="The head satisfies P and so does the tail",
-                      premises=("P (xs 0)", "alw P (λn. xs (Suc n))")),
+                      premises=("P (xs 0)", "alw P (λn. xs (Suc n))"), for_any=("P", "xs")),
                  constants=({"name": "alw", "type": "(nat ⇒ bool) ⇒ (nat ⇒ nat) ⇒ bool"},), english="Always P",
                  kind="coinductive")
 TRANS = lemma("trans", "star r x z", "A path followed by a path is a path",
@@ -1092,11 +1508,11 @@ ALWAYS = lemma("always", "alw (λn. True) xs", "Always true", ({"name": "xs", "t
 # the products the proof check replays (measured by probe): each cites a rule whose shape only `for` gives
 PROOFS = {"trans": "(use h1 h2 in \\<open>induct x y rule: star.induct[where r = r]\\<close>, auto intro: star.step)",
           "always": "(rule alw.coinduct[of \"\\<lambda>x. True\"], auto)"}
-LIFTED = definition(rule("a", "star r x x", for_any=({"name": "r"},)),
+LIFTED = definition(rule("a", "star r x x", for_any=("r", "x")),
                     rule("b", "star r x z", premises=("r x y", "star r y z"),
-                         for_any=({"name": "r", "type": "nat ⇒ nat ⇒ bool"},)),
+                         for_any=({"name": "r", "type": "nat ⇒ nat ⇒ bool"}, "x", "y", "z")),
                     rule("c", "star r x z", premises=("r z x", "star r x z"),
-                         for_any=({"name": "r", "type": "nat ⇒ nat ⇒ bool"},)),
+                         for_any=({"name": "r", "type": "nat ⇒ nat ⇒ bool"}, "x", "z")),
                     constants=({"name": "star", "type": "(nat ⇒ nat ⇒ bool) ⇒ nat ⇒ nat ⇒ bool"},))
 
 
@@ -1130,6 +1546,7 @@ async def test_the_definitions_are_made_with_their_parameters_and_their_rules_pr
             ["r"], ["r"], ["P"], [], []]
         assert all(n.fixed_parameters is not None and n.monos == Monos((), ()) for n in (star, acc, alw, even_odd, walk))
         assert [n._status.messages for n in (star, acc, alw, even_odd)] == [()] * 4
+        assert [n.subscript_syntaxes for n in (star, even_odd)] == [(None,), (None, None)]
         [one, _, _] = notices()
         assert [m.unicode for m in walk._status.messages] == [one[0].replace("`star`", "`walk`")]
         [layout, *_] = fenced_blocks(DI, "8.")
@@ -1137,7 +1554,7 @@ async def test_the_definitions_are_made_with_their_parameters_and_their_rules_pr
         assert not recalled.is_error and text_of(recalled).splitlines() == layout, text_of(recalled)
         rendered = C.render(forest)
         file = rendered.files[C.Path("TAT_Suite/TAT_Std_I.thy")]
-        [block, _] = fenced_blocks(DI, "5.")
+        [block, _, _] = fenced_blocks(DI, "5.")
         assert "".join(ascii_of_unicode(line) + "\n" for line in block) in file, file
         assert ascii_of_unicode("coinductive alw :: \"(nat ⇒ bool) ⇒ (nat ⇒ nat) ⇒ bool\" for P :: \"nat ⇒ bool\" where") \
             not in file                                       # `P` takes the first type a rule's `for_any` gives: none
@@ -1157,8 +1574,8 @@ async def test_the_definitions_are_made_with_their_parameters_and_their_rules_pr
             resulting = M.Isar_State_Slot.assign(forest.conversation)
             return await isabelle_driver.call(forest.conversation, "TAT.Inductive.evaluate",
                                               (star.state.to_msgpack(), resulting.to_msgpack(),
-                                               (*star.message()[:4], recorded, ([], []))))
-        assert await evaluate([]) == [[], [[], [], [[], []]]]
+                                               (*star.message()[:5], recorded, ([], []))))
+        assert await evaluate([]) == [[], [[], [], [[], []], [None]]]
         messages, what = await evaluate(["x"])
         assert what is None and len(messages) == 1, messages
         assert messages[0].endswith("Inductive predicate must be applied to parameter(s) x"), messages
@@ -1176,23 +1593,19 @@ async def test_refused_definitions_are_obstacles_and_a_record_runs_as_recorded(s
     And a rule's unused `x :: 'a::order` beside a rule on `'a list`
     refused by COMMON §4's unused-variable check (§6)."""
     forest = std_conversation.forest
-    refused_concl = definition(rule("refl", "star r x x", english="Every element reaches itself"),
-                               rule("step", "r x z", english="A step of r followed by a path is a path",
-                                    premises=("r x y", "star r y z")),
-                               english=STAR["english"])
     myor = {"kind": "definition", "english": "Or", "constants": [{"name": "myor", "type": "bool ⇒ bool ⇒ bool"}],
             "equations": ["myor a b = (a ∨ b)"], "auto_reduction": False}
-    mono = definition(rule("zero", "ev 0"), rule("suc", "ev n", premises=("myor (ev n) False",)),
+    mono = definition(rule("zero", "ev 0"), rule("suc", "ev n", premises=("myor (ev n) False",), for_any=("n",)),
                       constants=({"name": "ev", "type": "nat ⇒ bool"},))
     at_b = lemma("at_b", "lstar r x x", "At a type variable",
                  ({"name": "r", "type": "'b ⇒ 'b ⇒ bool"}, {"name": "x", "type": "'b"}), ())
     sortcase = definition(rule("a", "p 0", for_any=({"name": "x", "type": "'a::order"},)),
-                          rule("b", "p (length (w :: 'a list))"), constants=({"name": "p", "type": "nat ⇒ bool"},))
+                          rule("b", "p (length (w :: 'a list))", for_any=("w",)), constants=({"name": "p", "type": "nat ⇒ bool"},))
     async with std_conversation.client() as session:
         result = await session.call_tool("edit", {
             "action": "append", "target_id": "Sessions", "evaluate": True,
             "constructs": [ts.session("TAT_Suite",
-                ts.theory("TAT_Std_J") | {"children": [refused_concl]},
+                ts.theory("TAT_Std_J") | {"children": [REFUSED_CONCLUSION]},
                 ts.theory("TAT_Std_K") | {"children": [myor, mono]},
                 ts.theory("TAT_Std_L") | {"children": [renamed(STAR, "path")]},
                 ts.theory("TAT_Std_M") | {"children": [renamed(LIFTED, "lstar"), at_b]},
@@ -1204,14 +1617,15 @@ async def test_refused_definitions_are_obstacles_and_a_record_runs_as_recorded(s
         (unused,) = n.sub_nodes
         assert isinstance(unused._status, M.CannotEvaluate) and unused.fixed_parameters is None
         assert [msg.unicode for msg in unused._status.messages] == [
-            "The field `inductive_rules[0].for_any` declares `x`, but it is not used."]
+            "The field `inductive_rules[0].statement.for_any` declares `x`, but it is not used."]
         (bad,) = j.sub_nodes
         _, ev = k.sub_nodes
         (path,) = l.sub_nodes
         lifted, theorem = m.sub_nodes
-        [_, _, failed, *_] = fenced_blocks(DI, "8.")
+        [failed] = [b for b in fenced_blocks(DI, "8.") if "  Error:" in b]
         assert isinstance(bad._status, M.CannotEvaluate) and bad.fixed_parameters is None
-        assert [msg.unicode for msg in bad._status.messages] == ["\n".join(line.strip() for line in failed[8:])]
+        assert [msg.unicode for msg in bad._status.messages] == [
+            "\n".join(line.strip() for line in failed[failed.index("  Error:") + 1:])]
         recalled = await session.call_tool("recall", {"node_id": "inductive_star"})
         assert text_of(recalled).splitlines() == failed, text_of(recalled)
         assert isinstance(ev._status, M.Ready) and ev.monos == Monos((term("myor_def"),), ())
@@ -1238,9 +1652,6 @@ MYOR = {"kind": "definition", "english": "Or", "constants": [{"name": "myor", "t
         "equations": ["myor a b = (a ∨ b)"], "auto_reduction": False}
 MYORF = {"kind": "definition", "english": "Or, by fun", "constants": [{"name": "myorf", "type": "bool ⇒ bool ⇒ bool"}],
          "equations": ["myorf True b = True", "myorf False b = b"], "auto_reduction": True}     # not `definition`'s shape
-EV5 = EV | {"inductive_rules": [EV["inductive_rules"][0], rule(
-    "suc", "ev (Suc n)", english="The successor of an even number is even",
-    premises=("myorf (ev n) (ev n)", "myor (ev n) False"))]}           # §5's
 
 
 @pytest.mark.isabelle(deadline=900)
@@ -1270,7 +1681,7 @@ async def test_the_lemmas_are_recorded_constructed_checked_and_emitted(std_conve
         assert ev.monos == Monos((term("myor_def"),), (MYORF_LEMMA,)) and ev.fixed_parameters == ()
         assert ev.mark(M.BRIEFING, 0) == "unverified definition, proof not started" and not ev.is_finished()
         assert ev.owing_line() == "The definition is unverified until the monotonicity is proven."
-        [_, block] = fenced_blocks(DI, "5.")
+        [_, block, _] = fenced_blocks(DI, "5.")
         file = C.render(forest).files[C.Path("TAT_Suite/TAT_Std_P.thy")]
         assert "".join(ascii_of_unicode(line) + "\n" for line in block) in file, file
         await read_back(std_harness, file, tmp_path)
@@ -1314,7 +1725,7 @@ async def test_the_lemmas_are_recorded_constructed_checked_and_emitted(std_conve
 
 
 @pytest.mark.isabelle(deadline=900)
-async def test_a_false_second_lemma_fails_under_a_scripted_agent(std_conversation):
+async def test_a_false_second_lemma_fails_under_a_scripted_agent(std_conversation, monkeypatch):
     """§7 through `TAT.Inductive.construct` over two lemmas, the proof agent
     AoA's test driver — test/TAT_Inductive_Helper.thy declares it for a
     theory that imports it, and the case registered under its name here
@@ -1324,7 +1735,8 @@ async def test_a_false_second_lemma_fails_under_a_scripted_agent(std_conversatio
     about `myimpf`, antitone in its first argument.  The run settles
     `FAILED` on the second lemma, the node recording it, the header §7's
     failed assertion.  (The test driver reports no refutation: AoA settles a
-    scripted run by what it left unproved.)"""
+    scripted run by what it left unproved.)  Reading and saving experiences
+    off, every AoA call gets both options off (CONFIGURATION.md)."""
     from IsaMini.AoA import test as aoa_test
     from IsaMini.AoA.helper import MyIO
     from IsaMini.AoA.model import Obvious
@@ -1355,7 +1767,8 @@ async def test_a_false_second_lemma_fails_under_a_scripted_agent(std_conversatio
     myimpf = MYORF | {"english": "Implication, by fun", "constants": [{"name": "myimpf", "type": "bool ⇒ bool ⇒ bool"}],
                       "equations": ["myimpf True b = b", "myimpf False b = True"]}
     ev = EV | {"inductive_rules": [EV["inductive_rules"][0],
-                                   rule("suc", "ev (Suc n)", premises=("myorf (ev n) (ev n)", "myimpf (ev n) False"))]}
+                                   rule("suc", "ev (Suc n)", premises=("myorf (ev n) (ev n)", "myimpf (ev n) False"),
+                                        for_any=("n",))]}
     forest = std_conversation.forest
     with aoa_test._isolated_semantic_db_process():
         async with std_conversation.client() as session:
@@ -1376,6 +1789,7 @@ async def test_a_false_second_lemma_fails_under_a_scripted_agent(std_conversatio
             from harness import until
             await until(lambda: job.outcome is not RUNNING, "the proof construction's outcome", 600.0)
             assert isinstance(job.outcome, Failed) and job.outcome.kind != "refute", (job.outcome, calls)
+            assert flags and all(f == [False, False] for f in flags), flags
             clauses = ["`myorf` is monotone in its first and second arguments", "`myimpf` is monotone in its first argument"]
             assert [call["clause"] for call in calls] == clauses, calls
             assert all(call["initial"].startswith(inductive.task_text(c)) for call, c in zip(calls, clauses)), calls

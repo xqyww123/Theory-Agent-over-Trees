@@ -1,13 +1,12 @@
 """The statement (node_classes/THEOREM.md §2, §3; COMMON.md §4): the schema
-definitions `Variable`, which `Inductive` takes alone for a rule's
-`for_any`, and `Statement`, which every class stating something shares, so
-that the `edit` schema merges one definition (PLUGIN_SYSTEM §5); the
-argument declarations a `gen` reads them through; `Statement`, what a node
-keeps of one, with its reader, which judges nothing, and its check under
-the field's path — `statement` for a `Theorem`, `assumes[i].statement` for
-a concept's axiom —; the reader and the check of a `for_any` list, which
-`Inductive` shares; the names a lemma gives the premises of the second
-form; and the proposition `recall` prints."""
+definitions `Variable` and `Statement`, which every class stating something
+shares, so that the `edit` schema merges one definition (PLUGIN_SYSTEM §5);
+the argument declarations a `gen` reads them through; `Statement`, what a
+node keeps of one, with its reader, which judges nothing, and its check
+under the field's path — `statement` for a `Theorem`, `assumes[i].statement`
+for a concept's axiom, `inductive_rules[i].statement` for an `Inductive`'s
+rule —; the names a lemma gives the premises of the second form; and the
+proposition `recall` prints."""
 
 from __future__ import annotations
 
@@ -110,6 +109,10 @@ class Premise:
     name: IsaTerm | None
     term: IsaTerm
 
+    def proposition(self) -> IsaTerm:
+        """What the premise states, its term."""
+        return self.term
+
     def image(self) -> dict[str, Any]:
         return {**({"name": self.name.unicode} if self.name is not None else {}), "term": self.term.unicode}
 
@@ -190,9 +193,7 @@ class Statement:
         each premise its name as `premise_names` gives it or None, its
         proposition, and whether it is of the second form."""
         return ([v.wire() for v in self.for_any],
-                [(n.ascii if n is not None else None,
-                  (p.proposition() if isinstance(p, Structure_Premise) else p.term).ascii,
-                  isinstance(p, Structure_Premise))
+                [(n.ascii if n is not None else None, p.proposition().ascii, isinstance(p, Structure_Premise))
                  for n, p in zip(self.premise_names(), self.premises)],
                 self.conclusion.ascii)
 

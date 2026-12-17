@@ -2,8 +2,9 @@
 
 The ML half of the plugin's `Inductive` (isabelle_theory_agent/std/inductive.py;
 docs/node_classes/INDUCTIVE.md §6): the rules parsed as the `inductive` command
-parses them, the definition refused when a `for_any` variable is unused; the rules
-read as the command reads them, the fixed parameters found on that reading -- or
+parses them, then read as it reads them, both under the command's bracket; the
+definition refused when a rule uses a variable its `for_any` does not declare, or
+declares one it does not use; the fixed parameters found on that reading -- or
 the recorded ones taken -- with the notice's variables; and the definition made by
 the command's own call, `Inductive.add_inductive_cmd`.
 *)
@@ -15,9 +16,9 @@ datatype answer = datatype TAT_Framework.answer
 
 local open MessagePackBinIO.Pack MessagePackBinIO.Unpack in
 
-(*a rule as the Python class sends it: its name, its conclusion, its premises,
-  its `for_any` variables each with its type or none -- every piece of Isabelle
-  text in its ascii*)
+(*a rule as the Python class sends it: its name, its conclusion, its premises'
+  propositions, its `for_any` variables each with its type or none -- every piece
+  of Isabelle text in its ascii*)
 type rule = string * string * string list * (string * string option) list
 
 (*a monotonicity lemma as recorded (§6): its name; its statement and its
@@ -47,26 +48,37 @@ val unpack_monos =
            {name = name, statement = statement, variables = variables, head = head, positions = positions,
             typ = typ})))
 
-(*the fact names for the command's `monos`, in record order, the equations first*)
-fun facts ((equations, lemmas) : monos) = equations @ map #name lemmas
+(*the facts as the command's `monos` clause cites them, in record order, the
+  equations first; in a concept's block, where a fact is bound in its global form,
+  a lemma in its local one*)
+fun facts ctxt ((equations, lemmas) : monos) =
+  let
+    val local_form =
+      if is_some (Concept_Package.block_of ctxt) then [Token.make_src ("of_concept", Position.none) []] else []
+  in map (fn n => (Facts.named n, [])) equations @ map (fn {name, ...} => (Facts.named name, local_form)) lemmas end
+
+fun no_facts ((equations, lemmas) : monos) = null equations andalso null lemmas
 
 (*the definition: the kind, the constants as `Variable_With_Syntax`'s wire, the
-  rules, the recorded fixed parameters and the recorded `monos`, each NONE to be
-  decided (COMMON.md §5)*)
+  structures of the command's bracket, each with its concept's type, the rules, the
+  recorded fixed parameters and the recorded `monos`, each NONE to be decided
+  (COMMON.md §5)*)
 type definition =
-  string * (string * string option * string option) list * rule list * string list option * monos option
+  string * (string * string option * string option) list * (string * string) list * rule list *
+  string list option * monos option
 
-(*as `message()` sends it: the kind, the rules' names, the constants, each rule's
-  conclusion, premises and `for_any`, the two records*)
+(*as `message()` sends it: the kind, the rules' names, the constants, the
+  structures, each rule's conclusion, premises and `for_any`, the two records*)
 val unpack_definition =
-  unpackTuple6 (unpackString, unpackList unpackString,
+  unpackTuple7 (unpackString, unpackList unpackString,
     unpackList (unpackTuple3 (unpackString, unpackOption unpackString, unpackOption unpackString)),
+    unpackList (unpackPair (unpackString, unpackString)),
     unpackList (unpackTuple3 (unpackString, unpackList unpackString,
       unpackList (unpackPair (unpackString, unpackOption unpackString)))),
     unpackOption (unpackList unpackString),
     unpackOption unpack_monos)
-  >> (fn (kind, names, constants, rules, recorded, monos) =>
-       (kind, constants, map2 (fn name => fn (concl, prems, for_any) => (name, concl, prems, for_any)) names rules,
+  >> (fn (kind, names, constants, structures, rules, recorded, monos) =>
+       (kind, constants, structures, map2 (fn name => fn (concl, prems, for_any) => (name, concl, prems, for_any)) names rules,
         recorded, monos) : definition)
 
 (*** the command's arguments (§6) ***)
@@ -81,7 +93,7 @@ fun first_type (rules : rule list) p =
 
 (*`cnames_syn`, `pnames_syn` and `specs` for the parameters `params`: each rule's
   `for_any` less the parameters*)
-fun args ctxt ((_, constants, rules, _, _) : definition) params : args =
+fun args ctxt ((_, constants, _, rules, _, _) : definition) params : args =
   (TAT_Mixfix.fixes ctxt constants,
    map (fn p => (Binding.name p, first_type rules p, NoSyn)) params,
    map (fn (name, concl, prems, for_any) =>
@@ -89,11 +101,15 @@ fun args ctxt ((_, constants, rules, _, _) : definition) params : args =
       map (fn (v, T) => (Binding.name v, T, NoSyn)) (filter_out (member (op =) params o #1) for_any)))
      rules)
 
-(*** the parse and the unused-variable check (§6; COMMON.md §4) ***)
+(*the marks the command's bracket holds: each structure with its concept's type*)
+fun marks ((_, _, structures, _, _, _) : definition) = map (apsnd SOME) structures
+
+(*** the parse (§6) ***)
 
 (*each rule parsed, never checked, where the command parses it (specification.ML,
   prep_specs): in the context read_multi_specs leaves for the constants and the
-  parameters, the rule's own `for_any` fixed; its conclusion and its premises*)
+  parameters, the bracket read into it, the rule's own `for_any` fixed; its
+  conclusion and its premises*)
 fun parsed ctxt ((cnames_syn, pnames_syn, specs) : args) =
   let val vars_ctxt = #2 (Specification.read_multi_specs (cnames_syn @ pnames_syn) [] ctxt) in
     specs |> map (fn ((_, concl), prems, for_any) =>
@@ -101,12 +117,55 @@ fun parsed ctxt ((cnames_syn, pnames_syn, specs) : args) =
       in (Syntax.parse_prop rule_ctxt concl, map (Syntax.parse_prop rule_ctxt) prems) end)
   end
 
+(*** step 1 (§6) ***)
+
+(*step 1's reading: the predicates and the parameters, as Frees, and the rules,
+  each closed over its own variables; a read that fails raises, the
+  definition's failure*)
+type reading = term list * term list * term list
+
+fun read ctxt ((cnames_syn, pnames_syn, specs) : args) : reading =
+  let
+    val ((vars, intrs), _) = Specification.read_multi_specs (cnames_syn @ pnames_syn) specs ctxt
+    val (cs, ps) = chop (length cnames_syn) (map (Free o apfst Binding.name_of o fst) vars)
+  in (cs, ps, map snd intrs) end
+
+(*a parsed term as it was written, outside the bracket's constant, which the parse
+  puts around it once per mark (syntax_phases.ML, parse_term)*)
+fun unbracketed (t as Const (c, _) $ u $ _) = if c = Proof_Context.implicit_structure_scopeN then unbracketed u else t
+  | unbracketed t = t
+
+(*how many of a rule's leading binders its closing added (specification.ML,
+  close_form): all but those its conclusion binds itself, counted on its parse*)
+fun closed_count rule (concl_parse, _) =
+  length (Logic.strip_params rule) -
+  length (Logic.strip_params (unbracketed (Type.strip_constraints concl_parse)))
+
+(*** the variable checks (§6; COMMON.md §4) ***)
+
+(*the free names of a rule's parse*)
+fun parsed_frees (concl, prems) = fold Term.add_free_names (concl :: prems) []
+
+(*§6's message on the variables a rule uses and its `for_any` does not declare, one
+  per rule: of the binders its closing added, those free in its parse, which leaves
+  out the variable of a `_`*)
+fun undeclared_messages (rules : rule list) (intrs, parses) =
+  map_index I (rules ~~ (intrs ~~ parses)) |> maps (fn (i, ((_, _, _, for_any), (rule, parse))) =>
+    (case take (closed_count rule parse) (map fst (Logic.strip_params rule))
+        |> inter (op =) (parsed_frees parse) |> subtract (op =) (map #1 for_any) |> sort_strings of
+      [] => []
+    | names =>
+        [TAT_Theorem.undeclared_head names [] ^ " in " ^
+          TAT_Theorem.quoted ("inductive_rules[" ^ string_of_int i ^ "]") ^
+          (if length names = 1 then ": if it is a variable, declare it in that rule's `for_any`."
+           else ": declare each one that is a variable in that rule's `for_any`.")]))
+
 (*COMMON.md §4's message on the `for_any` variables, as the rules write them, that
   are not free in their rule's parse*)
 fun unused_message (rules : rule list) parses =
-  TAT_Theorem.unused_sentence (map_index (fn (i, ((_, _, _, for_any), (concl, prems))) =>
-    ("inductive_rules[" ^ string_of_int i ^ "].for_any",
-     TAT_Theorem.unused_in (fold Term.add_free_names (concl :: prems) []) (map #1 for_any)))
+  TAT_Theorem.unused_sentence (map_index (fn (i, ((_, _, _, for_any), parse)) =>
+    ("inductive_rules[" ^ string_of_int i ^ "].statement.for_any",
+     TAT_Theorem.unused_in (parsed_frees parse) (map #1 for_any)))
     (rules ~~ parses))
 
 (*** the detection (§6) ***)
@@ -122,17 +181,6 @@ fun occurrences cs t =
     | t $ u => occurrences cs t @ occurrences cs u
     | _ => [])
 
-(*step 1's reading: the predicates and the parameters, as Frees, and the rules,
-  each closed over its own variables; a read that fails raises, the
-  definition's failure*)
-type reading = term list * term list * term list
-
-fun read ctxt ((cnames_syn, pnames_syn, specs) : args) : reading =
-  let
-    val ((vars, intrs), _) = Specification.read_multi_specs (cnames_syn @ pnames_syn) specs ctxt
-    val (cs, ps) = chop (length cnames_syn) (map (Free o apfst Binding.name_of o fst) vars)
-  in (cs, ps, map snd intrs) end
-
 (*on step 1's reading -- the rules read in the default mode, each closed over
   its own variables (specification.ML, close_form) -- the run of
   leading common variables and the notice's variables.  Each rule is taken
@@ -141,25 +189,23 @@ fun read ctxt ((cnames_syn, pnames_syn, specs) : args) : reading =
   renamed apart (Term.variant_bounds): a `\<And>` written inside a conclusion stays
   apart from the rule's variable of the same name, as check_rule keeps it.  A
   rule's variable is one of the Frees of the binders the closing added -- the
-  leading ones, those the conclusion's text binds itself following, counted
-  on its parse in `parses` --, never one the context fixes.  A position's
-  common variable is the Free every occurrence of every predicate
-  carries there, equal by name and typ; none at any position when some
-  predicate has no occurrence.  The run: the leading positions whose common
+  leading ones (`closed_count`, on its parse in `parses`) --, never one the
+  context fixes.  A position's common variable is the Free every occurrence of
+  every predicate carries there, equal by name and typ; none at any position
+  when some predicate has no occurrence.  The run: the leading positions whose common
   variables are all different, each a rule's variable or a parameter step 1
   fixed.  The notice, while some premise has an occurrence: each rule's
   variable not in the run that is a later position's common variable, in
   position order*)
 fun detect ((cs, ps, intrs) : reading) parses =
   let
-    fun taken_apart (rule, (concl_parse, _)) =
+    fun taken_apart (rule, parse) =
       let
         val params = Term.variant_bounds rule (Logic.strip_params rule)
-        val own = length (Logic.strip_params (Type.strip_constraints concl_parse))
         val frees = rev (map Free params)
         val concl = subst_bounds (frees, Logic.strip_assums_concl rule)
         val prems = map (curry subst_bounds frees) (Logic.strip_assums_hyp rule)
-      in (map Free (take (length params - own) params), occurrences cs concl, maps (occurrences cs) prems) end
+      in (map Free (take (closed_count rule parse) params), occurrences cs concl, maps (occurrences cs) prems) end
     val rules = map taken_apart (intrs ~~ parses)   (*each its variables, its conclusion's occurrences, its premises'*)
     val occs = maps (fn (_, concl_occs, prem_occs) => concl_occs @ prem_occs) rules
     fun common i =
@@ -254,25 +300,31 @@ fun groups ctxt cands =
 fun with_monos ths ctxt = fold_rev (Context.proof_map o Thm.attribute_declaration Inductive.mono_add) ths ctxt
 
 (*step 5's equations for a head: of a constant, the named equational entries of
-  Spec_Rules on the bare constant whose name, as the context externs it, reads
-  back the entry's own theorems, one of whose terms is the constant at a type of
-  which the application's is an instance, and which the `mono` attribute takes;
-  their names*)
+  Spec_Rules whose term is the constant, alone or applied to what its definition
+  depends on -- the structure of a concept's block, a variable a context fixes --,
+  at a type of which the application's is an instance; and whose name reads back
+  theorems the entry's own are instances of, which the `mono` attribute takes; the
+  names that read back.  In a concept's block a definition is entered for the
+  block's structure and under the qualifier `local`, while its fact is bound for
+  every structure and without the qualifier*)
 fun equations ctxt (Const (c, T)) =
       let
         val thy = Proof_Context.theory_of ctxt
-        fun at_T terms = exists (fn Const (c', T') => c' = c andalso Sign.typ_instance thy (T, T') | _ => false) terms
+        val constant = Const (c, Sign.the_const_type thy c)
+        fun applied n = list_comb (constant, map (fn i => Var (("x", i), dummyT)) (1 upto n))
+        fun at_T t = (case head_of t of Const (c', T') => c' = c andalso Sign.typ_instance thy (T, T') | _ => false)
+        fun instance_of (th, rule) = Pattern.matches thy (Thm.full_prop_of th, Thm.full_prop_of rule)
+        fun reads_back rules xname =
+          (case try (Proof_Context.get_fact ctxt) (Facts.named xname) of
+            SOME ths => eq_list instance_of (ths, rules) andalso can (with_monos ths) ctxt
+          | NONE => false)
       in
-        Spec_Rules.retrieve ctxt (Const (c, Sign.the_const_type thy c))
+        maps (Spec_Rules.retrieve ctxt o applied) (0 upto length (binder_types T))
         |> filter (fn {rough_classification, name, terms, ...} =>
-             Spec_Rules.is_equational rough_classification andalso name <> "" andalso at_T terms)
+             Spec_Rules.is_equational rough_classification andalso name <> "" andalso exists at_T terms)
         |> map_filter (fn {name, rules, ...} =>
-             let val xname = #2 (Proof_Context.markup_extern_fact ctxt name) in
-               (case try (Proof_Context.get_fact ctxt) (Facts.named xname) of
-                 SOME ths =>
-                   if eq_list Thm.eq_thm_prop (ths, rules) andalso can (with_monos ths) ctxt then SOME xname else NONE
-               | NONE => NONE)
-             end)
+             find_first (reads_back rules)
+               [#2 (Proof_Context.markup_extern_fact ctxt name), perhaps Long_Name.dest_local name])
       end
   | equations _ _ = []
 
@@ -351,12 +403,12 @@ fun facts_to_add ctxt ((cs, _, rules) : reading) : monos =
 (*** the evaluation (§6) ***)
 
 (*steps 2 and 6: the call the command's parser makes (inductive.ML,
-  gen_ind_decl), the monotonicity facts `monos`*)
-fun definition_transition coind ((cnames_syn, pnames_syn, specs) : args) monos =
+  gen_ind_decl), the marks of its bracket, the monotonicity facts `monos`*)
+fun definition_transition coind marks ((cnames_syn, pnames_syn, specs) : args) monos =
   Toplevel.make "inductive" Position.none
+  |> Toplevel.bracket (SOME (marks, Position.none))
   |> Toplevel.local_theory NONE NONE
-      (snd o Inductive.add_inductive_cmd true coind cnames_syn pnames_syn specs
-        (map (fn n => (Facts.named n, [])) monos))
+      (snd o Inductive.add_inductive_cmd true coind cnames_syn pnames_syn specs monos)
 
 (*the opening function (§6): from a state, each lemma opened as `Theorem` opens
   its statement -- the `lemma` transition, refused when a variable is undeclared
@@ -377,7 +429,7 @@ fun open_lemmas (lemmas : lemma list) st =
   and the record*)
 fun with_record define (record : monos) st =
   open_lemmas (#2 record) st
-  |> TAT_Framework.bind_answer (define (facts record) o #2)
+  |> TAT_Framework.bind_answer (define (facts (Toplevel.context_of st) record) o #2)
   |> TAT_Framework.map_answer (rpair record)
 
 (*steps 2 to 6: step 2, accepted with the empty set; refused, steps 3 to 5 on
@@ -388,39 +440,41 @@ fun decide define ctxt reading st =
     Accepted st' => Accepted (st', ([], []))
   | Refused messages =>
       let val record = facts_to_add ctxt reading in
-        if null (facts record) then Refused messages
+        if no_facts record then Refused messages
         else (case with_record define record st of Accepted r => Accepted r | Refused _ => Refused messages)
       end)
 
 (*from the input state to the state after the definition, with the parameters
-  run, the notice's variables and the `monos` record: the rules parsed under the
-  recorded parameters, none under NONE, refused when a `for_any` variable is
-  unused; step 1, read once, and the detection, which counts on that parse; the
+  run, the notice's variables, the `monos` record and the constants' subscript
+  syntaxes: the rules parsed under the recorded parameters, none under NONE; step 1, read once;
+  the two variable checks, whose messages refuse the definition; the detection; the
   parameters the recorded ones, or the run under NONE; the definition under the
   recorded `monos` while it works, decided otherwise -- under NONE, or a record
   that no longer works, its run refused; an empty record is step 2 itself*)
-fun run (definition as (kind, _, rules, recorded, monos) : definition) st =
+fun run (definition as (kind, constants, _, rules, recorded, monos) : definition) st =
   let
     val ctxt = Toplevel.context_of st
+    val marked_ctxt = Proof_Context.read_bracket (marks definition) ctxt
     val recorded_args = args ctxt definition (these recorded)
-    val parses = parsed ctxt recorded_args
+    val parses = parsed marked_ctxt recorded_args
+    val reading = read marked_ctxt recorded_args
   in
-    (case unused_message rules parses of
+    (case undeclared_messages rules (#3 reading, parses) @ unused_message rules parses of
       [] =>
         let
-          val reading = read ctxt recorded_args
           val (found, notice) = detect reading parses
           val params = the_default found recorded
           fun define facts = TAT_Framework.apply_transition
-            (definition_transition (kind = "coinductive") (args ctxt definition params) facts)
+            (definition_transition (kind = "coinductive") (marks definition) (args ctxt definition params) facts)
           fun decided () = decide define ctxt reading st
         in
           (case monos of
             SOME record =>
-              if null (facts record) then decided ()
+              if no_facts record then decided ()
               else (case with_record define record st of Accepted r => Accepted r | Refused _ => decided ())
           | NONE => decided ())
-          |> TAT_Framework.map_answer (fn (st', record) => (st', (params, notice, record)))
+          |> TAT_Framework.map_answer (fn (st', record) =>
+              (st', (params, notice, record, TAT_Subscript_Syntax.of_state (map #1 constants) st')))
         end
     | messages => Refused messages)
   end
@@ -431,8 +485,9 @@ val _ = Theory.setup (TAT_Framework.register_callback {python_packages = ["isabe
   {name = "TAT.Inductive.evaluate",
    on_interrupt = Remote_Procedure_Calling.Reraise,
    arg_schema = unpackTuple3 (#slot_unpacker env, #slot_unpacker env, unpack_definition),
-   ret_schema = TAT_Framework.pack_answer (packTuple3 (packList packString, packList packString, pack_monos)),
-                                              (*the parameters run, the notice's variables, the record*)
+   ret_schema = TAT_Framework.pack_answer
+     (packTuple4 (packList packString, packList packString, pack_monos, packList (packOption packString))),
+         (*the parameters run, the notice's variables, the record, each constant's subscript syntax*)
    function = fn (input, result, definition) =>
      TAT_Common_Nodes.operation' result (fn () => run definition (#get input ())),
    timeout = NONE}))

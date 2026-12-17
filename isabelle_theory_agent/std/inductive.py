@@ -1,7 +1,9 @@
 """`Inductive`, the node class of the plugin `Isabelle_Std` for predicates
 defined by rules (node_classes/INDUCTIVE.md): `inductive`, the least
 predicates satisfying the rules, or `coinductive`, the greatest consistent
-with them; the `for` clause decided by the evaluation and recorded as
+with them; each rule a name and a `Statement`, the premises of the form
+`{structure, concept}` that begin every rule making the command's bracket;
+the `for` clause decided by the evaluation and recorded as
 `fixed_parameters`; the monotonicity facts a rule needs beyond Isabelle's
 own set supplied by the evaluation and recorded as `monos` — a function's
 definition equation, or a lemma, a proof obligation proved by one AoA call
@@ -9,9 +11,10 @@ under the task of this module and replayed by the proof check."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from typing import Annotated, Any, Literal, NotRequired, TypedDict
+from typing import Annotated, Any, Literal, TypedDict
 
 from Isabelle_RPC_Host.unicode import IsaTerm
 from IsaMini.AoA.model import Role_Major
@@ -23,10 +26,13 @@ from ..jobs import Failed, Succeeded
 from ..model import INDENT, NON_EMPTY, READY_CLEAN, RECALL, Leaf, Ready, Theory, emit_lines, status_of_errors
 from ..plugin import TAT_node
 from .common import (
-    CONSTANT_DEFS, MIXFIX_DEFS, TERM_DESCRIPTION, Proof_Check, Proof_Job, Variable_With_Syntax,
-    VariableWithSyntax_RawAST, With_Proof_Obligations, check_identifier, check_not_bound_twice, constants_of,
-    constructions_from_wire, english_cartouche, fixes_text, normalised, proof_wire, text_line, unverified)
-from .statement import VARIABLE_DEFS, Variable, Variable_RawAST, check_variables, variables_of
+    CONSTANT_DEFS, MIXFIX_DEFS, Defining_Constants, Proof_Check, Proof_Job, Variable_With_Syntax,
+    VariableWithSyntax_RawAST, check_identifier, check_not_bound_twice, constants_of, constructions_from_wire,
+    english_cartouche, fixes_text, normalised, proof_wire, text_line, unverified)
+from .concept import Concept
+from .statement import (
+    STATEMENT_DEFS, Any_Premise, Statement, Statement_RawAST, Structure_Premise, Variable, check_statement,
+    statement_of)
 from .theorem import long_form
 
 KINDS = ("inductive", "coinductive")
@@ -34,10 +40,7 @@ KINDS = ("inductive", "coinductive")
 
 class InductiveRule_RawAST(TypedDict):
     name: str
-    english: str
-    for_any: NotRequired[list[Variable_RawAST]]
-    premises: NotRequired[list[str]]
-    conclusion: str
+    statement: Statement_RawAST
 
 
 class Inductive_RawAST(TypedDict):
@@ -49,29 +52,43 @@ class Inductive_RawAST(TypedDict):
 
 @dataclass(frozen=True)
 class Inductive_Rule:
-    """A rule as the node holds it (§1): every piece of Isabelle text an
-    `IsaTerm`, normalised by its reader."""
+    """A rule as the node holds it (§1): its name, and its statement, the
+    premises of which have no names."""
     name: IsaTerm
-    english: str
-    for_any: tuple[Variable, ...]
-    premises: tuple[IsaTerm, ...]
-    conclusion: IsaTerm
+    statement: Statement
 
     def image(self) -> dict[str, Any]:
         """The store's row, the construct's shape in the `unicode` spelling."""
-        return {"name": self.name.unicode, "english": self.english, "for_any": [v.image() for v in self.for_any],
-                "premises": [p.unicode for p in self.premises], "conclusion": self.conclusion.unicode}
+        return {"name": self.name.unicode, "statement": self.statement.image()}
 
     @classmethod
-    def of_image(cls, image: InductiveRule_RawAST) -> Inductive_Rule:
-        """The reader of a rule, the construct's or a stored image's: its
-        Isabelle texts normalised, `for_any` by `variables_of`, a list left
-        out empty; `english` as given, which `gen` normalises for a
-        construct.  Judges nothing."""
-        def term(text: str) -> IsaTerm:
-            return IsaTerm.from_agent(normalised(text))
-        return cls(term(image["name"]), image["english"], variables_of(image.get("for_any", [])),
-                   tuple(term(p) for p in image.get("premises", [])), term(image["conclusion"]))
+    def of_image(cls, image: dict[str, Any]) -> Inductive_Rule:
+        return cls(IsaTerm.from_agent(image["name"]), Statement.of_image(image["statement"]))
+
+
+def rule_of(raw: InductiveRule_RawAST) -> Inductive_Rule:
+    """The construct's rule as the node holds it (§2): its name normalised,
+    its statement by `statement_of`, the names of its premises dropped.
+    Judges nothing."""
+    statement = statement_of(raw["statement"])
+    return Inductive_Rule(IsaTerm.from_agent(normalised(raw["name"])),
+                          replace(statement, premises=tuple(replace(p, name=None) for p in statement.premises)))
+
+
+class Rules_Begin_Differently(InvalidField):
+    """§4's refusal of the rules, by their indices, whose `premises` do not
+    begin with `first`, the node's structure premises: one sentence for
+    them all."""
+
+    def __init__(self, rules: Sequence[int], first: Sequence[Structure_Premise]):
+        self.fields = [f"inductive_rules[{i}].statement.premises" for i in rules]
+        written = " ".join(f"`{json.dumps(p.image(), ensure_ascii=False)}`" for p in first)
+        super().__init__(self.fields[0], f"must begin with {written}: every rule must begin its premises with the same"
+                                         " `{structure, concept}` premises in the same order")
+
+    def _cause(self) -> str:
+        return (f"The field{'' if len(self.fields) == 1 else 's'} {series([f'`{f}`' for f in self.fields], 'and')}"
+                f" {self.reason}.")
 
 
 def notice(variables: Sequence[IsaTerm], constants: Sequence[IsaTerm]) -> str:
@@ -139,10 +156,12 @@ class Monos:
     equations: tuple[IsaTerm, ...]
     lemmas: tuple[Mono_Lemma, ...]
 
-    def facts(self) -> list[IsaTerm]:
-        """The fact names for the command's `monos`, in record order, the
-        equations first."""
-        return [*self.equations, *(lemma.name for lemma in self.lemmas)]
+    def facts(self, write: Callable[[str | IsaTerm], str], in_concept: bool) -> list[str]:
+        """The facts as the command's `monos` clause cites them (§5), each
+        name through `write`, in record order, the equations first; inside a
+        `Concept` a lemma in its local form, by the attribute `of_concept`."""
+        local = "[of_concept]" if in_concept else ""
+        return [*map(write, self.equations), *(write(lemma.name) + local for lemma in self.lemmas)]
 
     def lemma_stating(self, goal: str) -> Mono_Lemma | None:
         return next((lemma for lemma in self.lemmas if lemma.goal() == goal), None)
@@ -255,46 +274,34 @@ class Inductive_Proof_Check(Proof_Check):
 
 
 @TAT_node
-class Inductive(With_Proof_Obligations, Leaf):
+class Inductive(Defining_Constants, Leaf):
     construct_schema = {
         "type": "object",
         "description": "inductive/coinductive predicate definition: defining the predicate as the least one that"
                        " satisfies the provided inductive rules, or the greatest one consistent with the provided"
                        " coinductive rules. Example: inductive star :: \"('a ⇒ 'a ⇒ bool) ⇒ 'a ⇒ 'a ⇒ bool\" where"
-                       " refl: \"star r x x\" | step: \"star r x z\" if \"r x y\" \"star r y z\"",
+                       " refl: \"star r x x\" for r x | step: \"star r x z\" if \"r x y\" \"star r y z\" for r x y z",
         "properties": {
             "kind": {"type": "string", "enum": list(KINDS)},
             "english": {"type": "string", "description": "what is defined, in English"},
             "constants": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/Constant"},
                           "description": "the predicates defined; several for mutually inductive predicates"},
-            "inductive_rules": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/InductiveRule"},
-                                "description": "the inductive/coinductive rules. An optimization: when an argument of"
-                                               " the predicates is unchanged throughout the rules, such as the `r` in"
-                                               " `star r x y`, make it the first argument and give it the same"
-                                               " variable name in every rule."},
+            "inductive_rules": {"type": "array", "minItems": 1,
+                                "items": {"type": "object",
+                                          "properties": {
+                                              "name": {"type": "string",
+                                                       "description": "the rule's name. Example: step"},
+                                              "statement": {"$ref": "#/$defs/Statement"}},
+                                          "required": ["name", "statement"], "additionalProperties": False},
+                                "description": "Example: the above \"step\". If a rule has `{structure, concept}`"
+                                               " premises, every rule must begin its premises with the same ones in the"
+                                               " same order. An optimization: when an argument of the predicates is"
+                                               " unchanged throughout the rules, such as the `r` in `star r x y`, make"
+                                               " it the first argument under the same name in every rule."},
         },
         "required": ["kind", "english", "constants", "inductive_rules"],
         "additionalProperties": False,
-        "$defs": {
-            "InductiveRule": {
-                "type": "object",
-                "properties": {
-                    "name": {"type": "string",
-                             "description": "the rule's name. Example: refl, which a later proof cites as star.refl"},
-                    "english": {"type": "string", "description": "the rule in English"},
-                    "for_any": {"type": "array", "items": {"$ref": "#/$defs/Variable"},
-                                "description": "universally quantified variables to fix"},
-                    "premises": {"type": "array", "items": {"type": "string", "description": TERM_DESCRIPTION},
-                                 "description": "premises to assume"},
-                    "conclusion": {"type": "string",
-                                   "description": "an Isabelle/HOL term, which must be an application of one of the"
-                                                  " predicates. Example: star r x z"},
-                },
-                "required": ["name", "english", "conclusion"],
-                "additionalProperties": False,
-            },
-            **CONSTANT_DEFS, **VARIABLE_DEFS, **MIXFIX_DEFS,
-        },
+        "$defs": {**CONSTANT_DEFS, **STATEMENT_DEFS, **MIXFIX_DEFS},
     }
     argument_schema = Inductive_RawAST
     construction_job_class = Inductive_Proof_Job
@@ -310,10 +317,12 @@ class Inductive(With_Proof_Obligations, Leaf):
     monos: Monos | None                     # recorded with them (§1, §6); carried with the outcome by an amend
     failed_obligation: str | None           # recorded by the construction (§7): the goal of the lemma its last run
                                             # did not prove
+    subscript_syntaxes: tuple[IsaTerm | None, ...] | None    # recorded by every evaluation that goes through (§6)
 
     def __init__(self, parent, state, english: str, constants: tuple[Variable_With_Syntax, ...],
                  inductive_rules: tuple[Inductive_Rule, ...], fixed_parameters: tuple[IsaTerm, ...] | None = None,
-                 monos: Monos | None = None, failed_obligation: str | None = None):
+                 monos: Monos | None = None, failed_obligation: str | None = None,
+                 subscript_syntaxes: tuple[IsaTerm | None, ...] | None = None):
         super().__init__(parent, state)
         self.english = english
         self.constants = constants
@@ -322,17 +331,18 @@ class Inductive(With_Proof_Obligations, Leaf):
         self.fixed_parameters = fixed_parameters
         self.monos = monos
         self.failed_obligation = failed_obligation
+        self.subscript_syntaxes = subscript_syntaxes
 
     @classmethod
     async def gen(cls, config, raw: Inductive_RawAST):
         """§4: the constants by `constants_of`, each name against the id
         grammar; the texts read normalised.  An amend's node has
-        `fixed_parameters` None; `monos` and `failed_obligation` come from
+        `fixed_parameters` and `subscript_syntaxes` None; `monos` and
+        `failed_obligation` come from
         the replaced node exactly when the commit carries its outcome
         (§7), the two answering one question."""
         node = cls(config.parent, config.state, normalised(raw["english"]), constants_of(raw["constants"]),
-                   tuple(replace(Inductive_Rule.of_image(r), english=normalised(r["english"]))
-                         for r in raw["inductive_rules"]))
+                   tuple(rule_of(r) for r in raw["inductive_rules"]))
         old = config.replaces()
         if isinstance(old, Inductive) and node._carries_job_from(old):
             node.monos, node.failed_obligation = old.monos, old.failed_obligation
@@ -341,7 +351,8 @@ class Inductive(With_Proof_Obligations, Leaf):
     def check_fields(self):
         """§4's field check, in its order: no two constants the same; no
         constant's type blank; each rule's name an identifier, no two the
-        same; each rule's `for_any`."""
+        same; each rule's statement; every rule's premises beginning with
+        the node's structure premises."""
         for i, c in enumerate(self.constants):
             check_not_bound_twice(c.name, f"constants[{i}].name", [x.name for x in self.constants[:i]])
         for i, c in enumerate(self.constants):
@@ -351,7 +362,18 @@ class Inductive(With_Proof_Obligations, Leaf):
             check_identifier(r.name, f"inductive_rules[{i}].name", [x.name for x in self.inductive_rules[:i]],
                              in_term=False)
         for i, r in enumerate(self.inductive_rules):
-            check_variables(r.for_any, f"inductive_rules[{i}]")
+            check_statement(r.statement, f"inductive_rules[{i}].statement")
+        first = self.structure_premises()
+        others = [i for i, r in enumerate(self.inductive_rules) if r.statement.premises[:len(first)] != first]
+        if others:
+            raise Rules_Begin_Differently(others, first)
+
+    def structure_premises(self) -> tuple[Structure_Premise, ...]:
+        """The premises of the form `{structure, concept}` every rule begins
+        with (§4), the structures of the command's bracket: the longest of
+        the rules' own lists, the first rule's among equals — a rule's list
+        its premises of the form, each once, in order."""
+        return max((tuple(dict.fromkeys(r.statement.structure_premises())) for r in self.inductive_rules), key=len)
 
     # --- the store (§1): the authored fields in the `unicode` spelling, and the recorded ones; every row read with
     #     `get`, so that a missing one is refused at start
@@ -364,15 +386,19 @@ class Inductive(With_Proof_Obligations, Leaf):
                  [p.unicode for p in self.fixed_parameters] if self.fixed_parameters is not None else None)
         rows.put("monos", self.monos.image() if self.monos is not None else None)
         rows.put("failed_obligation", self.failed_obligation)
+        rows.put("subscript_syntaxes", [s.unicode if s is not None else None for s in self.subscript_syntaxes]
+                 if self.subscript_syntaxes is not None else None)
 
     @classmethod
     def from_store(cls, config, rows):
-        fixed, monos = rows.get("fixed_parameters"), rows.get("monos")
+        fixed, monos, syntaxes = rows.get("fixed_parameters"), rows.get("monos"), rows.get("subscript_syntaxes")
         return cls(config.parent, config.state, rows.get("english"),
                    tuple(Variable_With_Syntax.of_image(c) for c in rows.get("constants")),
                    tuple(Inductive_Rule.of_image(r) for r in rows.get("inductive_rules")),
                    tuple(IsaTerm.from_agent(p) for p in fixed) if fixed is not None else None,
-                   Monos.of_image(monos) if monos is not None else None, rows.get("failed_obligation"))
+                   Monos.of_image(monos) if monos is not None else None, rows.get("failed_obligation"),
+                   tuple(IsaTerm.from_agent(s) if s is not None else None for s in syntaxes)
+                   if syntaxes is not None else None)
 
     # --- the obligations (§7)
 
@@ -408,12 +434,15 @@ class Inductive(With_Proof_Obligations, Leaf):
     # --- the evaluation (§6)
 
     def goal_structure(self) -> Any:
-        """§4: the constants as `Variable_With_Syntax`'s wire and each rule's
-        conclusion, premises and `for_any`, each `IsaTerm` as its `ascii`:
-        what decides the lemmas; not the rules' names, which no proof of a
-        lemma can cite."""
+        """§4: the constants as `Variable_With_Syntax`'s wire; the structure
+        premises, each its structure and its concept; each rule's
+        conclusion, its premises' propositions and its `for_any` — each
+        `IsaTerm` as its `ascii`: what decides the lemmas; not the rules'
+        names, which no proof of a lemma can cite."""
         return ([c.wire() for c in self.constants],
-                [(r.conclusion.ascii, [p.ascii for p in r.premises], [v.wire() for v in r.for_any])
+                [(p.structure.ascii, p.concept.ascii) for p in self.structure_premises()],
+                [(r.statement.conclusion.ascii, [p.proposition().ascii for p in r.statement.premises],
+                  [v.wire() for v in r.statement.for_any])
                  for r in self.inductive_rules])
 
     def message(self) -> Any:
@@ -427,17 +456,18 @@ class Inductive(With_Proof_Obligations, Leaf):
     async def _eval_opr(self):
         """The callback with the input slot, the resulting slot and
         `message()` (§6): the messages make the node an obstacle, the
-        records untouched; none records the parameters run and `monos`, and
-        the status is `Ready` with the notice when there are variables for
-        it."""
+        records untouched; none records the parameters run, `monos` and the
+        constants' subscript syntaxes, and the status is `Ready` with the
+        notice when there are variables for it."""
         messages, what = await isabelle_driver.call(
             self.forest().conversation, "TAT.Inductive.evaluate",
             (self.state.to_msgpack(), self.resulting_state().to_msgpack(), self.message()))
         if messages:
             return status_of_errors(messages)
-        parameters, variables, monos = what
+        parameters, variables, monos, syntaxes = what
         self.fixed_parameters = tuple(IsaTerm.from_isabelle(p) for p in parameters)
         self.monos = Monos.of_wire(monos)
+        self.subscript_syntaxes = tuple(IsaTerm.from_isabelle(s) if s is not None else None for s in syntaxes)
         if not variables:
             return READY_CLEAN
         return Ready((IsaTerm.from_agent(notice([IsaTerm.from_isabelle(v) for v in variables],
@@ -445,60 +475,59 @@ class Inductive(With_Proof_Obligations, Leaf):
 
     # --- what it prints (§8) and emission (§5)
 
-    def _fixed(self) -> tuple[IsaTerm, ...]:
-        return self.fixed_parameters or ()
-
-    def _for_any_less_fixed(self, rule: Inductive_Rule) -> list[Variable_With_Syntax]:
-        """The rule's `for_any` less the fixed parameters, as `fixes_text`
-        takes them."""
-        fixed = self._fixed()
-        return [Variable_With_Syntax(v.name, v.type, None) for v in rule.for_any if v.name not in fixed]
-
-    def _predicates_text(self, write: Callable[[str | IsaTerm], str],
-                         type_of: Callable[[IsaTerm], IsaTerm | None]) -> str:
-        """The constants as `fixes_text` writes them, then `for` and the fixed
-        parameters, each with `type_of`'s type, when there are any."""
-        parameters = [Variable_With_Syntax(p, type_of(p), None) for p in self._fixed()]
-        return " ".join(filter(None, (fixes_text(self.constants, write),
-                                      "for " + fixes_text(parameters, write) if parameters else "")))
-
-    def _rule_text(self, rule: Inductive_Rule, write: Callable[[str | IsaTerm], str], joiner: str) -> str:
+    def _rule_text(self, rule: Inductive_Rule, variables: Sequence[Variable], write: Callable[[str | IsaTerm], str],
+                   premise: Callable[[Any_Premise], str], joiner: str) -> str:
         """A rule's line: its name, the conclusion, `if` and the premises,
-        `for` and its `for_any` less the fixed parameters, each when there
+        each as `premise` writes it, `for` and `variables`, each when there
         are any."""
-        remaining = self._for_any_less_fixed(rule)
+        premises = rule.statement.premises
+        fixes = [Variable_With_Syntax(v.name, v.type, None) for v in variables]
         return " ".join(filter(None, (
-            f"{write(rule.name)}: {write(rule.conclusion)}",
-            "if " + joiner.join(write(p) for p in rule.premises) if rule.premises else "",
-            "for " + fixes_text(remaining, write) if remaining else "")))
+            f"{write(rule.name)}: {write(rule.statement.conclusion)}",
+            "if " + joiner.join(premise(p) for p in premises) if premises else "",
+            "for " + fixes_text(fixes, write) if fixes else "")))
+
+    def shows_every_field(self, mode, depth):
+        """Under `recall` at depth 0 alone (§8): deeper the `english` texts
+        are left out."""
+        return super().shows_every_field(mode, depth) and depth == 0
 
     def print_fields(self, indent, out, mode, depth):
-        """Under `Recall` alone (§8): at depths 0 to 2 the constants with the
-        fixed parameters' names and the rules, one level deeper; at 0 also
-        each rule's `english`, one level deeper still, and `english`; the
-        stored text bare."""
-        if mode is RECALL and depth <= 2:
-            write = IsaTerm.to_unicode
-            out.write(INDENT * (indent + 1) + self._predicates_text(write, lambda _: None) + "\n")
+        """§8: the constants with their subscript syntaxes, one level
+        deeper; under `Recall` the rules, each with its whole `for_any`;
+        `english`, at a quickview's focus and at depth 0, where each rule's
+        `english` stands one level deeper than its rule; nothing below depth
+        2.  The stored text bare, a premise of the form `{structure,
+        concept}` with its mark."""
+        if mode is RECALL and depth > 2:
+            return False
+        out.write(INDENT * (indent + 1) + self.constants_recall() + "\n")
+        if mode is RECALL:
+            def premise(p: Any_Premise) -> str:
+                return p.marked() if isinstance(p, Structure_Premise) else p.term.unicode
             for r in self.inductive_rules:
-                out.write(INDENT * (indent + 1) + self._rule_text(r, write, " and ") + "\n")
+                out.write(INDENT * (indent + 1)
+                          + self._rule_text(r, r.statement.for_any, IsaTerm.to_unicode, premise, " and ") + "\n")
                 if depth == 0:
-                    out.write(INDENT * (indent + 2) + r.english + "\n")
-        if mode is RECALL and depth == 0:
+                    out.write(INDENT * (indent + 2) + r.statement.english + "\n")
+        if mode is not RECALL or depth == 0:
             out.write(INDENT * indent + self.english + "\n")
         return False
 
     def _first_type(self, name: IsaTerm) -> IsaTerm | None:
         """The first type a rule's `for_any` gives the variable, or none."""
-        return next((v.type for r in self.inductive_rules for v in r.for_any if v.name == name and v.type is not None),
-                    None)
+        return next((v.type for r in self.inductive_rules for v in r.statement.for_any
+                     if v.name == name and v.type is not None), None)
 
     def emit(self, indent, out):
         """§5: the `text` line; each lemma in `Theorem`'s long form with
         `proof_text()`; the command, the fixed parameters after `for` each
-        with its first type, each rule with its `english` as a formal
-        comment under it, then the `monos` line when there are facts; every
-        piece of Isabelle text through the theory's `print_name`."""
+        with its first type, the bracket on its own line when there are
+        structure premises, each rule, its `for_any` less the fixed
+        parameters, with its `english` as a formal comment under it, then
+        the `monos` line when there are facts, inside a `Concept` a lemma in
+        its local form; every piece of Isabelle text through the theory's
+        `print_name`."""
         assert self.fixed_parameters is not None     # a node written is one an evaluation recorded (`can_emit`)
         assert self.monos is not None
         names = [c.name.unicode for c in self.constants]     # in the id grammar: one spelling
@@ -507,11 +536,18 @@ class Inductive(With_Proof_Obligations, Leaf):
         for lemma in self.monos.lemmas:
             emit_lines(indent, out, long_form("lemma", lemma.name, lemma.variables, (), lemma.statement,
                                               self.proof_text(), write))
-        lines = [f"{self.kind} {self._predicates_text(write, self._first_type)} where"]
+        parameters = [Variable_With_Syntax(p, self._first_type(p), None) for p in self.fixed_parameters]
+        lines = [" ".join([self.kind, fixes_text(self.constants, write),
+                           *(["for " + fixes_text(parameters, write)] if parameters else []), "where"])]
+        if structures := self.structure_premises():
+            lines.append("  (structure " + " and ".join(f"{write(p.structure)} :: {write(p.concept)}"
+                                                        for p in structures) + ")")
         for i, r in enumerate(self.inductive_rules):
-            lines.append(("  " if i == 0 else "| ") + self._rule_text(r, write, " "))
-            lines.append(f"    ―{english_cartouche(r.english)}")
-        if facts := self.monos.facts():
-            lines.append("monos " + " ".join(write(f) for f in facts))
+            remaining = [v for v in r.statement.for_any if v.name not in self.fixed_parameters]
+            lines.append(("  " if i == 0 else "| ")
+                         + self._rule_text(r, remaining, write, lambda p: write(p.proposition()), " "))
+            lines.append(f"    ―{english_cartouche(r.statement.english)}")
+        if facts := self.monos.facts(write, self.nearest(Concept) is not None):
+            lines.append("monos " + " ".join(facts))
         emit_lines(indent, out, "\n".join(lines))
         return indent

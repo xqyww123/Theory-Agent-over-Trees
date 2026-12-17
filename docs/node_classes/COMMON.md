@@ -890,35 +890,47 @@ cannot be read: `{"structure": "G", "concept": ...}`, `{"structure":
 - The object is made by the JSON encoder, a quote or a backslash of the
   text escaped; the operator of the third sentence is always `*`.
 
-The constants a node defined, which the notices of `Concept`
-(CONCEPT.md §6), `Inductive` (INDUCTIVE.md §6) and `Define` list:
-`defined_constants(constants)` of `common.py` writes, from each
-constant's name, its type and its annotation or none, `Defined
-constant:` over one and `Defined constants:` over several, then one
-line each, indented two spaces, unbroken and without markup — the name,
-` :: `, the type in quotes, and the annotation where there is one —,
-and nothing for no constant, as for a concept that defines none:
+The **subscript syntax** of a constant that a command defined in a
+concept's block and that takes the block's structure `𝒮` as its
+argument: how the constant is written with the structure, its symbol or
+its name with the subscript, `≼⇘𝒮⇙` or `gen⇘𝒮⇙`. Any other constant has
+none. The base `Defining_Constants` of `common.py`, a
+`With_Proof_Obligations`, which `Inductive` derives from, keeps them as
+`subscript_syntaxes`, one per constant or none, recorded by every
+evaluation that goes through, and shows them while the definition
+stands, its operation `Ready`, in one of two places:
 
-```
-Defined constants:
-  ordered_group.group :: "'a ordered_group ⇒ 'a group"
-  ordered_group.ord :: "'a ordered_group ⇒ 'a order" ("ord⇘𝒮⇙")
-```
+- in the constants' line, `constants_recall()`, after the type, beside
+  the mixfix annotation where the agent gave one; the line is otherwise
+  `fixes_text`'s on the stored text:
 
-For a constant that a command other than `concept` defined, one ML
-function, shared by `Inductive` and `Define`, answers the three from the
-resulting state. Outside a concept's block: the name and the mixfix
-annotation the agent wrote, and the type of the definition. In a
-concept's block, all from the concept's own table in the resulting
-theory, `Concept_Notation.own_entries`, where the block's definition
-entered them: the entry under the constant's short name holds the
-constant as the block writes it, whose head gives the full name and the
-type, printed as `Concept_Package.pretty_constant` prints them, and
-which mentions `𝒮` exactly when the constant takes the structure. The
-annotation is the constant's symbol where another entry of the table
-holds the same term under a symbol, as `Concept_Notation.key_annotation`
-writes it, and otherwise its short name in quotes; with the subscript
-`⇘𝒮⇙` exactly when the term mentions `𝒮`. Designed, not measured.
+  ```
+  gen :: 'a set ⇒ 'a ⇒ bool (subscript syntax "gen⇘𝒮⇙")
+  dvd :: 'a ⇒ 'a ⇒ bool (infix "≼" 50, subscript syntax "≼⇘𝒮⇙")
+  even :: 'a ⇒ bool (subscript syntax "even⇘𝒮⇙") and odd :: 'a ⇒ bool (subscript syntax "odd⇘𝒮⇙")
+  ```
+
+- at the end of the mark, in a quickview, focus or not, where the
+  constants' line is not about to be written under it
+  (`_shows_fields`, PRINT.md §4), and never in the briefing:
+
+  ```
+  valid definition, subscript syntax "≼⇘𝒮⇙"
+  valid definition, subscript syntax "even⇘𝒮⇙" and "odd⇘𝒮⇙"
+  ```
+
+The mark tells them once for each agent until its context is replaced or
+the node is amended: a key of the class's in the seen set (PRINT.md §4) holds the text, so a
+changed one is told again, and either place sets it.
+
+The ML half is `TAT_Subscript_Syntax.of_state`
+(`Isabelle_Std/ML/TAT_Subscript_Syntax.ML`), from the constants' names
+and the state after the command. It reads the concept's own table,
+`Concept_Notation.own_entries`, where the block's definition entered the
+constant under its name, and under its symbol when it has one, as a
+term over `𝒮`: the constant applied to `𝒮`, or the constant alone, which
+has no subscript syntax. `Concept_Notation.key_text` writes the symbol,
+or the name where there is none, with the subscript.
 
 `CONSTANT_DEFS` — a constant a class defines, with its type and an
 optional mixfix annotation (DEFINE.md §2, INDUCTIVE.md §2,

@@ -3,7 +3,8 @@
 whose commands open proof obligations, and under it `Proof_Obligation`,
 the base of those whose one command opens one goal — a `Leaf`'s one
 operation, or a block's beginning through `Beginning_Proof_Obligation`
-— with its two job classes (§3); the
+— with its two job classes (§3); `Defining_Constants`, the base of a class
+whose command defines constants, which shows their subscript syntax (§4); the
 shared `$defs` with their readers and writers, the type parameter's
 checks, and the checks of a name (§4, §5); the package's compile hook for AoA's proof
 stores (§3; COMPILATION.md §5); `Type_Definition`, the marker of the
@@ -29,10 +30,10 @@ from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode, is_identifier, 
 
 from .. import isabelle_driver, jobs
 from ..compile import identity, paths
-from ..exceptions import ID_NAME_TEXT, Id_Name_Grammar, InvalidField, InvalidName, TAT_InternalError
+from ..exceptions import ID_NAME_TEXT, Id_Name_Grammar, InvalidField, InvalidName, TAT_InternalError, series
 from ..jobs import PASSED, RUNNING, Failed, Succeeded, with_message
 from ..model import (
-    CannotEvaluate, Forest, Isar_State_Slot, JSON_Schema, Node, NonLeaf_Node, Ready, StdBlock, emit_lines,
+    BRIEFING, CannotEvaluate, Forest, Isar_State_Slot, JSON_Schema, Node, NonLeaf_Node, Ready, StdBlock, emit_lines,
     status_of_errors, string_token)
 from ..plugin import TAT_compile_hook, TAT_import
 from ..prose import latex_of
@@ -72,8 +73,7 @@ def text_line(english: str, lead: tuple[str, Sequence[str]] | None = None) -> st
     return f"text {english_cartouche(english, lead)}"
 
 
-# The term's description, `STATEMENT_DEFS`' and `Inductive`'s, and the type's, `Variable`'s (§4; THEOREM.md §3 their
-# home)
+# The term's description, `STATEMENT_DEFS`', and the type's, `Variable`'s (§4; THEOREM.md §3 their home)
 TERM_DESCRIPTION = "Isabelle/HOL term with literal numbers annotated with types"
 TYPE_DESCRIPTION = 'An Isabelle/HOL type. Leave empty ("") if unsure'
 
@@ -597,10 +597,32 @@ def fixes_text(variables: Sequence[Variable_With_Syntax], write: Callable[[str |
     after `::` and its annotation by `mixfix_text`; the name and the type
     through `write` — `f :: "'a ⇒ 'a ⇒ 'a" (infixl "⊗" 70)` with
     `print_name`."""
-    return " and ".join(" ".join(filter(None, (
-        write(v.name), f":: {write(v.type)}" if v.type is not None else "",
-        mixfix_text(v.syntax) if v.syntax is not None else "")))
-        for v in variables)
+    return " and ".join(_fix_text(v, write, mixfix_text(v.syntax) if v.syntax is not None else "") for v in variables)
+
+
+def _fix_text(v: Variable_With_Syntax, write: Callable[[str | IsaTerm], str], annotation: str) -> str:
+    return " ".join(filter(None, (write(v.name), f":: {write(v.type)}" if v.type is not None else "", annotation)))
+
+
+# --- the subscript syntax of the constants a concept's block defines (§4)
+
+def subscript_syntax_text(syntaxes: Sequence[IsaTerm]) -> str:
+    """`subscript syntax "p⇘𝒮⇙"`, of several constants `subscript syntax
+    "even⇘𝒮⇙" and "odd⇘𝒮⇙"` (§4)."""
+    return "subscript syntax " + series([string_token(s.unicode) for s in syntaxes], "and")
+
+
+def constants_recall_text(constants: Sequence[Variable_With_Syntax], syntaxes: Sequence[IsaTerm | None]) -> str:
+    """The constants as the agent reads them (§4): `fixes_text` on the stored
+    text, each constant's subscript syntax after its type, beside the
+    annotation where the agent gave one — `gen :: 'a ⇒ 'a ⇒ 'a (infixl "⊗"
+    70, subscript syntax "⊗⇘𝒮⇙")`."""
+    def annotation(v: Variable_With_Syntax, syntax: IsaTerm | None) -> str:
+        parts = [*([mixfix_text(v.syntax)[1:-1]] if v.syntax is not None else []),
+                 *([subscript_syntax_text([syntax])] if syntax is not None else [])]
+        return f"({', '.join(parts)})" if parts else ""
+    return " and ".join(_fix_text(v, IsaTerm.to_unicode, annotation(v, s))
+                        for v, s in zip(constants, syntaxes, strict=True))
 
 
 # --- the Rep and the Abs function names of a type (§4): the reader, the check, the defaults and the `morphisms`
@@ -939,6 +961,53 @@ class With_Proof_Obligations(Node):
         the proof stands, `sorry` otherwise; a build finds the proof in the
         theory's proof store."""
         return "by aoa" if proven(self) else "sorry"
+
+
+class Defining_Constants(With_Proof_Obligations):
+    """The base of a class whose command defines constants, `Inductive`'s
+    (§4): the subscript syntaxes its evaluation records, one per constant,
+    None for a constant that has none, shown in the constants' line where
+    the class writes it (`constants_recall`) and otherwise in the mark."""
+
+    constants: tuple[Variable_With_Syntax, ...]
+    subscript_syntaxes: tuple[IsaTerm | None, ...] | None    # recorded by every evaluation that goes through; stored
+
+    def standing_syntaxes(self) -> tuple[IsaTerm | None, ...]:
+        """The recorded syntaxes while the definition stands, its operation
+        `Ready`; none otherwise."""
+        if self.subscript_syntaxes is not None and isinstance(self.job_operation_status(), Ready):
+            return self.subscript_syntaxes
+        return (None,) * len(self.constants)
+
+    def _syntaxes_to_tell(self) -> tuple[str, tuple[int, str]] | None:
+        """The mark's part on the syntaxes and its key in the seen set, which
+        holds the text, so that a changed one is told again (PRINT.md §4);
+        None where no constant has one."""
+        syntaxes = [s for s in self.standing_syntaxes() if s is not None]
+        if not syntaxes:
+            return None
+        text = subscript_syntax_text(syntaxes)
+        return text, (self.identity, text)
+
+    def constants_recall(self) -> str:
+        """The constants' line, under `recall` and at a quickview's focus; the
+        syntaxes are then seen."""
+        if (telling := self._syntaxes_to_tell()) is not None:
+            self.forest().agent.seen.add(telling[1])
+        return constants_recall_text(self.constants, self.standing_syntaxes())
+
+    def mark(self, mode, depth):
+        """The words of §3, then, in a quickview, the syntaxes the agent has
+        not seen, unless the constants' line under it tells them."""
+        mark = super().mark(mode, depth)
+        if mode is BRIEFING or self._shows_fields(mode) or (telling := self._syntaxes_to_tell()) is None:
+            return mark
+        text, key = telling
+        seen = self.forest().agent.seen
+        if key in seen:
+            return mark
+        seen.add(key)
+        return f"{mark}, {text}"
 
 
 class Proof_Obligation(With_Proof_Obligations):
