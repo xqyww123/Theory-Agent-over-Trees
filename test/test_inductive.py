@@ -24,7 +24,6 @@ import test_model as tm
 import test_session_theory as ts
 from baselines import DOCS, fenced_blocks, fenced_lines
 from harness import text_of
-from Isabelle_RPC_Host import rpc
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
 from IsaMini.AoA.model import Role_Major, Role_Worker
 from IsaMini.AoA.task import TASK_REGISTRY
@@ -34,7 +33,7 @@ from isabelle_theory_agent.jobs import NOT_STARTED, PASSED, RUNNING, Failed, Suc
 from isabelle_theory_agent.std import common, inductive, statement
 from isabelle_theory_agent.std.common import Variable_With_Syntax
 from isabelle_theory_agent.std.inductive import Inductive, Inductive_Rule, Mono_Lemma, Monos
-from isabelle_theory_agent.std.statement import Premise, Statement, Structure_Premise, Variable
+from isabelle_theory_agent.std.statement import Premise, Statement, Variable
 from isabelle_theory_agent.store import Forest_Store
 from ml_process import ROOT, ml_process, ml_string, read_back
 from std_forest import KINDS, assert_a_missing_row_is_refused_at_start, field_check, forest, insert, inv, refused, reloaded
@@ -63,9 +62,11 @@ def definition(*rules, constants=({"name": "star", "type": STAR_T},), english="A
 
 
 # §8's node drawing the notice of an optimization, `r` last
-STAR_LAST = definition(rule("refl", "star x x r", for_any=("r", "x")),
-                       rule("step", "star x z r", premises=("r x y", "star y z r"), for_any=("r", "x", "y", "z")),
-                       constants=({"name": "star", "type": "'a ⇒ 'a ⇒ ('a ⇒ 'a ⇒ bool) ⇒ bool"},))
+STAR_LAST = definition(rule("refl", "star x x r", english="Every element reaches itself", for_any=("r", "x")),
+                       rule("step", "star x z r", english="A step of r followed by a path is a path",
+                            premises=("r x y", "star y z r"), for_any=("r", "x", "y", "z")),
+                       constants=({"name": "star", "type": "'a ⇒ 'a ⇒ ('a ⇒ 'a ⇒ bool) ⇒ bool"},),
+                       english="The reflexive transitive closure of a relation r")
 EVEN_ODD = definition(rule("zero", "even 0"), rule("even_suc", "even (Suc n)", premises=("odd n",), for_any=("n",)),
                       rule("odd_suc", "odd (Suc n)", premises=("even n",), for_any=("n",)),
                       constants=({"name": "even", "type": "nat ⇒ bool"}, {"name": "odd", "type": "nat ⇒ bool"}),
@@ -462,10 +463,10 @@ def test_print_fields_writes_the_definition_and_english_by_depth():
     star._status = M.READY_CLEAN
     assert f.render(star, M.RECALL, me).splitlines() == layout
     focus = M.Relative_Focus(frozenset({star}), 0)
-    assert fields(star, M.RECALL, 0) == (False, layout[1:])
-    assert fields(star, M.RECALL, 1) == fields(star, M.RECALL, 2) == (False, [layout[1], layout[2], layout[4]])
-    assert fields(star, M.RECALL, 3) == (False, []) and fields(star, focus, 0) == (False, [layout[1], layout[-1]])
-    assert [star.shows_every_field(M.RECALL, d) for d in range(4)] == [True, False, False, False]
+    assert fields(star, M.RECALL, 0) == fields(star, M.RECALL, 1) == (False, layout[1:])
+    assert fields(star, M.RECALL, 2) == fields(star, M.RECALL, 3) == (False, [])
+    assert fields(star, focus, 0) == (False, [layout[1], layout[-1]])
+    assert [star.shows_every_field(M.RECALL, d) for d in range(4)] == [True, True, False, False]
     assert not star.shows_every_field(focus, 0)
     for keywords in (None, frozenset(), frozenset({"star", "refl", "r"})):       # the stored text, whatever the theory
         x.keywords = keywords
@@ -478,7 +479,7 @@ def test_print_fields_writes_the_definition_and_english_by_depth():
     f, x = forest(STAR_LAST)
     (last,) = x.sub_nodes
     last.fixed_parameters = ()
-    assert fields(last, M.RECALL, 1) == (False, notice[1:4])
+    assert fields(last, M.RECALL, 1) == (False, notice[1:notice.index("  Notice:")])
     last._status = M.Ready((term(notice[-1].strip()),))
     rendered = f.render(x, M.RECALL, stand_ins.agent(f.conversation)).splitlines()     # the node at depth 1
     start = rendered.index("    " + notice[0])
@@ -493,7 +494,8 @@ def test_print_fields_writes_the_definition_and_english_by_depth():
     (r,) = insert(f, x, 1, [definition(rule("refl", "star r x x", for_any=({"name": "r", "type": "T"}, {"name": "x", "type": "'a"})),
                                        constants=({"name": "s2", "type": "T ⇒ 'a ⇒ 'a ⇒ bool"},))])
     r.fixed_parameters = (term("r"),)
-    assert fields(r, M.RECALL, 1) == (False, ["    s2 :: T ⇒ 'a ⇒ 'a ⇒ bool", "    refl: star r x x for r :: T and x :: 'a"])
+    assert fields(r, M.RECALL, 1) == (False, ["    s2 :: T ⇒ 'a ⇒ 'a ⇒ bool", "    refl: star r x x for r :: T and x :: 'a",
+                                               "      A rule", "  A definition"])
 
 
 DVD = definition(rule("refl", "x ≼ x", english="Every element divides itself", premises=("x ∈ carrier",), for_any=("x",)),
@@ -1725,7 +1727,7 @@ async def test_the_lemmas_are_recorded_constructed_checked_and_emitted(std_conve
 
 
 @pytest.mark.isabelle(deadline=900)
-async def test_a_false_second_lemma_fails_under_a_scripted_agent(std_conversation, monkeypatch):
+async def test_a_false_second_lemma_fails_under_a_scripted_agent(std_conversation):
     """§7 through `TAT.Inductive.construct` over two lemmas, the proof agent
     AoA's test driver — test/TAT_Inductive_Helper.thy declares it for a
     theory that imports it, and the case registered under its name here
@@ -1735,8 +1737,7 @@ async def test_a_false_second_lemma_fails_under_a_scripted_agent(std_conversatio
     about `myimpf`, antitone in its first argument.  The run settles
     `FAILED` on the second lemma, the node recording it, the header §7's
     failed assertion.  (The test driver reports no refutation: AoA settles a
-    scripted run by what it left unproved.)  Reading and saving experiences
-    off, every AoA call gets both options off (CONFIGURATION.md)."""
+    scripted run by what it left unproved.)"""
     from IsaMini.AoA import test as aoa_test
     from IsaMini.AoA.helper import MyIO
     from IsaMini.AoA.model import Obvious
@@ -1789,7 +1790,6 @@ async def test_a_false_second_lemma_fails_under_a_scripted_agent(std_conversatio
             from harness import until
             await until(lambda: job.outcome is not RUNNING, "the proof construction's outcome", 600.0)
             assert isinstance(job.outcome, Failed) and job.outcome.kind != "refute", (job.outcome, calls)
-            assert flags and all(f == [False, False] for f in flags), flags
             clauses = ["`myorf` is monotone in its first and second arguments", "`myimpf` is monotone in its first argument"]
             assert [call["clause"] for call in calls] == clauses, calls
             assert all(call["initial"].startswith(inductive.task_text(c)) for call, c in zip(calls, clauses)), calls

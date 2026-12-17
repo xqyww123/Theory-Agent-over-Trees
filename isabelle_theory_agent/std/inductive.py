@@ -488,18 +488,16 @@ class Inductive(Defining_Constants, Leaf):
             "for " + fixes_text(fixes, write) if fixes else "")))
 
     def shows_every_field(self, mode, depth):
-        """Under `recall` at depth 0 alone (§8): deeper the `english` texts
-        are left out."""
-        return super().shows_every_field(mode, depth) and depth == 0
+        """Under `recall` at depths 0 and 1 (§8)."""
+        return mode is RECALL and depth <= 1
 
     def print_fields(self, indent, out, mode, depth):
         """§8: the constants with their subscript syntaxes, one level
-        deeper; under `Recall` the rules, each with its whole `for_any`;
-        `english`, at a quickview's focus and at depth 0, where each rule's
-        `english` stands one level deeper than its rule; nothing below depth
-        2.  The stored text bare, a premise of the form `{structure,
-        concept}` with its mark."""
-        if mode is RECALL and depth > 2:
+        deeper; under `Recall` the rules, each with its whole `for_any` and
+        its `english` one level deeper still; `english`; nothing under
+        `Recall` below depth 1.  The stored text bare, a premise of the form
+        `{structure, concept}` with its mark."""
+        if mode is RECALL and depth > 1:
             return False
         out.write(INDENT * (indent + 1) + self.constants_recall() + "\n")
         if mode is RECALL:
@@ -508,10 +506,8 @@ class Inductive(Defining_Constants, Leaf):
             for r in self.inductive_rules:
                 out.write(INDENT * (indent + 1)
                           + self._rule_text(r, r.statement.for_any, IsaTerm.to_unicode, premise, " and ") + "\n")
-                if depth == 0:
-                    out.write(INDENT * (indent + 2) + r.statement.english + "\n")
-        if mode is not RECALL or depth == 0:
-            out.write(INDENT * indent + self.english + "\n")
+                out.write(INDENT * (indent + 2) + r.statement.english + "\n")
+        out.write(INDENT * indent + self.english + "\n")
         return False
 
     def _first_type(self, name: IsaTerm) -> IsaTerm | None:

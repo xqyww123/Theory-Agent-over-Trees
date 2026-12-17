@@ -14,10 +14,11 @@ proof obligations. Revised 2026-12-15 with the shared `Statement`
 owner's rulings in the session "TAT inductive's structure"): a rule is a
 name and a `Statement`, the premises of the form `{structure, concept}`
 begin every rule alike and make the command's bracket; a variable no
-`for_any` declares is refused; the subscript syntax of a predicate that
-a concept's block defines is shown; reviewed and implemented the same
-day, its evaluation run only in a console of the concept tree until TAT
-runs there.
+`for_any` declares is refused; reviewed the same day. Revised the same
+day with the subscript syntax of a predicate that a concept's block
+defines (COMMON.md §4), and 2026-12-17 with what `recall` prints at
+depths 1 to 3 (PRINT.md §3). Implemented on 2026-12-17, its evaluation
+run only in a console of the concept tree until TAT runs there.
 
 An `Inductive` defines one or more predicates by rules: under the kind
 `inductive` as the least predicates that satisfy the rules, under
@@ -748,13 +749,11 @@ framework writes the evaluation's messages after it:
 | `Out_Focus` | not called |
 | `Briefing` | not called |
 | `Relative_Focus`, a focus | the constants, `english`; called only while the agent has seen neither the fields nor this print (PRINT.md §4) |
-| `Recall`, depth 0 | the constants, the rules each with its `english`, `english` |
-| `Recall`, depth 1 and 2 | the constants, the rules |
-| `Recall`, depth 3 | nothing |
+| `Recall`, depth 0 and 1 | the constants, the rules each with its `english`, `english` |
+| `Recall`, depth 2 and 3 | nothing |
 
-`shows_every_field` answers true under `Recall` at depth 0 alone: deeper
-the `english` texts an amend must resend are left out, and at a focus
-the rules.
+`shows_every_field` answers true under `Recall` at depths 0 and 1, false
+at a focus, which leaves out the rules, and at depths 2 and 3.
 
 The constants are one line, as COMMON.md §4 writes them with their
 subscript syntaxes; each rule one line: its name, `: `, the conclusion,
@@ -831,7 +830,10 @@ refused:
 - inductive_star (valid definition)
     star :: 'a ⇒ 'a ⇒ ('a ⇒ 'a ⇒ bool) ⇒ bool
     refl: star x x r for r and x
+      Every element reaches itself
     step: star x z r if r x y and star y z r for r and x and y and z
+      A step of r followed by a path is a path
+  The reflexive transitive closure of a relation r
   Notice:
     An optimization is possible: `r` is unchanged throughout the rules but is not the first argument of `star`; make it the first argument.
 ```

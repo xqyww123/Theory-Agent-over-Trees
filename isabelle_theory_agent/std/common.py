@@ -521,15 +521,20 @@ def mixfix_text(syntax: Mixfix) -> str:
     `("⟨_, _⟩")`, `("_ ! _" [100, 101] 100)` — a template's argument
     priorities in brackets and its result priority after them, each when
     given."""
+    return f"({_mixfix_body(syntax)})"
+
+
+def _mixfix_body(syntax: Mixfix) -> str:
+    """The annotation without its parentheses, Isabelle's `mixfix_body`."""
     if isinstance(syntax, Template):
         parts = [string_token(syntax.template.unicode)]
         if syntax.argument_priorities is not None:
             parts.append("[" + ", ".join(str(p) for p in syntax.argument_priorities) + "]")
         if syntax.priority is not None:
             parts.append(str(syntax.priority))
-        return "(" + " ".join(parts) + ")"
+        return " ".join(parts)
     form = "binder" if isinstance(syntax, Binder) else syntax.form
-    return f"({form} {string_token(syntax.symbol.unicode)} {syntax.priority})"
+    return f"{form} {string_token(syntax.symbol.unicode)} {syntax.priority}"
 
 
 def mixfix_wire(syntax: Mixfix | None) -> str | None:
@@ -618,7 +623,7 @@ def constants_recall_text(constants: Sequence[Variable_With_Syntax], syntaxes: S
     annotation where the agent gave one — `gen :: 'a ⇒ 'a ⇒ 'a (infixl "⊗"
     70, subscript syntax "⊗⇘𝒮⇙")`."""
     def annotation(v: Variable_With_Syntax, syntax: IsaTerm | None) -> str:
-        parts = [*([mixfix_text(v.syntax)[1:-1]] if v.syntax is not None else []),
+        parts = [*([_mixfix_body(v.syntax)] if v.syntax is not None else []),
                  *([subscript_syntax_text([syntax])] if syntax is not None else [])]
         return f"({', '.join(parts)})" if parts else ""
     return " and ".join(_fix_text(v, IsaTerm.to_unicode, annotation(v, s))

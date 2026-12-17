@@ -48,16 +48,18 @@ classes of Isabelle's standard commands (INDEX.md). What they share is
 this document's: where each class stands, with `Type_Definition`, the
 marker of the four type-defining classes (§1), the `english` field and
 its `text` line (§2), the base of the classes whose command opens a
-proof obligation (§3), the `$defs` several classes merge and the
+proof obligation (§3), the `$defs` several classes merge, the
 configuration option `typedef_overloaded`, which `TAT_Std.TAT_Std` sets
-for every theory of a forest (§4), the conventions their schemas and
+for every theory of a forest, and `Defining_Constants`, the base of the
+classes whose command defines constants, which shows their subscript
+syntax (§4), the conventions their schemas and
 sentences follow (§5), and `Lifting_Block`, the base of the blocks
 inside which a Lifting setup is open, with `Lifting_Closing` on it, the
 block whose ending closes the setup, its hook and its sentences (§6). Its Python half is
 `isabelle_theory_agent/std/common.py`, its ML halves
-`Isabelle_Std/ML/TAT_Proof_Obligation.ML` (§3), `TAT_Mixfix.ML` (§4),
-and `TAT_Lifting_Closing.ML` (§6). What a class makes of it is that
-class's own document's.
+`Isabelle_Std/ML/TAT_Proof_Obligation.ML` (§3), `TAT_Mixfix.ML` and
+`TAT_Subscript_Syntax.ML` (§4), and `TAT_Lifting_Closing.ML` (§6). What
+a class makes of it is that class's own document's.
 
 ## 1. Where a class stands
 
