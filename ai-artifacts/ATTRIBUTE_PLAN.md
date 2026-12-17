@@ -36,8 +36,8 @@ What the code waits for.
 - `concept_rule` and `cong_rule` need besides: an Isabelle that has the concept mechanism and
   extended cong (the concept private tree has extended cong as its base since 2026-12-11; extended
   cong's changes reach it through the merge chain: 51cb67c and b1dcbbe, which `cong_rule`
-  needs, are in since a77ad6d), and the functions asked of the session concept B1 (O9). `simp`
-  needs none of these.
+  needs, are in since a77ad6d), and concept B1's two functions, in `contrib/concept` since
+  8154860 (O9). `simp` needs none of these.
 - The marks of an axiom wait for the `concept` node as well (CONCEPT_NODE_PLAN.md §3).
 
 Marks. **Decided**: the owner's ruling, with their words and the time (UTC, read in the transcript,
@@ -613,8 +613,7 @@ premise of a `lemma`: it acts in that lemma's proof alone. `concept_instance`: n
 
 ## 5. Open
 
-What waits for the owner: nothing. What waits for other sessions: the functions of concept B1
-(O9). The
+What waits for the owner: nothing. What waits for other sessions: nothing beyond the port. The
 implementation waits for TAT on Isabelle2026 (the head of this plan). The
 sentences of O3 and O10 that D20 does not touch are settled. The lookup is QUERY_TOOLS_PLAN.md's
 (O10).
@@ -707,8 +706,8 @@ sentences of O3 and O10 that D20 does not touch are settled. The lookup is QUERY
   - Not covered: a `[simp]` statement and a registration that meet only at a theory merge, which the
     owner accepted (「可以接受」); `⟶` as a relation; for a fact with outer `⋀` parameters, a
     `simp del` after the registration, which does not find the rule picked up.
-- **O2. The first step of D7, what is left.** The function is agreed with the session concept B1
-  (2026-12-15), not written: `Concept_Reasoner.rule_attribute: Proof.context -> thm ->
+- **O2. The first step of D7, what is left.** The function is concept B1's, in `contrib/concept`
+  since 8154860 (2026-12-16): `Concept_Reasoner.rule_attribute: Proof.context -> thm ->
   rule_attribute option`, with `datatype rule_attribute = Concept_Intro | Concept_Extraction`. TAT
   gives it the theorem in rule form (D15) and adds the `!` itself (D6).
   - The package exports one function answering which attribute to write, or neither with its texts
@@ -767,13 +766,17 @@ sentences of O3 and O10 that D20 does not touch are settled. The lookup is QUERY
     that names a variable as the lemma does is not renamed for it.
   - The function of the concept package that the lookup needs is that session's to ask for.
   - The check (D14), what is open. What the package can report is F17 (the session concept B2).
-    - The function is one of the package's, in `Concept_Fact` beside `host_premise`, agreed with the
-      session concept B1 (2026-12-15), not written: `covering: Proof.context -> thm -> covering`.
+    - The function is one of the package's, in `Concept_Fact` beside `host_premise`, concept B1's,
+      in `contrib/concept` since 8154860 (2026-12-16; tests `tests/Search/Covering_Test.thy`, run
+      again by this session on that day's Concept heap, 86 checks passed, F30's example among
+      them; bdb3d07 fixed a lemma whose proof needs an arithmetic equation among its premises,
+      reported `Not_Covered` before): `covering: Proof.context -> thm -> covering`.
       The context is that of the lemma's place, the lemma not registered there. It answers one of:
       - `Not_Covered`: not proved without conditions left, or the goal limit stops the search.
       - `No_Rule`: the conclusion is at hand or follows along parent edges; the third sentence below.
-      - `By_Rules of rule list`: every rule the proof takes, each once, from the conclusion down, the
-        rules that took the first premise apart last (D14). TAT counts them: one, the first
+      - `By_Rules of rule list`: every rule the proof takes, each once, from the conclusion down, then
+        the rules that acted on the way to the facts at hand it takes (D14): extraction rules, and a
+        rule about an arbitrary structure that acted forwards. TAT counts them: one, the first
         sentence; two to ten, the second; more, nothing. For a lemma written `concept_extraction`
         the search with every premise only given runs first, and its list is the answer where it
         proves the lemma. The list is a true composition, not always the shortest.
@@ -799,12 +802,10 @@ sentences of O3 and O10 that D20 does not touch are settled. The lookup is QUERY
     方案都基本定下来了再去问」): which attribute to write (O2), asked only of a lemma whose conclusion
     is a concept fact; the check of D14 (O10). Asked on 2026-12-13, after the two reviews; their
     names and signatures agreed on 2026-12-15 (O2, O10). Both are concept B1's, the second too, as
-    it reads the search, whose code concept B1 keeps. Neither is written. They come right
-    after its part d step 3 is committed, before steps 4 and 5 (the owner in that session,
-    2026-12-15 09:24:17, chose 「第 3 步后先做 TAT (推荐)」): step 3 changes what the first
-    answers, `[concept_extraction]` taking forward-use rules such as `group (prod ?G ?H) ⟹
-    group ?G`. The rules bound to a proposition are the lookup's, the session "TAT query"'s to
-    ask.
+    it reads the search, whose code concept B1 keeps. Both are in `contrib/concept` since
+    8154860 (2026-12-16), with no measurable cost to ordinary traversals (concept B1's timing,
+    within about 2 per cent). The rules bound to a proposition are the lookup's, the session
+    "TAT query"'s to ask.
   - Of the session "extended cong": what `Simplifier.rule_kind` answers for a rule of a relation not
     registered, the change of D16 with the session "relation entailment", and the pickup of `[simp]`
     statements at a registration: done (F19, O11). So is the function that reads a relation's text
@@ -1283,7 +1284,7 @@ sentences of O3 and O10 that D20 does not touch are settled. The lookup is QUERY
     shows the stronger mark, and the package's own rules are not all safe.
   - Extraction: `extract_concepts` then `lookup_fact` say whether a conclusion is at hand. Which
     extraction rules led to it is known inside the traversal and handed out nowhere; concept B1
-    adds a record of them with `covering` (D14, 2026-12-15; not written).
+    added a record of them with `covering` (D14; 8154860).
   - Every limit is a count, none a time; for the same theory text and options the same derivation is
     expected. What one call costs is not measured: it is the work of one `by concept_fact` with the
     premises assumed.
