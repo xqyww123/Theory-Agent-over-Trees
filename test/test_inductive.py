@@ -446,9 +446,9 @@ def test_the_two_spellings_are_kept_apart(monkeypatch):
     assert p.monos == Monos((term("myor_def"),), (MYORF_LEMMA,)) and p.message()[6] == (["myor_def"], [MYORF_LEMMA.wire()])
     assert f.store.fields(p.identity)["monos"]["lemmas"][0]["statement"] == "⟦P1 ≤ Q1; P2 ≤ Q2⟧ ⟹ myorf P1 P2 ≤ myorf Q1 Q2"
     assert f.store.fields(p.identity)["inductive_rules"][0]["statement"]["for_any"][0] == {"name": "ρ", "type": "'α ⇒ 'α ⇒ bool"}
-    assert [f.render(p, M.RECALL, stand_ins.agent(f.conversation)).splitlines()[i] for i in (1, 2)] == [
+    assert f.render(p, M.RECALL, stand_ins.agent(f.conversation)).splitlines()[1:4] == [
         "    star :: \"('α ⇒ 'α ⇒ bool) ⇒ 'α ⇒ 'α ⇒ bool\" (subscript syntax \"star⇘𝒮⇙\")",
-        "    refl: star ρ x x for ρ :: 'α ⇒ 'α ⇒ bool and x"]
+        "    refl: star ρ x x", "      for ρ :: \"'α ⇒ 'α ⇒ bool\" and x"]
 
 
 # --- what it prints (§8) -----------------------------------------------------
@@ -490,12 +490,13 @@ def test_print_fields_writes_the_definition_and_english_by_depth():
     message = failed[failed.index("  Error:") + 1:]                              # one message, three lines
     bad._status = M.CannotEvaluate((term("\n".join(line.strip() for line in message)),))
     assert f.render(bad, M.RECALL, me).splitlines() == failed
-    # a rule's variables typed bare, a fixed parameter among them
-    (r,) = insert(f, x, 1, [definition(rule("refl", "star r x x", for_any=({"name": "r", "type": "T"}, {"name": "x", "type": "'a"})),
-                                       constants=({"name": "s2", "type": "T ⇒ 'a ⇒ 'a ⇒ bool"},))])
+    # a rule's variables, a fixed parameter among them, a type quoted unless one token
+    (r,) = insert(f, x, 1, [definition(rule("refl", "star r x x",
+                                            for_any=({"name": "r", "type": "T"}, {"name": "x", "type": "'a list"})),
+                                       constants=({"name": "s2", "type": "T ⇒ 'a list ⇒ 'a list ⇒ bool"},))])
     r.fixed_parameters = (term("r"),)
-    assert fields(r, M.RECALL, 1) == (False, ["    s2 :: \"T ⇒ 'a ⇒ 'a ⇒ bool\"", "    refl: star r x x for r :: T and x :: 'a",
-                                               "      A rule", "  A definition"])
+    assert fields(r, M.RECALL, 1) == (False, ["    s2 :: \"T ⇒ 'a list ⇒ 'a list ⇒ bool\"", "    refl: star r x x",
+                                               "      for r :: T and x :: \"'a list\"", "      A rule", "  A definition"])
 
 
 DVD = definition(rule("refl", "x ≼ x", english="Every element divides itself", premises=("x ∈ carrier",), for_any=("x",)),

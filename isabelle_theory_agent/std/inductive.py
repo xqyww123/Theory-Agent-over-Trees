@@ -23,7 +23,7 @@ from IsaMini.AoA.task import StdTask, aoa_task
 from .. import isabelle_driver
 from ..exceptions import InvalidField, ordinal, series
 from ..jobs import Failed, Succeeded
-from ..model import INDENT, NON_EMPTY, READY_CLEAN, RECALL, Leaf, Ready, Theory, emit_lines, status_of_errors
+from ..model import INDENT, NON_EMPTY, READY_CLEAN, RECALL, Leaf, Ready, Theory, emit_lines, print_name, status_of_errors
 from ..plugin import TAT_node
 from .common import (
     CONSTANT_DEFS, MIXFIX_DEFS, Defining_Constants, Proof_Check, Proof_Job, Variable_With_Syntax,
@@ -31,7 +31,7 @@ from .common import (
     english_cartouche, fixes_text, normalised, proof_wire, text_line, unverified)
 from .concept import Concept
 from .statement import (
-    STATEMENT_DEFS, Any_Premise, Statement, Statement_RawAST, Structure_Premise, Variable, check_statement,
+    STATEMENT_DEFS, Statement, Statement_RawAST, Structure_Premise, Variable, check_statement,
     if_for_text, statement_of)
 from .theorem import long_form
 
@@ -64,6 +64,13 @@ class Inductive_Rule:
     @classmethod
     def of_image(cls, image: dict[str, Any]) -> Inductive_Rule:
         return cls(IsaTerm.from_agent(image["name"]), Statement.of_image(image["statement"]))
+
+    def recalled(self) -> list[str]:
+        """The rule as `recall` shows it (§8): its name, `: ` and its
+        statement as `Statement.lines` writes it, the lines after the first
+        and the statement's `english` one level deeper."""
+        first, *rest = self.statement.lines()
+        return [f"{print_name(self.name)}: {first}", *(INDENT + line for line in [*rest, self.statement.english])]
 
 
 def rule_of(raw: InductiveRule_RawAST) -> Inductive_Rule:
@@ -475,39 +482,14 @@ class Inductive(Defining_Constants, Leaf):
 
     # --- what it prints (§8) and emission (§5)
 
-    def _rule_text(self, rule: Inductive_Rule, variables: Sequence[Variable], write: Callable[[str | IsaTerm], str],
-                   premise: Callable[[Any_Premise], str], joiner: str) -> str:
-        """A rule's recall line: its name, the conclusion, `if` and the
-        premises, each as `premise` writes it, `for` and `variables`, each
-        when there are any."""
-        premises = rule.statement.premises
-        fixes = [Variable_With_Syntax(v.name, v.type, None) for v in variables]
-        return " ".join(filter(None, (
-            f"{write(rule.name)}: {write(rule.statement.conclusion)}",
-            "if " + joiner.join(premise(p) for p in premises) if premises else "",
-            "for " + fixes_text(fixes, write) if fixes else "")))
-
-    def shows_every_field(self, mode, depth):
-        """Under `recall` at depths 0 and 1 (§8)."""
-        return mode is RECALL and depth <= 1
-
     def print_fields(self, indent, out, mode, depth):
         """§8: the constants with their subscript syntaxes, one level
-        deeper; under `Recall` the rules, each with its whole `for_any` and
-        its `english` one level deeper still; `english`; nothing under
-        `Recall` below depth 1.  The stored text bare, a premise of the form
-        `{structure, concept}` with its mark."""
+        deeper; under `Recall` the rules after them, each as `recalled`
+        writes it; `english`; nothing under `Recall` below depth 1."""
         if mode is RECALL and depth > 1:
             return False
-        out.write(INDENT * (indent + 1) + self.constants_recall() + "\n")
-        if mode is RECALL:
-            def premise(p: Any_Premise) -> str:
-                return p.marked() if isinstance(p, Structure_Premise) else p.term.unicode
-            for r in self.inductive_rules:
-                out.write(INDENT * (indent + 1)
-                          + self._rule_text(r, r.statement.for_any, IsaTerm.to_unicode, premise, " and ") + "\n")
-                out.write(INDENT * (indent + 2) + r.statement.english + "\n")
-        out.write(INDENT * indent + self.english + "\n")
+        rules = [line for r in self.inductive_rules for line in r.recalled()] if mode is RECALL else []
+        emit_lines(indent, out, "\n".join([*(INDENT + line for line in [self.constants_recall(), *rules]), self.english]))
         return False
 
     def _first_type(self, name: IsaTerm) -> IsaTerm | None:
