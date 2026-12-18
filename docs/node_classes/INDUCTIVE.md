@@ -18,8 +18,7 @@ begin every rule alike and make the command's bracket; a variable no
 day with the subscript syntax of a predicate that a concept's block
 defines (COMMON.md §4), and 2026-12-17 with what `recall` prints at
 depths 1 to 3 (PRINT.md §3) and the rules in a lemma's statement form
-(THEOREM.md §8). Implemented on 2026-12-17, its evaluation
-run only in a console of the concept tree until TAT runs there.
+(THEOREM.md §8). Implemented on 2026-12-17.
 
 An `Inductive` defines one or more predicates by rules: under the kind
 `inductive` as the least predicates that satisfy the rules, under
@@ -751,10 +750,10 @@ framework writes the evaluation's messages after it:
 | `Briefing` | not called |
 | `Relative_Focus`, a focus | the constants, `english`; called only while the agent has seen neither the fields nor this print (PRINT.md §4) |
 | `Recall`, depth 0 and 1 | the constants, the rules each with its `english`, `english` |
-| `Recall`, depth 2 and 3 | nothing |
+| `Recall`, depth 2 and 3 | not called |
 
-`shows_every_field` answers true under `Recall` at depths 0 and 1, false
-at a focus, which leaves out the rules, and at depths 2 and 3.
+A focus leaves out the rules, so its `shows_every_field` is false: only
+`recall` counts as reading the node.
 
 The constants are one line, as COMMON.md §4 writes them with their
 subscript syntaxes. Each rule is its name, `: ` and its statement as

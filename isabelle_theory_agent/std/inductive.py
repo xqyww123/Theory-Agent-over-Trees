@@ -65,6 +65,7 @@ class Inductive_Rule:
     def of_image(cls, image: dict[str, Any]) -> Inductive_Rule:
         return cls(IsaTerm.from_agent(image["name"]), Statement.of_image(image["statement"]))
 
+
 def rule_of(raw: InductiveRule_RawAST) -> Inductive_Rule:
     """The construct's rule as the node holds it (§2): its name normalised,
     its statement by `statement_of`, the names of its premises dropped.
@@ -477,9 +478,7 @@ class Inductive(Defining_Constants, Leaf):
     def print_fields(self, indent, out, mode, depth):
         """§8: the constants with their subscript syntaxes, one level
         deeper; under `Recall` the rules after them, each as `Statement.recalled`
-        writes it; `english`; nothing under `Recall` below depth 1."""
-        if mode is RECALL and depth > 1:
-            return False
+        writes it; `english`."""
         rules = [line for r in self.inductive_rules for line in r.statement.recalled(r.name)] if mode is RECALL else []
         emit_lines(indent, out, "\n".join([*(INDENT + line for line in [self.constants_recall(), *rules]), self.english]))
         return False
