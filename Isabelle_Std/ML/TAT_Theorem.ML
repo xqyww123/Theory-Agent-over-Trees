@@ -2,10 +2,11 @@
 
 The ML half of the plugin's `Theorem` (isabelle_theory_agent/std/theorem.py;
 docs/node_classes/THEOREM.md §6): the statement opened as the `lemma` command's
-goal, with the undeclared-variable and unused-variable checks on it, and nothing
-after the admission; the callback is built by `TAT_Proof_Obligation.register`
-(COMMON.md §3), whose are also the admission, the proof construction and the
-proof check.
+goal, with the undeclared-variable and unused-variable checks on it, the fact's
+attributes decided on the open goal from the agent's marks (§6); after the
+admission, the hint on a lemma that could be marked `concept_rule`.  The callback
+is built by `TAT_Proof_Obligation.register` (COMMON.md §3), whose are also the
+admission, the proof construction and the proof check.
 *)
 
 structure TAT_Theorem =
@@ -28,6 +29,24 @@ val unpack_statement =
     unpackList (unpackTuple3 (unpackOption unpackString, unpackString, unpackBool)),
     unpackString)
 
+(*the agent's marks as the Python class sends them (§6): `simp`; `concept_rule`'s
+  `safe`, none without the mark; `cong_rule`'s relation, none without the mark;
+  then the attribute recorded for `concept_rule` and the one for `cong_rule`, none
+  until an evaluation recorded one*)
+type marks = bool * bool option * string option * string option * string option
+
+val unpack_marks =
+  unpackTuple5 (unpackBool, unpackOption unpackBool, unpackOption unpackString,
+    unpackOption unpackString, unpackOption unpackString)
+
+(*what the command is run with: `simp`, and the attribute written for each rule
+  mark, none for none*)
+type written = {simp : bool, concept_rule : string option, cong_rule : string option}
+
+(*the text in the fact's brackets, in the order written (§5)*)
+fun attributes_text ({simp, concept_rule, cong_rule} : written) =
+  commas ((if simp then ["simp"] else []) @ the_list concept_rule @ the_list cong_rule)
+
 (*a premise as `assumes` takes it: a premise of the second form carries the
   structure mark in its input, as `(structure)` after it does (Parse.propp)*)
 fun premise (name, prop, is_structure) =
@@ -35,24 +54,28 @@ fun premise (name, prop, is_structure) =
    [(if is_structure then Syntax.add_structure_mark Position.none (Syntax.implode_input (Input.string prop))
      else prop, [])])
 
-(*the `lemma` command's own transition in its long form (Pure.thy's `theorem`);
-  the kind names the transition alone, Isabelle's kind being Thm.theoremK for
-  every one of the four commands*)
-fun statement_transition ((kind, name, for_any, premises, conclusion) : statement) =
+(*the `lemma` command's own transition in its long form (Pure.thy's `theorem`),
+  the fact's attributes the text `attributes` read as the file has it in
+  brackets, none where it is empty; the kind names the transition alone,
+  Isabelle's kind being Thm.theoremK for every one of the four commands*)
+fun statement_transition attributes ((kind, name, for_any, premises, conclusion) : statement) =
   TAT_Framework.transition kind
-  |> Toplevel.local_theory_to_proof NONE NONE
-      (Specification.theorem_cmd {verbose = true, long = true, kind = Thm.theoremK} NONE (K I)
-        (Binding.name name, []) []
+  |> Toplevel.local_theory_to_proof NONE NONE (fn lthy =>
+      Specification.theorem_cmd {verbose = true, long = true, kind = Thm.theoremK} NONE (K I)
+        (Binding.name name,
+          if attributes = "" then [] else TAT_Mixfix.read_attribs lthy ("[" ^ attributes ^ "]")) []
         [Element.Fixes (map (fn (v, T) => (Binding.name v, T, NoSyn)) for_any),
          Element.Assumes (map premise premises)]
-        (Element.Shows [(Binding.empty_atts, [(conclusion, [])])]))
+        (Element.Shows [(Binding.empty_atts, [(conclusion, [])])]) lthy)
 
-(*the free names of the open goal: in the goal and in the premises assumed
-  beside it past the input state's context `ctxt0`*)
-fun goal_frees ctxt0 st =
-  let val {context, goal, ...} = Proof.goal (Toplevel.proof_of st)
-      val props = Thm.prop_of goal :: map Thm.prop_of (Assumption.local_prems_of context ctxt0)
-   in fold Term.add_free_names props [] end
+(*the statement of the goal open in `st`, as written: the premises assumed past
+  the input state's context `ctxt0`, then the conclusion.  Its free names are
+  those the variable checks read; the fact the attributes act on is its export*)
+fun goal_statement ctxt0 st =
+  let val {context, goal, ...} = Proof.goal (Toplevel.proof_of st) in
+    Logic.list_implies (map Thm.prop_of (Assumption.local_prems_of context ctxt0),
+      Logic.unprotect (Thm.concl_of goal))
+  end
 
 (*§6's undeclared-variable check: the free names that `for_any` does not
   declare and the input state's context `ctxt0` does not fix (a concept's
@@ -155,28 +178,189 @@ fun variable_messages {field, noun, for_any = path} for_anys (props, parses) =
     unused_sentence (map_index (fn (i, (names, names')) => (item i ^ "." ^ path, unused_in names names')) (frees ~~ declared))
   end
 
-(*`Theorem`'s `open_goal` (COMMON.md §3): the statement's transition from the
-  input state to the state with the goal open, refused when a variable is
-  undeclared or unused -- the undeclared-variable message first; yields
-  nothing*)
-fun open_goal (statement as (_, _, for_any, _, _) : statement) st =
-  TAT_Framework.apply_transition (statement_transition statement) st
+(*** the fact's attributes, from the agent's marks (§6; ATTRIBUTE_PLAN.md) ***)
+
+(*`rule_format, ` where the rule form `rule` of the proposition `prop` differs
+  from it, the empty text otherwise (ATTRIBUTE_PLAN.md D15)*)
+fun format_prefix prop rule = if rule aconv prop then "" else "rule_format, "
+
+(*the attribute written for `cong_rule: R` on a fact stating `prop`, a lemma's or a
+  concept's axiom's (ATTRIBUTE_PLAN.md B8): `simplifier_relation "R"` where the
+  rule form of `prop` concludes `equivp t` under \<And> and \<Longrightarrow>, `cong "R"` otherwise, R the
+  agent's text as an Isabelle string*)
+fun cong_rule_text ctxt prop R =
+  let
+    val rule = Object_Logic.rulify_term ctxt prop
+    val name =
+      (case Logic.strip_assums_concl rule of
+        \<^Const_>\<open>Trueprop for \<open>\<^Const_>\<open>equivp _ for _\<close>\<close>\<close> => "simplifier_relation"
+      | _ => "cong")
+  in format_prefix prop rule ^ name ^ " " ^ Symbol_Pos.quote_string_qq R end
+
+(*a concept rule as the agent reads it, the check's and the tool `concept_rules`'s
+  (ATTRIBUTE_PLAN.md O10): its name as written in `ctxt`, empty for none, and its
+  statement on one line in `ctxt`, its variables free, one renamed where `ctxt` uses
+  its name already*)
+fun rule_texts ctxt ({thm, name} : Concept_Fact.rule) =
+  (if Thm_Name.is_empty name then ""
+   else Protocol_Message.clean_output (Pretty.unformatted_string_of (Proof_Context.pretty_thm_name ctxt name)),
+   term_text ctxt (Thm.prop_of (Variable.import_vars ctxt thm)))
+
+(*the rule on one line: `name: statement`, or the statement alone*)
+fun rule_text ctxt rule = (case rule_texts ctxt rule of ("", statement) => statement | (name, statement) => name ^ ": " ^ statement)
+
+val remove_concept_rule = "Remove the attribute `concept_rule`."
+
+(*the refusal of a `concept_rule` that fits no kind, the node named by its kind;
+  `simp` whether the lemma carries that mark (ATTRIBUTE_PLAN.md O3)*)
+fun not_recognized kind simp =
+  "The " ^ kind ^ " is not recognized as any concept rule that Isabelle can utilize. " ^
+  (if simp then remove_concept_rule else "Replace the attribute `concept_rule` with `simp`, or remove it.")
+
+(*the check of D14 on the rule form `rule` in `ctxt`, where it is registered
+  nowhere (ATTRIBUTE_PLAN.md O10): refused where the context proves its conclusion
+  with no rule or with one, the notice where with two to ten, nothing otherwise*)
+fun covered ctxt kind rule =
+  (case Concept_Fact.covering ctxt rule of
+    Concept_Fact.Not_Covered => Accepted NONE
+  | Concept_Fact.No_Rule =>
+      Refused ["The " ^ kind ^ " as a concept rule is redundant: Isabelle derives its conclusion " ^
+        "from its premises without any rule. " ^ remove_concept_rule]
+  | Concept_Fact.By_Rules [r] =>
+      Refused ["The " ^ kind ^ " as a concept rule is covered by the rule `" ^ rule_text ctxt r ^ "`. " ^
+        remove_concept_rule]
+  | Concept_Fact.By_Rules rs =>
+      Accepted (if length rs > 10 then NONE
+        else SOME (cat_lines
+          (("The " ^ kind ^ " as a concept rule is redundant and covered by the composition of the following rules:") ::
+            map (prefix "  " o rule_text ctxt) rs @ ["Consider removing the attribute `concept_rule`."]))))
+
+(*the concept attribute the rule form `rule` takes: none where its conclusion is no
+  concept fact or the package accepts it as neither (ATTRIBUTE_PLAN.md D7, D17)*)
+fun concept_kind ctxt rule =
+  if is_some (Concept_Package.dest_fact (Proof_Context.theory_of ctxt) (Logic.strip_assums_concl (Thm.prop_of rule)))
+  then Concept_Reasoner.rule_attribute ctxt rule
+  else NONE
+
+(*the context of the admitted state `st`, and the rule form of the fact it holds
+  under `name`*)
+fun admitted_rule name st =
+  let
+    val ctxt = Toplevel.context_of st
+    val thm = Proof_Context.get_fact_single ctxt (Facts.named name)
+  in (ctxt, thm, Object_Logic.rulify ctxt thm) end
+
+(*`concept_rule`'s attribute decided on the admitted state `st` of a probe without
+  attributes, where the lemma is registered nowhere (ATTRIBUTE_PLAN.md B3): its kind,
+  with `!` where `safe` marks a `concept_intro` and `rule_format` before it where the
+  rule form differs; then the check of D14.  The attribute and the notice, or the
+  refusal*)
+fun concept_rule_decided (kind, name) simp safe st =
+  let val (ctxt, thm, rule) = admitted_rule name st in
+    (case concept_kind ctxt rule of
+      NONE => Refused [not_recognized kind simp]
+    | SOME k =>
+        covered ctxt kind rule |> TAT_Framework.map_answer (pair
+          (format_prefix (Thm.prop_of thm) (Thm.prop_of rule) ^
+            (case k of
+              Concept_Reasoner.Concept_Intro => if safe then "concept_intro!" else "concept_intro"
+            | Concept_Reasoner.Concept_Extraction => "concept_extraction"))))
+  end
+
+(*D9's hint, on the admitted state `st` of a lemma not marked `concept_rule`: where
+  its rule form takes a concept attribute and the check of D14 does not prove its
+  conclusion*)
+fun hint name st =
+  let val (ctxt, _, rule) = admitted_rule name st in
+    if is_none (concept_kind ctxt rule) then NONE
+    else
+      (case Concept_Fact.covering ctxt rule of
+        Concept_Fact.Not_Covered =>
+          SOME ("It seems a rule that can augment Isabelle's automated reasoning about concept facts. " ^
+            "Consider attributing it with `concept_rule`.")
+      | _ => NONE)
+  end
+
+(*** the callback ***)
+
+(*the statement's transition from the input state, the fact's attributes
+  `written`, then the checks on the open goal: refused when a variable is
+  undeclared or unused -- the undeclared-variable message first*)
+fun run (statement as (_, _, for_any, _, _) : statement) written st =
+  TAT_Framework.apply_transition (statement_transition (attributes_text written) statement) st
   |> TAT_Framework.bind_answer (fn st' =>
       let
         val ctxt0 = Toplevel.context_of st
-        val frees = goal_frees ctxt0 st'
+        val frees = Term.add_free_names (goal_statement ctxt0 st') []
         val messages =
           undeclared_sentence (undeclared for_any ctxt0 frees) @
           unused_sentence [(\<^unchecked_name>\<open>statement.for_any\<close>, unused_in frees (map #1 for_any))]
-      in if null messages then Accepted (st', ()) else Refused messages end)
+      in if null messages then Accepted st' else Refused messages end)
 
-(*`after_admission` the identity, `Accepted` with the state and nothing*)
+val no_attributes = {simp = false, concept_rule = NONE, cong_rule = NONE}
+
+(*the statement opened with no attribute, yielding nothing: `Inductive`'s lemmas
+  (INDUCTIVE.md §6)*)
+fun open_goal statement = run statement no_attributes #> TAT_Framework.map_answer (rpair ())
+
+(*`Theorem`'s `open_goal` (COMMON.md §3; §6): `run`, the attributes decided by
+  TAT_Proof_Obligation.decide (ATTRIBUTE_PLAN.md B3).  The probe runs with what is
+  recorded, or with no attribute where `concept_rule`'s is to be decided.  `needed`
+  answers `cong_rule`'s attribute from the open goal's statement; `concept_rule`'s
+  as recorded where the admission tried on the probe's state goes through,
+  otherwise decided on an admitted probe without attributes.  Both read the fact
+  as it is stored, so `rule_format` is written only where it changes the fact.
+  Yields the attribute of each rule mark and D14's notice*)
+fun open_goal_with_marks (statement as (kind, name, _, _, _) : statement,
+    (simp, concept_rule, cong_rule, recorded_concept, recorded_cong) : marks) st =
+  let
+    val ctxt0 = Toplevel.context_of st
+    val probe =
+      if is_some concept_rule andalso is_none recorded_concept then no_attributes
+      else
+        {simp = simp, concept_rule = if is_some concept_rule then recorded_concept else NONE,
+         cong_rule = if is_some cong_rule then recorded_cong else NONE}
+    fun decided safe st' =
+      TAT_Proof_Obligation.admit st'
+      |> TAT_Framework.bind_answer (concept_rule_decided (kind, name) simp safe)
+      |> TAT_Framework.map_answer (apfst SOME)
+    fun needed st' =
+      let
+        val goal_ctxt = #context (Proof.goal (Toplevel.proof_of st'))
+        (*the statement in the normal form of the stored fact (Goal.norm_result)*)
+        val stored = Drule.norm_hhf (Proof_Context.theory_of goal_ctxt) (goal_statement ctxt0 st')
+        val cong = Option.map (cong_rule_text goal_ctxt stored) cong_rule
+        val concept =
+          (case (concept_rule, recorded_concept) of
+            (NONE, _) => Accepted (NONE, NONE)
+          | (SOME safe, NONE) => decided safe st'
+          | (SOME safe, SOME text) =>
+              (case TAT_Proof_Obligation.admit st' of
+                Accepted _ => Accepted (SOME text, NONE)
+              | Refused _ => run statement no_attributes st |> TAT_Framework.bind_answer (decided safe)))
+      in
+        concept |> TAT_Framework.map_answer (fn (concept_text, notice) =>
+          ({simp = simp, concept_rule = concept_text, cong_rule = cong}, notice))
+      end
+  in
+    TAT_Proof_Obligation.decide
+      {probe = (probe, NONE), command = fn (written, _) => run statement written, needed = needed} st
+    |> TAT_Framework.map_answer (fn (st', ({concept_rule, cong_rule, ...} : written, notice)) =>
+        (st', (concept_rule, cong_rule, notice)))
+  end
+
+(*`Theorem`'s `after_admission`: D9's hint on a lemma not marked `concept_rule`*)
+fun after_admission ((_, name, _, _, _) : statement, (_, concept_rule, _, _, _) : marks) st =
+  Accepted (st, if is_some concept_rule then NONE else hint name st)
+
 val _ = Theory.setup (TAT_Proof_Obligation.register
   {name = \<^unchecked_name>\<open>TAT.Theorem.evaluate\<close>,
-   message = unpack_statement,
-   open_goal = open_goal,
-   after_admission = K (fn st => Accepted (st, ())),
-   records = packPair (packUnit, packUnit)})
+   message = unpackPair (unpack_statement, unpack_marks),
+   open_goal = open_goal_with_marks,
+   after_admission = after_admission,
+   records =
+     packPair (packTuple3 (packOption packString, packOption packString, packOption packString),
+       packOption packString)})
 
 end
 

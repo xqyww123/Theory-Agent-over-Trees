@@ -267,13 +267,14 @@ class Theorem(Proof_Obligation, Leaf):
     construct_schema = {
         "type": "object",
         "properties": {
-            "kind":      {"type": "string", "enum": ["lemma", "theorem", "corollary", "proposition"]},
-            "name":      {"type": "string"},
-            "statement": {"$ref": "#/$defs/Statement"},
+            "kind":       {"type": "string", "enum": ["lemma", "theorem", "corollary", "proposition"]},
+            "name":       {"type": "string"},
+            "statement":  {"$ref": "#/$defs/Statement"},
+            "attributes": {"$ref": "#/$defs/Attributes"},
         },
         "required": ["kind", "name", "statement"],
         "additionalProperties": False,
-        "$defs": STATEMENT_DEFS,
+        "$defs": {**STATEMENT_DEFS, **ATTRIBUTES_DEFS},
     }
 ```
 

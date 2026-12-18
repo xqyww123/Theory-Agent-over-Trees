@@ -53,11 +53,9 @@ val plain = "function"
 fun config_of command =
   if command = sequential then Function_Fun.fun_config else Function_Common.default_config
 
-(*Isar text read under the context's keywords: `by`'s one or two method texts
-  (`by pat_completeness auto` is an initial and a terminal method) and
-  `declare`'s attributes*)
+(*`by`'s one or two method texts read under the context's keywords
+  (`by pat_completeness auto` is an initial and a terminal method)*)
 val read_methods = TAT_Mixfix.read_text (Method.parse -- Scan.option Method.parse) "method"
-val read_attribs = TAT_Mixfix.read_text Parse.attribs "attributes"
 
 (*** the commands' arguments ***)
 
@@ -145,7 +143,7 @@ fun declare_transition facts attributes =
   TAT_Framework.transition "declare"
   |> Toplevel.local_theory NONE NONE (fn lthy =>
       Specification.theorems_cmd {verbose = true, kind = ""}
-        [(Binding.empty_atts, map (fn fact => (Facts.named fact, read_attribs lthy attributes)) facts)] [] lthy
+        [(Binding.empty_atts, map (fn fact => (Facts.named fact, TAT_Mixfix.read_attribs lthy attributes)) facts)] [] lthy
       |> #2)
 
 (*** the evaluation (DEFINE.md §6) ***)

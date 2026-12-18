@@ -39,11 +39,15 @@ heads the id component: `lemma_P`.
 | `kind` | one of the four | authored |
 | `name` | the fact's name, `str`, in the id grammar without hyphens — a letter, then letters, digits, underscores and primes, not ending in an underscore — since it is the node's id component (MCP_SPECIFICATION §2); a name outside it is refused with the grammar's own sentence, as a `Theory`'s is | authored |
 | `statement` | `Statement` (§2) | authored |
+| `attributes` | `Attributes` (§2): the agent's marks on the fact, `simp`, `concept_rule` and `cong_rule`; none set when left out | authored |
+| `concept_rule_attribute` | the Isabelle attribute `concept_rule` is written as, `concept_intro!`, `rule_format, concept_extraction`: decided once, run again as recorded (§6); None without the mark and until an evaluation decided it | recorded |
+| `cong_rule_attribute` | the Isabelle attribute `cong_rule` is written as, `cong "eqm p"`, `simplifier_relation "eqm p"`: computed at every evaluation, recorded for the file (§6); None without the mark and until an evaluation went through | recorded |
 
 What the last evaluation reported is no field of the class: the
 messages travel on the status the evaluation hook returns —
-`CannotEvaluate(messages)` when the statement failed, `Ready` with no
-messages when it went through — and the framework stores and prints
+`CannotEvaluate(messages)` when the statement failed, `Ready` when it
+went through, with the notice and the hint of §6 as its messages where
+there are any — and the framework stores and prints
 them (COMPILATION.md §4, PRINT.md §3).
 
 Three things more are recorded on the node by the framework, not by
@@ -126,18 +130,51 @@ The class's construct schema:
 {
   "type": "object",
   "properties": {
-    "kind":      { "type": "string", "enum": ["lemma", "theorem", "corollary", "proposition"] },
-    "name":      { "type": "string" },
-    "statement": { "$ref": "#/$defs/Statement" }
+    "kind":       { "type": "string", "enum": ["lemma", "theorem", "corollary", "proposition"] },
+    "name":       { "type": "string" },
+    "statement":  { "$ref": "#/$defs/Statement" },
+    "attributes": { "$ref": "#/$defs/Attributes" }
   },
   "required": ["kind", "name", "statement"],
   "additionalProperties": false,
-  "$defs": STATEMENT_DEFS
+  "$defs": { ...STATEMENT_DEFS, ...ATTRIBUTES_DEFS }
 }
 ```
 
 Neither the class nor `kind` carries a description: the class name says
 what it is, and the four kinds need no telling apart.
+
+`attributes` is the plugin's `Attributes`, defined in `ATTRIBUTES_DEFS`
+(COMMON.md §4): the agent's marks on the fact, each optional, one left
+out declaring nothing. The
+agent never names an Isabelle attribute; §6 says what each mark is
+written as.
+
+```json
+{ "simp": true, "concept_rule": { "safe": true }, "cong_rule": "eqm p" }
+```
+
+- `simp` declares the fact a simplification rule.
+- `concept_rule` hands a rule about concepts to Isabelle's automation;
+  `safe` is the `!` of `concept_intro`.
+- `cong_rule` declares a congruence rule or an entailment between
+  relations; on a fact `equivp t` it registers the relation `t` for the
+  simplifier. Its value is the relation, an `IsaTerm`, normalised as the
+  statement's terms.
+
+```jsonc
+"Attributes": {
+  "type": "object",
+  "properties": {
+    "simp":         { "type": "boolean", "description": "…" },
+    "concept_rule": { "type": "object", "description": "…",
+                      "properties": { "safe": { "type": "boolean", "description": "…" } },
+                      "required": ["safe"], "additionalProperties": false },
+    "cong_rule":    { "type": "string", "description": "…" }
+  },
+  "additionalProperties": false
+}
+```
 
 Whether the proof is constructed automatically is not a field of the
 construct: it is `edit`'s `auto_construct` (TOOL_SCHEMAS.md §1), the
@@ -164,6 +201,19 @@ Isabelle/HOL term with literal numbers annotated with types
 premise's `term` and `conclusion`.) `premises` and a premise's `name`
 carry none. An empty `type` is no type.
 
+`Attributes`, in the order `simp`, `concept_rule`, its `safe`,
+`cong_rule`:
+
+```
+declares a simplification rule
+use this rule to augment Isabelle's automated reasoning about concepts. Effective only on lemmas, theorems, corollaries and propositions; ignored elsewhere.
+whether applying the rule loses no information, as with `intro!`
+declares a congruence rule or an entailment between relations. Argument: the relation as an Isabelle/HOL term, e.g. `λx y. [x = y] (mod p)`
+```
+
+`attributes` itself carries none: no description stands beside a
+`$ref`.
+
 ## 4. `gen` and the field check
 
 Where a `Theorem` stands is COMMON.md §1's; the framework checks it, not
@@ -188,11 +238,13 @@ is an evaluation failure, not an exception. `Theorem`'s
 —, a premise as its name (`Statement.premise_names`) or none, its
 proposition and whether it is of the second form, each `IsaTerm` as its
 `ascii`; `message()` carries it as its goal
-part (§6; COMMON.md §3). `english`, `kind` and `name` are not in it,
-since Isabelle opens the same goal for the four kinds and for any name:
-on an amend a rename, a change of kind or a reworded `english` keeps the
-proof, and a change to any other part of the statement does not. `gen`
-has no part in it.
+part (§6; COMMON.md §3). `english`, `kind`, `name` and `attributes` are
+not in it, since Isabelle opens the same goal for the four kinds, for
+any name and under any attribute, an attribute acting on the fact after
+its proof: on an amend a rename, a change of kind or of the marks, or a
+reworded `english` keeps the proof, and a change to any other part of
+the statement does not. `gen` has no part in it, and checks nothing of
+`attributes`: a relation Isabelle rejects is an evaluation failure.
 
 The `InvalidField` sentences:
 
@@ -221,6 +273,14 @@ lemma rev_length:
 
 - The `text` line's lead: the kind capitalised and the name in a
   cartouche, `Lemma ‹rev_length›.`; the line is COMMON.md §2's.
+- The attributes in brackets after the name, where there are any:
+  `simp` where the mark is set, then the recorded
+  `concept_rule_attribute` and `cong_rule_attribute` (§6), each where
+  there is one, `lemma center_comm [simp, concept_intro!]:`, `lemma
+  eqm_add [cong "eqm p"]:`. Without one, no brackets. The relation of
+  `cong_rule` goes to the evaluation with its formal comments translated
+  (COMPILATION.md §3), so the attribute recorded from it is what the file
+  carries.
 - A variable without `type` is fixed bare (`fixes xs`); an empty
   `for_any` or `premises` omits its clause.
 - Each premise under `assumes`, joined by ` and `: its name and a colon
@@ -257,13 +317,18 @@ sends the class's callback — `evaluation_callback`,
 slot, and its `message()`: `kind`, `name` and `goal_structure()` — the
 `for_any` variables with their types, the premises, each its name or
 none, its proposition and whether it is of the second form, the
-conclusion — each `IsaTerm` as its `ascii` (§2, §4). A premise of the
+conclusion —; then the marks — `simp`, `concept_rule`'s `safe` or none,
+`cong_rule`'s relation or none — and the two recorded attributes, each
+or none; each `IsaTerm` as its `ascii` (§2, §4). A premise of the
 second form is assumed with the structure mark in its input
 (`Syntax.add_structure_mark`), as `(structure)` after it gives it; a
 premise without a name with the empty binding. The callback is built by
 `TAT_Proof_Obligation` (COMMON.md §3) from `Theorem`'s two steps:
-`open_goal`, the `lemma` command's transition and, on the open goal,
-the two checks below, yielding nothing; `after_admission`, the identity.
+`open_goal`, the `lemma` command's transition with the fact's
+attributes and, on the open goal, the two checks below, the attributes
+decided as the last part of this section says, yielding the two
+attributes and the notice of a covered rule; `after_admission`, the
+hint of that part.
 Between the two the callback applies the half of `sorry` that ends a
 toplevel goal (`Isar_Cmd.global_skip_proof`):
 
@@ -306,12 +371,88 @@ the statement with COMMON.md §4's one message, its path
 `statement.for_any`, after the undeclared-variable message when there
 is one.
 
-Otherwise `_eval_opr` returns `Ready` with no messages: `Theorem`'s
-`record_from_evaluation` is `Proof_Obligation`'s default, which records
-nothing (COMMON.md §3). The proof check
+Otherwise `_eval_opr` returns `Ready`: `Theorem`'s
+`record_from_evaluation` records the two attributes `open_goal`
+yielded, and answers the notice and the hint, where there are any, as
+the `Ready`'s messages, which the framework prints as a `Notice:`
+block (PRINT.md §3). The proof check
 and the proof construction, with their callbacks
 `TAT.Proof_Obligation.check` and `TAT.Proof_Obligation.construct`, are
 `Proof_Obligation`'s (COMMON.md §3).
+
+**The attributes.** The command runs with them in its binding, read
+by `TAT_Mixfix.read_attribs` as the file writes them (§5); no
+`declare` follows. Each attribute acts on the fact when the goal is
+admitted. What the command runs with, `TAT_Proof_Obligation.decide`
+decides (COMMON.md §3): the command runs as a probe, `needed` answers on
+the probe's state, and only where the answer differs does the command
+run again with it.
+
+- `simp` is written `simp`.
+- `cong_rule: R` is written, at every evaluation, from the open goal's
+  statement — the premises assumed past the input state's context, then
+  the conclusion, in the normal form the stored fact has
+  (`Drule.norm_hhf`) — by `TAT_Theorem.cong_rule_text`:
+  `simplifier_relation "R"` where the conclusion of its
+  rule form under `⋀` and `⟹` is `equivp t`, `cong "R"` otherwise, `R`
+  the agent's text as Isabelle's string token. `[simplifier_relation]`
+  registers `t` and checks that `R` is `t`.
+- `concept_rule` is decided once: the probe runs without any attribute
+  and its goal is admitted, so that the fact is registered nowhere. On
+  the fact's rule form, where its conclusion is a concept fact
+  (`Concept_Package.dest_fact`), the package's
+  `Concept_Reasoner.rule_attribute` answers `concept_intro`, written
+  `concept_intro!` where `safe` is true, or `concept_extraction`; then
+  the covering check below. A conclusion that is no concept fact, or a
+  rule the package takes as neither, is refused.
+- The rule form is `Object_Logic.rulify`'s: in HOL `∀` becomes `⋀`, `⟶`
+  becomes `⟹`. Where it differs from the statement, either rule
+  attribute has `rule_format, ` at its head, and the fact is stored in
+  rule form.
+- The probe runs with what is recorded. Under a recorded
+  `concept_rule_attribute` the admission is tried on the probe's state;
+  where Isabelle refuses it there, the evaluation decides again, as with
+  nothing recorded. A lemma whose recorded attributes stand opens its
+  goal once.
+
+An attribute Isabelle refuses when the goal is admitted — a relation it
+cannot register, a congruence rule of another relation — refuses the
+node with Isabelle's messages, as any refusal (COMMON.md §3).
+
+The covering check (`Concept_Fact.covering`) asks the context of the
+admitted probe for the rule's conclusion, its premises assumed as they
+are where the rule is used. Proved with no rule, or with one, the node
+is refused; with two to ten, the notice lists them; with more, or not
+proved, nothing is said. The node is named by its kind; a rule is
+printed as `name: statement` (`Proof_Context.pretty_thm_name`, the
+statement of `Variable.import_vars`), or by its statement alone where
+the package recorded no name. The refusals, the second two where the
+mark fits no kind, the last of those on a lemma that carries `simp`:
+
+```
+The lemma as a concept rule is redundant: Isabelle derives its conclusion from its premises without any rule. Remove the attribute `concept_rule`.
+The lemma as a concept rule is covered by the rule `center_comm: grp G ⟹ cgrp (center G)`. Remove the attribute `concept_rule`.
+The lemma is not recognized as any concept rule that Isabelle can utilize. Replace the attribute `concept_rule` with `simp`, or remove it.
+The lemma is not recognized as any concept rule that Isabelle can utilize. Remove the attribute `concept_rule`.
+```
+
+The notice, given by the evaluation that decides and by no later one:
+
+```
+The lemma as a concept rule is redundant and covered by the composition of the following rules:
+  tw_grp: grp G ⟹ grp (tw G)
+  center_comm: grp G ⟹ cgrp (center G)
+Consider removing the attribute `concept_rule`.
+```
+
+The hint: `after_admission`, on a lemma not marked `concept_rule`, asks
+the same of its rule form in the admitted state — a concept attribute
+for it, and the covering check not proving its conclusion — and gives, at every
+evaluation where both hold:
+
+```
+It seems a rule that can augment Isabelle's automated reasoning about concept facts. Consider attributing it with `concept_rule`.
+```
 
 ## 7. The jobs and the mark
 
@@ -352,7 +493,14 @@ evaluation's messages after it (a leaf is never on a focus's path):
 | `Recall`, depth 2 and 3 | nothing |
 
 Wherever it writes, the node's line and what it writes hold every
-authored field: `shows_every_field` answers true there.
+authored field: `shows_every_field` answers true there. The marks are
+on the line there, as its caption after the id and a space
+(`caption_joiner`; PRINT.md §1), answered where the node is detailed
+and `_shows_fields` holds (PRINT.md §4): in the schema's order, `simp`,
+`safe concept_rule` or `unsafe concept_rule`, `cong_rule` and the
+relation as Isabelle's string token, `- lemma_eqm_add [simp, cong_rule
+"eqm p"] (valid statement, proven)`. A lemma without a mark has no
+brackets. What `concept_rule` became is not printed.
 
 The statement is written from the stored text, without a round trip to
 Isabelle: the conclusion alone on the first line, as written; `if` and

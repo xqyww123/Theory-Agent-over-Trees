@@ -40,19 +40,17 @@ sig
     (*the admission, `apply_transition` of the half of `sorry`, which the
       callback applies and a step may try on a state of its own*)
   val decide :
-    {recorded : bool option,
-     command : bool -> Toplevel.state -> Toplevel.state TAT_Framework.answer,
-     needed : Toplevel.state -> bool TAT_Framework.answer} ->
-    Toplevel.state -> (Toplevel.state * bool) TAT_Framework.answer
-    (*a command's option decided under the recorded-choice convention
-      (COMMON.md §5), for `LiftDefinition`'s `(code_dt)` (LIFT_DEFINITION.md §6):
-      with a value given -- the recorded
-      choice, or one the class decided beforehand --, `command` run with it, once,
-      yielding the state and the value, a refusal the refusal; with none,
-      `command` run with true as a probe, `needed` asked
-      of the probe's state, then `command` run with the option so decided,
-      yielding the state and the option -- the probe's state a value never
-      written into a slot; `needed` is not asked under a value given*)
+    {probe : ''v,
+     command : ''v -> Toplevel.state -> Toplevel.state TAT_Framework.answer,
+     needed : Toplevel.state -> ''v TAT_Framework.answer} ->
+    Toplevel.state -> (Toplevel.state * ''v) TAT_Framework.answer
+    (*what a command runs with, decided on a probe (COMMON.md §3, §5):
+      `command` run with `probe`, `needed` asked of the probe's state; where it
+      answers `probe`, the probe's state is kept, otherwise `command` runs again
+      with the answer; yields the state and the value, a refusal the refusal.  A
+      value given beforehand, such as a recorded choice, is the probe.
+      `LiftDefinition`'s `(code_dt)` (LIFT_DEFINITION.md §6),
+      `Theorem`'s attributes (THEOREM.md §6)*)
 
   type goal = Proof.context * thm
   type product = string * int * int
@@ -87,11 +85,10 @@ val admit_transition =
 
 val admit = TAT_Framework.apply_transition admit_transition
 
-fun decide {recorded, command, needed} st =
-  (case recorded of
-    SOME b => Accepted b
-  | NONE => command true st |> TAT_Framework.bind_answer needed)
-  |> TAT_Framework.bind_answer (fn b => command b st |> TAT_Framework.map_answer (rpair b))
+fun decide {probe, command, needed} st =
+  command probe st |> TAT_Framework.bind_answer (fn st' =>
+    needed st' |> TAT_Framework.bind_answer (fn v =>
+      if v = probe then Accepted (st', v) else command v st |> TAT_Framework.map_answer (rpair v)))
 
 (*the body of a class's evaluation callback: `register`'s contract; each
   step is applied to the message inside its operation, so that whatever the

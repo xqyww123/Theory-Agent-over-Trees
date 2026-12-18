@@ -387,10 +387,10 @@ before their parent, so the last step is R's. The verdicts:
   × nat`, `'a dlist list`, `('a dlist × 'a fset) option`. `open_goal`
   runs the command with the option as a probe, then the trial, the
   admission tried on the probe's state — `TAT_Proof_Obligation.admit`,
-  the one the callback applies (COMMON.md §3) —, then the command with
-  the option when the trial passed, yielding true, and without it when
-  the trial was refused, yielding false, nothing said; the probe's state
-  is dropped. The option acts at the admission, where Isabelle declares
+  the one the callback applies (COMMON.md §3) —; when the trial passed it
+  keeps the probe's state, the command run with the option, and yields
+  true; when the trial was refused it runs the command without the
+  option and yields false, nothing said. The option acts at the admission, where Isabelle declares
   the rule and refuses what it cannot declare, with its own message: `f
   :: "'a dlist ⇒ ('a dlist × 'a fset) option" is "λxs. Some (xs, xs)"`
   is refused with `code_dt: "X.fset" was not defined as a subtype.` and

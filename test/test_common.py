@@ -242,7 +242,7 @@ def test_proof_obligation_reads_the_class_s_own_words_callback_message_and_recor
     what the two steps yielded: the messages make the node an obstacle,
     the class's `record_from_evaluation` not called; none is `Ready`
     carrying what `record_from_evaluation` answers, given the pair; the
-    default, `Theorem`'s, records nothing and answers `()`.  The mark's
+    default, `QuotientType`'s, records nothing and answers `()`.  The mark's
     first slot is the class's `valid_word` or `invalid_word`."""
     kinds = {**ts.KINDS, "lemma": Stand_In}
     f = Forest_Under_Test(kinds=kinds)
@@ -269,7 +269,7 @@ def test_proof_obligation_reads_the_class_s_own_words_callback_message_and_recor
     assert isinstance(status, M.CannotEvaluate) and [m.unicode for m in status.messages] == ["no"]
     assert q.recorded is None
     assert q.mark(M.BRIEFING, 0) == "invalid definition"
-    assert "record_from_evaluation" not in vars(theorem.Theorem)
+    assert "record_from_evaluation" not in vars(quotient_type.QuotientType)
     assert Proof_Obligation.record_from_evaluation(p, [None, None]) == ()
 
 
@@ -689,30 +689,31 @@ DECIDE_CASES = r"""
   fun show (Accepted (st, b)) =
         "Accepted " ^ (if same (st, st_T) then "T" else if same (st, st_F) then "F" else "0") ^ " " ^ Value.print_bool b
     | show (Refused msgs) = "Refused " ^ commas msgs;
-  fun case_ label recorded refuse needed =
+  fun case_ label probe refuse needed =
     (runs := [];
-     writeln (label ^ ": " ^ show (TAT_Proof_Obligation.decide {recorded = recorded, command = command refuse, needed = needed} st_0)
+     writeln (label ^ ": " ^ show (TAT_Proof_Obligation.decide {probe = probe, command = command refuse, needed = needed} st_0)
        ^ " runs=" ^ commas (map Value.print_bool (rev (! runs)))));
-  val _ = case_ "1" (SOME true) (K false) (K (Refused ["needed asked"]));
-  val _ = case_ "2" (SOME false) (K false) (K (Refused ["needed asked"]));
-  val _ = case_ "3" (SOME true) (K true) (K (Refused ["needed asked"]));
-  val _ = case_ "4" NONE (K false) (fn st => Accepted (same (st, st_T)));
-  val _ = case_ "5" NONE (K false) (K (Accepted false));
-  val _ = case_ "6" NONE (K false) (K (Refused ["needed"]));
-  val _ = case_ "7" NONE (K true) (K (Accepted true));
-  val _ = case_ "8" NONE not (K (Accepted false));
+  val _ = case_ "1" true (K false) (K (Accepted true));
+  val _ = case_ "2" false (K false) (K (Accepted false));
+  val _ = case_ "3" true (K true) (K (Refused ["needed asked"]));
+  val _ = case_ "4" true (K false) (fn st => Accepted (same (st, st_T)));
+  val _ = case_ "5" true (K false) (K (Accepted false));
+  val _ = case_ "6" true (K false) (K (Refused ["needed"]));
+  val _ = case_ "7" true (K true) (K (Accepted true));
+  val _ = case_ "8" true not (K (Accepted false));
   val _ = writeln "DECIDE DONE";
 """
 
 
-async def test_tat_proof_obligation_decide_runs_a_recorded_value_once_and_probes_under_none(std_harness, tmp_path):
+async def test_tat_proof_obligation_decide_keeps_the_probe_where_needed_answers_its_value(std_harness, tmp_path):
     """§3: `decide` with a counting `command`, which accepts the input state
-    alone, and a stub `needed`: `SOME b` runs the command once with `b`,
-    yielding its state and `b`, `needed` never asked, a refused run the
-    refusal after that one run; `NONE` runs `true` on the input state as
-    a probe, asks `needed` of the probe's state, then runs the option so
-    decided on the input state, yielding that run's state — the probe's
-    is not the result — and the option; `needed` refused, or either run
+    alone, and a stub `needed`: the command runs with the probe's value on
+    the input state and `needed` is asked of the probe's state; where it
+    answers that value — a value given beforehand, or the answer of the
+    probe's state — the probe's state and the value are the result after
+    one run; otherwise the command runs again on the input state with the
+    answer, yielding that run's state and the answer; a refused probe is
+    the refusal, `needed` not asked; `needed` refused, or the second run
     refused, is the refusal with no run after.  On the heap the plugin
     runs on, the framework's ML and the structure's file evaluated from
     source inside the context of a theory on the heap's top theory, where
@@ -726,7 +727,7 @@ async def test_tat_proof_obligation_decide_runs_a_recorded_value_once_and_probes
     assert r.returncode == 0 and "DECIDE DONE" in lines, (r.stdout[-3000:], r.stderr[-3000:])
     assert [line for line in lines if line[:1] in "12345678" and line[1:3] == ": "] == [
         "1: Accepted T true runs=true", "2: Accepted F false runs=false", "3: Refused refused runs=true",
-        "4: Accepted T true runs=true, true", "5: Accepted F false runs=true, false", "6: Refused needed runs=true",
+        "4: Accepted T true runs=true", "5: Accepted F false runs=true, false", "6: Refused needed runs=true",
         "7: Refused refused runs=true", "8: Refused refused runs=true, false"], lines
 
 

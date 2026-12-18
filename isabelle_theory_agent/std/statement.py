@@ -1,6 +1,7 @@
 """The statement (node_classes/THEOREM.md §2, §3; COMMON.md §4): the schema
-definitions `Variable` and `Statement`, which every class stating something
-shares, so that the `edit` schema merges one definition (PLUGIN_SYSTEM §5);
+definitions `Variable` and `Statement`, which every class stating
+something shares, so that the `edit` schema merges one definition
+(PLUGIN_SYSTEM §5), and `Attributes`, the marks a lemma puts on its fact;
 the argument declarations a `gen` reads them through; `Statement`, what a
 node keeps of one, with its reader, which judges nothing, and its check
 under the field's path — `statement` for a `Theorem`, `assumes[i].statement`
@@ -17,7 +18,8 @@ from typing import Any, NotRequired, TypedDict
 
 from Isabelle_RPC_Host.unicode import IsaTerm, is_identifier
 
-from ..model import INDENT, JSON_Schema, print_name
+from ..model import INDENT, JSON_Schema, print_name, string_token
+from ..prose import _comments_translated
 from .common import (
     TERM_DESCRIPTION, TYPE_DESCRIPTION, Variable_With_Syntax, check_identifier, check_structure_marks, concept_predicate,
     fixes_text, normalised)
@@ -62,6 +64,30 @@ STATEMENT_DEFS: dict[str, JSON_Schema] = {
     },
 }
 
+ATTRIBUTES_DEFS: dict[str, JSON_Schema] = {
+    "Attributes": {
+        "type": "object",
+        "properties": {
+            "simp": {"type": "boolean", "description": "declares a simplification rule"},
+            "concept_rule": {
+                "type": "object",
+                "description": "use this rule to augment Isabelle's automated reasoning about concepts."
+                               " Effective only on lemmas, theorems, corollaries and propositions; ignored"
+                               " elsewhere.",
+                "properties": {
+                    "safe": {"type": "boolean",
+                             "description": "whether applying the rule loses no information, as with `intro!`"}},
+                "required": ["safe"],
+                "additionalProperties": False},
+            "cong_rule": {
+                "type": "string",
+                "description": "declares a congruence rule or an entailment between relations. Argument: the"
+                               " relation as an Isabelle/HOL term, e.g. `λx y. [x = y] (mod p)`"},
+        },
+        "additionalProperties": False,
+    },
+}
+
 class Variable_RawAST(TypedDict):
     name: str
     type: NotRequired[str]
@@ -83,6 +109,16 @@ class Statement_RawAST(TypedDict):
     for_any: NotRequired[list[Variable_RawAST]]
     premises: NotRequired[list[Premise_RawAST | Structure_Premise_RawAST]]
     conclusion: str
+
+
+class Concept_Rule_RawAST(TypedDict):
+    safe: bool
+
+
+class Attributes_RawAST(TypedDict):
+    simp: NotRequired[bool]
+    concept_rule: NotRequired[Concept_Rule_RawAST]
+    cong_rule: NotRequired[str]
 
 
 @dataclass(frozen=True)
@@ -242,6 +278,54 @@ class Statement:
             return Structure_Premise(name, text(raw["structure"]), text(raw["concept"]))
         return cls(image["english"], variables_of(image.get("for_any", [])),
                    tuple(premise(p) for p in image.get("premises", [])), text(image["conclusion"]))
+
+
+@dataclass(frozen=True)
+class Attributes:
+    """The agent's marks on a fact it states (THEOREM.md §2): `simp`;
+    `concept_rule`'s `safe`, None without the mark; `cong_rule`'s
+    relation as written, None without the mark."""
+    simp: bool = False
+    concept_rule: bool | None = None
+    cong_rule: IsaTerm | None = None
+
+    @classmethod
+    def of_image(cls, image: Attributes_RawAST | None) -> Attributes:
+        """The reader of the field, the construct's or a stored image's, None
+        when left out: the relation normalised.  Judges nothing."""
+        image = image or {}
+        return cls(image.get("simp", False),
+                   image["concept_rule"]["safe"] if "concept_rule" in image else None,
+                   IsaTerm.from_agent(normalised(image["cong_rule"])) if "cong_rule" in image else None)
+
+    def image(self) -> Attributes_RawAST | None:
+        """The store's row, in the `unicode` spelling: a mark not set left
+        out, None for none."""
+        image: Attributes_RawAST = {}
+        if self.simp:
+            image["simp"] = True
+        if self.concept_rule is not None:
+            image["concept_rule"] = {"safe": self.concept_rule}
+        if self.cong_rule is not None:
+            image["cong_rule"] = self.cong_rule.unicode
+        return image or None
+
+    def wire(self) -> tuple[bool, bool | None, str | None]:
+        """The marks as the ML halves read them, the relation in `ascii` with
+        its formal comments translated: the attribute recorded from it is
+        what the file carries (COMPILATION.md §3; THEOREM.md §5)."""
+        return (self.simp, self.concept_rule,
+                _comments_translated(self.cong_rule.ascii) if self.cong_rule is not None else None)
+
+    def text(self) -> str | None:
+        """The marks as the agent reads them (THEOREM.md §8): in brackets, in
+        the schema's order, `simp`, `safe concept_rule` or `unsafe
+        concept_rule`, `cong_rule` and the relation as Isabelle's string
+        token; None for none."""
+        words = [*(["simp"] if self.simp else []),
+                 *([f"{'safe' if self.concept_rule else 'unsafe'} concept_rule"] if self.concept_rule is not None else []),
+                 *([f"cong_rule {string_token(self.cong_rule.unicode)}"] if self.cong_rule is not None else [])]
+        return f"[{', '.join(words)}]" if words else None
 
 
 def variables_of(raw: Sequence[Variable_RawAST]) -> tuple[Variable, ...]:

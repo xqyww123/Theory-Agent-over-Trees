@@ -61,15 +61,15 @@ COMM = {"kind": "lemma", "name": "comm", "statement": {
 def test_the_schema_and_the_descriptions_are_the_documents(monkeypatch):
     [schema] = fenced_blocks(TH, "2.")[2:3]
     expected = jsoncomment.JsonComment().loads(
-        "\n".join(schema).replace("STATEMENT_DEFS", "{}"))
-    expected["$defs"] = statement.STATEMENT_DEFS
+        "\n".join(schema).replace("{ ...STATEMENT_DEFS, ...ATTRIBUTES_DEFS }", "{}"))
+    expected["$defs"] = {**statement.STATEMENT_DEFS, **statement.ATTRIBUTES_DEFS}
     assert Theorem.construct_schema == expected
     assert list(theorem.KINDS) == ["lemma", "theorem", "corollary", "proposition"]
     monkeypatch.setattr(plugin, "imports", [*plugin.imports, (__name__, "Other.Thy")])   # another package's: not the plugin's
     loaded = plugin.load(["isabelle_theory_agent.std"])
     assert loaded.imports == ("TAT_Std.TAT_Std",) and loaded.kinds["lemma"] is Theorem
-    long = fenced_lines(TH, "3.")
-    assert sorted(descriptions(Theorem.construct_schema)) == sorted(long + [long[-1]])   # the last twice (§3)
+    long, marks = fenced_blocks(TH, "3.")
+    assert sorted(descriptions(Theorem.construct_schema)) == sorted(long + [long[-1]] + marks)   # the last twice (§3)
 
 
 # --- `gen` (§4) --------------------------------------------------------------
@@ -93,7 +93,7 @@ def test_gen_keeps_the_statement_normalised_as_isaterms():
     assert f.id_of(p) == "lemma_rev_length" and p.statement.structure() == (
         [("xs", "'a list")], [("ne", "xs \\<noteq> []", False)], "length (rev xs) = length xs")
     assert p.goal_structure() == p.statement.structure()                 # COMMON §3; §4, §6
-    assert p.message() == ("lemma", "rev_length", *p.goal_structure())
+    assert p.message() == (("lemma", "rev_length", *p.goal_structure()), (False, None, None, None, None))
     inv(f)
     # an untyped variable, no premises
     (q,) = insert(f, x, 1, [lemma("q", for_any=({"name": "n"},), premises=())])
@@ -245,12 +245,102 @@ def test_the_statement_is_stored_the_goal_slot_fresh(tmp_path):
     assert p2.goal_state.name != before[1] and p2.goal_state in p2._states_inside()
 
 
+# --- the marks (§2, §5, §6, §8) -----------------------------------------------
+
+MARKED = lemma("eqm_add") | {"attributes": {"simp": True, "concept_rule": {"safe": False}, "cong_rule": "λx  y. x = y"}}
+
+
+def test_the_marks_are_read_stored_and_sent(tmp_path):
+    """§2, §6: `attributes` read, the relation normalised, none set when
+    left out; stored with the two recorded attributes; `message()` carries
+    the marks and the records in `ascii`."""
+    store = Forest_Store(tmp_path / "TAT.sqlite", ts.stand_ins.log())
+    f, x = forest(MARKED, store=store)
+    (p,) = x.sub_nodes
+    assert p.attributes == statement.Attributes(True, False, IsaTerm.from_agent("λx y. x = y"))
+    assert p.message()[1] == (True, False, "\\<lambda>x y. x = y", None, None)
+    p.concept_rule_attribute = IsaTerm.from_isabelle("concept_intro")
+    p.cong_rule_attribute = IsaTerm.from_isabelle('cong "\\<lambda>x y. x = y"')
+    assert p.message()[1][3:] == ("concept_intro", 'cong "\\<lambda>x y. x = y"')
+    with f.store.transaction():
+        f._store_node(p)
+    store.close()
+    f2 = Forest_Under_Test(store=Forest_Store(tmp_path / "TAT.sqlite", ts.stand_ins.log()), kinds=KINDS)
+    (p2,) = f2.sub_nodes[0].sub_nodes[0].sub_nodes
+    assert p2.attributes == p.attributes and p2.message() == p.message()
+    g, y = forest(lemma("p") | {"attributes": {"simp": False}})
+    (q,) = y.sub_nodes
+    assert q.attributes == statement.Attributes() and q.attributes.image() is None
+    assert q.message()[1] == (False, None, None, None, None)
+    # a formal comment in the relation goes translated, since the file carries what is recorded from it
+    h, z = forest(lemma("c") | {"attributes": {"cong_rule": "eqm p ― ‹@{thm x}›"}})
+    (r,) = z.sub_nodes
+    assert r.message()[1][2] == "eqm p \\<comment> \\<open>\\<open>x\\<close>\\<close>"
+    assert r.attributes.text() == '[cong_rule "eqm p ― ‹@{thm x}›"]'                  # recall: as written
+
+
+def test_the_evaluation_records_the_attributes_and_answers_the_notice_and_the_hint():
+    """§6: `record_from_evaluation` records what `open_goal` yielded and
+    answers its notice, then `after_admission`'s hint, each where there is
+    one, in the `unicode` spelling."""
+    f, x = forest(MARKED)
+    (p,) = x.sub_nodes
+    notices = p.record_from_evaluation([["concept_intro!", 'cong "\\<lambda>x y. x = y"', "A \\<Longrightarrow> B"], "hint"])
+    assert [m.unicode for m in notices] == ["A ⟹ B", "hint"]
+    assert (p.concept_rule_attribute.unicode, p.cong_rule_attribute.unicode) == ("concept_intro!", 'cong "λx y. x = y"')
+    assert p.record_from_evaluation([[None, None, None], None]) == ()
+    assert (p.concept_rule_attribute, p.cong_rule_attribute) == (None, None)
+
+
+def test_the_attributes_follow_the_name_in_the_command():
+    """§5: `simp` where the mark is set, then the two recorded attributes,
+    in brackets after the name; none, no brackets."""
+    write = M.print_name
+    s = Statement("e", (), (), IsaTerm.from_agent("P"))
+    assert theorem.long_form("lemma", "p", (), (), s.conclusion, "sorry", write).splitlines()[0] == "lemma p:"
+    assert theorem.long_form("lemma", "p", (), (), s.conclusion, "sorry", write,
+                             ["simp", 'rule_format, cong "λx y. x = y"']).splitlines()[0] == \
+        'lemma p [simp, rule_format, cong "λx y. x = y"]:'
+    f, x = forest(MARKED)
+    (p,) = x.sub_nodes
+    p.record_from_evaluation([["concept_intro", None, None], None])
+    out = io.StringIO()
+    p.emit(0, out)
+    assert "lemma eqm_add [simp, concept_intro]:" in out.getvalue().splitlines()
+
+
+def test_the_line_shows_the_marks_where_the_statement_is_printed():
+    """§8: the marks on the line under `Recall` at depths 0 and 1, and at a
+    focus once, with the statement; not deeper, nor in the briefing; none
+    without a mark."""
+    f, x = forest(MARKED)
+    (p,) = x.sub_nodes
+    me = stand_ins.agent(f.conversation)
+
+    def line(node, mode, agent=me):
+        [found] = [s.strip().removeprefix("- ") for s in f.render(node, mode, agent).splitlines()
+                   if "lemma_eqm_add" in s]
+        return found
+    marks = 'lemma_eqm_add [simp, unsafe concept_rule, cong_rule "λx y. x = y"] ('
+    assert [line(n, M.RECALL).startswith(marks) for n in (p, x, x.parent)] == [True, True, False]   # depths 0 to 2
+    assert line(x.parent, M.RECALL).startswith("lemma_eqm_add (")
+    assert line(f, M.BRIEFING).startswith("lemma_eqm_add (")
+    other = stand_ins.agent(f.conversation, "a9f3c2d1e4b5", False)                # without the node's fields
+    at_focus = M.Relative_Focus(frozenset({p}), 0)
+    assert line(p, at_focus, other).startswith(marks)
+    assert line(p, at_focus, other).startswith("lemma_eqm_add (")              # once: the fields were shown
+    assert statement.Attributes(concept_rule=True).text() == "[safe concept_rule]"
+    assert statement.Attributes(cong_rule=IsaTerm.from_agent('a "b"')).text() == '[cong_rule "a \\"b\\""]'
+    g, y = forest(lemma("p"))
+    (q,) = y.sub_nodes
+    assert g.render(q, M.RECALL, stand_ins.agent(g.conversation)).startswith("- lemma_p (")
+
+
 # --- what it prints (§7, §8) --------------------------------------------------
 
 def test_print_fields_writes_the_statement_and_english_at_depths_0_and_1_and_at_a_focus():
     """§8's table and its first two blocks: the statement and `english`
-    under `Recall` at depths 0 and 1 and at a focus, every field there;
-    nothing deeper."""
+    under `Recall` at depths 0 and 1 and at a focus, every field there."""
     f, x = forest(lemma("rev_length"))
     (p,) = x.sub_nodes
     [rev, comm] = fenced_blocks(TH, "8.")[:2]
@@ -544,7 +634,7 @@ def test_a_compile_writes_section_5_s_text_and_the_hook_removes_the_proof_stores
 
     async def evaluate(conversation, name, args):
         assert name == "TAT.Theorem.evaluate"
-        return [[], [None, None]]
+        return [[], [[None, None, None], None]]
     monkeypatch.setattr(isabelle_driver, "call", evaluate)
     run(x.evaluate_to(None, False))                                          # `Y` stays unevaluated: not written
     with_proof(p, M.READY_CLEAN, PROVED, PASSED)
@@ -592,7 +682,7 @@ def test_the_store_mirror_catches_a_proof_text_read_off_an_instant_status(monkey
     (p,) = x.sub_nodes
 
     async def evaluate(conversation, name, args):
-        return [[], [None, None]]
+        return [[], [[None, None, None], None]]
     monkeypatch.setattr(isabelle_driver, "call", evaluate)
     run(x.evaluate_to(None, False))
     with_proof(p, M.READY_CLEAN, PROVED, PASSED)
@@ -673,13 +763,13 @@ async def test_a_statement_is_admitted_and_a_bad_one_is_an_obstacle(std_conversa
     messages, what = await isabelle_driver.call(
         forest.conversation, "TAT.Theorem.evaluate",
         (p.state.to_msgpack(), p.goal_state.to_msgpack(), p.resulting_state().to_msgpack(),
-         ("lemma", "again", [["xs", "'a list"]], [], "xs = (0::nat)")))
+         (("lemma", "again", [["xs", "'a list"]], [], "xs = (0::nat)"), (False, None, None, None, None))))
     assert messages and what is None                                         # `[[msgs], nil]` (COMMON.md §3)
     assert not await p.goal_state.is_initialized() and await p.resulting_state().is_initialized()
-    messages, what = await isabelle_driver.call(                             # `[[], [a, b]]`: `Theorem` yields nothing twice
+    messages, what = await isabelle_driver.call(                             # `[[], [a, b]]`: no attribute, no notice, no hint
         forest.conversation, "TAT.Theorem.evaluate",
         (p.state.to_msgpack(), p.goal_state.to_msgpack(), p.resulting_state().to_msgpack(), p.message()))
-    assert (messages, what) == ([], [None, None]) and await p.goal_state.is_initialized()
+    assert (messages, what) == ([], [[None, None, None], None]) and await p.goal_state.is_initialized()
     messages, what = await isabelle_driver.call(                             # the second operation refused: `rev_length` is
         forest.conversation, "TAT.Theorem.evaluate",                         # a fact of the input state already, which only
         (p.resulting_state().to_msgpack(), p.goal_state.to_msgpack(),        # the admission records (COMMON §3: a failure
@@ -731,6 +821,117 @@ async def test_an_undeclared_or_unused_variable_is_refused(std_conversation):
         assert [m.unicode for m in bound._status.messages] == [
             "The field `statement.for_any` declares `x`, but it is not used."]
         assert isinstance(premise._status, M.Ready) and premise._status.messages == ()
+
+
+def marked(name, conclusion, attributes, for_any=(), premises=(), english="A marked fact"):
+    return lemma(name, conclusion, english, tuple({"name": v, "type": t} for v, t in for_any),
+                 tuple({"term": p} for p in premises)) | {"attributes": attributes}
+
+
+@pytest.mark.isabelle(deadline=900)
+async def test_the_marks_are_written_as_isabelle_attributes(std_conversation):
+    """§6 through `TAT.Theorem.evaluate`: `simp`; `cong_rule` on a fact
+    `equivp t`, `simplifier_relation`, and on a congruence rule, `cong`,
+    each with `rule_format` ahead where the statement has `⟶` and not for
+    a statement that only its storing normalises; a relation that is not
+    the statement's, Isabelle's refusal; `concept_rule` decided, `!` for
+    `safe`; the covering check's refusal of one rule and its notice of two;
+    a conclusion that is no concept fact, with `simp` and without, and one
+    the definitions give, refused with §6's sentences; the hint on an
+    unmarked rule; §5's brackets and §8's line.  Last, the callback under a
+    record: a record Isabelle takes is run as recorded, one it refuses is
+    decided again."""
+    from test_concept import CGROUP, CMONOID
+    from test_define import definition, eq
+    refusals, notice, [hint] = fenced_blocks(TH, "6.")[-3:]
+    refused_no_rule, refused_one_rule, refused_no_kind, refused_no_kind_simp = refusals
+    R = ("R", "'a ⇒ 'a ⇒ bool")
+    G = ("G", "'a cgroup")
+    XS = (R, ("xs", "'a list"), ("ys", "'a list"))
+    forest = std_conversation.forest
+    async with std_conversation.client() as session:
+        result = await session.call_tool("edit", {
+            "action": "append", "target_id": "Sessions", "evaluate": True,
+            "constructs": [ts.session("TAT_Suite", ts.theory("TAT_Std_A") | {"children": [
+                CMONOID, CGROUP,
+                definition("cen", (eq("cen G = G", G="'a cgroup"),), "The group itself", type="'a cgroup ⇒ 'a cgroup"),
+                definition("tw", (eq("tw G = G", G="'a cgroup"),), "The group again", type="'a cgroup ⇒ 'a cgroup"),
+                marked("rr", "rev (rev xs) = xs", {"simp": True}, (("xs", "'a list"),)),
+                marked("la_equiv", "equivp (list_all2 R)", {"cong_rule": "list_all2 R"}, (R,), ("equivp R",)),
+                marked("la_equiv_imp", "equivp R ⟶ equivp (list_all2 R)", {"cong_rule": "list_all2 R"}, (R,)),
+                marked("la_rev", "list_all2 R (rev xs) (rev ys)", {"cong_rule": "list_all2 R"}, XS,
+                       ("list_all2 R xs ys",)),
+                marked("la_rev_imp", "list_all2 R xs ys ⟶ list_all2 R (rev xs) (rev ys)",
+                       {"cong_rule": "list_all2 R"}, XS),
+                marked("la_rev_beta", "(λzs. list_all2 R (rev xs) (rev zs)) ys", {"cong_rule": "list_all2 R"}, XS,
+                       ("list_all2 R xs ys",)),
+                marked("la_other", "equivp (list_all2 R)", {"cong_rule": "list_all2 (=)"}, (R,), ("equivp R",)),
+                marked("unmarked", "cgroup (cen G)", {}, (G,), ("cgroup G",)),
+                marked("cen_group", "cgroup (cen G)", {"concept_rule": {"safe": True}}, (G,), ("cgroup G",)),
+                marked("tw_group", "cgroup (tw G)", {"concept_rule": {"safe": False}}, (G,), ("cgroup G",)),
+                marked("cen_again", "cgroup (cen G)", {"concept_rule": {"safe": False}}, (G,), ("cgroup G",)),
+                marked("tw_cen", "cgroup (tw (cen G))", {"concept_rule": {"safe": False}}, (G,), ("cgroup G",)),
+                marked("no_kind", "cen G = G", {"concept_rule": {"safe": False}}, (G,), ("cgroup G",)),
+                marked("no_kind_simp", "cen G = G", {"simp": True, "concept_rule": {"safe": False}}, (G,),
+                       ("cgroup G",)),
+                marked("no_rule", "cmonoid G", {"concept_rule": {"safe": False}}, (G,), ("cgroup G",))]})]})
+        assert not result.is_error and "evaluation stopped at lemma_la_other" in text_of(result), text_of(result)
+        result = await session.call_tool("evaluate_to", {"node_id": "theory_TAT_Std_A", "ignore_error": True})
+        assert not result.is_error, text_of(result)
+    ((x,),) = (s.sub_nodes for s in forest.sub_nodes)
+    nodes = {n.name: n for n in x.sub_nodes if isinstance(n, Theorem)}
+
+    def recorded(name):
+        n = nodes[name]
+        return tuple(a.unicode if a is not None else None for a in (n.concept_rule_attribute, n.cong_rule_attribute))
+
+    def messages(name):
+        return [m.unicode for m in getattr(nodes[name]._status, "messages", ())]
+    for name in ("rr", "la_equiv", "la_equiv_imp", "la_rev", "la_rev_imp", "la_rev_beta", "unmarked", "cen_group",
+                 "tw_group", "tw_cen"):
+        assert isinstance(nodes[name]._status, M.Ready), (name, nodes[name]._status)
+    for name in ("la_other", "cen_again", "no_kind", "no_kind_simp", "no_rule"):
+        assert isinstance(nodes[name]._status, M.CannotEvaluate), (name, nodes[name]._status)
+    assert recorded("rr") == (None, None) and messages("rr") == []
+    assert recorded("la_equiv") == (None, 'simplifier_relation "list_all2 R"')
+    assert recorded("la_equiv_imp") == (None, 'rule_format, simplifier_relation "list_all2 R"')
+    assert recorded("la_rev") == (None, 'cong "list_all2 R"')
+    assert recorded("la_rev_imp") == (None, 'rule_format, cong "list_all2 R"')
+    assert recorded("la_rev_beta") == (None, 'cong "list_all2 R"')                  # stored β-normal: no rule_format
+    [head, fact] = messages("la_other")[0].splitlines()                       # the fact on the next line (D20)
+    assert head == 'This fact is about the relation "list_all2 R", not about the relation "list_all2 (=)":'
+    assert fact.strip() == "equivp R ⟹ equivp (list_all2 R)", fact
+    assert recorded("cen_group") == ("concept_intro!", None) and messages("cen_group") == []
+    assert recorded("tw_group") == ("concept_intro", None) and messages("tw_group") == []
+    assert messages("cen_again") == [refused_one_rule.replace("center_comm: grp G ⟹ cgrp (center G)",
+                                                              "cen_group: cgroup G ⟹ cgroup (cen G)")]
+    assert recorded("tw_cen") == ("concept_intro", None)
+    assert messages("tw_cen") == ["\n".join([notice[0], "  tw_group: cgroup G ⟹ cgroup (tw G)",
+                                             "  cen_group: cgroup G ⟹ cgroup (cen G)", notice[-1]])]
+    assert messages("no_kind") == [refused_no_kind] and messages("no_kind_simp") == [refused_no_kind_simp]
+    assert messages("no_rule") == [refused_no_rule]
+    assert messages("unmarked") == [hint]
+    out = io.StringIO()
+    nodes["la_equiv_imp"].emit(0, out)
+    assert 'lemma la_equiv_imp [rule_format, simplifier_relation "list_all2 R"]:' in out.getvalue().splitlines()
+    out = io.StringIO()
+    nodes["cen_group"].emit(0, out)
+    assert "lemma cen_group [concept_intro!]:" in out.getvalue().splitlines()
+    p = nodes["cen_group"]
+
+    async def under(record):
+        """The callback on `cen_group` with `record` as its recorded attribute."""
+        statement_part, marks = p.message()
+        return await isabelle_driver.call(
+            forest.conversation, "TAT.Theorem.evaluate",
+            (p.state.to_msgpack(), p.goal_state.to_msgpack(), p.resulting_state().to_msgpack(),
+             (statement_part, (*marks[:3], record, None))))
+    assert await under("concept_intro!") == [[], [["concept_intro!", None, None], None]]
+    assert await under("concept_intro") == [[], [["concept_intro", None, None], None]]       # run as recorded
+    assert await under("concept_extraction") == [[], [["concept_intro!", None, None], None]]  # refused: decided again
+    async with std_conversation.client() as session:
+        recalled = text_of(await session.call_tool("recall", {"node_id": "lemma_la_rev"}))
+    assert recalled.startswith('- lemma_la_rev [cong_rule "list_all2 R"] ('), recalled
 
 
 @pytest.mark.isabelle(deadline=300)

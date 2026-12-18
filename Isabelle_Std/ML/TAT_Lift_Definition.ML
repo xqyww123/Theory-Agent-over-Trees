@@ -44,25 +44,29 @@ fun transition with_code_dt (name, syntax, typ, is) =
 
 (*`LiftDefinition`'s open_goal (COMMON.md §3): the transition from the input state
   to the state with the goal open, yielding with_code_dt, the option it ran with,
-  decided by TAT_Proof_Obligation.decide (§6).  With nothing recorded, `decide` is
-  given false, or none where `code_dt` is true and the verdict -- the type read under
-  NoSyn, as under any mixfix annotation -- is undecided; `needed` is the admission
-  tried on the probe's state, nothing said of its refusal.*)
+  decided by TAT_Proof_Obligation.decide (§6).  The option is given as recorded;
+  with nothing recorded, false, unless `code_dt` is true and the verdict -- the type
+  read under NoSyn, as under any mixfix annotation -- is undecided: then the probe
+  runs with true and `needed` is the admission tried on the probe's state, nothing
+  said of its refusal.*)
 fun open_goal ((name, syntax, code_dt, typ, is) : definition, with_code_dt) st =
   let
     val definition = (name, syntax, typ, is)
     fun undecided () =
       TAT_Lift_Definition_Command.code_dt_verdict (Toplevel.context_of st) ((Binding.name name, SOME typ, NoSyn), is)
       = TAT_Lift_Definition_Command.Undecided
+    val given =
+      (case with_code_dt of
+        NONE => if code_dt andalso undecided () then NONE else SOME false
+      | some => some)
   in
     TAT_Proof_Obligation.decide
-      {recorded =
-         (case with_code_dt of
-           NONE => if code_dt andalso undecided () then NONE else SOME false
-         | some => some),
+      {probe = the_default true given,
        command = fn b => TAT_Framework.apply_transition (transition b definition),
        needed = fn st' =>
-         Accepted (case TAT_Proof_Obligation.admit st' of Accepted _ => true | Refused _ => false)}
+         (case given of
+           SOME b => Accepted b
+         | NONE => Accepted (case TAT_Proof_Obligation.admit st' of Accepted _ => true | Refused _ => false))}
       st
   end
 

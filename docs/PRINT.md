@@ -48,7 +48,9 @@ the framework writes after the id and the class's `caption_joiner`, `: `
 on `Node`, before the mark: `- <id>: <caption> (<mark>)`. `Section`
 answers its title where the node is detailed
 (node_classes/SECTION_AND_TEXT.md §8); `LiftingContext`, joining with
-` for `, its types (node_classes/LIFTING_CONTEXT.md §8). The lone session's
+` for `, its types (node_classes/LIFTING_CONTEXT.md §8); `Theorem`,
+joining with a space, its marks where its statement is printed
+(node_classes/THEOREM.md §8). The lone session's
 line carries no dash, and the forest root writes no line of its own:
 `Sessions:` is a header (§6).
 

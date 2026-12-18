@@ -217,6 +217,8 @@ def fake_wire(monkeypatch, beginning):
             return beginning(args[2])
         if name == "TAT.LiftingContext.close":
             return []
+        if name == "TAT.Theorem.evaluate":
+            return [[], [[None, None, None], None]]
         return [[], [False, None]] if name == "TAT.LiftDefinition.evaluate" else [[], [None, None]]
     monkeypatch.setattr(isabelle_driver, "call", call)
     return calls

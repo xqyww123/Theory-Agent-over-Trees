@@ -1,7 +1,18 @@
 # Attributes on nodes: plan
 
-Status: designed and reviewed, 2026-12-15; nothing is in code. B8's function is written and run
-as a probe (F29). Reviewed twice on 2026-12-11
+Status: the `lemma` node's three marks are in TAT's working tree, 2026-12-17, not committed:
+TAT_Theorem.ML, TAT_Proof_Obligation.ML's `decide`, theorem.py, statement.py, THEOREM.md and
+their tests. The ML half runs on the local Concept heap with stand-ins for TAT's framework
+(ai-artifacts/probes/theorem_marks/, never committed): every case as designed. On cslh19
+(/var/tmp/tat_attr, the port's copy on the concept tree; the owner, 2026-12-18 06:22:04:
+「授权你在 cslh19 上进行任意的构建与测试」), the shared working tree with TAT 277fb73: the builds
+pass, TAT's whole suite passes, 1052 without Isabelle, 88 with it and 1 skipped (no LaTeX there).
+Code review of the `lemma` node's part, 2026-12-18 (ai-artifacts/review/attribute_code_2026-12-18/,
+never committed): the three rulings above hold, every approved text is verbatim; its 13 upheld
+concerns, none the owner's, are fixed, no re-review. HEAD 51d511b with its fix of `setups` and this
+part alone, on cslh19: the builds pass, 1035 without Isabelle, 88 with it and 1 skipped. The
+`concept` node's references to `Attributes` come back with an axiom's marks.
+Designed and reviewed, 2026-12-15. Reviewed twice on 2026-12-11
 (ai-artifacts/review/attribute_plan_2026-12-11/, never committed): the design of the `lemma` node
 stood; what the two reviews found is answered in D8, §4, O2 and F15. The rulings after them were
 reviewed in the third review: D19, which changed B3, B4 and B7; D20, which took the rules of a
@@ -23,29 +34,16 @@ Where to read first: §1 for what the design is; D20 for how a relation is regis
 packages do with a relation today.
 
 What comes next, by the owner's word of 2026-12-11 06:59:44 (「你是否应该先聚焦于 attribute 那边，走方案
-评审，然后开始实现。查询工具这边我会交给你的 fork」): the implementation, in the order `simp`,
-`cong_rule`, `concept_rule`, an axiom's marks with the session "TAT concept"; then its code
-review. The lookup of D14 is
+评审，然后开始实现。查询工具这边我会交给你的 fork」): the Isabelle-backed run of the `lemma` node's
+marks; an axiom's marks with the session "TAT concept", whose `concept` node calls
+`TAT_Theorem.cong_rule_text`; then the code review. The lookup of D14 is
 designed in ai-artifacts/QUERY_TOOLS_PLAN.md by the session "TAT query", a fork of this session, and
-was no part of the reviews.
+was no part of the reviews; the printer of a rule it shares with the check is
+`TAT_Theorem.rule_text`.
 
-What the code waits for.
-- TAT on Isabelle2026, the session "TAT 2026"'s port (ISABELLE2026_PORT_PLAN.md). On 2026-12-17
-  it is built and tested on cslh19 on the concept tree of Isabelle2026 (concept a5c8348, its tree
-  6c4e600), where all three marks can work, and its code review is done; it is not committed,
-  waiting for the owner (a live check, two items of the review). Until it is committed TAT's ML
-  does not load here, and work in TAT's tree would mix with the port's uncommitted changes.
-- (this session's) No part is put into the tree before that. A mark reaches Isabelle through
-  `Theorem`'s message to `TAT.Theorem.evaluate`, which every lemma sends: the Python half with the
-  message changed and the ML as it is would fail every lemma at the port's first run; with the
-  message left as it is, a mark would be stored and written into the file and not evaluated, against
-  B2. The framework's line part (D18) comes with its first user.
-- `concept_rule` and `cong_rule` need besides: an Isabelle that has the concept mechanism and
-  extended cong (the concept private tree has extended cong as its base since 2026-12-11; extended
-  cong's changes reach it through the merge chain: 51cb67c and b1dcbbe, which `cong_rule`
-  needs, are in since a77ad6d), and concept B1's two functions, in `contrib/concept` since
-  8154860 (O9). `simp` needs none of these.
-- The marks of an axiom wait for the `concept` node as well (CONCEPT_NODE_PLAN.md §3).
+TAT runs on the concept tree of Isabelle2026 since the port, TAT 7db4dea (2026-12-17), where all
+three marks work: the concept mechanism, extended cong (51cb67c and b1dcbbe are in since
+a77ad6d), and concept B1's two functions (`contrib/concept` 8154860, O9).
 
 Marks. **Decided**: the owner's ruling, with their words and the time (UTC, read in the transcript,
 queued messages included). **This session's**: a decision of the implementation, made under the owner's
@@ -259,16 +257,18 @@ to take one away (`declare foo [simp]`, `[simp del]`): TAT has no `declare` (nod
     keeps it, in D4's order. A lemma without a mark has no brackets. (The words of
     `concept_rule`: 2026-12-14 05:59:01, 「全部可以」; of `cong_rule`: 07:50:44, 「recall 印成
     [cong_rule "eqm p"] 可以」.)
-  - Shown under `Recall` at the depths where the proposition is printed (0, 1 and 2; THEOREM.md
-    §8). The briefing and the quickview keep their lines.
+  - Shown on the line wherever the statement is printed: under `Recall` at depths 0 and 1, and at
+    a quickview's focus where its fields are shown, once (THEOREM.md §8; "TAT framework"'s
+    CLASS_FIELDS change, which shows a lemma's fields at a focus so that the agent may amend from
+    there). The owner, 2026-12-17 09:48:26: 「焦点处也印」, of this session's question; 09:48:32:
+    「但只印一次对吗」. The briefing keeps its line.
   - Why: an amend replaces the node and is written from what a `recall` shows, and `attributes` is
     optional, so a mark not shown would be lost at the next amend without a word.
   - What `concept_rule` became is not printed. `Define` prints neither `auto_reduction` nor the
     command it chose (DEFINE.md §8).
-  - (this session's) The framework's line gains this one part: a method of the node class,
-    answering a text or nothing by mode and depth as `caption` does, which the framework writes
-    after the id and a space (PRINT.md §1; model.py, `print`). The caption itself comes after a
-    colon and would read `lemma_center_comm: [simp]`.
+  - (this session's) The marks are `Theorem`'s caption, joined to the id by a space: the class's
+    `caption_joiner` (PRINT.md §1), "TAT framework"'s, which agreed on 2026-12-17 (the owner,
+    2026-12-18 06:22:04: 「可以」).
 - **D19. What `concept_rule` is written as is decided once and recorded.** The owner's proposal,
   2026-12-11 12:19:18: 「我建议把 reasoning rule 具体是何种 rule 记录下来，除非改了 statement 否则就
   不变了，你觉得如何？」; this session agreed.
@@ -321,6 +321,9 @@ to take one away (`declare foo [simp]`, `[simp del]`): TAT has no `declare` (nod
     that is then refused. The third condition costs a search at the evaluation of every such lemma (the
     owner, 2026-12-10 12:59:42: 「赞同 第 3 个条件，连同它的代价」). The shapes of a relation's rules are
     too common to hint at. There is no way to dismiss a hint.
+  - "Not marked" is not marked `concept_rule`: a lemma marked `simp` or `cong_rule` gets the hint
+    too (this session's reading, 2026-12-18 06:22:04: 「可以」). Its `simp` does not hide the hint:
+    run on the Concept heap, 2026-12-17.
   - The sentence, the owner's of 12:59:42 with two slips mended, approved on 13:13:44 (「提示那一句
     批准」), the mark's name as D21 (2026-12-14 05:59:01: 「全部可以」): ``It seems a rule that can
     augment Isabelle's automated reasoning about concept facts. Consider attributing it with
@@ -506,6 +509,9 @@ which is CONCEPT_NODE_PLAN.md's.
     so this order is the one evaluated (the session "TAT concept", 2026-12-14). `rule_format`
     after `simp` costs nothing: HOL's `mksimps` opens `⟶` and `∀` already (simpdata.ML,
     `mksimps_pairs`).
+  - A lemma marked both `concept_rule` and `cong_rule` has both written, `concept_rule`'s first.
+    No fact is both kinds of rule, so Isabelle refuses one of them, with its own message
+    (2026-12-18 06:22:04: 「可以」).
 - **B2. Evaluated as emitted.** The evaluation gives the attributes to the same command, in its binding
   (`Specification.theorem_cmd`, TAT_Theorem.ML), and runs no `declare` after it. In a concept's block the
   two differ: a `lemma` with its attributes is one row of the concept's table of facts, a later `declare`
@@ -516,6 +522,9 @@ which is CONCEPT_NODE_PLAN.md's.
   a slot, the goal is admitted, and on the theorem so made TAT recognises the kind (D7, D15), makes
   the check of D14, and answers the attribute's text, with D14's notice where that
   check finds two to ten rules, or the refusal; then the command is run with the attribute.
+  - The probe runs without any attribute, `simp` and `cong_rule`'s too, so that the fact is
+    registered nowhere when it is checked: as a simplification rule it could prove its own
+    conclusion in the search (2026-12-18 06:22:04: 「可以」).
   - This is `TAT_Proof_Obligation.decide` (COMMON.md §3; TAT_Proof_Obligation.ML), the helper
     `LiftDefinition` decides `(code_dt)` with: a command run as a probe, a question asked of the
     probe's state, the command run with the answer. It is generalised from a `bool` to any value,
@@ -551,12 +560,15 @@ which is CONCEPT_NODE_PLAN.md's.
 - **B5. An amend of `attributes` alone keeps the proof.** `attributes` is no part of `goal_structure()`
   (THEOREM.md §4): the goal is the same, and a fact's attributes take effect after its own proof.
 - **B6. Strict mode.** Every forest theory has `concept_strict_mode` on (CONCEPT_NODE_PLAN.md D11).
-- **B7. What is recorded.** `Theorem` gains one recorded field, `rule_attributes`: the Isabelle
-  attributes written for `concept_rule` or for `cong_rule`, as the text that stands in the
-  brackets after `simp`: `concept_intro!`, `cong "eqm p"`, `simplifier_relation "eqm p"`, with
-  `rule_format` at its head where the rule form differs from the statement (D15). A
+- **B7. What is recorded.** `Theorem` gains two recorded fields, `concept_rule_attribute` and
+  `cong_rule_attribute`: the Isabelle attribute written for each mark, as the text that stands in
+  the brackets after `simp`: `concept_intro!`, `cong "eqm p"`, `simplifier_relation "eqm p"`,
+  with `rule_format` at its head where the rule form differs from the statement (D15). A
   `cong_rule`'s relation is the agent's text (D8); which attribute carries it depends on the
   statement (B8), and the file is written from the record.
+  - Two fields, not one (the owner, 2026-12-18 06:22:04: 「可以」, of this session's report): the
+    one is decided once and run again as recorded, the other computed at every evaluation, and
+    the ML must tell them apart to try the first alone.
   - `concept_rule`'s text is a recorded choice of COMMON.md §5 (D19), as `LiftDefinition`'s
     `with_code_dt` is (LIFT_DEFINITION.md §1, §6): decided by the first evaluation that goes
     through and run again as recorded by every later one, until Isabelle refuses it and the
@@ -589,9 +601,10 @@ which is CONCEPT_NODE_PLAN.md's.
     the goal; an axiom the proposition as read in the concept's declaration. For the choice of
     attribute only the conclusion counts, so the stored `C ?𝒮 ⟹ …` would answer the same.
     Whether `R` is `t` is the attribute's check (D20).
-  - (this session's) The command reads the text in brackets by `TAT_Define.read_attribs`, the
-    reader of `Define`'s attributes, as the file has it (B2): `R` is quoted as Isabelle's
-    string, and read back it is the agent's text (F29).
+  - (this session's) The command reads the text in brackets by `TAT_Mixfix.read_attribs`, the
+    reader of `Define`'s attributes moved where `Theorem` loads after it, as the file has it
+    (B2): `R` is quoted as Isabelle's string, and read back it is the agent's text (F29).
+  - The function is `TAT_Theorem.cong_rule_text`.
   - On an axiom: the concept is declared once (the owner, in the session "TAT concept",
     2026-12-14 11:05:11: 「concept 是我们自己写的，完全可以要求 concept 那边为我们的 TAT 定制一个接口，
     就不需要跑两次了」), by `Concept_Package.declare'` (contrib/concept bf6a5f9; its interface is
@@ -799,6 +812,8 @@ sentences of O3 and O10 that D20 does not touch are settled. The lookup is QUERY
       - the notice, two to ten rules (approved on 2026-12-15 14:05:54): `The lemma as a concept rule
         is redundant and covered by the composition of the following rules:`, then one rule a line,
         then ``Consider removing the attribute `concept_rule`.``
+        Each rule's line is indented by two spaces, as the tool `concept_rules` indents its rules
+        (2026-12-18 06:22:04: 「可以」).
       - refused, no rule (approved on 2026-12-10 13:39:38): ``The lemma as a concept rule is
         redundant: Isabelle derives its conclusion from its premises without any rule. Remove the
         attribute `concept_rule`.``

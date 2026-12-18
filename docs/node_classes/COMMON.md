@@ -144,7 +144,8 @@ Evaluation never runs the `text` command. Under
 goal, which is admitted, the class's `after_admission` step following
 the admission in the same operation into the resulting slot (`Typedef`'s
 runs `setup_lifting` as its recorded `lifting` says, TYPEDEF.md §6;
-`Theorem`'s and `LiftDefinition`'s are the identity). That operation is
+`Theorem`'s gives the hint of THEOREM.md §6; `LiftDefinition`'s is the
+identity). That operation is
 the class's `job_operation`, the operation that writes what the node's
 jobs read (CONSTRUCT_INTERACTION §3.1), in two shapes: a `Leaf`'s one
 operation — `Proof_Obligation` itself sets `job_operation = None` — and
@@ -262,7 +263,7 @@ steps, each a function of the message:
   commands that follow the admission, together with what it records, or
   to the refusal with at least one message when one of those commands
   refuses; the identity, `Accepted` with the state it was given and
-  `()`, for a class with no command after the admission.
+  `()`, for a class with nothing to do after the admission.
 
 Every transition of a step runs through `apply_transition`
 (MODULE_STRUCTURE §2.4), which answers `Refused` with Isabelle's
@@ -275,16 +276,14 @@ through the builder, `register`. Beside it the structure exports the
 admission, `admit : Toplevel.state -> Toplevel.state answer`,
 `apply_transition` of the half of `sorry` below, which the callback
 applies and a step may try on a state of its own (`LiftDefinition`'s
-trial, LIFT_DEFINITION.md §6), and `decide`, a command's option decided under §5's
-recorded-choice convention: with a value given — the recorded choice,
-or one the class decided beforehand — the command run with it, once, yielding
-its state and the value, a refusal the refusal; with none the command
-run with the option as a probe, `needed` — a question of the probe's
-state, the class's — asked of it, then the command run with the option
-so decided, yielding that run's state and the option, the probe's state
-a value never written into a slot; a refusal anywhere the answer.
-`LiftDefinition` decides its `(code_dt)` through it (LIFT_DEFINITION.md
-§6). The body,
+trial, LIFT_DEFINITION.md §6), and `decide`, what a command runs with,
+decided on a probe: the command run with the probe's value, `needed` — a
+question of the probe's state, the class's — asked of it; where it
+answers the probe's value the probe's state is kept, otherwise the
+command runs again with the answer; it yields the state and the value, a
+refusal anywhere the answer. A value given beforehand, as §5's recorded
+choice, is the probe's. `LiftDefinition` decides its `(code_dt)` through it
+(LIFT_DEFINITION.md §6), `Theorem` its attributes (THEOREM.md §6). The body,
 `evaluate`, is private to it,
 so the steps cannot touch a slot and every class answers one shape. The
 callback's arguments are the input slot and the resulting slot of the
@@ -306,9 +305,11 @@ and `message()`, records what the two steps yielded and answers the
 tuple of `IsaTerm` messages the `Ready` carries; the default records
 nothing and answers `()`; `Typedef`'s sets `lifting` and answers its
 notice exactly when it sets it to false (TYPEDEF.md §6). `Theorem`'s
-`open_goal` is the `lemma` transition, the undeclared-variable check
-and the unused-variable check (§4), yielding `()`; its `after_admission` the
-identity (THEOREM.md §6).
+`open_goal` is the `lemma` transition with the fact's attributes, the
+undeclared-variable check and the unused-variable check (§4), yielding
+the attributes decided and a notice; its `after_admission` a hint, and
+its `record_from_evaluation` records the attributes and answers the two
+(THEOREM.md §6).
 
 **The jobs.** `Proof_Job` and `Proof_Check` are `Proof_Obligation`'s
 `construction_job_class` and `evaluation_job_class`, their callbacks
@@ -610,6 +611,7 @@ spreads only the definitions its schema reaches (PLUGIN_SYSTEM §5).
 | --- | --- | --- |
 | `VARIABLE_DEFS` | `Variable` (THEOREM.md §2) | `STATEMENT_DEFS`; `Define` for its equations |
 | `STATEMENT_DEFS` | `VARIABLE_DEFS`'s `Variable`, `Statement` (THEOREM.md §2) | `Theorem`; `Concept` for its axioms; `Inductive` for its rules |
+| `ATTRIBUTES_DEFS` | `Attributes`, the marks on a fact (THEOREM.md §2); `std/statement.py` holds it, with `Attributes`, what a node keeps of the marks | `Theorem` |
 | `TYPE_PARAMETER_DEFS` | `TypeParameter` | `Datatype`, `Record`, `Typedef`, `Concept` |
 | `TYPE_MIXFIX_DEFS` | `TypeMixfix` | `Typedef`, `QuotientType`, and `Datatype` for a type's syntax |
 | `MIXFIX_DEFS` | `Mixfix` | `Datatype` for a constructor's syntax, `Define`, `Inductive`, `LiftDefinition`, `Concept` and `Notation` for a constant's |
@@ -1050,8 +1052,10 @@ names read, under `constants[i].name`: the field check of `Define`
   no_partials)` or `function` (DEFINE.md §6), `Typedef`'s
   `setup_lifting` (TYPEDEF.md §6), `LiftDefinition`'s `(code_dt)`
   (LIFT_DEFINITION.md §6), `Inductive`'s `for` clause and its `monos`
-  (INDUCTIVE.md §6) — is decided once per set of the
-  authored fields it depends on, `monos` aside (below), and recorded:
+  (INDUCTIVE.md §6), the attribute `Theorem` writes for `concept_rule`
+  (THEOREM.md §6) — is decided once per set of the
+  authored fields it depends on, `monos` and `Theorem`'s `concept_rule`
+  attribute aside (below), and recorded:
   the class's message carries the recorded choice, `None` until an
   evaluation has recorded one — on a fresh node, on the one an amend
   makes, after evaluations that all failed; `Inductive`'s `monos` alone
@@ -1068,10 +1072,15 @@ names read, under `constants[i].name`: the field check of `Define`
   failure, never a switch — but for `Inductive`'s `monos`, which names
   facts of other nodes an upstream change can remove: a refusal under it
   has the evaluation decide again, as under `None`, and the new record
-  replaces it (INDUCTIVE.md §6). So the text the evaluation ran is the
+  replaces it (INDUCTIVE.md §6); and so for `Theorem`'s attribute, which
+  the evaluation tries at the admission of a probe. A text computed from
+  the authored fields as Isabelle reads them, at every evaluation, is no
+  choice: `Theorem`'s attribute for `cong_rule` is recorded for the file
+  alone, and the probe runs with it (THEOREM.md §6). So the text the evaluation ran is the
   text the file carries, but for the bodies of the formal comments
   inside its Isabelle text, which the file carries translated
-  (COMPILATION.md §3) and Isabelle's term reader skips; `monos` aside, a
+  (COMPILATION.md §3) and Isabelle's term reader skips; `monos` and
+  `Theorem`'s `concept_rule` attribute aside, a
   re-evaluation under a changed context never changes it, and a decision
   that costs failed trials or a probe costs them once. A proof attempt whose success depends on the context —
   `Define`'s `pat_completeness auto` and `lexicographic_order` — is no
