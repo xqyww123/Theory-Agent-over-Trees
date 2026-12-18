@@ -977,7 +977,7 @@ and reported are those of the run, or the refusal, whose status stands: an inval
 replaces the value and the messages go with it, a rerun brings its own.
 Rendering is the framework's: in every mode but the briefing
 (PRINT.md §2–§3), the framework writes each own
-operation's messages with `print_error`'s block, under the header
+operation's messages as `with_message`'s block, under the header
 `Error:` for a `CannotEvaluate` and `Notice:` for a `Ready` *(decided)*.
 The mark is PRINT.md §1's table unchanged, and each block follows its
 operation's status, not the line's words (PRINT.md §1). The seen set's keys for an

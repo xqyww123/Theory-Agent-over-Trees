@@ -335,8 +335,7 @@ def test_the_types_are_on_the_line_where_the_node_is_detailed():
     assert [p.caption(M.RECALL, d) for d in range(4)] == ["fset", "fset", None, None]
     assert p.caption(at_p, 0) == "fset" and p.caption(path, 0) is None
     assert p.caption(M.OUT_FOCUS, 0) is None and p.caption(M.BRIEFING, 0) is None
-    assert [p.shows_every_field(mode, d) for mode, d in ((at_p, 0), *((M.RECALL, d) for d in range(4)))] == \
-        [True, True, True, False, False]
+    assert p.shows_every_field                                          # a focus: every field, on the line
     out = io.StringIO()
     assert p.print_fields(0, out, M.RECALL, 0) is False and out.getvalue() == ""
     p.opened = ()                                                       # not printed: recorded (§8)

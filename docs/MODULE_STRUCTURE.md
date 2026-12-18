@@ -613,10 +613,10 @@ outside a rendering — the edit's commit, the background line — and
 and every rendering's: each one's `agent.seen` record (LOGGING.md §4),
 and each kept on the running tool call's list, `call_seen`, which the
 tool boundary withdraws when the client gives up (§4.6). `Node.print`
-decides where `print_fields` is called (PRINT.md §2) and after it sets
-the node's fields' key where the class's `shows_every_field` answers
-true, and the quickview's where it answers false at a focus (PRINT.md
-§4).
+decides where `print_fields` is called (`_shows_fields`, PRINT.md §2)
+and after it sets the node's fields' key — under `Recall`, and at a
+focus where the class's `shows_every_field` is true — or the
+quickview's where it is false (PRINT.md §4).
 
 **Construction.** A node enters the forest from a `RawAST` — the JSON
 object the agent submitted, `Mapping[str, Any]` — less `children`, which

@@ -466,8 +466,7 @@ def test_print_fields_writes_the_definition_and_english_by_depth():
     assert fields(star, M.RECALL, 0) == fields(star, M.RECALL, 1) == (False, layout[1:])
     assert fields(star, M.RECALL, 2) == fields(star, M.RECALL, 3) == (False, [])
     assert fields(star, focus, 0) == (False, [layout[1], layout[-1]])
-    assert [star.shows_every_field(M.RECALL, d) for d in range(4)] == [True, True, False, False]
-    assert not star.shows_every_field(focus, 0)
+    assert not star.shows_every_field
     for keywords in (None, frozenset(), frozenset({"star", "refl", "r"})):       # the stored text, whatever the theory
         x.keywords = keywords
         assert fields(star, M.RECALL, 0) == (False, layout[1:])

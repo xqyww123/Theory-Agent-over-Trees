@@ -21,12 +21,15 @@ PrintMode = Out_Focus | Briefing | Relative_Focus | Recall
 
 def print(self, indent: int, out: TextIO, mode: PrintMode, depth: int) -> None         # the framework's: the line, print_fields, the messages, the owing line, the line telling the agent to call `construct`, the jobs' blocks, the children header, the children, the summary
 def print_fields(self, indent: int, out: TextIO, mode: PrintMode, depth: int) -> bool  # the class's: its fields, answering whether it wrote a keyed line (§2); nothing and false by default
-def shows_every_field(self, mode: PrintMode, depth: int) -> bool                       # the class's: whether the node's line and what print_fields writes under it hold every field an amend must resend (§3, §4); by default under Recall at depths 0 and 1 alone
-def children_header(self) -> str | None                                                # the class's: the phrase over its children where a keyed line stands above them (§2); None by default
 def mark(self, mode: PrintMode, depth: int) -> str                                     # the framework's default (§1); a class may override
-def caption(self, mode: PrintMode, depth: int) -> str | None                           # the class's: a short text on the line, after the id and the class's caption_joiner, before the mark (§1); None by default
+def caption(self, mode: PrintMode, depth: int) -> str | None                           # the class's: a short text on the line, after the id and caption_joiner, before the mark (§1); None by default
 def owing_line(self) -> str | None                                                     # the class's: one sentence on what the node owes, under the line where detailed (§2); None by default
-def detailed(self, mode: PrintMode, depth: int) -> bool                                # a helper: true for a focus and for Recall below depth 2
+def detailed(self, mode: PrintMode, depth: int) -> bool                                # the framework's: true for a focus and for Recall below depth 2
+def _shows_fields(self, mode: PrintMode, depth: int) -> bool                           # the framework's: where print_fields is called — detailed, and under Recall or at a focus whose fields the agent has not seen (§2, §4)
+
+caption_joiner: ClassVar[str] = ": "                 # the class's: between the id and the caption (§1)
+shows_every_field: ClassVar[bool] = False            # the class's: whether, at a quickview's focus, the line and what print_fields writes hold every field an amend must resend; under Recall they do (§3, §4)
+children_header: ClassVar[str | None] = None         # the class's: the phrase over its children where a keyed line stands above them (§2)
 ```
 
 `indent` is a level, two spaces each; `depth` is 0 at the node a
@@ -114,20 +117,20 @@ header, a failure block's header over its message); a field written
 bare, such as `english`, the owing line, the line telling the agent to
 call `construct` and a failure header closed with a period are none —,
 when the
-framework first writes the **children header**, the phrase the class's
-`children_header()` answers and a colon, at `indent + 1`, and the
+framework first writes the **children header**, the class's
+`children_header` and a colon, at `indent + 1`, and the
 children one level deeper. `print_fields` answers whether it wrote a
-keyed line; `children_header()` answers the phrase, `None` on `Node`,
-and a class under whose line a keyed line can stand answers its own —
+keyed line; `children_header` is the phrase, `None` on `Node`,
+and a class under whose line a keyed line can stand sets its own —
 `Session` `theories` and `Theory` `declarations`
 (node_classes/SESSION_AND_THEORY.md §4), `Section` `declarations`
 (node_classes/SECTION_AND_TEXT.md §8),
-`Lifting_Closing` and `LiftingContext` `lifting context`
-(node_classes/COMMON.md §6, node_classes/LIFTING_CONTEXT.md §8),
+`Lifting_Block` `lifting context`, for `Lifting_Closing` and
+`LiftingContext` (node_classes/COMMON.md §6, node_classes/LIFTING_CONTEXT.md §8),
 `Concept` `concept context` (node_classes/CONCEPT.md §8). The header is
 written only where the children would be (the table below): never under
 a leaf, a node in `Out_Focus` or one at `Recall`'s last depth, and
-never under a node answering `None`, whose children follow directly. A line
+never under a node whose class sets `None`, whose children follow directly. A line
 that carries no dash is not a list item and opens no level — the forest
 root's header and the lone session's line (§6) — so what a node writes under it,
 its fields, its children header and its children alike, stays at `indent` while `depth` still
@@ -140,7 +143,7 @@ only line it writes under `Sessions:`, sits one level in (§6).
 | `Briefing` | not called | every child, in `Briefing` |
 | `Relative_Focus(nodes, depth)`, this node in `nodes` | called until the agent has seen the node's fields, or this print, once (§4) | `depth = 0`: every child in `Out_Focus`; otherwise every child in `Relative_Focus(the children, depth − 1)`, `-1` staying `-1` |
 | `Relative_Focus(nodes, depth)`, a node of `nodes` under this one | not called | every child that is in `nodes` or above one, in the same mode; every other child in `Out_Focus` |
-| `Recall` | called | every child in `Recall`, while `depth < 3` |
+| `Recall` | called at depths 0 and 1 | every child in `Recall`, while `depth < 3` |
 
 So under `Relative_Focus` a node is one of three things: a **focus** — a
 node of `nodes`, or under one within `depth` levels — which is detailed
@@ -151,7 +154,7 @@ empty `nodes`, a node of `nodes` outside the rendered node, and one
 under another node of `nodes`.
 
 The descent is the framework's; what a class writes under its line is
-the class's, by mode and depth (§3). Seven more things the framework
+the class's, by mode (§3). Seven more things the framework
 writes under a line: after `print_fields`, the operations' messages
 (§3); then, when the node is detailed, the **owing line**, the one
 sentence the class's `owing_line()` answers about what the node still
@@ -229,20 +232,24 @@ under the theory's children header:
 ## 3. Fields and messages
 
 A class writes its fields in `print_fields`, one per line, and answers
-whether a line it wrote is keyed (§2). The framework calls it in two
-places (§2's table). Under `Recall` it writes at depths 0 and 1 every
-value an amend must resend, an amend rebuilding the node from the
-construct alone (MCP_SPECIFICATION §3.1) — the refusal of an amend tells
-the agent to `recall` the node —, and nothing at depths 2 and 3, where
-the node's line stands alone. At a quickview's focus whose
+whether a line it wrote is keyed (§2); it builds its lines relative to
+`indent`, a line inside a field one `INDENT` deeper, and writes them
+through the framework's `emit_lines`, as emission does (COMPILATION.md
+§3). The framework calls it in two
+places (§2's table), both where the node is detailed: the framework
+applies the depth (`_shows_fields`), no class. Under `Recall`, at depths
+0 and 1, it writes every value an amend must resend, an amend
+rebuilding the node from the construct alone (MCP_SPECIFICATION §3.1) —
+the refusal of an amend tells the agent to `recall` the node —; at
+depths 2 and 3 the node's line stands alone. At a quickview's focus whose
 fields are not in the agent's context, it writes what it chooses to show
 there once, in a layout of its own: all its authored fields, a part of
 them, or nothing. The class tells the two apart by `mode is RECALL`.
-`shows_every_field(mode, depth)`, the class's too, answers whether the
-node's line and what `print_fields` writes under it hold every authored
-field an amend must resend, which decides whether the agent may amend
-the node (§4). On `Node` it answers true under `Recall` at depths 0 and
-1 and false elsewhere; `Session` and `Theory` answer true at a focus too.
+Its `shows_every_field` says whether at the focus the node's line and
+what `print_fields` writes hold every authored field an amend must
+resend, which decides whether the agent may amend the node (§4); false
+on `Node`, true on `Session`, `Theory` and every class whose focus print
+is whole.
 What `Session` and `Theory` write
 is node_classes/SESSION_AND_THEORY.md §4, what `Theorem` writes
 node_classes/THEOREM.md §8.
@@ -253,9 +260,11 @@ the messages its status value carries (COMPILATION.md §4) — under the
 header `Error:` for a `CannotEvaluate`, and `Notice:` for a `Ready` that
 reported something, a run that failed in part and carried on or one that
 warned. One block per operation: the header line at `indent`, then every
-message of the status, each of its lines one level deeper — written with
-`print_error(indent, out, message, header)`, the messages joined by a
-line break:
+message of the status, each of its lines one level deeper — the block
+`with_message(header, message)` builds (jobs.py), the one writer of a
+header over a message, which also writes the failure blocks, the
+notifications and `description:`, written through `emit_lines`; the
+messages joined by a line break:
 
 ```
 Error:
@@ -283,8 +292,8 @@ it checks; `Conversation.forget(key)` removes a key from every agent's
 set. With a key that holds the text itself, a text the agent has not
 been shown yet is shown. A class can so show a part of its mark once;
 `mark` and `caption` are answered before `print_fields` is called, and
-`_shows_fields(mode)` tells them whether the node's fields are about to
-be written under the line. The framework keys each own operation's messages (§3)
+`_shows_fields(mode, depth)` tells them whether the node's fields are
+about to be written under the line. The framework keys each own operation's messages (§3)
 `(identity, "beginning")` and `(identity, "ending")` on a nesting node
 and `(identity, None)` on a leaf. An `Error:` shows again after every
 run. A `Notice:` shows again only when it differs from what the
@@ -321,9 +330,9 @@ by an edit's commit on every node the agent's constructs created — on
 `append`, `insert_before` and `insert_after` the batch with what is
 under it, on `amend` the replacement and the nodes after it, never a
 child the replacement inherits —, and by `Node.print` once it has called
-`print_fields`, where the class's `shows_every_field` answers true (§3).
-Where it answers false, a quickview's focus sets the quickview's key
-instead, `(identity, "quickview")`, and `Recall` sets none. A focus with
+`print_fields`: under `Recall` always, at a focus where the class's
+`shows_every_field` is true (§3). Where it is false, a quickview's focus
+sets the quickview's key instead, `(identity, "quickview")`. A focus with
 either key writes no fields, so a part of them is shown once as the
 whole is; the fields' key alone says that the agent has read the node.
 An amend's commit removes the node's keys first, as the identity passes

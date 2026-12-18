@@ -375,7 +375,7 @@ and at a quickview's focus, once (PRINT.md §2–§4):
 | `Relative_Focus`, on the path | nothing | — |
 | `Relative_Focus`, a focus | the title | the text |
 | `Recall`, depth 0 and 1 | the title | the text |
-| `Recall`, depth 2 and 3 | nothing | nothing |
+| `Recall`, depth 2 and 3 | nothing | not called |
 
 The title is the **caption** of PRINT.md §1, written by the framework
 on the node's line after its id and a colon, before the mark; `Section`
@@ -383,15 +383,15 @@ answers it where the node is detailed (PRINT.md's `detailed`: a focus,
 or `Recall` at depth 0 and 1), `None` elsewhere, so the briefing and
 the lines beside a focus show the id alone. Its `print_fields` writes
 nothing and answers false; where the title is on the line, the line
-holds every field, and `shows_every_field` answers true there, at a
-focus too. Its children header is `declarations`
-(PRINT.md §2), the word `Theory` answers, since the children of both
+holds every field, at a focus too: its `shows_every_field` is true. Its
+children header is `declarations`
+(PRINT.md §2), `Theory`'s too, since the children of both
 are the declarations under them: the children stand one level deeper
 under `declarations:` when a message block stands above them — the
 beginning's refusal —, directly under the line otherwise. A `Text`'s
 `print_fields` writes the text, every line at the fields' indent, as
 stored but for its trailing line breaks, which it drops; no key; and
-answers false; `shows_every_field` answers true wherever it writes.
+answers false; its `shows_every_field` is true.
 
 A `recall` of the heading of §2 — its passage, its lemma and its
 subsection at depth 1, the subsection's lemma at depth 2, its line

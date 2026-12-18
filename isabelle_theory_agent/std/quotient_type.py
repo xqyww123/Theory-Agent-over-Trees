@@ -15,14 +15,13 @@ from typing import Any, Literal, NotRequired, TypedDict
 
 from Isabelle_RPC_Host.unicode import IsaTerm
 
-from ..model import INDENT, RECALL, Theory, emit_lines, print_name
 from ..plugin import TAT_node
 from .common import (
     LIFTING_CHILDREN_DESCRIPTION, TYPE_MIXFIX_DEFS, Beginning_Proof_Obligation, Lifting_Closing, Type_Parameter,
     TypeMixfix, TypeMixfix_RawAST, check_function_names, check_structure_marks, check_type_parameters,
     check_type_parameters_used,
     function_names, function_names_of, mixfix_of, mixfix_wire, morphisms_clause, normalised, require_id_name,
-    text_line, type_head_text, type_variables_of, unverified)
+    type_head_text, type_variables_of, unverified)
 
 KINDS = ("quotient_type",)
 OWING_LINE = "The definition is unverified until the relation is proven an equivalence."                   # §7
@@ -205,32 +204,3 @@ class QuotientType(Beginning_Proof_Obligation, Lifting_Closing):
         morphisms = morphisms_clause(self.rep_function_name, self.abs_function_name, self.name, _DEFAULT_PREFIXES,
                                      write)
         return head, quotient, morphisms
-
-    def print_fields(self, indent, out, mode, depth):
-        """§8, against no keyword, no line keyed: under `Recall` at depths 0
-        and 1, the definition on one line and `english`; at a quickview's
-        focus, the head and the `morphisms` clause without the relation,
-        and `english`."""
-        if mode is RECALL and depth > 1:
-            return False
-        head, quotient, morphisms = self._definition(print_name)
-        definition = f"{head} = {quotient}" if mode is RECALL else head
-        for line in (" ".join(filter(None, (definition, morphisms))), self.english):
-            out.write(INDENT * indent + line + "\n")
-        return False
-
-    def emit_beginning(self, indent, out):
-        """§5: the `text` line; the command, the `morphisms` line and the
-        terminal proof under it; one empty line when the block has children
-        — the framework writes the empty lines between siblings."""
-        emit_lines(indent, out, text_line(self.english))
-        write = self.enclosing(Theory).print_name
-        head, quotient, morphisms = self._definition(write)
-        lines = [f"{self.kind} {head} = {quotient}"]
-        if morphisms is not None:
-            lines.append(f"  {morphisms}")
-        lines.append(f"  {self.proof_text()}")
-        emit_lines(indent, out, "\n".join(lines))
-        if self.sub_nodes:
-            out.write("\n")
-        return indent

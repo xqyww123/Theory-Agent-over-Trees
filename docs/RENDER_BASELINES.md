@@ -390,7 +390,7 @@ agent the rendering is for; both, in that order:
 - lemma_rev_length (valid statement, proving, automatic construction, needs your answer, call `check_construct` to see it)
 ```
 
-A message block, as `print_error` writes it — `Error:` under a
+A message block, as `with_message` builds it — `Error:` under a
 `CannotEvaluate`, `Notice:` under a `Ready` that reported something
 (PRINT.md §3):
 

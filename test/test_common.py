@@ -421,8 +421,9 @@ def test_lifting_closing_defines_the_ending_s_two_hooks_and_comes_after_the_clas
     """§6; PLUGIN_SYSTEM §5: `Lifting_Closing` defines `_eval_ending_opr` and
     `emit_ending` together, and a class on it writes neither —
     `QuotientType`, which lists it after `Beginning_Proof_Obligation`;
-    listed before it, `StdBlock`'s abstract `_eval_beginning_opr` comes
-    first and the class cannot be instantiated."""
+    listed before it, `StdBlock`'s abstract `_eval_beginning_opr` and
+    its own abstract `proof_text` come first and the class cannot be
+    instantiated."""
     assert {"_eval_ending_opr", "emit_ending"} <= set(vars(Lifting_Closing)) and "_eval_beginning_opr" not in vars(Lifting_Closing)
     assert not {"_eval_ending_opr", "emit_ending"} & set(vars(quotient_type.QuotientType))
     assert quotient_type.QuotientType.__mro__.index(common.Beginning_Proof_Obligation) < quotient_type.QuotientType.__mro__.index(Lifting_Closing)
@@ -430,7 +431,7 @@ def test_lifting_closing_defines_the_ending_s_two_hooks_and_comes_after_the_clas
     body = {k: v for k, v in vars(quotient_type.QuotientType).items() if k not in ("__dict__", "__weakref__")}
     right = type("Right", (common.Beginning_Proof_Obligation, Lifting_Closing), body)
     wrong = type("Wrong", (Lifting_Closing, common.Beginning_Proof_Obligation), body)
-    assert right.__abstractmethods__ == frozenset() and wrong.__abstractmethods__ == frozenset({"_eval_beginning_opr"})
+    assert right.__abstractmethods__ == frozenset() and wrong.__abstractmethods__ == frozenset({"_eval_beginning_opr", "proof_text"})
     with pytest.raises(TypeError, match="_eval_beginning_opr"):
         wrong()
 
@@ -800,9 +801,9 @@ def test_lifting_closing_s_sentences_are_section_6_s_and_a_base_whose_setup_is_n
     assert header == [common.LIFTING_CHILDREN_HEADER + ":"]
     for schema in (typedef.Typedef.construct_schema, quotient_type.QuotientType.construct_schema):
         assert schema is not None and schema["properties"]["children"]["description"] == common.LIFTING_CHILDREN_DESCRIPTION
-    assert Lifting_Block.children_header(None) == common.LIFTING_CHILDREN_HEADER      # type: ignore[arg-type]  # reads no self
+    assert Lifting_Block.children_header == common.LIFTING_CHILDREN_HEADER
     for cls in (typedef.Typedef, quotient_type.QuotientType, lifting_context.LiftingContext):
-        assert cls.children_header is Lifting_Block.children_header                 # one home: no class answers it again
+        assert "children_header" not in vars(cls)                                    # one home: no class sets it again
 
     class Unmade(quotient_type.QuotientType):           # a block on the base whose beginning made no setup
         def is_lifting_setup_made(self):

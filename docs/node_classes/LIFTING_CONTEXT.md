@@ -434,11 +434,11 @@ writes the two operations' messages under the line, then the children
 | `Recall`, depth 2 and 3 | nothing |
 
 Its `print_fields` writes nothing and answers false; where the types are
-on the line, the line holds every field, and `shows_every_field` answers
-true there, at a focus too. The children are the framework's to print,
+on the line, the line holds every field, at a focus too: its
+`shows_every_field` is true. The children are the framework's to print,
 in the mode PRINT.md §2's table gives them: directly under the line, or
 one level deeper under `lifting context:` — the children header
-`Lifting_Block` answers (COMMON.md §6) — when a message block stands
+`Lifting_Block` sets (COMMON.md §6) — when a message block stands
 above them; a block with none shows the empty node's line.
 
 ```

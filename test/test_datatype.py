@@ -295,11 +295,9 @@ def test_print_fields_writes_the_definition_and_english_by_depth():
         out = io.StringIO()
         assert node.print_fields(0, out, mode, depth) is False                  # no line carries a key
         return out.getvalue().splitlines()
-    assert [fields(p, M.RECALL, d) for d in range(4)] == [one, one, [], []]
-    assert [fields(q, M.RECALL, d) for d in range(4)] == [two, two, [], []]
-    assert fields(p, at_p, 0) == one
-    assert [p.shows_every_field(mode, d) for mode, d in ((at_p, 0), *((M.RECALL, d) for d in range(4)))] == \
-        [True, True, True, False, False]
+    assert [fields(p, M.RECALL, d) for d in range(2)] == [one, one]
+    assert [fields(q, M.RECALL, d) for d in range(2)] == [two, two]
+    assert fields(p, at_p, 0) == one and p.shows_every_field                    # a focus: every field
     p._status = M.READY_CLEAN                                                   # the last example: the focus, once
     me = stand_ins.agent(f.conversation)
     assert f.render(p, at_p, me).splitlines() == unread

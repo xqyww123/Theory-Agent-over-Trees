@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Literal, TypedDict
 
 from ..exceptions import InvalidField
-from ..model import READY_CLEAN, RECALL, THEORY_CHILDREN_HEADER, StdBlock, emit_lines
+from ..model import READY_CLEAN, THEORY_CHILDREN_HEADER, StdBlock, emit_lines
 from ..plugin import TAT_node
 from ..prose import document_cartouche
 from .common import normalised
@@ -89,18 +89,12 @@ class Section(StdBlock):
 
     # --- what it prints (§8) and emission (§5)
 
+    shows_every_field = True                # §8: the title on the line, at a quickview's focus too
+    children_header = THEORY_CHILDREN_HEADER    # §8: `Theory`'s phrase (SESSION_AND_THEORY §4)
+
     def caption(self, mode, depth):
         """The title where the node is detailed (PRINT.md §1)."""
         return self.title if self.detailed(mode, depth) else None
-
-    def shows_every_field(self, mode, depth):
-        """§8: the line holds every field where the title is on it, at a
-        quickview's focus too."""
-        return mode is not RECALL or super().shows_every_field(mode, depth)
-
-    def children_header(self):
-        """§8: `Theory`'s phrase (SESSION_AND_THEORY §4)."""
-        return THEORY_CHILDREN_HEADER
 
     def emit_beginning(self, indent, out):
         """§5: the heading command; one empty line when the heading has

@@ -350,10 +350,8 @@ def test_print_fields_writes_the_statement_and_english_at_depths_0_and_1_and_at_
         out = io.StringIO()
         assert node.print_fields(0, out, mode, depth) is False                  # no line carries a key
         return out.getvalue().splitlines()
-    assert [fields(p, M.RECALL, d) for d in range(4)] == [rev, rev, [], []]
-    assert fields(p, at_focus, 0) == rev
-    assert [p.shows_every_field(mode, d) for mode, d in ((at_focus, 0), *((M.RECALL, d) for d in range(4)))] == \
-        [True, True, True, False, False]
+    assert [fields(p, M.RECALL, d) for d in range(2)] == [rev, rev]
+    assert fields(p, at_focus, 0) == rev and p.shows_every_field
     # a premise of the second form with its mark, a premise without a name aligned under the first
     g, y = forest(COMM)
     (c,) = y.sub_nodes

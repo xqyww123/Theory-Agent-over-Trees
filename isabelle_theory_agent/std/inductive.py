@@ -516,7 +516,7 @@ class Inductive(Defining_Constants, Leaf):
             remaining = [v for v in r.statement.for_any if v.name not in self.fixed_parameters]
             premises = [write(p.proposition()) for p in r.statement.premises]
             lines.append(("  " if i == 0 else "| ") + f"{write(r.name)}: "
-                         + if_for_text(write(r.statement.conclusion), premises, remaining, write, " "))
+                         + if_for_text(write(r.statement.conclusion), premises, remaining, write))
             lines.append(f"    ―{english_cartouche(r.statement.english)}")
         if facts := self.monos.facts(write, self.nearest(Concept) is not None):
             lines.append("monos " + " ".join(facts))

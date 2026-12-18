@@ -270,9 +270,10 @@ What is written under each class's line in each mode — the class's
 `print_fields`, and the framework's messages (PRINT.md §2, §3);
 the line and the children are the framework's, and both classes take the
 framework's default `mark`. The framework calls `print_fields` under
-`Recall` and at a quickview's focus whose fields are not in the agent's
-context (PRINT.md §4); at such a focus each class writes every authored
-field of its node, and its `shows_every_field` answers true. On the
+`Recall` at depths 0 and 1 and at a quickview's focus whose fields are
+not in the agent's context (PRINT.md §4); at such a focus each class
+writes every authored field of its node, and its `shows_every_field` is
+true. On the
 path, in `Out_Focus` and in the briefing it calls neither class's. `Session` runs no operation, so it has no messages;
 `Theory`'s two operations' messages are the framework's to write, from
 the status values, in every mode but the briefing — under `Error:` for
@@ -287,8 +288,7 @@ below depth 2, elsewhere while the agent has not seen them (PRINT.md §3, §4); 
 | `Relative_Focus`, a focus whose fields the agent's context lacks | `parent_session`, `options`, `description` | `description`, `imports`, messages |
 | `Relative_Focus`, a focus whose fields the agent's context holds | nothing | messages |
 | `Recall`, depths 0 and 1 | `parent_session`, `options`, `description` | `description`, `imports`, messages |
-| `Recall`, depth 2 | nothing | `description`, `imports`, messages |
-| `Recall`, depth 3 | nothing | messages |
+| `Recall`, depths 2 and 3 | nothing | messages |
 
 The lines:
 
@@ -308,10 +308,12 @@ spaces, without the imports the plugins declare (§2).
 
 Every line above is keyed, so wherever a class wrote one, or the
 framework wrote a message block, the children stand one level deeper
-under the class's children header (PRINT.md §2). `Session` answers
-`theories` and `Theory` `declarations`: under `Recall` the theories
-stand under `theories:` to depth 1 and a theory's children under
-`declarations:` to depth 2; in a quickview a `Session`'s theories stand
+under the class's children header (PRINT.md §2). `Session`'s is
+`theories` and `Theory`'s `declarations`: under `Recall` a session's
+theories stand under `theories:` and a theory's children under
+`declarations:` where the node is at depth 0 or 1, and at depth 2 its
+children follow its line directly unless a message block stands above
+them; in a quickview a `Session`'s theories stand
 under `theories:` only where it wrote its fields, at a focus whose
 fields the agent's context lacks, and otherwise follow its line
 directly; a theory's children stand under `declarations:` when its

@@ -235,11 +235,7 @@ def test_the_declaration_is_printed_whole_as_section_8_has_it():
         for mode, depth in ((M.RECALL, 0), (M.RECALL, 1), (M.Relative_Focus(frozenset({c}), 0), 0)):
             out = io.StringIO()
             assert c.print_fields(1, out, mode, depth) is True and out.getvalue().splitlines() == lines
-            assert c.shows_every_field(mode, depth)
-        for depth in (2, 3):
-            out = io.StringIO()
-            assert c.print_fields(1, out, M.RECALL, depth) is False and out.getvalue() == ""
-            assert not c.shows_every_field(M.RECALL, depth)
+        assert c.shows_every_field                                              # a focus: the declaration whole
 
 
 def test_a_focus_the_agent_has_not_read_shows_the_declaration_once_and_reads_it():

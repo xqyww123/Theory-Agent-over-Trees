@@ -581,8 +581,9 @@ sets; what the agent authors; `evaluation_callback`, the name of its
 callback; `message()`; `goal_structure()`; `valid_word` and
 `invalid_word`, and for a class that defines `unverified_word` and
 `owing_line()`; its own `print_fields`; and, on a block, its other
-operation, unless a base of the plugin gives it — `QuotientType`'s
-ending is `Lifting_Closing`'s (§6). `Proof_Obligation`
+operation, unless a base of the plugin gives it — `Typedef`'s and
+`QuotientType`'s `print_fields` and beginning's emission, and
+`QuotientType`'s ending, are `Lifting_Closing`'s (§6). `Proof_Obligation`
 stores no row of its own: `proof` and the check are the framework's
 (CONSTRUCT_INTERACTION §3.1, ARCHITECTURE §4.1).
 
@@ -968,9 +969,11 @@ the annotation as `mixfix_wire` sends it. Its writer,
 `fixes_text(variables, write)`: the variables joined by ` and `, each
 its name, its type after `::` and its annotation through `mixfix_text`,
 each piece of Isabelle text through `write` — `f :: "'a ⇒ 'a ⇒ 'a"
-(infixl "⊗" 70)` with the module-level `print_name`; the file passes the
-theory's `print_name`, the recall the stored text bare (DEFINE.md §5,
-§8; INDUCTIVE.md §5, §8). The ML half reads the wire with
+(infixl "⊗" 70)` with the module-level `print_name`, which `recall`
+passes for a concept's components, a `for` line and a lifted constant;
+the file passes the theory's `print_name`. The constants' line of
+`recall` is not this writer's but `constants_recall_text`'s (DEFINE.md
+§5, §8; INDUCTIVE.md §5, §8). The ML half reads the wire with
 `TAT_Mixfix.fixes` (`Isabelle_Std/ML/TAT_Mixfix.ML`), which every class
 keeping `Variable_With_Syntax` shares. The term and the type
 descriptions are constants of `common.py` that `STATEMENT_DEFS` takes,
@@ -1090,7 +1093,7 @@ names read, under `constants[i].name`: the field check of `Define`
 
 `Lifting_Block` is the plugin's `StdBlock` inside which a Lifting setup
 is open: `Lifting_Closing`, below, and `LiftingContext`
-(LIFTING_CONTEXT.md) derive from it. It answers the children header
+(LIFTING_CONTEXT.md) derive from it. It sets the children header
 below, and its `cannot_hold` refuses a `Type_Definition` (§1) at any
 depth with `Move it out.` (§1); a `Concept` refuses to stand in it
 (CONCEPT.md §6).
@@ -1150,12 +1153,24 @@ A block on the base writes no keyed field (TYPEDEF.md §8,
 QUOTIENT_TYPE.md §8), so its children follow its line directly unless a
 message block or a failure block with its colon stands above them, when
 the framework writes them one level deeper under the children header
-`Lifting_Block` answers (PRINT.md §2), `lifting context`, a constant of
+`Lifting_Block` sets (PRINT.md §2), `lifting context`, a constant of
 common.py (LIFTING_CONTEXT.md §8):
 
 ```
 lifting context:
 ```
+
+A class on the base answers `_definition(write)`: the type's head, what
+follows `=`, and the `morphisms` clause, None when neither function
+name was given, each piece of text through `write`. From it the base
+writes `print_fields` (TYPEDEF.md §8, QUOTIENT_TYPE.md §8) through the
+module-level `print_name`, and the beginning, its `emit_beginning`
+final: the `text` line, then `_command_lines` through the theory's
+`print_name` — the command, the `morphisms` line when given, and
+`proof_text()`, which the class has from `Proof_Obligation` (§3) —, and
+one empty line when the block has children. `Typedef` extends
+`_command_lines` with `setup_lifting` (TYPEDEF.md §5). A class on the
+base writes neither `print_fields` nor `emit_beginning`.
 
 `Lifting_Closing` defines the ending's two hooks together, as
 PLUGIN_SYSTEM §5 requires: `_eval_ending_opr` and `emit_ending`; a

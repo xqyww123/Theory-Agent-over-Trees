@@ -303,10 +303,10 @@ evaluation's messages after it:
 | `Briefing` | not called |
 | `Relative_Focus`, a focus | the definition, `english` |
 | `Recall`, depth 0 and 1 | the definition, `english` |
-| `Recall`, depth 2 and 3 | nothing |
+| `Recall`, depth 2 and 3 | not called |
 
 Wherever it writes, the node's line and what it writes hold every
-authored field: `shows_every_field` answers true there.
+authored field: its `shows_every_field` is true.
 
 The definition is one line: the type with its parameters as emitted
 (§5), `=`, `parent` and `+` when given, the fields as emitted, joined

@@ -684,7 +684,7 @@ def test_a_quickview_of_a_part_of_the_fields_does_not_let_the_agent_amend(monkey
     f, thy, sec, c, tools, me, other = fielded()
     amend = lambda: call(tools["edit"], me, action="amend", target_id="t_c", constructs=[t("c")], evaluate=False)   # noqa: E731
     look = lambda caller: has_fields(call(tools["evaluate_to"], caller, node_id="t_c"))   # noqa: E731
-    monkeypatch.setattr(Fielded_T, "whole", False)
+    monkeypatch.setattr(Fielded_T, "shows_every_field", False)
     assert look(me) == ["t_c"] and look(other) == ["t_c"] and look(other) == []
     with pytest.raises(FieldsNotSeen):
         amend()

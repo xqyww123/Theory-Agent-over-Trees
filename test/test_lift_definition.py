@@ -329,15 +329,14 @@ def test_print_fields_writes_the_definition_and_english_by_depth():
         out = io.StringIO()
         assert node.print_fields(0, out, mode, depth) is False                  # no line carries a key
         return out.getvalue().splitlines()
-    assert [fields(q, M.RECALL, d) for d in range(4)] == [cons, cons, [], []]
+    assert [fields(q, M.RECALL, d) for d in range(2)] == [cons, cons]
     # `(code_dt)` from the authored field: the recorded one is not printed
-    assert [fields(r, M.RECALL, d) for d in range(4)] == [tl_opt, tl_opt, [], []]
+    assert [fields(r, M.RECALL, d) for d in range(2)] == [tl_opt, tl_opt]
     q.with_code_dt = True
     assert fields(q, M.RECALL, 0) == cons
     # at a focus, the constant and `english`, without the term and `(code_dt)`: not every field
     assert fields(r, at_r, 0) == [tl_opt[0].removeprefix("(code_dt) ").split(" is ")[0], tl_opt[1]]
-    assert [q.shows_every_field(mode, d) for mode, d in ((at_q, 0), *((M.RECALL, d) for d in range(4)))] == \
-        [False, True, True, False, False]
+    assert not q.shows_every_field
     # against no keyword, whatever the theory recorded: the name bare, the type and the term quoted unless one token
     for keywords in (None, frozenset(), frozenset({"dl_rev", "rev", "dl_cons"})):
         x.keywords = keywords

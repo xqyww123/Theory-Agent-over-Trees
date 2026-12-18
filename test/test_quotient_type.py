@@ -457,10 +457,9 @@ def test_print_fields_writes_the_definition_and_english_by_depth():
         out = io.StringIO()
         assert node.print_fields(0, out, mode, depth) is False                  # no line carries a key
         return out.getvalue().splitlines()
-    assert [fields(p, M.RECALL, d) for d in range(4)] == [one, one, [], []]
+    assert [fields(p, M.RECALL, d) for d in range(2)] == [one, one]
     assert fields(p, at_p, 0) == [line.strip() for line in unread[1:3]]        # a focus: the type, not the relation
-    assert [p.shows_every_field(mode, d) for mode, d in ((at_p, 0), *((M.RECALL, d) for d in range(4)))] == \
-        [False, True, True, False, False]
+    assert not p.shows_every_field
     assert fields(z, M.RECALL, 1)[:1] == ['zint = "nat × nat" / "λ(a, b) (c, d). a + d = c + b"']      # no `morphisms` clause
     assert fields(z, M.Relative_Focus(frozenset({z}), 0), 0)[:1] == ["zint"]
     assert fields(q, M.RECALL, 1)[:1] == [

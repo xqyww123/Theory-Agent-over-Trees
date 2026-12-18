@@ -15,7 +15,7 @@ from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
 
 from .. import isabelle_driver
 from ..exceptions import InvalidField, series
-from ..model import INDENT, RECALL, Ready, StdBlock, Theory, emit_lines, print_name, status_of_errors, string_token
+from ..model import INDENT, Ready, StdBlock, Theory, emit_lines, print_name, status_of_errors, string_token
 from ..plugin import TAT_node
 from .common import (
     CONSTANT_DEFS, MIXFIX_DEFS, MOVE_IT_OUT, TYPE_PARAMETER_DEFS, Type_Parameter, TypeParameter_RawAST,
@@ -497,6 +497,9 @@ class Concept(StdBlock):
 
     # --- what it prints (§8)
 
+    shows_every_field = True                # §8: the declaration whole at a quickview's focus too
+    children_header = CHILDREN_HEADER       # §8: `concept context` (PRINT.md §2)
+
     def print_fields(self, indent, out, mode, depth):
         """At a quickview's focus and under `Recall` at depths 0 and 1 (§8):
         `english`, then one keyed line per authored field in the schema's
@@ -504,8 +507,6 @@ class Concept(StdBlock):
         the others where they hold something, each axiom as
         `Statement.recalled` writes it; every piece through `print_name` against
         no keyword."""
-        if mode is RECALL and depth > 1:
-            return False
         lines = [self.english]
         if self.type_parameters:
             lines.append("type_parameters: " + type_parameters_text(self.type_parameters, print_name))
@@ -517,18 +518,8 @@ class Concept(StdBlock):
             lines += ["components:", *(INDENT + component_text(c, print_name) for c in self.components)]
         if self.assumes:
             lines += ["assumes:", *(INDENT + line for a in self.assumes for line in a.statement.recalled(a.name))]
-        for line in lines:
-            out.write(INDENT * indent + line + "\n")
+        emit_lines(indent, out, "\n".join(lines))
         return True
-
-    def shows_every_field(self, mode, depth):
-        """§8: wherever `print_fields` writes, at a quickview's focus and
-        under `Recall` at depths 0 and 1."""
-        return mode is not RECALL or depth <= 1
-
-    def children_header(self):
-        """§8: `concept context` (PRINT.md §2)."""
-        return CHILDREN_HEADER
 
     # --- emission (§5)
 

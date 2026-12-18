@@ -13,7 +13,7 @@ from typing import Annotated, Any, Literal, NotRequired, TypedDict
 from Isabelle_RPC_Host.unicode import IsaTerm, is_identifier
 
 from .. import isabelle_driver
-from ..model import INDENT, NON_EMPTY, RECALL, Leaf, Theory, emit_lines, print_name, status_of_errors
+from ..model import NON_EMPTY, Leaf, Theory, emit_lines, print_name, status_of_errors
 from ..plugin import TAT_node
 from .common import (
     TYPE_PARAMETER_DEFS, Type_Definition, Type_Parameter, TypeParameter_RawAST, check_identifier,
@@ -166,19 +166,14 @@ class Record(Leaf, Type_Definition):
             head += f" {write(parent_type)} +"
         return head, [f"{write(f.name)} :: {write(f.type)}" for f in self.fields]
 
+    shows_every_field = True                # §8: at a quickview's focus too
+
     def print_fields(self, indent, out, mode, depth):
         """§8, under `Recall` at depths 0 and 1 and at a quickview's focus:
         the definition, one line, against no keyword, and `english`."""
-        if mode is RECALL and depth > 1:
-            return False
         head, fields = self._definition(print_name)
-        out.write(INDENT * indent + " ".join([head, *fields]) + "\n")
-        out.write(INDENT * indent + self.english + "\n")
+        emit_lines(indent, out, "\n".join([" ".join([head, *fields]), self.english]))
         return False
-
-    def shows_every_field(self, mode, depth):
-        """§8: at a quickview's focus too."""
-        return mode is not RECALL or super().shows_every_field(mode, depth)
 
     def emit(self, indent, out):
         emit_lines(indent, out, text_line(self.english))

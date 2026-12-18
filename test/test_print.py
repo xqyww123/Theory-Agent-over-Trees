@@ -17,7 +17,7 @@ from isabelle_theory_agent import isabelle_driver, jobs, model as M
 from isabelle_theory_agent.exceptions import TAT_InternalError
 from isabelle_theory_agent.model import (
     BRIEFING, NOT_EVALUATED, OUT_FOCUS, RECALL, Isar_State_Slot,
-    Relative_Focus, print_error)
+    Relative_Focus)
 from Isabelle_RPC_Host.unicode import IsaTerm
 from isabelle_theory_agent.store import Forest_Store
 
@@ -191,19 +191,12 @@ def holding(holder: jobs.Agent, *nodes) -> jobs.Agent:
 class Writes_Fields:
     """A node class's mixin writing `fields` wherever the framework calls
     its `print_fields`, so that a case pins where it is called (PRINT.md
-    §2, §4).  It answers `shows_every_field` with true at a quickview's
-    focus and where `Recall`'s default does, or, not `whole`, at
-    `Recall`'s depth 0 alone."""
-    whole = True
+    §2, §4), every authored field at a quickview's focus too."""
+    shows_every_field = True
 
     def print_fields(self, indent, out, mode, depth):
         out.write(M.INDENT * indent + "fields\n")
         return False
-
-    def shows_every_field(self, mode, depth):
-        if not self.whole:
-            return mode is RECALL and depth == 0
-        return mode is not RECALL or super().shows_every_field(mode, depth)
 
 
 def has_fields(lines: list[str]) -> list[str]:
@@ -317,12 +310,8 @@ def test_the_lines_of_render_baselines_section_5():
     rev.job().auto_construct = True
     lines.append(render(f, rev, OUT_FOCUS)[0])
     assert lines == tag_lines
-    out = io.StringIO()
-    print_error(0, out, "Type unification failed: ...")
-    assert out.getvalue().splitlines() == error_block
-    out = io.StringIO()
-    print_error(0, out, "Ignoring duplicate rewrite rule: ...", "Notice:")
-    assert out.getvalue().splitlines() == notice_block
+    assert jobs.with_message("Error:", "Type unification failed: ...").splitlines() == error_block
+    assert jobs.with_message("Notice:", "Ignoring duplicate rewrite rule: ...").splitlines() == notice_block
     p = leaf(Lemma, x, "lemma", "P", status=READY)
     p.job().outcome = jobs.Failed("Sledgehammer timed out on every prover.")
     assert render(f, p, focus(p))[1:] == failure_block
@@ -344,8 +333,8 @@ def test_the_lines_of_render_baselines_section_5():
     leaf(Lemma, s, "lemma", "E")
     leaf(Lemma, s, "lemma", "F")
     rendered = render(f, f, RECALL)
-    at = rendered.index("      - section_Summary (incomplete)")          # under `theories:` and `declarations:`
-    assert [line[6:] for line in rendered[at + 1:at + 5]] == summary    # the block, less the section's own indent
+    at = rendered.index("    - section_Summary (incomplete)")            # under `theories:`, the theory's line alone
+    assert [line[4:] for line in rendered[at + 1:at + 5]] == summary    # the block, less the section's own indent
     assert len(rendered) == at + 5                                        # nothing below depth 3
 
 
@@ -382,8 +371,7 @@ def test_the_field_lines_of_session_and_theory_section_4():
                 description="Sorting, verified.")
     x = theory(a, "X", imports=("Main", "HOL-Library.Multiset"), description="Sorting, verified.")
     assert render(f, f, RECALL)[1:] == lines[:4] + ["theories:", "  - theory_X (not evaluated)",  # the session at depth 1
-                                                    *["    " + line for line in lines[2:]],         # the theory at 2: all
-                                                    "    declarations:", empty("theory_X", 3)]
+                                                    empty("theory_X", 2)]                       # the theory at 2: its line
     assert render(f, a, RECALL)[1:] == ["  " + line for line in lines[:4]] + [
         "  theories:", "    - theory_X (not evaluated)", *["      " + line for line in lines[2:]],
         "      declarations:", empty("theory_X", 4)]
@@ -438,7 +426,7 @@ def test_the_empty_node_s_line_stands_where_its_children_would():
     assert lines(render(f, f, BRIEFING)) == [empty(t_id, 2), empty("theory_Y")]
     assert lines(render(f, f, focus(x))) == []         # t and y out of focus
     assert lines(render(f, f, focus(y))) == [empty("theory_Y", 2)]   # under the header its `imports` brings
-    assert lines(render(f, f, RECALL)) == [empty("theory_Y", 3)]   # t at the last printed depth; y under two headers
+    assert lines(render(f, f, RECALL)) == [empty("theory_Y", 2)]   # t at the last printed depth; y at 2, its line alone
     assert lines(render(f, x, RECALL)) == [empty(t_id, 3)]   # t under the theory's `declarations:`; its own line unkeyed
     g = new_forest()
     b = session(g, "B")
@@ -477,7 +465,7 @@ def test_the_briefing_calls_no_print_fields():
 def test_what_session_and_theory_print_section_4_mode_by_mode():
     """SESSION_AND_THEORY §4's table, row by row, through `print_fields`
     itself, where the framework calls it (PRINT.md §2): every field at a
-    focus, under `Recall` thinning with the depth."""
+    focus and under `Recall` at depths 0 and 1."""
     f, a, x, s, p = deep_forest()
 
     def fields(node, mode, depth):
@@ -490,8 +478,8 @@ def test_what_session_and_theory_print_section_4_mode_by_mode():
     imports = ["imports: Main HOL-Library.Multiset"]
     assert fields(a, focus(a), 0) == session + description
     assert fields(x, focus(x), 1) == description + imports
-    assert [fields(a, RECALL, d) for d in range(4)] == [session + description] * 2 + [[], []]
-    assert [fields(x, RECALL, d) for d in range(4)] == [description + imports] * 3 + [[]]
+    assert [fields(a, RECALL, d) for d in range(2)] == [session + description] * 2
+    assert [fields(x, RECALL, d) for d in range(2)] == [description + imports] * 2
 
 
 def test_recall_descends_three_levels_with_the_fields_thinning_out():
@@ -504,11 +492,9 @@ def test_recall_descends_three_levels_with_the_fields_thinning_out():
         "  Sorting,",
         "  verified.",
         "theories:",                                   # the lone session's header at its own indent (PRINT.md §2, §6)
-        "  - theory_X (incomplete)",
-        "    imports: Main HOL-Library.Multiset",
-        "    declarations:",
-        "      - section_S (incomplete)",              # depth 3: a line, and the summary of what is below
-        "        1 proof construction incomplete: lemma_P",
+        "  - theory_X (incomplete)",                   # depth 2: the line alone
+        "    - section_S (incomplete)",                # depth 3: a line, and the summary of what is below
+        "      1 proof construction incomplete: lemma_P",
     ]
     assert render(f, a, RECALL) == [                   # the session at depth 0: the dash, not reached from the root
         "- session_A (incomplete)",
@@ -601,12 +587,17 @@ class Fielded_Section(Writes_Fields, Section):
     pass
 
 
+class Partly_Fielded_Section(Fielded_Section):
+    """A part of the authored fields at a quickview's focus."""
+    shows_every_field = False
+
+
 def test_print_fields_is_called_under_recall_and_at_a_focus_whose_fields_the_agent_lacks():
     """PRINT.md §2's table and §4: never in the briefing, out of focus or
     on the path; at a focus while the agent's context lacks the node's
-    fields, once, the key then set; under `Recall` at every depth whatever
-    the key, the key set at depths 0 and 1 alone; a cleared set brings the
-    fields back; the set is each agent's."""
+    fields, once, the key then set; under `Recall` at depths 0 and 1
+    whatever the key, the key then set; a cleared set brings the fields
+    back; the set is each agent's."""
     f = new_forest()
     x = theory(session(f, "A"), "X", beginning=READY)
     chain = [x]
@@ -621,22 +612,22 @@ def test_print_fields_is_called_under_recall_and_at_a_focus_whose_fields_the_age
     assert has_fields(render(f, f, focus(t))) == ["section_T"]       # S on the path, U and W out of focus
     assert [key(n) in me.seen for n in (s, t, u, w)] == [False, True, False, False]
     assert has_fields(render(f, f, focus(t))) == []                  # once
-    assert has_fields(render(f, s, RECALL)) == ["section_S", "section_T", "section_U", "section_V"]
-    assert [key(n) in me.seen for n in (s, t, u, v)] == [True, True, False, False]  # U at depth 2, V at 3
+    assert has_fields(render(f, s, RECALL)) == ["section_S", "section_T"]           # U at depth 2, V at 3: lines
+    assert [key(n) in me.seen for n in (s, t, u, v)] == [True, True, False, False]
     me.seen.clear()                                                  # the context replaced
     assert has_fields(render(f, f, focus(t))) == ["section_T"]
     assert has_fields(render(f, f, focus(t), to=other)) == ["section_T"]   # another agent's set
 
 
 def test_a_quickviews_print_of_a_part_of_the_fields_shows_once_and_is_not_a_reading():
-    """PRINT.md §4: where `shows_every_field` answers false, a focus's
-    print sets the key that keeps it from being written again and not the
+    """PRINT.md §4: where `shows_every_field` is false, a focus's print
+    sets the key that keeps it from being written again and not the
     fields' key; a `recall` sets the fields' key, after which no focus
-    writes the part either; a `recall` at a depth where it answers false
+    writes the part either; a `recall` reaching the node at depth 2 or 3
     sets neither; a cleared set brings the part back."""
     f = new_forest()
     x = theory(session(f, "A"), "X", beginning=READY)
-    s = Fielded_Section(x, slot()); s.name, s.whole = "S", False; enter(x, s, "section")
+    s = Partly_Fielded_Section(x, slot()); s.name = "S"; enter(x, s, "section")
     me = agent(f)
     read, shown = (s.identity, M.FIELDS), (s.identity, M.QUICKVIEW)
     assert has_fields(render(f, f, focus(s))) == ["section_S"]
@@ -647,21 +638,20 @@ def test_a_quickviews_print_of_a_part_of_the_fields_shows_once_and_is_not_a_read
     render(f, s, RECALL)
     assert has_fields(render(f, f, focus(s))) == [] and shown not in me.seen    # read already
     me.seen.clear()
-    for top in (f, x):                                               # S at depth 3, then at depth 1
-        render(f, top, RECALL)
-        assert not {read, shown} & me.seen
+    render(f, f, RECALL)                                             # S at depth 3
+    assert not {read, shown} & me.seen
     assert has_fields(render(f, f, focus(s))) == ["section_S"]
 
 
 def test_which_prints_hold_every_authored_field():
-    """PRINT.md §4: a class that says nothing answers for `Recall` at
-    depths 0 and 1 alone; `Session` and `Theory` for a focus too."""
+    """PRINT.md §4: a class that says nothing holds every authored field
+    under `Recall` alone, a focus setting the quickview's key; `Session`
+    and `Theory` at a focus too."""
     f, a, x, s, p = deep_forest()
-    at = lambda node: [node.shows_every_field(mode, depth) for mode, depth in (   # noqa: E731
-        (focus(node), 0), (RECALL, 0), (RECALL, 2), (RECALL, 3))]
-    assert at(p) == [False, True, False, False]
-    assert at(x) == [True, True, False, False]
-    assert a.shows_every_field(focus(a), 0) and a.shows_every_field(RECALL, 1)
+    assert not M.Node.shows_every_field and M.Session.shows_every_field and M.Theory.shows_every_field
+    me = agent(f)
+    render(f, f, focus(a)), render(f, f, focus(x))
+    assert {(a.identity, M.FIELDS), (x.identity, M.FIELDS)} <= me.seen
 
 
 def test_detailed_is_a_focus_and_recall_above_the_grandchildren():
@@ -863,10 +853,10 @@ def test_the_index_lives_as_long_as_the_rendering_and_changes_no_id():
 
 # --- the summary's bounds and the check's failure block (the review of steps 10–11, §3) --
 
-# A section at depth 3 under the lone session, recalled from the root: under `theories:` and `declarations:`
-# (PRINT.md §2), and its summary one level deeper
-SECTION_S = M.INDENT * 3 + "- section_S (incomplete)"
-UNDER_S = M.INDENT * 4
+# A section at depth 3 under the lone session, recalled from the root: under `theories:`, directly under the
+# theory's line (PRINT.md §2), and its summary one level deeper
+SECTION_S = M.INDENT * 2 + "- section_S (incomplete)"
+UNDER_S = M.INDENT * 3
 
 
 def test_the_summary_names_five_ids_and_counts_six_each_title_in_its_number():
@@ -946,8 +936,6 @@ def test_the_checks_failure_block_under_its_own_header_after_the_constructions()
     p.job().outcome = jobs.Failed("Sledgehammer timed out.")         # a later run failed; the stored check stays
     assert render(f, p, focus(p))[1:] == [
         "  No proof was found:", "    Sledgehammer timed out.", "  The proof no longer holds:", "    the replay broke"]
-    with pytest.raises(TAT_InternalError, match="a failure header ends in a colon"):
-        jobs.with_message("No proof was found", "Sledgehammer timed out.")
 
 
 # --- a nesting node whose jobs read its beginning (CONSTRUCT_INTERACTION §3.1) --
@@ -1063,13 +1051,11 @@ class Keyed_Section(Section):
         out.write(M.INDENT * indent + "parameter: x\n")
         return True
 
-    def children_header(self):
-        return "contents"
+    children_header = "contents"
 
 
 class Keyed_Goal_Section(Goal_Section):
-    def children_header(self):
-        return "contents"
+    children_header = "contents"
 
 
 def keyed_section(parent, name, cls=Keyed_Section, beginning=READY, ending=READY):
@@ -1083,7 +1069,7 @@ def test_the_children_header_stands_over_the_children_where_a_keyed_line_was_wri
     children one level deeper under the class's phrase and a colon;
     nothing keyed puts them directly under what was written; the header is
     written only where the children would be — not at `Out_Focus`, not at
-    `Recall`'s last depth — and never under a class answering None,
+    `Recall`'s last depth — and never under a class setting None,
     `Node`'s default."""
     f = new_forest()
     a = session(f, "A")
@@ -1104,10 +1090,10 @@ def test_the_children_header_stands_over_the_children_where_a_keyed_line_was_wri
                                       "  - lemma_Q (valid statement, proof not started)"]
     deep = keyed_section(keyed_section(keyed_section(x, "L1"), "L2"), "L3")
     leaf(Lemma, deep, "lemma", "R", status=READY)
-    rendered = render(f, x, RECALL)                    # L3 at depth 3: its field, no children, so no header; the summary
-    at = rendered.index(M.INDENT * 6 + "- section_L3 (incomplete)")
-    assert rendered[at:] == [M.INDENT * 6 + "- section_L3 (incomplete)", M.INDENT * 7 + "parameter: x",
-                             M.INDENT * 7 + "1 proof construction incomplete: lemma_R"]
+    rendered = render(f, x, RECALL)                    # L2 at depth 2 and L3 at 3: no field, so no header; the summary
+    at = rendered.index(M.INDENT * 4 + "- section_L2 (incomplete)")
+    assert rendered[at:] == [M.INDENT * 4 + "- section_L2 (incomplete)", M.INDENT * 5 + "- section_L3 (incomplete)",
+                             M.INDENT * 6 + "1 proof construction incomplete: lemma_R"]
 
 
 def test_the_empty_node_s_line_stands_under_the_header_and_a_refusing_block_writes_neither():
@@ -1166,8 +1152,7 @@ class Keyed_Lemma(Lemma):
         out.write(M.INDENT * indent + "parameter: x\n")
         return True
 
-    def children_header(self):
-        return "contents"
+    children_header = "contents"
 
 
 def test_a_leaf_gets_no_children_header_and_print_md_section_2_s_quickview_is_as_shown():

@@ -573,7 +573,7 @@ failure blocks, then the children (PRINT.md §2):
 | `Briefing` | not called |
 | `Relative_Focus`, a focus | the type, `english` |
 | `Recall`, depth 0 and 1 | the definition, `english` |
-| `Recall`, depth 2 and 3 | nothing |
+| `Recall`, depth 2 and 3 | not called |
 
 The definition is one line: the type with its parameters and its
 syntax as emitted (§5), `=`, the set, and `morphisms` with the two
@@ -586,12 +586,12 @@ key. The pieces are the private helper's that writes the emitted text
 (§5), given the module-level `print_name`. At a focus the line is the
 type with its parameters and its syntax, then `morphisms` with the two
 names when either was given — what the node defines —; the set is left
-out, so `shows_every_field` answers true under `Recall` at depths 0 and
-1 alone. `setup_lifting` is not printed: it is not
+out, so its `shows_every_field` is false: only `recall` counts as
+reading the node. `setup_lifting` is not printed: it is not
 authored. The children are the framework's to print, in the mode
 PRINT.md §2's table gives them: directly under what was written, or one
 level deeper under `lifting context:` — the children header
-`Lifting_Block` answers (COMMON.md §6) — when a message block or a
+`Lifting_Block` sets (COMMON.md §6) — when a message block or a
 failure block with its colon stands above them, the definition and
 `english` carrying no key; a block with none shows the empty node's
 line — none under a block that refuses children (PRINT.md §2).

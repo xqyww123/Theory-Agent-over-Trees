@@ -156,10 +156,10 @@ class Equation:
         """As the ML half reads it, each `IsaTerm` as its `ascii`."""
         return (self.equation.ascii, [c.ascii for c in self.conditions], [v.wire() for v in self.for_any])
 
-    def text(self, write: Callable[[str | IsaTerm], str], joiner: str) -> str:
+    def text(self, write: Callable[[str | IsaTerm], str]) -> str:
         """`<equation> if <conditions> for <variables>`, every piece through
-        `write`, the conditions joined by `joiner`."""
-        return if_for_text(write(self.equation), [write(c) for c in self.conditions], self.for_any, write, joiner)
+        `write`."""
+        return if_for_text(write(self.equation), [write(c) for c in self.conditions], self.for_any, write)
 
     def recalled(self) -> list[str]:
         """The equation as `recall` and the proof agent's task show it (§7,
@@ -507,7 +507,7 @@ class Define(Defining_Constants, Leaf):
         write = self.enclosing(Theory).print_name
         command = self._command()
         lines = [f"{command} {fixes_text(self.constants, write)} where"]
-        lines += [("  " if i == 0 else "| ") + e.text(write, " ") for i, e in enumerate(self.equations)]
+        lines += [("  " if i == 0 else "| ") + e.text(write) for i, e in enumerate(self.equations)]
         if command not in (DEFINITION, "fun"):
             lines += [*self._proof_lines(PATTERN_COMPLETENESS), "termination", *self._proof_lines(TERMINATION)]
         if self.form == DEFINITION and self.auto_reduction:

@@ -13,11 +13,11 @@ from typing import Any, Literal, NotRequired, TypedDict
 
 from Isabelle_RPC_Host.unicode import IsaTerm
 
-from ..model import INDENT, RECALL, Leaf, Theory, emit_lines, print_name
+from ..model import RECALL, Leaf, Theory, emit_lines, print_name
 from ..plugin import TAT_node
 from .common import (
-    MIXFIX_DEFS, Mixfix, Mixfix_RawAST, Proof_Obligation, check_structure_marks, mixfix_of, mixfix_text, mixfix_wire,
-    normalised, require_id_name, text_line, unverified)
+    MIXFIX_DEFS, Mixfix, Mixfix_RawAST, Proof_Obligation, Variable_With_Syntax, check_structure_marks, fixes_text,
+    mixfix_of, mixfix_wire, normalised, require_id_name, text_line, unverified)
 
 KINDS = ("lift_definition",)
 OWING_LINE = "The definition is unverified until the term is proven to respect the representation."    # §7
@@ -154,12 +154,11 @@ class LiftDefinition(Proof_Obligation, Leaf):
     # --- what it prints (§8) and emission (§5)
 
     def _definition(self, write: Callable[[str | IsaTerm], str]) -> tuple[str, str]:
-        """The constant — the name, `::`, the type, the syntax when given —
-        and the term after `is`: the name, the type and the term through
-        `write` (the theory's `print_name` for the file, the module-level
-        one for the agent), the syntax as its writer writes it."""
-        constant = " ".join(filter(None, (write(self.name), "::", write(self.type),
-                                          mixfix_text(self.syntax) if self.syntax is not None else "")))
+        """The constant as `fixes_text` writes it — the name, `::`, the type,
+        the syntax when given — and the term after `is`, each piece of text
+        through `write` (the theory's `print_name` for the file, the
+        module-level one for the agent)."""
+        constant = fixes_text([Variable_With_Syntax(IsaTerm.from_agent(self.name), self.type, self.syntax)], write)
         return constant, write(self.is_)
 
     def print_fields(self, indent, out, mode, depth):
@@ -167,12 +166,9 @@ class LiftDefinition(Proof_Obligation, Leaf):
         and 1, `(code_dt)` when the authored `code_dt` is true, the
         definition on one line, and `english`; at a quickview's focus, the
         constant without `is` and the term, and `english`."""
-        if mode is RECALL and depth > 1:
-            return False
         constant, term = self._definition(print_name)
         definition = f"{'(code_dt) ' if self.code_dt else ''}{constant} is {term}" if mode is RECALL else constant
-        for line in (definition, self.english):
-            out.write(INDENT * indent + line + "\n")
+        emit_lines(indent, out, "\n".join([definition, self.english]))
         return False
 
     def emit(self, indent, out):

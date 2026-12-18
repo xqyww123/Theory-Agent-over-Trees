@@ -28,7 +28,7 @@ not its business; that is the future `query` tool (MCP_SPECIFICATION
 With an id, `Forest.render` of the node in `Recall` (PRINT.md §5): the
 node at depth 0 and everything under it to depth 3. Each level is the
 framework's line — the id in its shortest form and the mark, PRINT.md §1
-— the class's `print_fields` for that depth, the framework's message
+— the class's `print_fields` at depths 0 and 1, the framework's message
 blocks (PRINT.md §3, §4) and, where the node is detailed, the class's
 owing line, the framework's line telling the agent to call `construct`
 — in full the first time the agent sees it for the node's class, short
@@ -73,11 +73,9 @@ dash.
 
 A `recall` of `Sessions`, the root, in `Recall` — two sessions, `A` finished and `B`
 holding a theory not yet evaluated, which imports `A`'s tree; the
-theories' nodes are at depth 3, where a `Theorem` writes nothing under
-its line; the
-sessions' and the theories' fields are keyed, so their children stand
-under `theories:` and `declarations:` (node_classes/SESSION_AND_THEORY.md
-§4):
+sessions are at depth 1, where their fields are keyed, so their theories
+stand under `theories:` (node_classes/SESSION_AND_THEORY.md §4); the
+theories are at depth 2 and the theories' nodes at depth 3, lines alone:
 
 ```
 Sessions:
@@ -85,18 +83,14 @@ Sessions:
   parent_session: HOL
   theories:
     - theory_Base (complete)
-      imports: Main
-      declarations:
-        - lemma_A (valid statement, proven)
+      - lemma_A (valid statement, proven)
 - session_B (incomplete)
   parent_session: HOL
   description:
     Sorting, verified.
   theories:
     - theory_X (not evaluated)
-      imports: Main A.Base
-      declarations:
-        - lemma_P (not evaluated, proof not started)
+      - lemma_P (not evaluated, proof not started)
 ```
 
 ## 3. The call

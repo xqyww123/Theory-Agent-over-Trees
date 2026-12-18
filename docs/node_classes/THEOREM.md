@@ -490,10 +490,10 @@ evaluation's messages after it (a leaf is never on a focus's path):
 | `Briefing` | not called |
 | `Relative_Focus`, a focus | the statement, `english` |
 | `Recall`, depth 0 and 1 | the statement, `english` |
-| `Recall`, depth 2 and 3 | nothing |
+| `Recall`, depth 2 and 3 | not called |
 
 Wherever it writes, the node's line and what it writes hold every
-authored field: `shows_every_field` answers true there. The marks are
+authored field: its `shows_every_field` is true. The marks are
 on the line there, as its caption after the id and a space
 (`caption_joiner`; PRINT.md §1), answered where the node is detailed
 and `_shows_fields` holds (PRINT.md §4): in the schema's order, `simp`,

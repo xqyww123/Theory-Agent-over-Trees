@@ -33,8 +33,8 @@ from ..compile import identity, paths
 from ..exceptions import ID_NAME_TEXT, Id_Name_Grammar, InvalidField, InvalidName, TAT_InternalError, series
 from ..jobs import PASSED, RUNNING, Failed, Succeeded, with_message
 from ..model import (
-    BRIEFING, CannotEvaluate, Forest, Isar_State_Slot, JSON_Schema, Node, NonLeaf_Node, Ready, StdBlock, emit_lines,
-    print_name, status_of_errors, string_token)
+    BRIEFING, RECALL, CannotEvaluate, Forest, Isar_State_Slot, JSON_Schema, Node, NonLeaf_Node, Ready, StdBlock, Theory,
+    emit_lines, print_name, status_of_errors, string_token)
 from ..plugin import TAT_compile_hook, TAT_import
 from ..prose import latex_of
 
@@ -1005,7 +1005,8 @@ class Defining_Constants(With_Proof_Obligations):
         """The words of §3, then, in a quickview, the syntaxes the agent has
         not seen, unless the constants' line under it tells them."""
         mark = super().mark(mode, depth)
-        if mode is BRIEFING or self._shows_fields(mode) or (telling := self._syntaxes_to_tell()) is None:
+        if mode is BRIEFING or mode is RECALL or self._shows_fields(mode, depth) \
+                or (telling := self._syntaxes_to_tell()) is None:
             return mark
         text, key = telling
         seen = self.forest().agent.seen
@@ -1114,15 +1115,14 @@ LIFTING_CHILDREN_HEADER = "lifting context"
 
 class Lifting_Block(StdBlock):
     """The plugin's `StdBlock` inside which a Lifting setup is open (§6):
-    `Lifting_Closing` and `LiftingContext` derive from it.  It answers the
+    `Lifting_Closing` and `LiftingContext` derive from it.  It sets the
     children header, and its `cannot_hold` refuses a `Type_Definition` at
     any depth (§1)."""
 
     def cannot_hold(self, descendant, depth) -> str | None:
         return MOVE_IT_OUT if isinstance(descendant, Type_Definition) else None
 
-    def children_header(self):
-        return LIFTING_CHILDREN_HEADER
+    children_header = LIFTING_CHILDREN_HEADER
 
 
 class Lifting_Closing(Lifting_Block, Type_Definition):
@@ -1135,7 +1135,49 @@ class Lifting_Closing(Lifting_Block, Type_Definition):
     framework base, after the class that sets its `job_operation`: `class
     QuotientType(Beginning_Proof_Obligation, Lifting_Closing)`; listed
     before that class, it puts `StdBlock`'s abstract `_eval_beginning_opr`
-    first, and the class cannot be instantiated."""
+    first, and the class cannot be instantiated.  From the class's
+    `_definition` it writes the print and the beginning's command (§6)."""
+
+    english: str
+
+    @abstractmethod
+    def _definition(self, write: Callable[[str | IsaTerm], str]) -> tuple[str, str, str | None]:
+        """The class's: the type's head, what follows its `=`, and the
+        `morphisms` clause, None when neither function name was given —
+        each piece of text through `write` (the theory's `print_name` for
+        the file, the module-level one for the agent)."""
+
+    @abstractmethod
+    def proof_text(self) -> str:
+        """The class's, from `Proof_Obligation` (§3): the terminal proof."""
+
+    def print_fields(self, indent, out, mode, depth):
+        """The class's §8, against no keyword, no line keyed: under `Recall`
+        at depths 0 and 1, the definition on one line and `english`; at a
+        quickview's focus, the head and the `morphisms` clause without
+        what follows `=`, and `english`."""
+        head, body, morphisms = self._definition(print_name)
+        definition = f"{head} = {body}" if mode is RECALL else head
+        emit_lines(indent, out, "\n".join([" ".join(filter(None, (definition, morphisms))), self.english]))
+        return False
+
+    def _command_lines(self, write: Callable[[str | IsaTerm], str]) -> list[str]:
+        """The class's §5: the command, the `morphisms` line when given, the
+        terminal proof."""
+        head, body, morphisms = self._definition(write)
+        return [f"{self.kind} {head} = {body}", *([f"  {morphisms}"] if morphisms is not None else []),
+                f"  {self.proof_text()}"]
+
+    @final
+    def emit_beginning(self, indent, out):
+        """The class's §5: the `text` line, the command's lines; one empty
+        line when the block has children — the framework writes the empty
+        lines between siblings."""
+        emit_lines(indent, out, text_line(self.english))
+        emit_lines(indent, out, "\n".join(self._command_lines(self.enclosing(Theory).print_name)))
+        if self.sub_nodes:
+            out.write("\n")
+        return indent
 
     def is_lifting_setup_made(self) -> bool:
         """§6: whether the beginning made the setup — true on the base;

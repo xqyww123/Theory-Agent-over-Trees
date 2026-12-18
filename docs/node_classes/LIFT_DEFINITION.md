@@ -611,7 +611,7 @@ the framework writes the evaluation's messages after it:
 | `Briefing` | not called |
 | `Relative_Focus`, a focus | the constant, `english` |
 | `Recall`, depth 0 and 1 | the definition with `(code_dt)` before it when the authored `code_dt` is true, `english` |
-| `Recall`, depth 2 and 3 | nothing |
+| `Recall`, depth 2 and 3 | not called |
 
 The definition is one line: the constant — the name, `::`, the type,
 the syntax as emitted (§5) when given —, `is` and the term — assembled
@@ -624,8 +624,8 @@ keywords the theory recorded, without a round trip to Isabelle;
 `Recall` the line begins with `(code_dt)` when the authored `code_dt` is
 true, what the agent wrote; the recorded `with_code_dt` is not printed.
 At a focus the line is the constant alone, what the node defines; the
-term and `code_dt` are left out, so `shows_every_field` answers true
-under `Recall` at depths 0 and 1 alone.
+term and `code_dt` are left out, so its `shows_every_field` is false:
+only `recall` counts as reading the node.
 
 ```
 dl_cons :: "'a ⇒ 'a dlist ⇒ 'a dlist" (infixr "##" 65) is "λx xs. if x ∈ set xs then xs else x # xs"

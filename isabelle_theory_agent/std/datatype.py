@@ -13,7 +13,7 @@ from typing import Annotated, Any, Literal, NotRequired, TypedDict
 from Isabelle_RPC_Host.unicode import IsaTerm
 
 from .. import isabelle_driver
-from ..model import INDENT, NON_EMPTY, RECALL, Leaf, Theory, emit_lines, print_name, status_of_errors
+from ..model import NON_EMPTY, Leaf, Theory, emit_lines, print_name, status_of_errors
 from ..plugin import TAT_node
 from .common import (
     MIXFIX_DEFS, TYPE_MIXFIX_DEFS, TYPE_PARAMETER_DEFS, Mixfix, Mixfix_RawAST, Type_Definition, Type_Parameter,
@@ -207,20 +207,16 @@ class Datatype(Leaf, Type_Definition):
             definition.append((head, constructors))
         return definition
 
+    shows_every_field = True                # §8: at a quickview's focus too
+
     def print_fields(self, indent, out, mode, depth):
         """§8, under `Recall` at depths 0 and 1 and at a quickview's focus:
         the definition, one line per type, against no keyword, and
         `english`."""
-        if mode is RECALL and depth > 1:
-            return False
-        for i, (head, constructors) in enumerate(self._definition(print_name)):
-            out.write(INDENT * indent + ("and " if i else "") + f"{head} = " + " | ".join(constructors) + "\n")
-        out.write(INDENT * indent + self.english + "\n")
+        types = [("and " if i else "") + f"{head} = " + " | ".join(constructors)
+                 for i, (head, constructors) in enumerate(self._definition(print_name))]
+        emit_lines(indent, out, "\n".join([*types, self.english]))
         return False
-
-    def shows_every_field(self, mode, depth):
-        """§8: at a quickview's focus too."""
-        return mode is not RECALL or super().shows_every_field(mode, depth)
 
     def emit(self, indent, out):
         emit_lines(indent, out, text_line(self.english))

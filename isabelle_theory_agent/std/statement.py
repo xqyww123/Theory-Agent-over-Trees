@@ -345,11 +345,11 @@ def variables_text(variables: Sequence[Variable], write: Callable[[str | IsaTerm
 
 
 def if_for_text(proposition: str, premises: Sequence[str], variables: Sequence[Variable],
-                write: Callable[[str | IsaTerm], str], joiner: str) -> str:
+                write: Callable[[str | IsaTerm], str]) -> str:
     """A command's item that states its premises and its variables:
     `<proposition> if <premises> for <variables>`, the proposition and the
     premises as given, `if` and `for` each when there are any."""
-    return " ".join(filter(None, (proposition, "if " + joiner.join(premises) if premises else "",
+    return " ".join(filter(None, (proposition, "if " + " ".join(premises) if premises else "",
                                   "for " + variables_text(variables, write) if variables else "")))
 
 

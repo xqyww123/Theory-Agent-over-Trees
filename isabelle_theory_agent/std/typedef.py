@@ -18,13 +18,12 @@ from typing import Any, Literal, NotRequired, TypedDict
 
 from Isabelle_RPC_Host.unicode import IsaTerm
 
-from ..model import INDENT, RECALL, Theory, emit_lines, print_name
 from ..plugin import TAT_node
 from .common import (
     LIFTING_CHILDREN_DESCRIPTION, TYPE_MIXFIX_DEFS, TYPE_PARAMETER_DEFS, Beginning_Proof_Obligation, Lifting_Closing,
     Type_Parameter, TypeMixfix, TypeMixfix_RawAST, TypeParameter_RawAST, check_function_names, check_structure_marks,
     check_type_parameters, check_type_parameters_used, function_names, function_names_of, mixfix_of, mixfix_wire, morphisms_clause,
-    normalised, require_id_name, text_line, type_head_text, type_parameters_of, type_parameters_wire, unverified)
+    normalised, require_id_name, type_head_text, type_parameters_of, type_parameters_wire, unverified)
 
 KINDS = ("typedef",)
 LIFTING_NOTICE = "Because of a limitation inside Isabelle, lift_definition cannot be used on this subtype."   # §6
@@ -193,35 +192,9 @@ class Typedef(Beginning_Proof_Obligation, Lifting_Closing):
                                      write)
         return head, write(self.set), morphisms
 
-    def print_fields(self, indent, out, mode, depth):
-        """§8, against no keyword, no line keyed: under `Recall` at depths 0
-        and 1, the definition on one line and `english`; at a quickview's
-        focus, the head and the `morphisms` clause without the set, and
-        `english`."""
-        if mode is RECALL and depth > 1:
-            return False
-        head, set_, morphisms = self._definition(print_name)
-        definition = f"{head} = {set_}" if mode is RECALL else head
-        for line in (" ".join(filter(None, (definition, morphisms))), self.english):
-            out.write(INDENT * indent + line + "\n")
-        return False
-
-    def emit_beginning(self, indent, out):
-        """§5: the `text` line; the command, the `morphisms` line and the
-        terminal proof under it; then `setup_lifting` when the recorded
-        `lifting` is true; one empty line when the block has children —
-        the framework writes the empty lines between siblings."""
+    def _command_lines(self, write):
+        """§5: the base's lines, then `setup_lifting` when the recorded
+        `lifting` is true."""
         assert self.lifting is not None     # a node written is one an evaluation recorded (`can_emit`)
-        emit_lines(indent, out, text_line(self.english))
-        write = self.enclosing(Theory).print_name
-        head, set_, morphisms = self._definition(write)
-        lines = [f"{self.kind} {head} = {set_}"]
-        if morphisms is not None:
-            lines.append(f"  {morphisms}")
-        lines.append(f"  {self.proof_text()}")
-        if self.lifting:
-            lines.append(f"setup_lifting {write(f'type_definition_{self.name}')}")
-        emit_lines(indent, out, "\n".join(lines))
-        if self.sub_nodes:
-            out.write("\n")
-        return indent
+        return [*super()._command_lines(write),
+                *([f"setup_lifting {write(f'type_definition_{self.name}')}"] if self.lifting else [])]

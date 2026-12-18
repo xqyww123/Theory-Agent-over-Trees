@@ -170,6 +170,8 @@ Besides its hooks a class declares, as class attributes:
 | `construction_job_class`, `evaluation_job_class`, optional | the class's job classes, `None` by default: the `Construction_Job` subclass `construct` starts on the node, the `Evaluation_Job` subclass an evaluation starts on it (CONSTRUCT_INTERACTION §3) |
 | `job_operation`, optional | the operation that writes what the node's jobs read, named as `_operation_names()` names it — `None` for a `Leaf`'s one operation, `"beginning"` or `"ending"` for a `StdBlock`'s; the jobs depend on it and on every own operation before it (CONSTRUCT_INTERACTION §3.1). The base's default is its last operation, so a class that declares nothing has jobs depending on every operation; a `StdBlock` class whose jobs read what its beginning wrote declares `"beginning"`, as the plugin's `Beginning_Proof_Obligation` does (node_classes/COMMON.md §3) |
 | `caption_joiner`, optional | what the framework writes between the id and the caption (`caption`) on the node's line, `: ` by default (PRINT.md §1) |
+| `shows_every_field`, optional | whether, at a quickview's focus, the node's line and what `print_fields` writes there hold every authored field an amend must resend, so that the print counts as reading the node; false by default (PRINT.md §3, §4) |
+| `children_header`, optional | the phrase over the children where a keyed line stands under the node's line, `None` by default (PRINT.md §2) |
 
 The two schemas describe one thing twice, for two readers — the agent and
 the type checker — and the loader holds them to each other (§5). Isabelle
@@ -395,7 +397,7 @@ registration, per class:
   override point (ARCHITECTURE §3.2) — nor `_operations_ready` nor
   `job_operation_status` nor
   `_own_statuses` (MODULE_STRUCTURE §4.1), nor `print` nor
-  `_children_to_print` — `print_fields`, `shows_every_field`, `children_header`, `owing_line`, `mark` and `caption` are (PRINT.md); the
+  `_children_to_print` — `print_fields`, `owing_line`, `mark` and `caption` are, beside the class attributes `caption_joiner`, `shows_every_field` and `children_header` (PRINT.md); the
   methods a class never overrides carry `typing.final` as well, so the
   type checker says it before the loader does;
 - a `StdBlock` class does not override `emit` — the children are the
@@ -404,7 +406,7 @@ registration, per class:
   say whether the class has an ending command;
 - an override is a coroutine function exactly when the method it
   overrides is — the framework's, or one of the plugin's own base
-  classes: `print_fields`, `shows_every_field`, `children_header`, `owing_line`, `mark` and `caption` are plain, as rendering is
+  classes: `print_fields`, `owing_line`, `mark` and `caption` are plain, as rendering is
   synchronous (PRINT.md), and so are `can_emit`, `emit`, `emit_beginning`
   and `emit_ending`, and `cannot_hold`, `cannot_stand_under`,
   `refuses_children` and `check_fields` (§2); the evaluation hooks are coroutines;

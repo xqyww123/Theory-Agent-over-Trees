@@ -13,7 +13,7 @@ from typing import Literal, NotRequired, TypedDict
 
 from Isabelle_RPC_Host.unicode import IsaTerm
 
-from ..model import INDENT, RECALL, Leaf, Theory, emit_lines
+from ..model import Leaf, Theory, emit_lines
 from ..plugin import TAT_node
 from .common import Proof_Obligation, require_id_name, text_line
 from .statement import (
@@ -117,23 +117,18 @@ class Theorem(Proof_Obligation, Leaf):
 
     # --- what it prints (§8)
 
+    shows_every_field = True                # §8: at a quickview's focus too
+
     def print_fields(self, indent, out, mode, depth):
         """§8: the statement (`Statement.lines`) and `english`, under
         `Recall` at depths 0 and 1 and at a quickview's focus."""
-        if mode is RECALL and depth > 1:
-            return False
-        for line in [*self.statement.lines(), self.statement.english]:
-            out.write(INDENT * indent + line + "\n")
+        emit_lines(indent, out, "\n".join([*self.statement.lines(), self.statement.english]))
         return False
-
-    def shows_every_field(self, mode, depth):
-        """§8: at a quickview's focus too."""
-        return mode is not RECALL or super().shows_every_field(mode, depth)
 
     def caption(self, mode, depth):
         """§8: the marks, where the statement is printed — `print_fields`
         is about to run and the node is detailed."""
-        return self.attributes.text() if self.detailed(mode, depth) and self._shows_fields(mode) else None
+        return self.attributes.text() if self._shows_fields(mode, depth) else None
 
     # --- emission (§5)
 

@@ -302,14 +302,14 @@ def phrased(cls: Job_Class, ids: list[str], opening: str, tail: str, plural_tail
 
 
 def with_message(header: str, message: str) -> str:
-    """A header over a message on the lines below, two spaces deeper (§6):
-    the header as the documents write it, ending in a colon — which a
-    period replaces when the message is empty, nothing below."""
-    if not header.endswith(":"):
-        raise TAT_InternalError(f"a failure header ends in a colon: {header!r}")
+    """A header over a message on the lines below, two spaces deeper (§6;
+    PRINT.md §3) — a notification, a failure block, an `Error:` or
+    `Notice:` block, `description:`: the header ends in a colon, which a
+    period replaces when the message is empty; the message's trailing line
+    breaks dropped, its lines cut at each line break."""
     if not message:
         return header[:-1] + "."
-    return header + "\n" + "\n".join("  " + line for line in message.splitlines())
+    return header + "\n" + "\n".join("  " + line for line in message.rstrip("\n").split("\n"))
 
 
 class _Run:

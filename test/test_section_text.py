@@ -75,7 +75,7 @@ def test_the_schemas_and_the_descriptions_are_the_documents():
     assert {"_eval_beginning_opr", "emit_beginning", "caption", "children_header"} <= set(vars(Section))
     assert not {"_eval_ending_opr", "emit_ending", "print_fields"} & set(vars(Section))    # no ending command; nothing under the line
     assert {"_eval_opr", "emit", "print_fields"} <= set(vars(Text)) and "caption" not in vars(Text)
-    assert Section.children_header(None) == "declarations" == M.THEORY_CHILDREN_HEADER  # type: ignore[arg-type]
+    assert Section.children_header == "declarations" == M.THEORY_CHILDREN_HEADER
 
 
 # --- `gen` (§2, §4) ----------------------------------------------------------
@@ -285,13 +285,11 @@ def test_the_caption_and_print_fields_by_mode():
         keyed = node.print_fields(1, out, mode, depth)
         return keyed, out.getvalue()
     assert all(fields(basics, mode, d) == (False, "") for mode in (M.RECALL, M.OUT_FOCUS, on) for d in range(4))
-    assert [fields(intro, M.RECALL, d) for d in range(4)] == [
-        (False, "  We start with the two lemmas every later proof uses.\n")] * 2 + [(False, "")] * 2
+    assert [fields(intro, M.RECALL, d) for d in range(2)] == [
+        (False, "  We start with the two lemmas every later proof uses.\n")] * 2
     at_intro = M.Relative_Focus(frozenset({intro}), 0)
     assert fields(intro, at_intro, 0) == fields(intro, M.RECALL, 0)            # a focus: the text too
-    assert [n.shows_every_field(mode, d) for n in (basics, intro)
-            for mode, d in ((on if n is basics else at_intro, 0), *((M.RECALL, d) for d in range(4)))] == \
-        [True, True, True, False, False] * 2
+    assert basics.shows_every_field and intro.shows_every_field                 # a focus: every field
     (overview,) = insert(f, x, 1, [OVERVIEW])
     assert fields(overview, M.RECALL, 1) == (False, "  Insertion sort, and its correctness.\n  \n  Sortedness is @{const sorted} of the list library.\n")
     (trailing,) = insert(f, x, 2, [passage("trailing", "Ends with a line break.\n\n")])

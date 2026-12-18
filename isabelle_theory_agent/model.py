@@ -330,8 +330,9 @@ def string_token(text: str) -> str:
 
 
 def print_name(text: str | IsaTerm) -> str:
-    """A piece of Isabelle text — a name, a term, a type, a sort — as
-    `recall` and every message write it (SESSION_AND_THEORY §2), in the
+    """A piece of Isabelle text — a name, a term, a type, a sort — as every
+    message writes it, and `recall` the pieces each class's §8 names
+    (SESSION_AND_THEORY §2), in the
     `unicode` spelling: bare when its `ascii` is one token `Parse.embedded`
     reads unquoted (`is_embedded_token`), Isabelle's string token
     otherwise; a `str` is the text's `ascii`.  A tree's file is written by
@@ -374,13 +375,6 @@ def _always_quoted(text: str | IsaTerm) -> str:
     spelling."""
     ascii = ascii_of_unicode(text.ascii if isinstance(text, IsaTerm) else text)
     return string_token(pretty_unicode(_comments_translated(ascii)))
-
-
-def print_error(indent: int, out: TextIO, message: str, header: str = "Error:") -> None:
-    """The message block (PRINT.md §3): `header` at `indent`, every line of
-    the message one level deeper."""
-    emit_lines(indent, out, header)
-    emit_lines(indent + 1, out, message.rstrip("\n"))
 
 
 def is_valid_name(name: str) -> bool:
@@ -460,6 +454,13 @@ class Node(ABC):
 
     # What joins the id and the caption on the node's line (PRINT.md §1).
     caption_joiner: ClassVar[str] = ": "
+    # Whether, at a quickview's focus, the node's line and what
+    # `print_fields` writes hold every authored field an amend must resend;
+    # under `Recall` they always do (PRINT.md §3, §4).
+    shows_every_field: ClassVar[bool] = False
+    # The phrase over the children where a keyed line stands under the
+    # node's line; None puts them directly under it (PRINT.md §2).
+    children_header: ClassVar[str | None] = None
 
     @classmethod
     async def gen(cls, config: NodeConfig, raw: Any) -> Self:
@@ -982,11 +983,11 @@ class Node(ABC):
         """The line at `indent` — the id, the caption after the class's
         `caption_joiner`, the mark and the framework's tags inside the
         parentheses — then
-        `print_fields` where `_shows_fields` says so, the
+        `print_fields` where `_shows_fields` holds, the
         messages, the owing line, the line telling the agent to call
         `construct`, the failure blocks, the children — one
         level deeper, or two under the children header when a keyed line
-        was written and the class answers one; for a nesting node with no
+        was written and the class has one; for a nesting node with no
         children, where they would be shown, the empty node's line, unless
         the node refuses children — and under `Recall` the summary below
         an `incomplete` nesting node at the last printed depth (PRINT.md
@@ -1002,12 +1003,9 @@ class Node(ABC):
         out.write(INDENT * indent + ("" if alone else "- ") + line + "\n")
         below = indent if alone else indent + 1
         keyed = False
-        if self._shows_fields(mode):
+        if self._shows_fields(mode, depth):
             keyed = self.print_fields(below, out, mode, depth)
-            if self.shows_every_field(mode, depth):
-                forest.agent.seen.add((self.identity, FIELDS))
-            elif mode is not RECALL:
-                forest.agent.seen.add((self.identity, QUICKVIEW))
+            forest.agent.seen.add((self.identity, FIELDS if mode is RECALL or self.shows_every_field else QUICKVIEW))
         keyed |= self._print_messages(below, out, mode, depth)
         self._print_owing_line(below, out, mode, depth)
         self._print_construct_line(below, out, mode, depth)
@@ -1015,7 +1013,7 @@ class Node(ABC):
         children = self._children_to_print(mode, depth)
         empty = (isinstance(self, NonLeaf_Node) and not self.sub_nodes and _shows_children(mode, depth)
                  and not self.refuses_children())
-        header = self.children_header() if keyed and (children or empty) else None
+        header = self.children_header if keyed and (children or empty) else None
         children_indent = below
         if header is not None:
             out.write(INDENT * below + header + ":\n")
@@ -1029,15 +1027,14 @@ class Node(ABC):
             self._print_summary(below, out)
 
     @final
-    def _shows_fields(self, mode: PrintMode) -> bool:
-        """Whether `print_fields` is called (PRINT.md §2): under `Recall`,
-        and at a quickview's focus of which the agent has seen neither the
-        authored fields nor an earlier quickview's print (§4); never in
-        the briefing, out of focus or on the path."""
-        if mode is RECALL:
-            return True
-        return (isinstance(mode, Relative_Focus) and self in mode.nodes
-                and self.forest().agent.seen.isdisjoint({(self.identity, FIELDS), (self.identity, QUICKVIEW)}))
+    def _shows_fields(self, mode: PrintMode, depth: int) -> bool:
+        """Whether `print_fields` is called (PRINT.md §2): where the node is
+        detailed — under `Recall` at depths 0 and 1, and at a quickview's
+        focus of which the agent has seen neither the authored fields nor
+        an earlier quickview's print (§4)."""
+        return self.detailed(mode, depth) and (
+            mode is RECALL
+            or self.forest().agent.seen.isdisjoint({(self.identity, FIELDS), (self.identity, QUICKVIEW)}))
 
     @final
     def _tags(self, agent: Agent) -> list[str]:
@@ -1062,7 +1059,7 @@ class Node(ABC):
 
     @final
     def _print_owing_line(self, indent: int, out: TextIO, mode: PrintMode, depth: int) -> None:
-        if mode is BRIEFING or not self.detailed(mode, depth):
+        if not self.detailed(mode, depth):
             return
         line = self.owing_line()
         if line is not None:
@@ -1097,7 +1094,7 @@ class Node(ABC):
         failure stale; a None header prints nothing; the seen set does not
         apply.  Answers whether it wrote a keyed line: a header with its
         colon, over a message (PRINT.md §2)."""
-        if mode is BRIEFING or not self.detailed(mode, depth):
+        if not self.detailed(mode, depth):
             return False
         failures: list[tuple[Any, Failed]] = []        # the header's bearer: the job, or the check's class
         job = self.job()
@@ -1113,8 +1110,7 @@ class Node(ABC):
         for bearer, failure in failures:
             header = bearer.failure_header(failure)
             if header is not None:
-                for line in with_message(header, failure.message).splitlines():
-                    out.write(INDENT * indent + line + "\n")
+                emit_lines(indent, out, with_message(header, failure.message))
                 keyed = keyed or bool(failure.message)
         return keyed
 
@@ -1167,40 +1163,25 @@ class Node(ABC):
         return chain
 
     def print_fields(self, indent: int, out: TextIO, mode: PrintMode, depth: int) -> bool:
-        """The class's: its fields, one per line at `indent` — under
-        `Recall`, every field an amend must resend at depths 0 and 1,
-        nothing deeper; otherwise at a quickview's focus whose fields the
-        agent has not seen, what the class chooses to show there once;
-        whether a line it wrote is keyed, a `key: value` (PRINT.md §2, §3).  The framework calls it only there
-        (`_shows_fields`).  Nothing and false by default."""
+        """The class's: its fields, written through `emit_lines` at `indent`
+        — under `Recall` at depths 0 and 1 every field an amend must
+        resend; at a quickview's focus whose fields the agent has not seen,
+        what the class chooses to show there once; whether a line it wrote
+        is keyed, a `key: value` (PRINT.md §2, §3).  The framework calls it
+        only there (`_shows_fields`).  Nothing and false by default."""
         return False
-
-    def shows_every_field(self, mode: PrintMode, depth: int) -> bool:
-        """The class's: whether the node's line and what `print_fields`
-        writes under it hold every authored field an amend must resend, so
-        that the agent may amend the node (PRINT.md §3, §4).  By default,
-        under `Recall` at depths 0 and 1 and nowhere else."""
-        return mode is RECALL and depth < 2
-
-    def children_header(self) -> str | None:
-        """The class's: the phrase the framework writes, with a colon, over
-        the children where a keyed line stands under this node's line — a
-        field, a message block, a failure block with its colon (PRINT.md
-        §2); None, the default, puts the children directly under what was
-        written."""
-        return None
 
     def _print_messages(self, indent: int, out: TextIO, mode: PrintMode, depth: int) -> bool:
         """The framework's (PRINT.md §3): each own operation's messages, one
         block headed `Error:` under a `CannotEvaluate` and `Notice:` under
         a `Ready`, every message of the status under it — whole under
-        `recall` below depth 2, elsewhere while the agent has not seen
+        `recall` where detailed, elsewhere while the agent has not seen
         them (§4), never in the briefing.  Answers whether it wrote a
         block."""
         if mode is BRIEFING:
             return False
         seen = self.forest().agent.seen
-        whole = mode is RECALL and depth < 2
+        whole = mode is RECALL and self.detailed(mode, depth)
         written = False
         for operation, status in zip(self._operation_names(), self.evaluation_statuses()):
             if isinstance(status, NotEvaluated) or not status.messages:
@@ -1208,14 +1189,16 @@ class Node(ABC):
             key = (self.identity, operation)
             if whole or key not in seen:
                 header = "Error:" if isinstance(status, CannotEvaluate) else "Notice:"
-                print_error(indent, out, "\n".join(m.unicode.rstrip("\n") for m in status.messages), header)
+                emit_lines(indent, out, with_message(header, "\n".join(m.unicode.rstrip("\n") for m in status.messages)))
                 seen.add(key)
                 written = True
         return written
 
+    @final
     def detailed(self, mode: PrintMode, depth: int) -> bool:
         """Whether the node is detailed (PRINT.md §2): a focus, or under
-        `recall` above the grandchildren."""
+        `recall` above the grandchildren — the one place this depth rule
+        is written."""
         return ((isinstance(mode, Relative_Focus) and self in mode.nodes)
                 or (mode is RECALL and depth < 2))
 
@@ -2848,28 +2831,17 @@ class Session(Unchained_Node):
         return cls(config.parent, config.state, rows.get("name"), rows.get("parent_session"),
                    rows.get("options"), rows.get("description"))
 
+    shows_every_field = True                # SESSION_AND_THEORY §4: at a quickview's focus too
+    children_header = "theories"            # SESSION_AND_THEORY §4
+
     def print_fields(self, indent, out, mode, depth):
-        """SESSION_AND_THEORY §4: `parent_session`, `options` and
-        `description` at a quickview's focus and under `Recall` at depths 0
-        and 1, the only depths a session takes; `options` and
-        `description` when there are any; every line keyed."""
-        if mode is RECALL and depth > 1:
-            return False
-        out.write(INDENT * indent + f"parent_session: {self.parent_session}\n")
-        if self.options:
-            out.write(INDENT * indent + "options: "
-                      + ", ".join(f"{o['name']} = {o['value']}" for o in self.options) + "\n")
-        if self.description:
-            print_error(indent, out, self.description, "description:")
+        """SESSION_AND_THEORY §4: `parent_session`, `options` when there are
+        any and `description` when there is one; every line keyed."""
+        emit_lines(indent, out, "\n".join([
+            f"parent_session: {self.parent_session}",
+            *(["options: " + ", ".join(f"{o['name']} = {o['value']}" for o in self.options)] if self.options else []),
+            *([with_message("description:", self.description)] if self.description else [])]))
         return True
-
-    def shows_every_field(self, mode, depth):
-        """SESSION_AND_THEORY §4: at a quickview's focus too."""
-        return mode is not RECALL or super().shows_every_field(mode, depth)
-
-    def children_header(self):
-        """SESSION_AND_THEORY §4: `theories`."""
-        return "theories"
 
     async def _evaluate(self, ev, mode):
         raise TAT_InternalError(
@@ -3068,25 +3040,17 @@ class Theory(StdBlock):
             for importer in self.forest()._importers(self):
                 importer._invalidate(ev)
 
+    shows_every_field = True                # SESSION_AND_THEORY §4: at a quickview's focus too
+    children_header = THEORY_CHILDREN_HEADER    # SESSION_AND_THEORY §4
+
     def print_fields(self, indent, out, mode, depth):
         """SESSION_AND_THEORY §4: `description` when there is one and
-        `imports`, at a quickview's focus and under `Recall` to depth 2,
-        every line keyed.  The operations' messages are the framework's
-        (PRINT.md §3)."""
-        if mode is RECALL and depth > 2:
-            return False
-        if self.description:
-            print_error(indent, out, self.description, "description:")
-        out.write(INDENT * indent + f"imports: {' '.join(self.imports)}\n")
+        `imports`, every line keyed.  The operations' messages are the
+        framework's (PRINT.md §3)."""
+        emit_lines(indent, out, "\n".join([
+            *([with_message("description:", self.description)] if self.description else []),
+            f"imports: {' '.join(self.imports)}"]))
         return True
-
-    def shows_every_field(self, mode, depth):
-        """SESSION_AND_THEORY §4: at a quickview's focus too."""
-        return mode is not RECALL or super().shows_every_field(mode, depth)
-
-    def children_header(self):
-        """SESSION_AND_THEORY §4: `declarations`."""
-        return THEORY_CHILDREN_HEADER
 
     # The two callbacks are `TAT_Common_Nodes.ML`'s; each answers the
     # operation's errors, empty when it passed (ARCHITECTURE §6.2) — the
