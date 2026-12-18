@@ -25,6 +25,13 @@ sig
                                         any interrupt the exception holds beside it*)
   val interrupted : exn -> bool       (*an interrupt of either kind: bare, in a Par_Exn
                                         or in an Exn.EXCEPTIONS*)
+  val breakdown_message : exn -> string option
+                                      (*the one message of a breakdown: bare, or a
+                                        Par_Exn that holds nothing else*)
+  val retry_breakdown : (unit -> 'a) -> 'a Exn.result
+                                      (*runs its argument, and again while it ends in
+                                        a breakdown, at most 3 more times, each
+                                        breakdown recorded (§2.5); the last result*)
 
   (*** State slots (§2.1) ***)
   type slot = {
@@ -50,7 +57,9 @@ sig
   val apply_transition : Toplevel.transition -> Toplevel.state -> Toplevel.state answer
                                           (*one transition through Toplevel.command_exception,
                                             interactive: accepted with the state, or refused
-                                            with messages_of_errors of its error; an interrupt
+                                            with messages_of_errors of its error; run again
+                                            after a bare breakdown (retry_breakdown), the last
+                                            one's message a refusal; a proper interrupt
                                             propagates*)
 
   (*** Node classes (§2.5) ***)
@@ -62,11 +71,12 @@ sig
                       (*§2.4's, imports resolved through this conversation's tables*)
     end_theory : Toplevel.state -> unit,
                       (*§2.4's, the result put into this conversation's theory table*)
-    fork_job : {id : int, work : unit -> MessagePackBinIO.Pack.raw_packer option} -> unit
+    fork_job : {id : int, retry : bool, work : unit -> MessagePackBinIO.Pack.raw_packer option} -> unit
                       (*§2.4's: the work as a Future task, its end reported to
                         Python by the remote procedure job_finished, with the
                         product the work yields -- a construction's; an
-                        evaluation's yields none*)
+                        evaluation's yields none; retry: whether the work may be
+                        run again after a breakdown*)
   }
   val register_callback :
     {python_packages : string list} ->    (*the class's Python half; imported at
@@ -113,7 +123,8 @@ fun bug_message (Bug message) = SOME message
 
 (*An interrupt of either kind -- bare, or hidden in the Par_Exn of a
   parallel computation (Par_Exn keeps a breakdown, dropping only a proper
-  interrupt) or in an Exn.EXCEPTIONS.  One test for `operation` and fork_job.*)
+  interrupt) or in an Exn.EXCEPTIONS.  The test of a cancelled job's end, and
+  of a replay's.*)
 fun interrupted (Exn.EXCEPTIONS exns) = exists interrupted exns
   | interrupted exn =
       Exn.is_interrupt exn orelse
@@ -201,6 +212,43 @@ fun tell (log : T) directory =
     end)
 
 end
+
+(*** Breakdowns (§2.5) ***)
+
+(*An interrupt without Isabelle's mark.  Some come again on the same input --
+  a thread's stack at its limit --, some do not -- a cancel whose mark was lost
+  in a race --, and nothing tells them apart; so what ended in one is run again a
+  few times where it may be, and the last breakdown is its failure.*)
+fun breakdown_message exn =
+  if Interrupt_Family.all_breakdown exn then
+    SOME ("Isabelle stopped in the middle of this, without an error message. " ^
+      "It probably ran out of stack space; a looping simp rule is a common cause.")
+  else NONE
+
+(*e, and again while it ends in a breakdown, up to `runs` runs; the last
+  result.  Every breakdown is recorded, in the log given, with the job's id for
+  a job's work; one of a job TAT has cancelled is the cancel's, and ends the
+  loop unrecorded.*)
+fun run_again log {job, runs, cancelled} e =
+  let
+    fun record n =
+      Log.record log {event = "breakdown", level = "warning",
+        data = [("run", Log.Int n)] @ map (fn id => ("job", Log.Int id)) (the_list job) @
+          [("message", Log.String ("Isabelle raised Interrupt_Breakdown in run " ^ string_of_int n ^
+            " of at most " ^ string_of_int runs ^ "."))]}
+    fun loop n =
+      (case Exn.capture_body e of
+        result as Exn.Exn exn =>
+          if Interrupt_Family.all_breakdown exn andalso not (cancelled ())
+          then (record n; if n < runs then loop (n + 1) else result)
+          else result
+      | result => result)
+  in loop 1 end
+
+val max_runs = 4
+
+fun retry_breakdown e =
+  run_again (Log.get_current ()) {job = NONE, runs = max_runs, cancelled = K false} e
 
 (*** State slots ***)
 
@@ -455,17 +503,27 @@ fun transition name =
   `sorry` is refused without it (Pure/Isar/method.ML, EVALUATOR_DESIGN §1).
   command_exception re-raises a proper interrupt itself and raises every
   other failure as EXCURSION_FAIL (exn, _), exn the command's error: a bare
-  breakdown is re-raised, since a breakdown propagates (MODULE_STRUCTURE
-  §2.5); anything else is read by messages_of_errors.  A breakdown inside a
+  breakdown has the transition run again, and the last one is its refusal
+  (§2.5); anything else is read by messages_of_errors.  A breakdown inside a
   wrapper (a Par_Exn, an Exn.EXCEPTIONS) is the command's error, as in stock:
   on a state with a context command_transition wraps such an exception in
   Runtime's CONTEXT, while it leaves a bare interrupt bare
   (Runtime.exn_context); and no load runs inside a transition.*)
 fun apply_transition tr st =
-  Accepted (Interactive.setmp true (Toplevel.command_exception tr) st)
-  handle Runtime.EXCURSION_FAIL (exn, _) =>
-    if Exn.is_interrupt exn then Exn.reraise exn
-    else Refused (messages_of_errors (Runtime.exn_messages exn))
+  let
+    fun run () =
+      Accepted (Interactive.setmp true (Toplevel.command_exception tr) st)
+      handle Runtime.EXCURSION_FAIL (exn, _) =>
+        if Exn.is_interrupt exn then Exn.reraise exn
+        else Refused (messages_of_errors (Runtime.exn_messages exn))
+  in
+    (case retry_breakdown run of
+      Exn.Res answer => answer
+    | Exn.Exn exn =>
+        (case breakdown_message exn of
+          SOME message => Refused [message]
+        | NONE => Exn.reraise exn))
+  end
 
 (*§2.4.  The header's name is qualified through the same one import_name call
   as every import (EVALUATOR_DESIGN §7), as Isabelle's own loading does: the
@@ -554,20 +612,19 @@ fun json_of_outcome Passed = Log.Array [Log.String "ok"]
 
 (*the report of a work that raised exn: a Bug before anything else; an
   interrupt nothing when TAT cancelled the work, and otherwise -- Python
-  still waits for the job -- a proper one the failure `Interrupt`, as
-  `operation` reads one (TAT_Common_Nodes.ML), any other a bug; an exception
-  rendering to no message -- which would read as success -- a bug*)
+  still waits for the job -- the failure `operation` reads in one
+  (TAT_Common_Nodes.ML): a proper one's `Interrupt`, a breakdown's message; an
+  exception rendering to no message -- which would read as success -- a bug*)
 fun outcome_of cancelled exn =
   (case bug_message exn of
     SOME message => SOME (Bug_Raised message)
   | NONE =>
-      if interrupted exn then
-        (if cancelled then NONE
-         else if Exn.is_interrupt_proper exn then SOME (Messages ["Interrupt"])
-         else SOME (Bug_Raised "fork_job: the work was interrupted, and TAT had not cancelled it"))
+      if cancelled andalso interrupted exn then NONE
+      else if Exn.is_interrupt_proper exn then SOME (Messages ["Interrupt"])
       else
-        (case exn of
-          ERROR "" => SOME (Messages [""])     (*one empty error, which Runtime would render `Error`*)
+        (case (breakdown_message exn, exn) of
+          (SOME message, _) => SOME (Messages [message])
+        | (NONE, ERROR "") => SOME (Messages [""])     (*one empty error, which Runtime would render `Error`*)
         | _ =>
             (case messages_of_errors (Runtime.exn_messages exn) of
               [] => SOME (Bug_Raised "fork_job: an exception with no message")
@@ -622,9 +679,11 @@ fun report (log : Log.T) id outcome =
 (*§2.4's fork_job: the work as a Future task of a group of its own, the
   future kept under the id; only the work itself can be interrupted -- what
   follows it, the report included, runs with interrupts deferred, so a work
-  that ended is always reported.  The table changes with the fork in one
-  uninterruptible step: no task runs that the table does not hold.*)
-fun fork (jobs : T) {id, work} =
+  that ended is always reported.  With `retry` the work is run again after a
+  breakdown (§2.5), unless TAT has cancelled the job.  The table changes with
+  the fork in one uninterruptible step: no task runs that the table does not
+  hold.*)
+fun fork (jobs : T) {id, retry, work} =
   let
     val log = Log.get_current ()
     val phase = Synchronized.var \<^unchecked_name>\<open>TAT.job\<close> Pending
@@ -633,7 +692,11 @@ fun fork (jobs : T) {id, work} =
         if Synchronized.change_result phase (fn Pending => (true, Running) | p => (false, p)) then
           let
             val start = Time.now ()
-            val result = Exn.capture_body (fn () => run work ())
+            val result =
+              run_again log
+                {job = SOME id, runs = if retry then max_runs else 1,
+                 cancelled = fn () => Synchronized.value phase = Cancelled}
+                (fn () => run work ())
             val cancelled = Synchronized.change_result phase (fn p => (p = Cancelled, Ended))
             val _ = Synchronized.change jobs (Inttab.delete_safe id)
             val outcome =
@@ -697,7 +760,7 @@ type env = {
   begin_theory : {session_name : string, master_dir : Path.T} ->
                  Thy_Header.header -> Toplevel.state,
   end_theory : Toplevel.state -> unit,
-  fork_job : {id : int, work : unit -> MessagePackBinIO.Pack.raw_packer option} -> unit
+  fork_job : {id : int, retry : bool, work : unit -> MessagePackBinIO.Pack.raw_packer option} -> unit
 }
 
 (*Registrations ride on the theory (§2.5): a conversation's node classes are

@@ -66,7 +66,7 @@ class Note_Check(jobs.Evaluation_Job):
     async def _start(self):
         path = self.conversation.working_directory / f"{self.node_id}.wait"
         await isabelle_driver.call(self.conversation, "TAT_test.fork_job",
-                                   (self.id, (self.node.work, str(path))))
+                                   (self.id, (self.node.work, str(path), True)))
 
 
 class Note_RawAST(TypedDict):

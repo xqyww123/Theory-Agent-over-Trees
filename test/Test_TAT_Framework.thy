@@ -284,49 +284,58 @@ setup \<open>
   message; a user-level error, as messages -- one carrying a position, its
   markup stripped; refused, its messages; a Bug, a refusal with no message,
   and an exception rendering to no message, all three escaping the callback;
-  a proper interrupt, the refusal `Interrupt`, and a breakdown, escaping --
-  each raised under the run itself and, through TAT_Framework.apply_transition
-  on a `keep` transition, inside a transition -- its answer read as a total
-  after_admission reads it, a refusal carrying on from the state given
-  (COMMON.md §3), so that only an interrupt passing through apply_transition
-  reaches the operation; a breakdown inside a Par_Exn, escaping whole.  The
-  probe is Swallow: every case's conversation is served
-  inside the run's one ML call, the one the harness's launch_TAT answers,
-  which an interrupt re-raised under Reraise would unwind; Swallow's
-  conditions (RPC.ML) hold here -- the interrupts are raised exceptions, no
-  interrupt_thread, no Timeout.apply, the command's timeout NONE, and
-  isabelle_driver.call raising IsabelleInterrupt as TAT_IsabelleError, an
-  ordinary exception.*)
+  a proper interrupt, the refusal `Interrupt`, raised under the run itself and
+  inside a transition; a breakdown in the first `times` runs, bare, in a
+  Par_Exn and inside a transition, and one beside an error.  `once` answers
+  an error when the run itself is run again; `fallback` goes on after a
+  refused transition, as a class with a second command to try does;
+  `overflow` is a thread's stack at its limit.*)
 let open MessagePackBinIO.Pack MessagePackBinIO.Unpack
-  fun transition raise_it =
-    let val st = Toplevel.make_state NONE in
-      (case TAT_Framework.apply_transition
-          (TAT_Framework.transition "tat_test" |> Toplevel.keep (fn _ => raise_it ())) st of
-        TAT_Framework.Refused _ => TAT_Framework.Accepted st
-      | accepted => accepted)
-    end
+  val st = Toplevel.make_state NONE
+  val accepted = TAT_Framework.Accepted st
+  fun transition f =
+    TAT_Framework.apply_transition (TAT_Framework.transition "tat_test" |> Toplevel.keep (fn _ => f ())) st
 in
   TAT_Framework.register_callback {python_packages = []} (fn env =>
     {name = \<^unchecked_name>\<open>TAT_test.operation\<close>,
-      on_interrupt = Remote_Procedure_Calling.Swallow,
-      arg_schema = unpackPair (#slot_unpacker env, unpackString),
+      on_interrupt = Remote_Procedure_Calling.Reraise,
+      arg_schema = unpackTuple3 (#slot_unpacker env, unpackString, unpackInt),
       ret_schema = packList packString,
-      function = fn (slot, outcome) =>
-        TAT_Common_Nodes.operation slot (fn () =>
-          (case outcome of
-            "ok" => TAT_Framework.Accepted (Toplevel.make_state NONE)
-          | "error" => error "tat-user-error"
-          | "position" => error ("tat-pos" ^ Position.here (Position.line 1))
-          | "refused" => TAT_Framework.Refused ["tat-refused-1", "tat-refused-2"]
-          | "bug" => raise TAT_Framework.Bug "tat-bug"
-          | "nothing" => TAT_Framework.Refused []
-          | "silent" => raise Exn.EXCEPTIONS []
-          | "interrupt" => Isabelle_Thread.raise_interrupt ()
-          | "breakdown" => raise Exn.Interrupt_Breakdown
-          | "breakdown_wrapped" => raise (Par_Exn.make [Exn.Interrupt_Breakdown])
-          | "transition_interrupt" => transition (fn () => Isabelle_Thread.raise_interrupt ())
-          | "transition_breakdown" => transition (fn () => raise Exn.Interrupt_Breakdown)
-          | _ => raise Fail ("unknown outcome " ^ outcome))),
+      function = fn (slot, outcome, times) =>
+        let
+          val calls = Unsynchronized.ref 0
+          fun breakdown exn () =
+            if Unsynchronized.inc calls <= times then raise exn else ()
+          val runs = Unsynchronized.ref 0
+          fun once answer = if Unsynchronized.inc runs = 1 then answer () else error "the run ran again"
+        in
+          TAT_Common_Nodes.operation slot (fn () =>
+            (case outcome of
+              "ok" => accepted
+            | "error" => error "tat-user-error"
+            | "position" => error ("tat-pos" ^ Position.here (Position.line 1))
+            | "refused" => TAT_Framework.Refused ["tat-refused-1", "tat-refused-2"]
+            | "bug" => once (fn () => raise TAT_Framework.Bug "tat-bug")
+            | "nothing" => TAT_Framework.Refused []
+            | "silent" => raise Exn.EXCEPTIONS []
+            | "interrupt" => once Isabelle_Thread.raise_interrupt
+            | "transition_interrupt" => once (fn () => transition Isabelle_Thread.raise_interrupt)
+            | "breakdown" => (breakdown Exn.Interrupt_Breakdown (); accepted)
+            | "breakdown_wrapped" => (breakdown (Par_Exn.make [Exn.Interrupt_Breakdown]) (); accepted)
+            | "breakdown_beside_error" =>
+                once (fn () => raise Par_Exn.make [Exn.Interrupt_Breakdown, ERROR "tat-user-error"])
+            | "transition_breakdown" =>
+                once (fn () => transition (breakdown Exn.Interrupt_Breakdown))
+            | "fallback" =>
+                once (fn () =>
+                  (case transition (breakdown Exn.Interrupt_Breakdown) of
+                    TAT_Framework.Refused _ => accepted
+                  | answer => answer))
+            | "overflow" =>
+                let fun f n = 1 + f (n + 1)
+                in transition (fn () => ignore (f 0 : int)) end
+            | _ => raise Fail ("unknown outcome " ^ outcome)))
+        end,
       timeout = NONE})
 end
 \<close>
@@ -348,17 +357,23 @@ end
 setup \<open>
 (*env's fork_job under each end of a job's work (docs/CONSTRUCT_INTERACTION.md
   §3.3): it passes, fails with a message carrying markup, which the report
-  strips, raises a Bug, meets a proper interrupt or a breakdown, or waits for
-  the file the case names to appear -- for as long as the case likes, or
-  until it is cancelled*)
+  strips, raises a Bug, meets a proper interrupt or a breakdown -- in every run,
+  or in its first alone --, or waits for the file the case names to appear --
+  for as long as the case likes, or until it is cancelled, which
+  `wait_breakdown` meets as a breakdown*)
 let open MessagePackBinIO.Pack MessagePackBinIO.Unpack in
   TAT_Framework.register_callback {python_packages = []} (fn env =>
     {name = \<^unchecked_name>\<open>TAT_test.fork_job\<close>,
       on_interrupt = Remote_Procedure_Calling.Reraise,
-      arg_schema = unpackPair (unpackInt, unpackPair (unpackString, unpackString)),
+      arg_schema = unpackPair (unpackInt, unpackTuple3 (unpackString, unpackString, unpackBool)),
       ret_schema = packUnit,
-      function = fn (id, (outcome, path)) =>
-        #fork_job env {id = id, work = fn () =>
+      function = fn (id, (outcome, path, retry)) =>
+        let
+          val runs = Unsynchronized.ref 0
+          fun wait () =
+            let val file = Path.explode path
+            in while not (File.exists file) do Time.sleep (Time.fromMilliseconds 50) end
+        in #fork_job env {id = id, retry = retry, work = fn () =>
           if outcome = "produce" then SOME (packString "made")
           else
             ((case outcome of
@@ -368,11 +383,14 @@ let open MessagePackBinIO.Pack MessagePackBinIO.Unpack in
             | "bug" => raise TAT_Framework.Bug "tat-job-bug"
             | "interrupt" => Isabelle_Thread.raise_interrupt ()
             | "breakdown" => raise Exn.Interrupt_Breakdown
-            | "wait" =>
-                let val file = Path.explode path in
-                  while not (File.exists file) do Time.sleep (Time.fromMilliseconds 50)
-                end
-            | _ => raise Fail ("unknown outcome " ^ outcome)); NONE)},
+            | "breakdown_once" => if Unsynchronized.inc runs = 1 then raise Exn.Interrupt_Breakdown else ()
+            | "wait" => wait ()
+            | "wait_breakdown" =>
+                (case Exn.capture_body wait of
+                  Exn.Exn exn => if Exn.is_interrupt exn then raise Exn.Interrupt_Breakdown else Exn.reraise exn
+                | Exn.Res () => ())
+            | _ => raise Fail ("unknown outcome " ^ outcome)); NONE)}
+        end,
       timeout = NONE})
 end
 \<close>

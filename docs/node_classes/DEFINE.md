@@ -413,8 +413,8 @@ variables, each a name with its type or none —, `auto_reduction`, each
 `IsaTerm` as its `ascii`, and the recorded `form`; a test pins the order. The callback's `on_interrupt` is
 `Reraise`, its `timeout` `NONE`. The callback's whole run is one
 `operation'` into the resulting slot (MODULE_STRUCTURE §2.5). Every
-transition runs through `apply_transition` (MODULE_STRUCTURE §2.4); an
-interrupt, and a Bug raised by the step's own code, propagate.
+transition runs through `apply_transition` (MODULE_STRUCTURE §2.4); a
+proper interrupt, and a Bug raised by the step's own code, propagate.
 
 **The reading.** Before anything is defined the equations are read as the
 commands read them, by `Specification.read_multi_specs` on the list

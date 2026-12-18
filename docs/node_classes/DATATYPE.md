@@ -325,9 +325,7 @@ binding; no selector defaults. The
 result is written into the resulting
 slot: at theory level the same steps as a hand-written definition, and
 inside a `Context` or a concept's block the definition is made in that context.
-A proper interrupt is the definition's error with the one message
-`Interrupt`; a `Bug` and every other interrupt are re-raised; any other
-error is the definition's: no state is written, the callback answers the messages,
+An error is the definition's: no state is written, the callback answers the messages,
 and `_eval_opr` returns `CannotEvaluate` with them — the node is an
 obstacle. Otherwise `_eval_opr` returns `Ready` with no messages.
 

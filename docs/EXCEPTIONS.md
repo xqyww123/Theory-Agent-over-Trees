@@ -45,8 +45,8 @@ MODULE_STRUCTURE §2.5); TAT's callbacks all re-raise it afterwards, so it
 then unwinds the ML call and with it the conversation. A node class's
 callback follows the same rule, and `TAT_Common_Nodes.operation` is the
 helper that keeps it: an exception under the operation becomes its
-messages — a proper interrupt the one message `Interrupt` —, and a `Bug`
-and every other interrupt propagate as they arrived. A `Bug`
+messages, an interrupt too (MODULE_STRUCTURE §2.5), and a `Bug`
+propagates as it arrived. A `Bug`
 raised in an evaluation job's work is a bug of this kind too: the job's
 report carries it to Python, which raises it as a `TAT_InternalError`
 (CONSTRUCT_INTERACTION §3.3).

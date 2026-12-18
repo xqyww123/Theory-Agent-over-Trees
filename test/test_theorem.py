@@ -734,13 +734,14 @@ async def test_an_undeclared_or_unused_variable_is_refused(std_conversation):
 
 
 @pytest.mark.isabelle(deadline=300)
-async def test_a_theorem_is_constructed_checked_invalidated_and_constructed_again(std_conversation):
+async def test_a_theorem_is_constructed_checked_invalidated_and_constructed_again(std_conversation, tmp_path):
     """§7 through the two callbacks, on a goal Sledgehammer's automation
     closes without the agent: `construct` starts the proof construction,
     which settles `SUCCEEDED` with the proof and its times and attaches a
     `PASSED` check, after which `construct` starts nothing; invalidated,
     `goal_state` empty, and evaluated with checks, the node gets a proof
-    check that replays the product and passes; a product that no longer
+    check that replays the product and passes, run again when the replay
+    breaks down; a product that no longer
     proves the goal fails its check with an empty message, the
     notification sending the agent to `construct`, which proves the node
     again; under automatic construction the failed check starts it
@@ -778,6 +779,17 @@ async def test_a_theorem_is_constructed_checked_invalidated_and_constructed_agai
         result = await session.call_tool("evaluate_to", {"node_id": "theory_TAT_Std_A", "checks": "blocking"})
         assert not result.is_error, text_of(result)
         assert p.check_outcome() is PASSED and p.mark(M.BRIEFING, 0) == "valid statement, proven"
+        # a replay that breaks down in its first run: the check is run again and passes
+        broke = tmp_path / "broke_down"
+        good = job.outcome
+        job.outcome = Succeeded({**product, "text":
+            f'(tactic \\<open>fn st => if File.exists (Path.explode "{broke}") then simp_tac \\<^context> 1 st '
+            f'else (File.write (Path.explode "{broke}") ""; raise Exn.Interrupt_Breakdown)\\<close>)'})
+        await tm._invalidate(p)
+        result = await session.call_tool("evaluate_to", {"node_id": "theory_TAT_Std_A", "checks": "blocking"})
+        assert not result.is_error, text_of(result)
+        assert broke.exists() and p.check_outcome() is PASSED
+        job.outcome = good
         # a product that no longer proves the goal: the check fails with an empty message
         bad = Succeeded({**product, "text": "(rule refl)"})
         job.outcome = bad

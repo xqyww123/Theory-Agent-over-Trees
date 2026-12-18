@@ -266,8 +266,8 @@ steps, each a function of the message:
 
 Every transition of a step runs through `apply_transition`
 (MODULE_STRUCTURE §2.4), which answers `Refused` with Isabelle's
-messages when it refuses; an interrupt, and a `Bug` from the step's own code,
-propagate — a proper interrupt as far as the operation, which answers it
+messages when it refuses; a proper interrupt, and a `Bug` from the step's own code,
+propagate — the interrupt as far as the operation, which answers it
 as the refusal `Interrupt` (MODULE_STRUCTURE §2.5). `TAT_Proof_Obligation` builds the class's evaluation
 callback from the callback's name, the message's unpacker, the two
 steps and the packer of what they yield, and the class registers
@@ -442,12 +442,13 @@ work on the same goal, the one `goal_state` holds. A theorem out is
 left, a limit exceeded — is `FAILED` with an empty message: the replay
 reports a class of failure and no text, and the agent can only have
 the proof constructed again; the callback reports it as one empty
-error. Nothing in the work applies a Toplevel transition or forks a
+error. A check that breaks down in every run is `FAILED` with the
+breakdown's message (MODULE_STRUCTURE §2.5). Nothing in the work applies a Toplevel transition or forks a
 proof, so it never enters Isabelle's execution table
 (CONSTRUCT_INTERACTION §3.3). `_finished` is the default. The class
 method `passed(node)` builds an instance with `outcome = PASSED` without
-running, for `Proof_Job`. Its sentences: the failure block is the
-header alone, its colon a period since no message follows; the
+running, for `Proof_Job`. Its sentences: with an empty message the
+failure block is the header alone, its colon a period; the
 notification tells what to do next, and names several nodes in one
 sentence or one list (CONSTRUCT_INTERACTION §3.4, §6):
 
@@ -1175,7 +1176,7 @@ bundle bears or a bundle that is no Lifting bundle, and
 `LiftingContext`'s beginning asks it too (LIFTING_CONTEXT.md §6). It
 answers the operation's messages: none, and the ending is `Ready`;
 some, and it is `CannotEvaluate` with them, the framework copying the
-ending's input through — in practice a proper interrupt's `Interrupt`
+ending's input through — in practice an interrupt's message
 (MODULE_STRUCTURE §2.5), the bundle being the one the block's beginning
 made. Inside a `Context` the two commands name the bundle as
 the hand-written text does, `t.lifting`.

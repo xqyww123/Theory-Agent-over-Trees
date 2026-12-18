@@ -147,9 +147,10 @@ The mechanism of EVALUATOR_DESIGN §1, for any node.
   Refused of string list`, a run's answer: `Accepted` with the state, or
   `Refused` with the messages of the command's error, at least one — the
   `exn` inside the `Runtime.EXCURSION_FAIL` it raises, through
-  `Runtime.exn_messages`; an interrupt propagates: `command_exception`
-  re-raises a proper one itself, and a bare breakdown is re-raised out
-  of the command's error. `messages_of_errors`, exported beside it, reads
+  `Runtime.exn_messages`; a transition that ends in a bare breakdown is
+  run again, and the last breakdown is the command's refusal (§2.5); a
+  proper interrupt propagates, re-raised by `command_exception`
+  itself. `messages_of_errors`, exported beside it, reads
   the errors: a `Runtime.error list` to the messages, markup stripped.
   `Theory`'s header goes through
   `apply_transition` (`begin_theory`), its `end` is an ML-built
@@ -169,7 +170,9 @@ The mechanism of EVALUATOR_DESIGN §1, for any node.
   stores.
 - `fork_job` — the jobs' one function (CONSTRUCT_INTERACTION §3.3; a
   construction whose work is ML's, node_classes/COMMON.md §3, forks it the same way):
-  given a job's id and its work, forks the work as a Future task
+  given a job's id, its work and whether the work may be run again after
+  a breakdown (§2.5) — a proof check's may, a construction's, which may
+  have cost a long AoA session, may not —, forks the work as a Future task
   on Isabelle's worker pool, keeps the future under the id in the
   framework's table, and when the work ends calls Python's remote
   procedure `job_finished(id, failure)` with interrupts deferred,
@@ -187,11 +190,10 @@ The mechanism of EVALUATOR_DESIGN §1, for any node.
   `["ok"]`, `["ok", <product>]`, `["messages", [...]]` or `["bug",
   <message>]`. A work TAT
   cancelled — its future cancelled by `TAT.job_cancel` or `TAT.reset` —
-  reports nothing: the Python side cancels only a job it has dropped,
-  and a reset ends the conversation that would hear. A work interrupted
-  by anything else reports, for a proper interrupt, the failure
-  `Interrupt`, as an operation answers one (§2.5), and for any other
-  interrupt a `Bug`, since Python still waits for its job. The test is the
+  is not run again and reports nothing: the Python side cancels only a job it has dropped,
+  and a reset ends the conversation that would hear. Any other interrupt
+  is the work's failure with the message an operation answers it with
+  (§2.5). The test for a `Bug` is the
   framework's `bug_message : exn -> string option`, the first `Bug` found
   bare, in a `Par_Exn` or in an `Exn.EXCEPTIONS`, a `Bug` counting before
   an interrupt in an exception that holds both. The procedure
@@ -253,11 +255,13 @@ type env = {
                     (*§2.4's, imports resolved through this conversation's tables*)
   end_theory    : Toplevel.state -> unit,
                     (*§2.4's, the result put into this conversation's theory table*)
-  fork_job      : {id : int, work : unit -> MessagePackBinIO.Pack.raw_packer option} -> unit
+  fork_job      : {id : int, retry : bool,
+                   work : unit -> MessagePackBinIO.Pack.raw_packer option} -> unit
                     (*§2.4's: the work as a Future task, its end reported to
                       Python by the remote procedure job_finished, with the
                       product the work yields -- a construction's; an
-                      evaluation's yields none*)
+                      evaluation's yields none; retry: whether the work may be
+                      run again after a breakdown*)
 }
 val register_callback :
   {python_packages : string list} ->    (*the class's Python half; imported at
@@ -301,24 +305,42 @@ did not foresee. Isabelle has two kinds of interrupt
 another computation's cancellation, reaching the operation through a
 lazy value or a future it joins; it is a failure of the operation, whose
 one message is `Interrupt`. A breakdown, `Interrupt_Breakdown`, is an
-interrupt Poly/ML's runtime raises by itself — a thread's stack at its
-limit, the heap exhausted, an interrupt at the terminal (§4.6). Like a
-`Bug` it escapes the callback: `isabelle_driver.call` raises
+interrupt that does not bear Isabelle's mark: one Poly/ML's runtime
+raises by itself — a thread's stack at its limit, the heap exhausted, an
+interrupt at the terminal (§4.6) — or a cancellation or a timeout whose
+mark was lost, two interrupts having reached the thread at once. A full
+stack or an exhausted heap comes again on the same input, the others do
+not, and nothing tells them apart; so what ended in a breakdown, bare or
+in a `Par_Exn` holding nothing else, is run again, at most three more
+times: a transition by `apply_transition`, after a bare one alone, an
+operation's run by `operation`, and a job's work by `fork_job`, where its
+fork allows it and TAT has not cancelled the job (§2.4). Each breakdown,
+a cancelled job's excepted, is an `isabelle` record `breakdown`
+(LOGGING.md §4). The last one is the failure of what was run,
+with the one message `breakdown_message` gives it:
+
+```
+Isabelle stopped in the middle of this, without an error message. It probably ran out of stack space; a looping simp rule is a common cause.
+```
+
+A breakdown in a callback outside both an operation and a transition
+escapes it like a `Bug`: `isabelle_driver.call` raises
 `TAT_IsabelleError`, a `TAT_InternalError` (EXCEPTIONS.md §1), and the
 conversation ends. The RPC library answers a bare interrupt escaping a
 callback as `IsabelleInterrupt`, and every TAT callback re-raises it
 afterwards, unwinding the ML call; one inside a `Par_Exn` or an
 `Exn.EXCEPTIONS` it answers as its messages, as it answers a `Bug`.
 `TAT_Common_Nodes.operation`
-keeps the rule for a callback whose success is a state: the run answers
+keeps the rule for a callback whose success is a state: the run, which
+must be one that can be run again, answers
 an `answer` (§2.4) — `Accepted` with the state, or `Refused` with at
 least one message; a refusal with no message, an exception rendering to
 none among its sources, is a `Bug` — and `operation` writes the state
 into the slot, reads any other exception as a refusal of its messages —
 `Runtime.exn_messages` through `messages_of_errors` (§2.4), markup
 stripped, as a transition's errors are read —, reads a proper interrupt
-as the refusal `Interrupt`, lets a `Bug` and every other interrupt
-through as they arrived, and answers the messages. Its general
+as the refusal `Interrupt` and a breakdown as said above, lets a `Bug`
+through as it arrived, and answers the messages. Its general
 form, `operation'`, carries a value beside the state — `slot -> (unit ->
 (Toplevel.state * 'a) answer) -> 'a answer`, the value answered in the
 `Accepted` — and `operation` is its `unit` case.
@@ -422,7 +444,7 @@ after the plugin's shared structures, `TAT_Proof_Obligation`
 
 | section | what it runs |
 | --- | --- |
-| `operation` | not a class: the helper of §2.5 — a run's state into the slot, its failure as messages — a proper interrupt's the one message `Interrupt` —, a `Bug` and every other interrupt through; `operation'`, its general form, a value beside the state |
+| `operation` | not a class: the helper of §2.5 — a run's state into the slot, its failure as messages, an interrupt's among them, a run that ends in a breakdown run again; a `Bug` through; `operation'`, its general form, a value beside the state |
 | `Theory` | the header through §2.4's `begin_theory`, writing the first child's slot and answering, beside its messages, the session of each import — `Resources.theory_qualifier` of the resolved name — which the class records as `import_sessions` (COMPILATION.md §2), and the identifier-shaped words of the theory's keyword table, the two lexicons of `Thy_Header.get_keywords`, which it records as `keywords` (node_classes/SESSION_AND_THEORY.md §2); `end` through an ML-built `Toplevel.end_context` transition, writing the tree's resulting slot, and the theory value into the theory table through `end_theory` |
 | `Proof_Obligation` | the plugin's shared base, `TAT_Proof_Obligation` (§4.5), for the classes that derive from `Proof_Obligation` (node_classes/COMMON.md §3): it builds a class's evaluation callback from its two steps — `open_goal`, from the input state to the state with the goal open together with what the class records, or to the messages of its failure; `after_admission`, from the admitted state, likewise — and the packer of what they yield: the arguments are the three slots and the class's message; `open_goal` runs under `operation'` into the node's `goal_state` slot, then `sorry`'s half, `Toplevel.end_proof Proof.global_skip_proof`, and `after_admission` as one operation into the resulting slot; the answer is the messages and, when there are none, the pair of what the two steps yielded; beside `admit`, the admission a step may try on a state of its own, `decide`, a command's option under the recorded-choice convention (node_classes/COMMON.md §3, §5): a value given — the recorded choice, or one the class decided beforehand — run once, none decided by a probe run with the option, the class's `needed` on the probe's state and the real run with the option so decided; `TAT.Proof_Obligation.construct`: the proof construction — AoA's `hammer_or_AoA'`, the entry with the replay times beside the text, on the `goal_state` slot's goal under the call's setup (its task, its goal hint, its tactic whitelist and whether its goal is kept as it stands, the three declared on the goal's context for the call alone; node_classes/DEFINE.md §7), forked through §2.4's `fork_job`, the construction reported — the proof, or the agent's give-up, its reason and its message; `TAT.Proof_Obligation.check`: the proof check — a list of goals, each with its stored product, replayed in order through the function AoA exports, no Toplevel transition — forked the same way; the setup unpacked into a built AoA task; and, exported for a class with callbacks of its own, the construction loop over a list of goals, each under its setup, stopping at the first give-up, reporting one proof per goal or the failed goal's index with the give-up, and the check loop over a list of goals with their proofs |
 | `Theorem` | `TAT.Theorem.evaluate`: built by `TAT_Proof_Obligation` from the statement's transition with, on the open goal, the undeclared-variable check and the unused-variable check (node_classes/COMMON.md §4), yielding nothing, and the identity after the admission (THEOREM.md §6) |

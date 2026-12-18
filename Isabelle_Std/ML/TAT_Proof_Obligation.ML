@@ -33,9 +33,9 @@ sig
       `Refused`, `goal_state` is emptied -- the framework releases it only
       when the operation goes from written to unwritten, which a failed run
       is not, so the goal `open_goal` opened would stand there -- and
-      the resulting slot is written only when both answer `Accepted`; a
-      proper interrupt is a refusal, its one message `Interrupt`; a Bug and
-      every other interrupt are re-raised*)
+      the resulting slot is written only when both answer `Accepted`; an
+      interrupt in a step is read as `operation'` reads it (MODULE_STRUCTURE
+      §2.5); a Bug is re-raised*)
   val admit : Toplevel.state -> Toplevel.state TAT_Framework.answer
     (*the admission, `apply_transition` of the half of `sorry`, which the
       callback applies and a step may try on a state of its own*)
@@ -227,8 +227,9 @@ fun construct_each goals () =
   in SOME (loop [] goals) end
 
 (*the proof construction (COMMON.md §3): one construction on the goal the slot
-  holds, under the call's setup, forked as the job's work; its product the
-  construction.  AoA's Python half is served by this process: the plugin's
+  holds, under the call's setup, forked as the job's work, which is not run
+  again after a breakdown: a run may have cost a long AoA session; its product
+  the construction.  AoA's Python half is served by this process: the plugin's
   package imports it.*)
 val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn env =>
   {name = \<^unchecked_name>\<open>TAT.Proof_Obligation.construct\<close>,
@@ -237,14 +238,14 @@ val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn
     ret_schema = packUnit,
     function = fn ((slot, setup), id) =>
       let val goal = goal_of (#get slot ()) in
-        #fork_job env {id = id, work = fn () => SOME (pack_construction (construction (goal, setup)))}
+        #fork_job env {id = id, retry = false, work = fn () => SOME (pack_construction (construction (goal, setup)))}
       end,
     timeout = NONE}))
 
 (*one stored proof replayed on its goal through the function AoA exports: a
   theorem out is true; no theorem -- or no proof -- false, the replay saying only
-  that it failed; an interrupt is re-raised for fork_job to read -- a proper one
-  TAT did not send the check's failure `Interrupt` (MODULE_STRUCTURE §2.4);
+  that it failed; an interrupt is re-raised for fork_job to read
+  (MODULE_STRUCTURE §2.4);
   anything else the replay raises is a bug, AoA's own classification of it, and
   ends the conversation*)
 fun replays ((ctxt, sequent), SOME (text, cpu, wall)) =
@@ -268,7 +269,7 @@ val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn
     ret_schema = packUnit,
     function = fn (goals, id) =>
       let val goals = map (apfst (fn slot => goal_of (#get slot ()))) goals in
-        #fork_job env {id = id, work = check_each goals}
+        #fork_job env {id = id, retry = true, work = check_each goals}
       end,
     timeout = NONE}))
 

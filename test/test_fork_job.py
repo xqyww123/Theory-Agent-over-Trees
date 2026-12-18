@@ -17,7 +17,7 @@ from harness import until
 from isabelle_theory_agent import edit, isabelle_driver, jobs, model as M
 from isabelle_theory_agent.exceptions import TAT_InternalError
 from isabelle_theory_agent.isabelle_driver import call
-from test_conversation import Probes, errors
+from test_conversation import BREAKDOWN, Probes, errors
 
 
 class Recorded_Ending:
@@ -65,8 +65,8 @@ def an_empty_table():
     jobs._forked_jobs.clear()
 
 
-async def fork(conversation, job: Job, outcome: str, path="") -> None:
-    await call(conversation, "TAT_test.fork_job", (job.id, (outcome, str(path))))
+async def fork(conversation, job: Job, outcome: str, path="", retry: bool = True) -> None:
+    await call(conversation, "TAT_test.fork_job", (job.id, (outcome, str(path), retry)))
 
 
 def records(log_directory, event: str, id: int | None = None) -> list[dict]:
@@ -197,18 +197,41 @@ async def test_a_work_meeting_a_proper_interrupt_while_tat_had_not_cancelled_it_
     assert records(log, "bug", job.id) == []
 
 
-async def test_a_work_meeting_a_breakdown_while_tat_had_not_cancelled_it_is_reported_as_a_bug(conversation):
-    """A work that meets a breakdown while TAT has not cancelled it would
-    leave a job Python waits for: it is reported as a bug, which ends the
-    job's conversation, and `job_ended` does not call it cancelled."""
+async def test_a_work_meeting_a_breakdown_is_run_again_where_it_may_be(conversation):
+    """A work that ends in a breakdown while TAT has not cancelled it is run
+    again, at most three more times, when its fork allows it (MODULE_STRUCTURE
+    §2.4): one that passes then reports that; the last breakdown is the work's
+    failure, and the conversation goes on.  Each breakdown leaves a record that
+    names the job."""
+    conv, log = conversation.forest.conversation, conversation.log.directory
+    for outcome, retry, errors, runs in (("breakdown_once", True, [], 1), ("breakdown", True, [BREAKDOWN], 4),
+                                         ("breakdown", False, [BREAKDOWN], 1)):
+        job = Job()
+        await fork(conv, job, outcome, retry=retry)
+        await asyncio.wait_for(job.reported.wait(), 30)
+        assert job.errors == errors and job.ending.ended_by is None
+        assert [r["run"] for r in records(log, "breakdown", job.id)] == list(range(1, runs + 1))
+        [ended] = records(log, "job_ended", job.id)
+        assert (ended["failure"], ended["cancelled"]) == (["messages", errors] if errors else ["ok"], False)
+        assert records(log, "bug", job.id) == []
+
+
+async def test_a_breakdown_of_a_work_tat_cancelled_is_the_cancels(conversation, tmp_path):
+    """The interrupt of TAT's own cancel may arrive as a breakdown: the work
+    is not run again, nothing is recorded but its end, nothing reported."""
     conv, log = conversation.forest.conversation, conversation.log.directory
     job = Job()
-    await fork(conv, job, "breakdown")
-    await asyncio.wait_for(job.ending.ended.wait(), 30)
-    message = "fork_job: the work was interrupted, and TAT had not cancelled it"
-    assert isinstance(job.ending.ended_by, TAT_InternalError) and str(job.ending.ended_by) == message
+    await fork(conv, job, "wait_breakdown", tmp_path / "never")
+    await asyncio.sleep(0.2)                                # the work waits: cancelled now, it is running
+    await isabelle_driver.job_cancel(conv, [job.id])
+    await until(lambda: records(log, "job_ended", job.id), "the cancelled job's end", 30.0)
     [ended] = records(log, "job_ended", job.id)
-    assert (ended["failure"], ended["cancelled"]) == (["bug", message], False)
+    assert set(ended) == {"id", "cancelled", "duration"} and ended["cancelled"] is True
+    assert ended["duration"] > 0                            # it ran: one cancelled before its start records 0
+    assert records(log, "breakdown", job.id) == []
+    await asyncio.sleep(0.5)
+    assert not job.reported.is_set() and job.ending.ended_by is None
+    jobs.discard(job.id)
 
 
 # --- the test plugin's node class: both jobs over the wire (the jobs plan, step 9)

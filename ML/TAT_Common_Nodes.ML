@@ -30,14 +30,14 @@ datatype answer = datatype TAT_Framework.answer
   is data, and what escapes is a bug.  A run accepted is a state, written
   into the target slot, and the value it yields beside it; a run refused is
   its messages, the slot left to the framework, which copies the input
-  through.  An exception raised under `run` is read in stock's order
-  (Toplevel.command_exception): a bare proper interrupt -- another
-  computation's cancellation, reaching the run through a lazy value or a
-  future it joins -- is the refusal `Interrupt`; a Bug, a breakdown, or an
-  interrupt of either kind inside an Exn.EXCEPTIONS or a Par_Exn, each found
-  however wrapped (TAT_Framework.bug_message, TAT_Framework.interrupted), is
-  re-raised as it arrived -- a wrapper holding one beside a genuine error
-  propagates whole, the error not reported as data; anything else (a failing
+  through.  A run that ends in a breakdown is run again, so it must be one
+  that can be: what it writes by itself, it writes anew
+  (TAT_Framework.retry_breakdown, MODULE_STRUCTURE §2.5).  An exception its
+  last run raised: a Bug, found however wrapped (TAT_Framework.bug_message), is
+  re-raised as it arrived; a bare proper interrupt -- another computation's
+  cancellation, reaching the run through a lazy value or a future it joins --
+  is the refusal `Interrupt`; a breakdown is the refusal with
+  TAT_Framework.breakdown_message; anything else (a failing
   import load arrives as PIDE_Loader's error, `Failed to load theories ...`
   with the nodes' errors) is a refusal of its messages,
   Runtime.exn_messages through TAT_Framework.messages_of_errors as a
@@ -47,13 +47,15 @@ datatype answer = datatype TAT_Framework.answer
 fun operation' slot (run : unit -> (Toplevel.state * 'a) answer) =
   let
     val answer =
-      (case Exn.capture_body run of
+      (case TAT_Framework.retry_breakdown run of
         Exn.Res answer => answer
       | Exn.Exn exn =>
-          if Exn.is_interrupt_proper exn then Refused ["Interrupt"]
-          else if is_some (TAT_Framework.bug_message exn) orelse TAT_Framework.interrupted exn
-          then Exn.reraise exn
-          else Refused (TAT_Framework.messages_of_errors (Runtime.exn_messages exn)))
+          if is_some (TAT_Framework.bug_message exn) then Exn.reraise exn
+          else if Exn.is_interrupt_proper exn then Refused ["Interrupt"]
+          else
+            (case TAT_Framework.breakdown_message exn of
+              SOME message => Refused [message]
+            | NONE => Refused (TAT_Framework.messages_of_errors (Runtime.exn_messages exn))))
   in
     (case answer of
       Accepted (st, a) => (#put slot (SOME st); Accepted a)

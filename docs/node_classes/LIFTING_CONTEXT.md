@@ -397,8 +397,8 @@ the rules the block declared, which `end` left standing —, and
 type's Quotient registration, which it deletes too, `end` has dropped
 already. The callback answers the operation's messages: none, and the
 ending is `Ready`; some, and it is `CannotEvaluate` with them, the
-framework copying the ending's input through — in practice a proper
-interrupt's `Interrupt` (MODULE_STRUCTURE §2.5), the bundles being the
+framework copying the ending's input through — in practice an
+interrupt's message (MODULE_STRUCTURE §2.5), the bundles being the
 ones the beginning read.
 
 ## 7. The mark

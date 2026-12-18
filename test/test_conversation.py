@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 import pytest
-from Isabelle_RPC_Host import IsabelleError, IsabelleInterrupt
+from Isabelle_RPC_Host import IsabelleError
 
 import stand_ins
 from baselines import DOCS, fenced_blocks, fenced_lines
@@ -87,16 +87,15 @@ class Probes:
     async def end(self, slot: Isar_State_Slot) -> None:
         await call(self.conversation, "TAT_test.end", slot.to_msgpack())
 
-    async def operation(self, outcome: str) -> tuple[Isar_State_Slot, list]:
+    async def operation(self, outcome: str, times: int = 0) -> tuple[Isar_State_Slot, list]:
         sl = self.slot()
-        return sl, await call(self.conversation, "TAT_test.operation", (sl.to_msgpack(), outcome))
+        return sl, await call(self.conversation, "TAT_test.operation", (sl.to_msgpack(), outcome, times))
 
-    async def operation_escapes(self, outcome: str, expect: str,
-                                cause: type[IsabelleError] = IsabelleError) -> None:
+    async def operation_escapes(self, outcome: str, expect: str) -> None:
         with pytest.raises(TAT_IsabelleError) as e:
             await self.operation(outcome)
         assert expect in str(e.value), str(e.value)
-        assert type(e.value.__cause__) is cause
+        assert type(e.value.__cause__) is IsabelleError
 
     async def short_name(self, name: str) -> isabelle_driver.Short_Name_Answer:
         return await isabelle_driver.check_new_theory_short_name(self.conversation, name)
@@ -498,26 +497,40 @@ async def test_an_exception_escaping_a_callback_is_a_bug(conversation, probes):
     assert "tat-bug" in trips[4]["error"] and "result" in trips[0]
 
 
-async def test_a_proper_interrupt_is_the_operations_refusal_and_a_breakdown_escapes(conversation, probes):
+[BREAKDOWN] = [line for line in fenced_lines(DOCS / "MODULE_STRUCTURE.md", "2.")
+               if line.startswith("Isabelle stopped")]
+
+
+async def test_an_interrupt_is_the_operations_refusal_and_a_breakdown_is_run_again_first(conversation, probes):
     """MODULE_STRUCTURE §2.5: a proper interrupt under the operation -- raised
-    under the run, or inside a transition `apply_transition` runs -- is the
-    refusal `Interrupt`; a breakdown escapes the callback, answered by the RPC
-    library as `IsabelleInterrupt` and raised here as `TAT_IsabelleError` (the
-    conversation goes on only because the probe is `Swallow`); a breakdown
-    inside a `Par_Exn` escapes whole, answered as its messages."""
+    under the run, or inside a transition -- is the refusal `Interrupt`, at
+    once.  What ends in a breakdown is run again, at most three more times,
+    each breakdown a `breakdown` record: the run itself, or, inside a
+    transition, the transition alone, whose last breakdown is its refusal,
+    after which a class goes on.  One beside an error is that error, at
+    once."""
+    async def recorded(outcome: str, times: int = 0) -> tuple[list, bool, int]:
+        before = len(breakdowns())
+        sl, msgs = await probes.operation(outcome, times)
+        return msgs, await sl.is_initialized(), len(breakdowns()) - before
+
+    def breakdowns() -> list[dict]:
+        return [r for r in stand_ins.records("isabelle", conversation.log.directory) if r["event"] == "breakdown"]
+
     for outcome in ("interrupt", "transition_interrupt"):
-        sl, msgs = await probes.operation(outcome)
-        assert msgs == ["Interrupt"] and not await sl.is_initialized(), (outcome, msgs)
-    await probes.operation_escapes("breakdown", "Interrupt", IsabelleInterrupt)
-    assert (await probes.operation("ok"))[1] == []      # the round trip after it still answered
-    await probes.operation_escapes("transition_breakdown", "Interrupt", IsabelleInterrupt)
-    assert (await probes.operation("ok"))[1] == []
-    await probes.operation_escapes("breakdown_wrapped", "Interrupt_Breakdown")
-    isabelle = stand_ins.records("isabelle", conversation.log.directory)
-    outcomes = [r["data"]["outcome"] for r in isabelle
-                if r["event"] == "callback" and r["data"]["name"] == "TAT_test.operation"]
-    assert outcomes == ["returned", "returned", "interrupted", "returned", "interrupted", "returned", "raised"]
-    assert [r for r in isabelle if r["event"] == "bug"] == []
+        assert await recorded(outcome) == (["Interrupt"], False, 0), outcome
+    for outcome in ("breakdown", "breakdown_wrapped", "transition_breakdown"):
+        assert await recorded(outcome, 1) == ([], True, 1), outcome
+        assert await recorded(outcome, 3) == ([], True, 3), outcome
+        assert await recorded(outcome, 4) == ([BREAKDOWN], False, 4), outcome
+    assert await recorded("fallback", 4) == ([], True, 4)
+    msgs, initialized, count = await recorded("breakdown_beside_error")
+    assert "tat-user-error" in msgs and (initialized, count) == (False, 0), msgs
+    assert await recorded("overflow") == ([BREAKDOWN], False, 4)
+    first = breakdowns()[0]
+    assert first["level"] == "warning" and first["data"] == {
+        "run": 1, "message": "Isabelle raised Interrupt_Breakdown in run 1 of at most 4."}
+    assert [r for r in stand_ins.records("isabelle", conversation.log.directory) if r["event"] == "bug"] == []
 
 
 async def test_a_log_the_isabelle_side_cannot_write_stops_nothing(conversation, probes):

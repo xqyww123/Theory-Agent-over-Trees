@@ -203,6 +203,7 @@ Written by the Isabelle side: what the Python side cannot see.
 | `report_undelivered` | warning | the id, the failure that went unreported, `message`: `The result of job <id> could not be reported to the Python side: <reason>` — the reason the report could not be delivered |
 | `reset` | info | the futures cancelled, the slots and theories cleared |
 | `bug` | error | a `TAT_Framework.Bug` that left a callback or an evaluation job's work: its message |
+| `breakdown` | warning | a transition, an operation or a job's work that ended in a breakdown (MODULE_STRUCTURE §2.5): the number of the run, the job's id for a job's work, `message`: `Isabelle raised Interrupt_Breakdown in run <n> of at most <m>.` A callback's comes before its `callback` record; the cancel of a job leaves none |
 
 ## 5. Writing
 
@@ -269,7 +270,8 @@ the function is factored. So no record changes what a callback answers,
 which exception unwinds, or whether `fork_job`'s report is sent. The
 records `callback` and `bug` of a callback are written by the wrapper
 the framework puts around every callback's function (MODULE_STRUCTURE
-§2.5); `job_forked`, `job_ended`, `report_undelivered` and a job's `bug`
+§2.5); `breakdown` by the loop that runs again what ended in one
+(§2.5); `job_forked`, `job_ended`, `report_undelivered` and a job's `bug`
 by `fork_job` (§2.4); `theory_loaded` by the loader (§2.3); `reset` by
 `TAT.reset` (§2.6).
 

@@ -428,8 +428,8 @@ read by `Proof_Context.get_fact_single` under `type_definition_` before
 `Attrib.eval_thms` makes, with no attribute to apply. With no `lifting`
 recorded the transition is tried once: Isabelle accepting it, `lifting`
 is true and the state is the one after it; Isabelle refusing it —
-`apply_transition` answering `Refused` with its messages; an interrupt,
-and a Bug of the step's own, propagate instead — `lifting` is false and
+`apply_transition` answering `Refused` with its messages; a proper
+interrupt, and a Bug of the step's own, propagate instead — `lifting` is false and
 the state is the admitted one, the refusal's messages dropped, the
 definition standing, Isabelle having accepted the typedef. With
 `lifting` recorded true the transition runs, and Isabelle refusing it is

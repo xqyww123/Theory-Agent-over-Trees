@@ -452,7 +452,8 @@ val _ = Theory.setup (TAT_Framework.register_callback {python_packages = [\<^unc
 (*** the jobs (§7) ***)
 
 (*the lemmas' goals, opened from the input state before a job's fork; opening
-  what the evaluation opened from the same state cannot be refused*)
+  what the evaluation opened from the same state is refused only by a breakdown
+  in every run (MODULE_STRUCTURE §2.5), a Bug here*)
 fun goals input (lemmas : lemma list) =
   (case open_lemmas lemmas (#get input ()) of
     Accepted (goals, _) => goals
@@ -474,7 +475,7 @@ val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn
    ret_schema = packUnit,
    function = fn ((input, (_, lemmas)), id) =>
      let val items = goals input lemmas ~~ map setup lemmas in
-       #fork_job env {id = id, work = TAT_Proof_Obligation.construct_each items}
+       #fork_job env {id = id, retry = false, work = TAT_Proof_Obligation.construct_each items}
      end,
    timeout = NONE}))
 
@@ -488,7 +489,7 @@ val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn
    ret_schema = packUnit,
    function = fn ((input, (_, lemmas), proofs), id) =>
      let val items = goals input lemmas ~~ proofs in
-       #fork_job env {id = id, work = TAT_Proof_Obligation.check_each items}
+       #fork_job env {id = id, retry = true, work = TAT_Proof_Obligation.check_each items}
      end,
    timeout = NONE}))
 

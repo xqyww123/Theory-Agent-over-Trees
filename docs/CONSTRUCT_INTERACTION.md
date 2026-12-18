@@ -370,7 +370,9 @@ side answers no more, and the task ends the process as a disaster
 class's ML environment (MODULE_STRUCTURE §2.4–§2.6). The callback reads
 what the work needs of the node's slots before the fork — `Theorem` its
 `goal_state` —; the work bounds its own time, and the framework sets no
-limit. The work applies no Toplevel
+limit. An evaluation job's work that ends in a breakdown is run again, a
+construction's is not, and the last breakdown is the work's failure
+(MODULE_STRUCTURE §2.4, §2.5). The work applies no Toplevel
 transition and registers nothing in Isabelle's execution table — a
 construction's, AoA's search and its store's write-back, forks Future
 tasks under the job's group alone, every call inside it synchronous
