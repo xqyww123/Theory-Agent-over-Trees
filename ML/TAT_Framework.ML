@@ -972,6 +972,7 @@ fun start' procedure theories working_directory port client =
     val slots = Slots.create ()
     val theory_table = Theories.create ()
     val jobs = Jobs.create ()
+    val setups = map #2 (distinct (eq_fst op =) (maps (rev o Theory_Setups.get) theories))
     (*This unpacker must not raise: mk_callback advances the input stream only
       after a successful unpack (contrib/Isabelle_RPC/Tools/RPC.ML), so an
       exception here leaves the message pending on the connection and every later
@@ -984,7 +985,6 @@ fun start' procedure theories working_directory port client =
       end_theory = end_theory theory_table,
       fork_job = Jobs.fork jobs}
     val (regs, packages) = collect theories
-    val setups = map #2 (distinct (eq_fst op =) (maps (rev o Theory_Setups.get) theories))
     val callbacks =
       map (fn (_, {make, ...}) => make env) regs @ framework_callbacks slots theory_table jobs
     (*the dispatch table would silently keep one of two same-named callbacks*)
