@@ -713,7 +713,7 @@ def test_print_fields_writes_the_definition_and_english_by_depth():
     assert fields(p, M.RECALL, 0) == fields(p, M.RECALL, 1) == layout and fields(p, M.RECALL, 2) == fields(p, M.RECALL, 3) == []
     assert fields(p, M.Relative_Focus(frozenset({p}), 0), 0) == [layout[0], layout[-2]]
     assert fields(even_odd, M.RECALL, 1)[:-2] == [
-        '  even :: nat ⇒ bool (infixl "⊕" 65) and odd :: nat ⇒ bool', "  even 0 = True", "  even (Suc n) = odd n",
+        '  even :: "nat ⇒ bool" (infixl "⊕" 65) and odd :: "nat ⇒ bool"', "  even 0 = True", "  even (Suc n) = odd n",
         "    for n", "  odd 0 = False", "  odd (Suc n) = even n", "    for n"]
     for keywords in (None, frozenset(), frozenset({"sum_upto", "nat", "Suc"})):     # the stored text, whatever the theory recorded
         x.keywords = keywords
@@ -822,7 +822,7 @@ def test_the_emitted_text_is_section_5_s():
     evaluated(c, "definition")
     assert emitted(c)[:3] == ["text ‹Definition ‹c›. Sums of ‹n²›.›", 'definition c :: "nat ⇒ nat ― ‹‹x₁››" where',
                               '  "c n = n ― ‹‹x₁››" for n']
-    assert fields(c, M.RECALL, 1)[:3] == ["  c :: nat ⇒ nat ― ‹x₁›", "  c n = n ― ‹x₁›", "    for n"]
+    assert fields(c, M.RECALL, 1)[:3] == ['  c :: "nat ⇒ nat ― ‹x₁›"', "  c n = n ― ‹x₁›", "    for n"]
 
 
 def test_the_two_spellings_are_kept_apart():
@@ -835,7 +835,7 @@ def test_the_two_spellings_are_kept_apart():
     p.to_store(type("Rows", (), {"put": lambda self, k, v: rows.__setitem__(k, v)})())
     assert rows["constants"] == [{"name": "f", "type": "'α ⇒ 'α"}] and rows["equations"] == [eq("f n = n ⊕ ε", "n ≠ ε", n="'α")]
     lines = ["f n = n ⊕ ε", '  if "n ≠ ε"', "  for n :: 'α"]
-    assert fields(p, M.RECALL, 1)[:4] == ["  f :: 'α ⇒ 'α", *("  " + line for line in lines)]
+    assert fields(p, M.RECALL, 1)[:4] == ["  f :: \"'α ⇒ 'α\"", *("  " + line for line in lines)]
     assert p.construction_setup(TERMINATION)[0] == ("TAT.termination", (["f"], ["\n".join(lines)]))   # in `unicode`
     evaluated(p, "definition")
     assert emitted(p)[1:3] == ["definition f :: \"'α ⇒ 'α\" where", '  "f n = n ⊕ ε" if "n ≠ ε" for n :: "\'α"']

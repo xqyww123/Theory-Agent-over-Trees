@@ -773,7 +773,7 @@ fields of its form are read back. The lemmas
 
 ```
 - inductive_star (valid definition)
-    star :: ('a ⇒ 'a ⇒ bool) ⇒ 'a ⇒ 'a ⇒ bool
+    star :: "('a ⇒ 'a ⇒ bool) ⇒ 'a ⇒ 'a ⇒ bool"
     refl: star r x x for r and x
       Every element reaches itself
     step: star r x z if r x y and star r y z for r and x and y and z
@@ -783,7 +783,7 @@ fields of its form are read back. The lemmas
 
 ```
 - inductive_gen (valid definition)
-    gen :: 'a group ⇒ 'a set ⇒ 'a ⇒ bool
+    gen :: "'a group ⇒ 'a set ⇒ 'a ⇒ bool"
     base: gen G A x if group (G :: 'a group) ⟦structure⟧ and x ∈ A for G and A and x
       Every element of A is generated
     mult: gen G A (x * y) if group (G :: 'a group) ⟦structure⟧ and gen G A x and gen G A y for G and A and x and y
@@ -796,7 +796,7 @@ infix:
 
 ```
 - concept_monoid.inductive_dvd (valid definition)
-    dvd :: 'a ⇒ 'a ⇒ bool (infix "≼" 50, subscript syntax "≼⇘𝒮⇙")
+    dvd :: "'a ⇒ 'a ⇒ bool" (infix "≼" 50, subscript syntax "≼⇘𝒮⇙")
     refl: x ≼ x if x ∈ carrier for x
       Every element divides itself
     step: x ≼ y * z if x ≼ y and z ∈ carrier for x and y and z
@@ -819,7 +819,7 @@ At a quickview's focus once the agent's context was replaced, one time:
 
 ```
 - concept_monoid.inductive_dvd (valid definition)
-    dvd :: 'a ⇒ 'a ⇒ bool (infix "≼" 50, subscript syntax "≼⇘𝒮⇙")
+    dvd :: "'a ⇒ 'a ⇒ bool" (infix "≼" 50, subscript syntax "≼⇘𝒮⇙")
   Divisibility in a monoid
 ```
 
@@ -828,7 +828,7 @@ refused:
 
 ```
 - inductive_star (valid definition)
-    star :: 'a ⇒ 'a ⇒ ('a ⇒ 'a ⇒ bool) ⇒ bool
+    star :: "'a ⇒ 'a ⇒ ('a ⇒ 'a ⇒ bool) ⇒ bool"
     refl: star x x r for r and x
       Every element reaches itself
     step: star x z r if r x y and star y z r for r and x and y and z
@@ -840,7 +840,7 @@ refused:
 
 ```
 - inductive_star (invalid definition)
-    star :: ('a ⇒ 'a ⇒ bool) ⇒ 'a ⇒ 'a ⇒ bool
+    star :: "('a ⇒ 'a ⇒ bool) ⇒ 'a ⇒ 'a ⇒ bool"
     refl: star r x x for r and x
       Every element reaches itself
     step: r x z if r x y and star r y z for r and x and y and z
@@ -875,7 +875,7 @@ prove, and one whose lemma the agent refuted:
 
 ```
 - inductive_ev (unverified definition, failed to prove)
-    ev :: nat ⇒ bool
+    ev :: "nat ⇒ bool"
     zero: ev 0
       Zero is even
     suc: ev (Suc n) if myorf (ev n) (ev n) for n
@@ -888,7 +888,7 @@ prove, and one whose lemma the agent refuted:
 
 ```
 - inductive_ev (unverified definition, failed to prove)
-    ev :: nat ⇒ bool
+    ev :: "nat ⇒ bool"
     zero: ev 0
       Zero is even
     suc: ev (Suc n) if myimpf (ev n) False for n

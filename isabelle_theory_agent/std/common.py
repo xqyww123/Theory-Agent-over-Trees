@@ -34,7 +34,7 @@ from ..exceptions import ID_NAME_TEXT, Id_Name_Grammar, InvalidField, InvalidNam
 from ..jobs import PASSED, RUNNING, Failed, Succeeded, with_message
 from ..model import (
     BRIEFING, CannotEvaluate, Forest, Isar_State_Slot, JSON_Schema, Node, NonLeaf_Node, Ready, StdBlock, emit_lines,
-    status_of_errors, string_token)
+    print_name, status_of_errors, string_token)
 from ..plugin import TAT_compile_hook, TAT_import
 from ..prose import latex_of
 
@@ -619,14 +619,14 @@ def subscript_syntax_text(syntaxes: Sequence[IsaTerm]) -> str:
 
 def constants_recall_text(constants: Sequence[Variable_With_Syntax], syntaxes: Sequence[IsaTerm | None]) -> str:
     """The constants as the agent reads them (§4): `fixes_text` on the stored
-    text, each constant's subscript syntax after its type, beside the
-    annotation where the agent gave one — `gen :: 'a ⇒ 'a ⇒ 'a (infixl "⊗"
-    70, subscript syntax "⊗⇘𝒮⇙")`."""
+    text through `print_name`, each constant's subscript syntax after its
+    type, beside the annotation where the agent gave one — `gen :: "'a ⇒ 'a
+    ⇒ 'a" (infixl "⊗" 70, subscript syntax "⊗⇘𝒮⇙")`."""
     def annotation(v: Variable_With_Syntax, syntax: IsaTerm | None) -> str:
         parts = [*([_mixfix_body(v.syntax)] if v.syntax is not None else []),
                  *([subscript_syntax_text([syntax])] if syntax is not None else [])]
         return f"({', '.join(parts)})" if parts else ""
-    return " and ".join(_fix_text(v, IsaTerm.to_unicode, annotation(v, s))
+    return " and ".join(_fix_text(v, print_name, annotation(v, s))
                         for v, s in zip(constants, syntaxes, strict=True))
 
 

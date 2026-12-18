@@ -905,12 +905,12 @@ stands, its operation `Ready`, in one of two places:
 
 - in the constants' line, `constants_recall()`, after the type, beside
   the mixfix annotation where the agent gave one; the line is otherwise
-  `fixes_text`'s on the stored text:
+  `fixes_text`'s on the stored text, each type through `print_name`:
 
   ```
-  gen :: 'a set ⇒ 'a ⇒ bool (subscript syntax "gen⇘𝒮⇙")
-  dvd :: 'a ⇒ 'a ⇒ bool (infix "≼" 50, subscript syntax "≼⇘𝒮⇙")
-  even :: 'a ⇒ bool (subscript syntax "even⇘𝒮⇙") and odd :: 'a ⇒ bool (subscript syntax "odd⇘𝒮⇙")
+  gen :: "'a set ⇒ 'a ⇒ bool" (subscript syntax "gen⇘𝒮⇙")
+  dvd :: "'a ⇒ 'a ⇒ bool" (infix "≼" 50, subscript syntax "≼⇘𝒮⇙")
+  even :: "'a ⇒ bool" (subscript syntax "even⇘𝒮⇙") and odd :: "'a ⇒ bool" (subscript syntax "odd⇘𝒮⇙")
   ```
 
 - at the end of the mark, in a quickview, focus or not, where the

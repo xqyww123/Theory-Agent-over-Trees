@@ -766,8 +766,8 @@ briefing the framework writes the evaluation's messages after it:
 | `Recall`, depth 2 and 3 | nothing |
 
 The constants are one line, `constants_recall()` (COMMON.md §4): each
-name, `:: T`, then its syntax and its subscript syntax where it has them,
-joined by `and`. Each equation is written in `Theorem`'s form (THEOREM.md
+name, `::` and its type through `print_name`, then its syntax and its
+subscript syntax where it has them, joined by `and`. Each equation is written in `Theorem`'s form (THEOREM.md
 §8): the equation bare on its first line; one level deeper `if` and its
 conditions, one a line, aligned, when it has any; then a line `for` and
 its `for_any` as `fixes_text` writes them, when it has any; every
@@ -779,7 +779,7 @@ Both stand one level deeper than everything else under the node's line;
 the `unicode` spelling, names bare, without a round trip to Isabelle.
 
 ```
-  sum_upto :: nat ⇒ nat ⇒ nat
+  sum_upto :: "nat ⇒ nat ⇒ nat"
   sum_upto i N = (if N < i then 0 else i + sum_upto (Suc i) N)
     for i :: nat and N :: nat
 The sum of the naturals from i to N
@@ -795,7 +795,7 @@ block of a concept:
 
 ```
 - definition_double (valid definition)
-    double :: 'a ⇒ 'a (subscript syntax "double⇘𝒮⇙")
+    double :: "'a ⇒ 'a" (subscript syntax "double⇘𝒮⇙")
   The product of x with itself
 ```
 
@@ -818,7 +818,7 @@ not exist, with the framework's `Error:` block:
 
 ```
 - definition_fib (valid definition)
-    fib :: nat ⇒ nat
+    fib :: "nat ⇒ nat"
     fib 0 = 0
     fib (Suc 0) = 1
     fib (Suc (Suc n)) = fib n + fib (Suc n)
@@ -829,7 +829,7 @@ not exist, with the framework's `Error:` block:
 
 ```
 - definition_sum_upto (invalid definition)
-    sum_upto :: nat ⇒ nat ⇒ nat
+    sum_upto :: "nat ⇒ nat ⇒ nat"
     sum_upto i N = (if N < i then 0 else i + suma (Suc i) N)
       for i :: nat and N :: nat
   The sum of the naturals from i to N
@@ -846,7 +846,7 @@ check:
 
 ```
 - definition_sum_upto (unverified definition, failed to prove)
-    sum_upto :: nat ⇒ nat ⇒ nat
+    sum_upto :: "nat ⇒ nat ⇒ nat"
     sum_upto i N = (if N < i then 0 else i + sum_upto (Suc i) N)
       for i :: nat and N :: nat
   The sum of the naturals from i to N
@@ -858,7 +858,7 @@ check:
 
 ```
 - definition_sum_upto (unverified definition, failed to prove)
-    sum_upto :: nat ⇒ nat ⇒ nat
+    sum_upto :: "nat ⇒ nat ⇒ nat"
     sum_upto i N = (if N < i then 0 else i + sum_upto (Suc i) N)
       for i :: nat and N :: nat
   The sum of the naturals from i to N
@@ -870,7 +870,7 @@ check:
 
 ```
 - definition_sum_upto (unverified definition, bad proof)
-    sum_upto :: nat ⇒ nat ⇒ nat
+    sum_upto :: "nat ⇒ nat ⇒ nat"
     sum_upto i N = (if N < i then 0 else i + sum_upto (Suc i) N)
       for i :: nat and N :: nat
   The sum of the naturals from i to N

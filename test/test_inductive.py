@@ -447,7 +447,7 @@ def test_the_two_spellings_are_kept_apart(monkeypatch):
     assert f.store.fields(p.identity)["monos"]["lemmas"][0]["statement"] == "⟦P1 ≤ Q1; P2 ≤ Q2⟧ ⟹ myorf P1 P2 ≤ myorf Q1 Q2"
     assert f.store.fields(p.identity)["inductive_rules"][0]["statement"]["for_any"][0] == {"name": "ρ", "type": "'α ⇒ 'α ⇒ bool"}
     assert [f.render(p, M.RECALL, stand_ins.agent(f.conversation)).splitlines()[i] for i in (1, 2)] == [
-        "    star :: ('α ⇒ 'α ⇒ bool) ⇒ 'α ⇒ 'α ⇒ bool (subscript syntax \"star⇘𝒮⇙\")",
+        "    star :: \"('α ⇒ 'α ⇒ bool) ⇒ 'α ⇒ 'α ⇒ bool\" (subscript syntax \"star⇘𝒮⇙\")",
         "    refl: star ρ x x for ρ :: 'α ⇒ 'α ⇒ bool and x"]
 
 
@@ -494,7 +494,7 @@ def test_print_fields_writes_the_definition_and_english_by_depth():
     (r,) = insert(f, x, 1, [definition(rule("refl", "star r x x", for_any=({"name": "r", "type": "T"}, {"name": "x", "type": "'a"})),
                                        constants=({"name": "s2", "type": "T ⇒ 'a ⇒ 'a ⇒ bool"},))])
     r.fixed_parameters = (term("r"),)
-    assert fields(r, M.RECALL, 1) == (False, ["    s2 :: T ⇒ 'a ⇒ 'a ⇒ bool", "    refl: star r x x for r :: T and x :: 'a",
+    assert fields(r, M.RECALL, 1) == (False, ["    s2 :: \"T ⇒ 'a ⇒ 'a ⇒ bool\"", "    refl: star r x x for r :: T and x :: 'a",
                                                "      A rule", "  A definition"])
 
 
@@ -555,7 +555,7 @@ def test_the_subscript_syntax_is_shown_as_common_section_4_says():
     wrote(dvd)
     dvd._status = INVALID
     assert quickview(dvd)[0] == later[0].replace("valid", "invalid")
-    assert constants_line(dvd) == "dvd :: 'a ⇒ 'a ⇒ bool (infix \"≼\" 50)"
+    assert constants_line(dvd) == "dvd :: \"'a ⇒ 'a ⇒ bool\" (infix \"≼\" 50)"
 
 
 # --- emission (§5) ------------------------------------------------------------
