@@ -35,7 +35,7 @@ from isabelle_theory_agent.std.common import Variable_With_Syntax
 from isabelle_theory_agent.std.inductive import Inductive, Inductive_Rule, Mono_Lemma, Monos
 from isabelle_theory_agent.std.statement import Premise, Statement, Variable
 from isabelle_theory_agent.store import Forest_Store
-from ml_process import ROOT, ml_process, ml_string, read_back
+from ml_process import AFTER, ROOT, ml_process, ml_string, read_back
 from std_forest import KINDS, assert_a_missing_row_is_refused_at_start, field_check, forest, insert, inv, refused, reloaded
 from test_descriptions import descriptions
 from test_model import locked, run
@@ -940,10 +940,30 @@ DETECT_ML = [str(ROOT / "ML" / f) for f in ("TAT_Framework.ML", "TAT_Common_Node
     for f in ("TAT_Proof_Obligation.ML", "TAT_Mixfix.ML", "TAT_Subscript_Syntax.ML", "TAT_Theorem.ML",
               "TAT_Inductive.ML")]
 
-DETECT_CASES = r"""
+# What every case file below begins with: `AFTER`, the context's theory,
+# and `vars`, a rule's variables untyped.
+CASES_PRELUDE = AFTER + r"""
   val thy0 = Context.the_theory (Context.the_generic_context ());
-  fun lthy text = Toplevel.context_of (fold (Interactive.setmp true o Toplevel.command_exception)
-    (Outer_Syntax.parse_text thy0 (K {skip_theory = false, theory = thy0}) Position.start text) (Toplevel.make_state (SOME (Context.Theory thy0))));
+  fun vars names = map (fn x => (x, NONE : string option)) names;
+"""
+
+
+async def cases_output(harness, tmp_path, cases: str, done: str) -> list[str]:
+    """The lines `cases` writes after `CASES_PRELUDE`: on a raw process of
+    `TAT_Std`, the structure's files evaluated from source and then the
+    cases inside the context of a theory on the heap's top theory; asserted
+    to reach the line `done`."""
+    file = tmp_path / "cases.ML"
+    file.write_text(CASES_PRELUDE + cases)
+    files = ", ".join(ml_string(f) for f in [*DETECT_ML, str(file)])
+    r = await ml_process(harness, f"val _ = in_theory thy0 [{files}];", logic="TAT_Std", base="TAT_Std.TAT_Std")
+    lines = r.stdout.splitlines()
+    assert r.returncode == 0 and done in lines, (r.stdout[-3000:], r.stderr[-3000:])
+    return lines
+
+
+DETECT_CASES = r"""
+  fun lthy text = Toplevel.context_of (state_after thy0 text);
   val top = lthy "";
   val in_L = lthy "locale L = fixes r :: \"'a \<Rightarrow> 'a \<Rightarrow> bool\"\ncontext L begin";
   fun case' recorded label ctxt constants rules =
@@ -1002,25 +1022,15 @@ async def test_the_detection_answers_the_table(std_harness, tmp_path):
     type; (o) a conclusion's own `⋀` no rule variable; (p) the same where
     the context fixes `r`; (q) a dummy pattern in a conclusion and (r) a
     `for_any` variable named like a constant, each read as the command
-    reads it; (s) ambiguous notation that a `for_any` type resolves.  The structure's files evaluated from source inside the
-    context of a theory on the heap's top theory."""
-    cases = tmp_path / "detect_cases.ML"
-    cases.write_text(DETECT_CASES)
-    files = ", ".join(ml_string(f) for f in [*DETECT_ML, str(cases)])
-    r = await ml_process(std_harness, f"val _ = in_theory thy0 [{files}];",
-                         logic="TAT_Std", base="TAT_Std.TAT_Std")
-    lines = r.stdout.splitlines()
-    assert r.returncode == 0 and "DETECT DONE" in lines, (r.stdout[-3000:], r.stderr[-3000:])
+    reads it; (s) ambiguous notation that a `for_any` type resolves."""
+    lines = await cases_output(std_harness, tmp_path, DETECT_CASES, "DETECT DONE")
     assert [line for line in lines if line[:1] in "abcdefghijklmnopqrs" and line[1:3] == ": "] == DETECTED, lines
 
 
 # --- the variable checks (§6; COMMON.md §4), on a raw ML process
 
 RUN_CASES = r"""
-  val thy0 = Context.the_theory (Context.the_generic_context ());
-  fun state text = fold (Interactive.setmp true o Toplevel.command_exception)
-    (Outer_Syntax.parse_text thy0 (K {skip_theory = false, theory = thy0}) Position.start text) (Toplevel.make_state (SOME (Context.Theory thy0)));
-  val top = state "";
+  val top = state_after thy0 "";
   fun case' recorded label st constants rules =
     let val definition = ("inductive", map (fn (n, T) => (n, SOME T, NONE)) constants, [], rules, recorded, NONE)
     in writeln (label ^ ": " ^
@@ -1030,7 +1040,6 @@ RUN_CASES = r"""
        handle ERROR m => "ERROR " ^ m))
     end;
   val case_ = case' NONE;
-  fun vars names = map (fn x => (x, NONE : string option)) names;
   val p = [("p", "nat \<Rightarrow> bool")];
   val ord = [("x", SOME "'a::order")];
   val length_w = ("b", "p (length (w :: 'a list))", [] : string list, vars ["w"]);
@@ -1047,7 +1056,7 @@ RUN_CASES = r"""
   val pr = [("p", "nat \<Rightarrow> nat \<Rightarrow> bool")];
   val recorded_r = [("a", "p r 0", [], [("r", NONE), ("w", SOME "nat")])];
   val _ = case' (SOME ["r"]) "K" top pr recorded_r;
-  val _ = case' (SOME ["r"]) "L" (state "consts r :: nat") pr recorded_r;
+  val _ = case' (SOME ["r"]) "L" (state_after thy0 "consts r :: nat") pr recorded_r;
   val _ = case_ "M" top p [("a", "p size", [], [("size", SOME "nat")])];
   val _ = case_ "N" top p [("a", "p u", [], vars ["b", "u", "a"]), ("b", "p 0", [], vars ["d"]),
                            ("c", "p 1", [], vars ["c"])];
@@ -1056,7 +1065,7 @@ RUN_CASES = r"""
   val _ = case_ "Q" top p [("a", "p m", [], vars ["n"]), ("b", "p n", ["k < n"], vars ["n"])];
   val _ = case_ "R" top p [("a", "p (if _ then x else 1)", [], [])];
   val _ = case_ "S" top p [("a", "\<And>r. p r", [], [])];
-  val _ = case_ "T" (state "context fixes k :: nat begin") p [("a", "p k", [], [])];
+  val _ = case_ "T" (state_after thy0 "context fixes k :: nat begin") p [("a", "p k", [], [])];
   val _ = writeln "RUN DONE";
 """
 
@@ -1081,13 +1090,7 @@ async def test_the_variable_checks_answer_the_table(std_harness, tmp_path):
     [two_rules] = [line for line in fenced_lines(DOCS / "node_classes" / "COMMON.md", "4.")
                    if line.startswith("The field `inductive_rules")]
     [[one_undeclared, two_undeclared]] = [b for b in fenced_blocks(DI, "6.") if b[0].startswith("Undeclared")]
-    cases = tmp_path / "run_cases.ML"
-    cases.write_text(RUN_CASES)
-    files = ", ".join(ml_string(f) for f in [*DETECT_ML, str(cases)])
-    r = await ml_process(std_harness, f"val _ = in_theory thy0 [{files}];",
-                         logic="TAT_Std", base="TAT_Std.TAT_Std")
-    lines = r.stdout.splitlines()
-    assert r.returncode == 0 and "RUN DONE" in lines, (r.stdout[-3000:], r.stderr[-3000:])
+    lines = await cases_output(std_harness, tmp_path, RUN_CASES, "RUN DONE")
 
     def unused(rule, name):
         return f"The field `inductive_rules[{rule}].statement.for_any` declares `{name}`, but it is not used."
@@ -1110,9 +1113,7 @@ async def test_the_variable_checks_answer_the_table(std_harness, tmp_path):
 # --- the monotonicity facts (§6), on a raw ML process
 
 MONOS_CASES = r"""
-  val thy0 = Context.the_theory (Context.the_generic_context ());
-  fun more st text = fold (Interactive.setmp true o Toplevel.command_exception) (Outer_Syntax.parse_text thy0 (K {skip_theory = false, theory = thy0}) Position.start text) st;
-  val st1 = more (Toplevel.make_state (SOME (Context.Theory thy0))) (cat_lines [
+  val st1 = state_after thy0 (cat_lines [
     "definition myor :: \"bool \<Rightarrow> bool \<Rightarrow> bool\" where \"myor a b = (a \<or> b)\"",
     "definition myimp :: \"bool \<Rightarrow> bool \<Rightarrow> bool\" where \"myimp a b = (a \<longrightarrow> b)\"",
     "fun myorf :: \"bool \<Rightarrow> bool \<Rightarrow> bool\" where \"myorf a b = (a \<or> b)\"",
@@ -1123,7 +1124,7 @@ MONOS_CASES = r"""
     "fun le_or :: \"'a::linorder \<Rightarrow> 'a \<Rightarrow> bool \<Rightarrow> bool\" where \"le_or x y b = (x \<le> y \<and> b)\"",
     "fun h :: \"bool \<Rightarrow> 'b \<Rightarrow> bool\" where \"h b x = b\"",
     "definition wrap :: \"bool \<Rightarrow> bool\" where \"wrap a = myorf a False\""]);
-  val st_fun = more (Toplevel.make_state (SOME (Context.Theory thy0)))
+  val st_fun = state_after thy0
     "fun myor :: \"bool \<Rightarrow> bool \<Rightarrow> bool\" where \"myor a b = (a \<or> b)\"";
   fun definition kind constants rules recorded monos =
     (kind, map (fn (n, T) => (n, SOME T, NONE)) constants, [],
@@ -1278,13 +1279,7 @@ async def test_the_monotonicity_facts_answer_the_table(std_harness, tmp_path):
     equation found.  A record that works never decided again: (X) a lemma
     about `myor` where a decision would take `myor_def`.  Last, the opening function:
     the second lemma's goal opened with the first admitted."""
-    cases = tmp_path / "monos_cases.ML"
-    cases.write_text(MONOS_CASES)
-    files = ", ".join(ml_string(f) for f in [*DETECT_ML, str(cases)])
-    r = await ml_process(std_harness, f"val _ = in_theory thy0 [{files}];",
-                         logic="TAT_Std", base="TAT_Std.TAT_Std")
-    lines = r.stdout.splitlines()
-    assert r.returncode == 0 and "MONOS DONE" in lines, (r.stdout[-3000:], r.stderr[-3000:])
+    lines = await cases_output(std_harness, tmp_path, MONOS_CASES, "MONOS DONE")
     rows = [line for line in lines
             if re.match(r"[A-Z][A-Za-z0-9']*: |  [a-z_0-9]+_mono_[0-9_]*: |opened: ", line)]
     assert rows == MONOS_TABLE, rows
@@ -1293,19 +1288,16 @@ async def test_the_monotonicity_facts_answer_the_table(std_harness, tmp_path):
 # --- structures and a concept's block (§5, §6; COMMON.md §4), on a raw ML process
 
 CONCEPT_CASES = r"""
-  val thy0 = Context.the_theory (Context.the_generic_context ());
-  fun more st text = fold (Interactive.setmp true o Toplevel.command_exception) (Outer_Syntax.parse_text thy0 (K {skip_theory = false, theory = thy0}) Position.start text) st;
-  val st0 = more (Toplevel.make_state (SOME (Context.Theory thy0))) (cat_lines [
+  val st0 = state_after thy0 (cat_lines [
     "declare [[quick_and_dirty]]",
     "concept 'a monoid = carrier :: \"'a set\" + mult :: \"'a \<Rightarrow> 'a \<Rightarrow> 'a\" (infixl \"*\" 70)",
     "  + assumes closed: \"x \<in> carrier \<Longrightarrow> y \<in> carrier \<Longrightarrow> x * y \<in> carrier\" for x y",
     "concept 'a group = \"'a monoid\" + inv :: \"'a \<Rightarrow> 'a\"",
     "fun myorf :: \"bool \<Rightarrow> bool \<Rightarrow> bool\" where \"myorf True b = True\" | \"myorf False b = b\""]);
-  val in_block = more st0 (cat_lines [
+  val in_block = state_after (Toplevel.theory_of st0) (cat_lines [
     "context monoid begin",
     "definition both :: \"bool \<Rightarrow> 'a \<Rightarrow> bool\" where \"both P x = (P \<and> x \<in> carrier)\"",
     "fun inside :: \"bool \<Rightarrow> 'a \<Rightarrow> bool\" where \"inside True x = (x \<in> carrier)\" | \"inside False x = False\""]);
-  fun vars names = map (fn x => (x, NONE : string option)) names;
   fun definition constants structures rules recorded monos =
     ("inductive", map (fn (n, T, mx) => (n, SOME T, mx)) constants, structures, rules, recorded, monos)
     : TAT_Inductive.definition;
@@ -1480,13 +1472,7 @@ async def test_structures_and_a_concept_s_block_answer_the_table(std_harness, tm
     without `𝒮`; two predicates, one of them using it, both with the
     syntax; `𝒮` itself as an argument, no rule's variable; a misspelt
     component; a bracket inside a block."""
-    cases = tmp_path / "concept_cases.ML"
-    cases.write_text(CONCEPT_CASES)
-    files = ", ".join(ml_string(f) for f in [*DETECT_ML, str(cases)])
-    r = await ml_process(std_harness, f"val _ = in_theory thy0 [{files}];",
-                         logic="TAT_Std", base="TAT_Std.TAT_Std")
-    lines = r.stdout.splitlines()
-    assert r.returncode == 0 and "CONCEPT DONE" in lines, (r.stdout[-3000:], r.stderr[-3000:])
+    lines = await cases_output(std_harness, tmp_path, CONCEPT_CASES, "CONCEPT DONE")
     labels = {line.split(": ", 1)[0] for line in CONCEPT_TABLE}
     rows = [line for line in lines if line.split(": ", 1)[0] in labels or line.startswith("  syntax ")]
     assert rows == CONCEPT_TABLE, rows
