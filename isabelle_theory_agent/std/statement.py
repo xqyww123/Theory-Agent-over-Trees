@@ -17,7 +17,7 @@ from typing import Any, NotRequired, TypedDict
 
 from Isabelle_RPC_Host.unicode import IsaTerm, is_identifier
 
-from ..model import JSON_Schema, print_name
+from ..model import INDENT, JSON_Schema, print_name
 from .common import (
     TERM_DESCRIPTION, TYPE_DESCRIPTION, Variable_With_Syntax, check_identifier, check_structure_marks, concept_predicate,
     fixes_text, normalised)
@@ -137,7 +137,7 @@ class Structure_Premise:
 
     def marked(self) -> str:
         """The proposition with the mark after it, as an axiom's
-        proposition prints it (CONCEPT.md §8)."""
+        proposition writes it in the file (CONCEPT.md §5)."""
         return f"{self.proposition().unicode} ⟦structure⟧"
 
     def image(self) -> dict[str, Any]:
@@ -210,6 +210,14 @@ class Statement:
                 return f"{head}{print_name(p.proposition())} ⟦structure⟧"
             return head + print_name(p.term)
         return if_for_lines(self.conclusion.unicode, [premise(p) for p in self.premises], self.for_any, print_name)
+
+    def recalled(self, name: IsaTerm) -> list[str]:
+        """An item that is a name and this statement, a concept's axiom or an
+        inductive rule, as `recall` shows it (CONCEPT.md §8, INDUCTIVE.md
+        §8): the name, `: ` and the first of `lines`, the rest and
+        `english` one level deeper."""
+        first, *rest = self.lines()
+        return [f"{print_name(name)}: {first}", *(INDENT + line for line in [*rest, self.english])]
 
     def image(self) -> dict[str, Any]:
         """The store's row, in the `unicode` spelling (THEOREM.md §2)."""

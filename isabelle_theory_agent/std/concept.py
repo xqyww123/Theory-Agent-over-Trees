@@ -203,18 +203,14 @@ class Axiom:
         return cls(IsaTerm.from_agent(raw["name"]), Statement.of_image(raw["statement"]))
 
 
-def proposition_text(statement: Statement, concept: str, parenthesised: bool, binders: bool) -> str:
+def proposition_text(statement: Statement, concept: str, parenthesised: bool) -> str:
     """§5's writer of an axiom's proposition, the text inside the string
-    token, for the file, the evaluation's two forms and `recall` alike:
-    with `binders`, one `⋀` binding the `for_any` variables in their order,
-    a typed one in parentheses with its type after `::`, none when
-    `for_any` is empty; the premises, their names left out, inside `⟦` and
-    `⟧` separated by `; ` and followed by ` ⟹ `, none when there is none,
-    a premise of the second form as §2 says (`concept` the name of the
-    concept being declared); the conclusion, in parentheses when
-    `parenthesised`."""
-    names = " ".join(f"({v.name.unicode}::{v.type.unicode})" if v.type is not None else v.name.unicode
-                     for v in statement.for_any)
+    token, for the file and the evaluation's two forms: the premises, their
+    names left out, inside `⟦` and `⟧` separated by `; ` and followed by
+    ` ⟹ `, none when there is none, a premise of the second form as §2
+    says (`concept` the name of the concept being declared); the
+    conclusion, in parentheses when `parenthesised`.  The `for_any`
+    variables are the clause's `for` (`for_text`)."""
     premises: list[str] = []
     for p in statement.premises:
         if isinstance(p, Premise):
@@ -224,8 +220,7 @@ def proposition_text(statement: Statement, concept: str, parenthesised: bool, bi
         elif p.predicate() != concept:
             premises.append(f"{p.predicate()} {p.structure.unicode}")       # `𝒮` is implicit already
     conclusion = statement.conclusion.unicode
-    return ((f"⋀{names}. " if binders and names else "") + (f"⟦{'; '.join(premises)}⟧ ⟹ " if premises else "")
-            + (f"({conclusion})" if parenthesised else conclusion))
+    return (f"⟦{'; '.join(premises)}⟧ ⟹ " if premises else "") + (f"({conclusion})" if parenthesised else conclusion)
 
 
 def for_text(variables: Sequence[Variable], write: Callable[[str | IsaTerm], str]) -> str:
@@ -470,9 +465,9 @@ class Concept(StdBlock):
             return (c.name.ascii, True, c.concept.ascii, None, [(w.component.ascii, w.term.ascii) for w in c.where])
         return (self.no_type_reuse(), type_parameters_wire(self.type_parameters), self.name,
                 self.parent_concept.ascii if self.parent_concept is not None else None, [component(c) for c in self.components],
-                [(a.name.ascii, ascii_of_unicode(proposition_text(a.statement, self.name, True, False)),
+                [(a.name.ascii, ascii_of_unicode(proposition_text(a.statement, self.name, True)),
                   [v.wire() for v in a.statement.for_any],
-                  ascii_of_unicode(proposition_text(a.statement, self.name, False, False))) for a in self.assumes],
+                  ascii_of_unicode(proposition_text(a.statement, self.name, False))) for a in self.assumes],
                 not self.defining_type)
 
     async def _eval_beginning_opr(self):
@@ -502,19 +497,13 @@ class Concept(StdBlock):
 
     # --- what it prints (§8)
 
-    def recorded_parentheses(self) -> tuple[bool, ...]:
-        """The conclusions' parentheses: the recorded ones while the
-        beginning's instant status is `Ready`, none otherwise."""
-        if isinstance(self.evaluation_status_beginning, Ready) and self.parenthesised_conclusions is not None:
-            return self.parenthesised_conclusions
-        return (False,) * len(self.assumes)
-
     def print_fields(self, indent, out, mode, depth):
         """At a quickview's focus and under `Recall` at depths 0 and 1 (§8):
         `english`, then one keyed line per authored field in the schema's
         order, the field's name the key, `defining_type` where it decides,
-        the others where they hold something, each axiom's `english` under
-        its line; every piece through `print_name` against no keyword."""
+        the others where they hold something, each axiom as
+        `Statement.recalled` writes it; every piece through `print_name` against
+        no keyword."""
         if mode is RECALL and depth > 1:
             return False
         lines = [self.english]
@@ -527,11 +516,7 @@ class Concept(StdBlock):
         if self.components:
             lines += ["components:", *(INDENT + component_text(c, print_name) for c in self.components)]
         if self.assumes:
-            lines.append("assumes:")
-            for a, parenthesised in zip(self.assumes, self.recorded_parentheses()):
-                lines.append(f"{INDENT}{print_name(a.name)}: "
-                             + string_token(proposition_text(a.statement, self.name, parenthesised, True)))
-                lines.append(INDENT * 2 + a.statement.english)
+            lines += ["assumes:", *(INDENT + line for a in self.assumes for line in a.statement.recalled(a.name))]
         for line in lines:
             out.write(INDENT * indent + line + "\n")
         return True
@@ -566,7 +551,7 @@ class Concept(StdBlock):
             lines.append(("  " if n == 0 and self.parent_concept is None else "  + ") + component_text(c, write))
         for a, parenthesised, added in zip(self.assumes, self.parenthesised_conclusions, self.rule_attributes):
             attributes = f" [{added}]" if added is not None else ""
-            proposition = write(IsaTerm.from_agent(proposition_text(a.statement, self.name, parenthesised, False)))
+            proposition = write(IsaTerm.from_agent(proposition_text(a.statement, self.name, parenthesised)))
             clause = for_text(a.statement.for_any, write)
             lines.append(f"  + assumes {write(a.name)}{attributes}: {proposition}" + (f" {clause}" if clause else ""))
             lines.append(f"      ―{english_cartouche(a.statement.english)}")

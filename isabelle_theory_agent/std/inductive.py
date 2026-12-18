@@ -23,7 +23,7 @@ from IsaMini.AoA.task import StdTask, aoa_task
 from .. import isabelle_driver
 from ..exceptions import InvalidField, ordinal, series
 from ..jobs import Failed, Succeeded
-from ..model import INDENT, NON_EMPTY, READY_CLEAN, RECALL, Leaf, Ready, Theory, emit_lines, print_name, status_of_errors
+from ..model import INDENT, NON_EMPTY, READY_CLEAN, RECALL, Leaf, Ready, Theory, emit_lines, status_of_errors
 from ..plugin import TAT_node
 from .common import (
     CONSTANT_DEFS, MIXFIX_DEFS, Defining_Constants, Proof_Check, Proof_Job, Variable_With_Syntax,
@@ -64,14 +64,6 @@ class Inductive_Rule:
     @classmethod
     def of_image(cls, image: dict[str, Any]) -> Inductive_Rule:
         return cls(IsaTerm.from_agent(image["name"]), Statement.of_image(image["statement"]))
-
-    def recalled(self) -> list[str]:
-        """The rule as `recall` shows it (§8): its name, `: ` and its
-        statement as `Statement.lines` writes it, the lines after the first
-        and the statement's `english` one level deeper."""
-        first, *rest = self.statement.lines()
-        return [f"{print_name(self.name)}: {first}", *(INDENT + line for line in [*rest, self.statement.english])]
-
 
 def rule_of(raw: InductiveRule_RawAST) -> Inductive_Rule:
     """The construct's rule as the node holds it (§2): its name normalised,
@@ -484,11 +476,11 @@ class Inductive(Defining_Constants, Leaf):
 
     def print_fields(self, indent, out, mode, depth):
         """§8: the constants with their subscript syntaxes, one level
-        deeper; under `Recall` the rules after them, each as `recalled`
+        deeper; under `Recall` the rules after them, each as `Statement.recalled`
         writes it; `english`; nothing under `Recall` below depth 1."""
         if mode is RECALL and depth > 1:
             return False
-        rules = [line for r in self.inductive_rules for line in r.recalled()] if mode is RECALL else []
+        rules = [line for r in self.inductive_rules for line in r.statement.recalled(r.name)] if mode is RECALL else []
         emit_lines(indent, out, "\n".join([*(INDENT + line for line in [self.constants_recall(), *rules]), self.english]))
         return False
 

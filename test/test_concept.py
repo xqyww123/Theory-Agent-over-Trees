@@ -1,6 +1,8 @@
 """`Concept` (node_classes/CONCEPT.md): with no Isabelle, the schema and the
 descriptions, `gen` and the field check, the store, the place, the
-emitted text, what `recall` prints and the notice of a declaration.
+emitted text, what `recall` prints and the notice of a declaration;
+through the std harness, declarations with their notices, the file read
+back, and the evaluation's refusals (§6).
 Run: python -m pytest test/test_concept.py
 """
 
@@ -8,10 +10,14 @@ import copy
 import io
 
 import jsoncomment
+import pytest
 
 from baselines import DOCS, fenced_blocks, fenced_lines
+from harness import text_of
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
-from isabelle_theory_agent import model as M
+from isabelle_theory_agent import compile as C, model as M
+from ml_process import read_back
+from test_theorem import lemma
 from isabelle_theory_agent.exceptions import InvalidName
 from isabelle_theory_agent.std import common, concept, statement
 from isabelle_theory_agent.std.concept import Concept, Structure_Spec, Where
@@ -191,10 +197,28 @@ def test_the_for_clause_and_the_proposition_are_section_5_s():
                                              {"structure": "\\<S>", "concept": "'a order"},
                                              {"term": "x ∈ carrier"}],
                                 "conclusion": "P x"})
-    assert concept.proposition_text(s, "ordered_group", False, False) == \
+    assert concept.proposition_text(s, "ordered_group", False) == \
         "⟦group (G :: 'a group) ⟦structure⟧; order \\<S>; x ∈ carrier⟧ ⟹ P x"
-    assert concept.proposition_text(s, "ordered_group", True, True).startswith("⋀x (G::'a group). ⟦")
-    assert concept.proposition_text(s, "ordered_group", True, True).endswith("⟹ (P x)")
+    assert concept.proposition_text(s, "ordered_group", True).endswith("⟹ (P x)")
+
+
+def test_an_axiom_is_recalled_as_an_inductive_rule_is():
+    """§8: the name and the statement's first line, the rest and `english`
+    one level deeper; every premise as written, its name with it, a premise
+    on `𝒮` too, which the file leaves out."""
+    a = concept.Axiom.of_image({"name": "hom_closed", "statement": {
+        "english": "A homomorphism maps into the carrier",
+        "for_any": [{"name": "H", "type": "'b group"}, {"name": "x"}],
+        "premises": [{"structure": "H", "concept": "'b group"}, {"name": "hom", "term": "f ∈ hom H 𝒮"},
+                     {"structure": "\\<S>", "concept": "'a ordered_group"}],
+        "conclusion": "f x ∈ carrier"}})
+    assert a.statement.recalled(a.name) == [
+        "hom_closed: f x ∈ carrier",
+        "  if \"group (H :: 'b group)\" ⟦structure⟧",
+        "     hom: \"f ∈ hom H 𝒮\"",
+        "     \"ordered_group (\\<S> :: 'a ordered_group)\" ⟦structure⟧",
+        "  for H :: \"'b group\" and x",
+        "  A homomorphism maps into the carrier"]
 
 
 # --- what it prints (§8) -------------------------------------------------------------
@@ -254,3 +278,177 @@ def test_the_guide_is_section_10_s_and_shares_the_examples():
     assert concept.GUIDE == "\n".join(guide)
     assert Concept.construct_schema["description"].split("\n")[1:3] == list(concept.EXAMPLES[:2])
     assert concept.EXAMPLES[0] in concept.GUIDE and concept.EXAMPLES[1] in concept.GUIDE
+
+
+# --- the evaluation, in the plugin's run of the harness (§5, §6) ---------------------------
+
+def declared(name, english, *, parent=None, defining_type=True, components=(), assumes=(), children=None):
+    """A construct of `concept` with the one type parameter `'a`."""
+    raw = {"kind": "concept", "english": english, "name": name, "type_parameters": [{"name": "'a"}],
+           "defining_type": defining_type}
+    for key, value in (("parent", parent), ("components", list(components)), ("assumes", list(assumes)),
+                       ("children", children)):
+        if value:
+            raw[key] = value
+    return raw
+
+
+def axiom(name, conclusion, english, for_any=(), premises=()):
+    return {"name": name, "statement": {"english": english, "for_any": [{"name": v} for v in for_any],
+                                        "premises": [{"term": p} for p in premises], "conclusion": conclusion}}
+
+
+def constant(name, typ):
+    return {"name": name, "type": typ}
+
+
+# A chain as contrib/concept's Command_Test.thy has it, under names HOL does not use
+IN_CARRIER = ("x ∈ carrier", "y ∈ carrier")
+CMONOID = declared("cmonoid", "A carrier with a closed multiplication and a one",
+                   components=[constant("carrier", "'a set"),
+                               {**constant("mult", "'a ⇒ 'a ⇒ 'a"),
+                                "syntax": {"form": "infixl", "symbol": "⊙", "priority": 70}},
+                               constant("one", "'a")],
+                   assumes=[axiom("closed", "mult x y ∈ carrier", "Multiplying stays in the carrier", ("x", "y"),
+                                  IN_CARRIER)])
+CGROUP = declared("cgroup", "A monoid with an inverse", parent="'a cmonoid", components=[constant("inv", "'a ⇒ 'a")],
+                  assumes=[axiom("l_inv", "mult (inv x) x = one", "The inverse on the left gives one", ("x",),
+                                 IN_CARRIER[:1])])
+CORDER = declared("corder", "A carrier with a reflexive relation",
+                  components=[constant("carrier", "'a set"), constant("le", "'a ⇒ 'a ⇒ bool")],
+                  assumes=[axiom("refl", "le x x", "Every element is related to itself", ("x",), IN_CARRIER[:1])])
+CORDERED_GROUP = declared(
+    "cordered_group", "A group with an order that its multiplication respects", parent="'a cgroup",
+    components=[{"name": "ord", "concept": "'a corder", "where": [{"component": "carrier", "term": "carrier"}]},
+                constant("bound", "'a")],
+    assumes=[axiom("mono", "corder.le ord (mult x z) (mult y z)", "Multiplying on the right keeps the order",
+                   ("x", "y", "z"), ("corder.le ord x y",))])
+CCOMM_GROUP = declared(
+    "ccomm_group", "A group whose multiplication commutes", parent="'a cgroup", defining_type=False,
+    assumes=[axiom("comm", "mult x y = mult y x", "Multiplication commutes", ("x", "y"), IN_CARRIER)],
+    children=[lemma("swap", "mult y x = mult x y", "Multiplication commutes the other way",
+                    for_any=({"name": "x"}, {"name": "y"}), premises=tuple({"term": p} for p in IN_CARRIER))])
+CGROUP2 = declared("cgroup2", "A group with a type of its own", parent="'a cgroup",
+                   assumes=[axiom("inv_closed", "inv x ∈ carrier", "The inverse stays in the carrier", ("x",),
+                                  IN_CARRIER[:1])])
+# A lemma with a premise of the second form (THEOREM.md §2): `G` the implicit structure of its statement
+G_CLOSED = lemma("g_closed", "mult x y ∈ carrier", "Multiplying in a group stays in its carrier",
+                 for_any=({"name": "G"}, {"name": "x"}, {"name": "y"}),
+                 premises=({"structure": "G", "concept": "'a cgroup"}, *({"term": p} for p in IN_CARRIER)))
+
+
+@pytest.mark.isabelle(deadline=900)
+async def test_concepts_are_declared_with_their_notices_and_the_file_is_read_back(std_conversation, std_harness,
+                                                                                tmp_path):
+    """§6 through `TAT.Concept.open` and `.close`: a chain of concepts, each
+    `Ready` at both ends, every conclusion bare and no attribute added; the
+    notices of a type of its own, of a reused one and of one made by
+    `(no_type_reuse)`; a lemma in a reused type's block admitted, and one
+    with a premise of the second form after the concepts; the file written
+    as §5 has it and read back whole by Isabelle."""
+    forest = std_conversation.forest
+    async with std_conversation.client() as session:
+        result = await session.call_tool("edit", {
+            "action": "append", "target_id": "Sessions", "evaluate": True,
+            "constructs": [ts.session("TAT_Suite", ts.theory("TAT_Std_C") | {"children": [
+                CMONOID, CGROUP, CORDER, CORDERED_GROUP, CCOMM_GROUP, CGROUP2, G_CLOSED]})]})
+        text = text_of(result)
+        assert not result.is_error and "Error:" not in text, text
+    ((t,),) = (s.sub_nodes for s in forest.sub_nodes)
+    *concepts, g_closed = t.sub_nodes
+    assert g_closed._status == M.READY_CLEAN, g_closed._status
+    for node in concepts:
+        assert isinstance(node, Concept) and isinstance(node.evaluation_status_beginning, M.Ready), node.name
+        assert node.evaluation_status_ending == M.READY_CLEAN, (node.name, node.evaluation_status_ending)
+        assert node.parenthesised_conclusions == (False,) * len(node.assumes), node.name
+        assert node.rule_attributes == (None,) * len(node.assumes), node.name
+    cmonoid, _, _, cordered_group, ccomm_group, cgroup2 = concepts
+
+    def notice(node):
+        (message,) = node.evaluation_status_beginning.messages
+        return message.unicode.splitlines()
+
+    assert notice(cmonoid) == [
+        "Defined type `'a cmonoid` and predicate `cmonoid :: 'a cmonoid ⇒ bool`.",
+        "Defined constants:",
+        "  cmonoid.carrier :: \"'a cmonoid ⇒ 'a set\" (\"carrier⇘𝒮⇙\")",
+        "  cmonoid.mult :: \"'a cmonoid ⇒ 'a ⇒ 'a ⇒ 'a\" (infixl \"⊙⇘𝒮⇙\" 70)",
+        "  cmonoid.one :: \"'a cmonoid ⇒ 'a\" (\"one⇘𝒮⇙\")"]
+    assert notice(cordered_group) == [
+        "Defined type `'a cordered_group` and predicate `cordered_group :: 'a cordered_group ⇒ bool`.",
+        "Defined constants:",
+        "  cordered_group.cgroup :: \"'a cordered_group ⇒ 'a cgroup\"",
+        "  cordered_group.cmonoid :: \"'a cordered_group ⇒ 'a cmonoid\"",
+        "  cordered_group.ord :: \"'a cordered_group ⇒ 'a corder\" (\"ord⇘𝒮⇙\")",
+        "  cordered_group.bound :: \"'a cordered_group ⇒ 'a\" (\"bound⇘𝒮⇙\")"]
+    assert notice(ccomm_group) == [
+        "Reused type `'a cgroup`, abbreviated as `'a ccomm_group`, and defined predicate"
+        " `ccomm_group :: 'a cgroup ⇒ bool`."]
+    assert notice(cgroup2) == [
+        "Defined type `'a cgroup2` and predicate `cgroup2 :: 'a cgroup2 ⇒ bool`.",
+        "Defined constants:",
+        "  cgroup2.cgroup :: \"'a cgroup2 ⇒ 'a cgroup\"",
+        "  cgroup2.cmonoid :: \"'a cgroup2 ⇒ 'a cmonoid\""]
+    (swap,) = ccomm_group.sub_nodes
+    assert swap._status == M.READY_CLEAN, swap._status
+    file = C.render(forest).files[C.Path("TAT_Suite/TAT_Std_C.thy")]
+    assert "\nconcept 'a ccomm_group = \"'a cgroup\"\n" in file
+    assert "\nconcept (no_type_reuse) 'a cgroup2 = \"'a cgroup\"\n" in file
+    assert "\"cgroup (G :: 'a cgroup)\" (structure)" in file
+    assert "(infixl " in file                                     # `mult`'s annotation
+    await read_back(std_harness, file, tmp_path)
+
+
+@pytest.mark.isabelle(deadline=600)
+async def test_the_evaluation_refuses_as_section_6_says(std_conversation):
+    """§6's sentences, one theory per refusal: an undeclared variable in one
+    axiom, in two, three of them with an unused one after them; a constant
+    of a concept's type and a structure of another type, before the
+    declaration; `defining_type` false where a structure's `where` leaves
+    a component unspecified; a concept fact inside a conjunction, refused
+    in strict mode.  Each an obstacle with no records, the ending
+    `Ready` by the copy; no such theory written."""
+    [_, variables, own] = fenced_blocks(CO, "6.")[:3]
+    unused = "The field `assumes[1].statement.for_any` declares `z`, but it is not used."
+    carrier = [constant("carrier", "'a set")]
+    pos = axiom("pos", "m ∈ carrier", "Something is in the carrier")
+    refusals = {
+        "TAT_Std_CU": ([declared("cu", "One undeclared", components=carrier, assumes=[pos])], [variables[0]]),
+        "TAT_Std_CV": ([declared("cv", "One undeclared in two axioms", components=carrier,
+                                 assumes=[pos, axiom("comm", "m ∈ carrier ∨ m ∉ carrier", "It is or it is not")])],
+                       [variables[1]]),
+        "TAT_Std_CW": ([declared("cw", "Three undeclared and one unused", components=carrier,
+                                 assumes=[pos, axiom("comm", "x ∈ carrier ∧ y ∈ carrier ∧ m ∈ carrier",
+                                                     "All three are in the carrier", ("z",))])],
+                       [variables[2], unused]),
+        "TAT_Std_CX": ([{**CORDER, "name": "xorder"},
+                        declared("cx", "Components of the wrong kind",
+                                 components=[constant("o", "'a xorder"), {"name": "s", "concept": "'a set"}])],
+                       [own[0].replace("'a order", "'a xorder"), own[1]]),
+        "TAT_Std_CS": ([{**CMONOID, "name": "smonoid"},
+                        declared("cs", "A monoid, its fact inside a conjunction", parent="'a smonoid",
+                                 defining_type=False,
+                                 assumes=[axiom("both", "smonoid \\<S> ∧ one ∈ carrier", "It is a monoid with one")])],
+                       ["The concept fact \"smonoid 𝒮\" must be an assumption of its own, but in assumption \"both\""
+                        " it appears inside a conjunction"]),
+        "TAT_Std_CY": ([CMONOID, CGROUP, CORDER,
+                        declared("cy", "A group with an order on it", parent="'a cgroup", defining_type=False,
+                                 components=[{"name": "add", "concept": "'a corder"}])], [own[2]])}
+    forest = std_conversation.forest
+    async with std_conversation.client() as session:
+        result = await session.call_tool("edit", {
+            "action": "append", "target_id": "Sessions", "evaluate": True,
+            "constructs": [ts.session("TAT_Suite", *(ts.theory(name) | {"children": children}
+                                                     for name, (children, _) in refusals.items()))]})
+        text = text_of(result)
+        assert not result.is_error and text.count("Error:") == len(refusals), text
+    (s,) = forest.sub_nodes
+    for t, (_, messages) in zip(s.sub_nodes, refusals.values()):
+        node = t.sub_nodes[-1]
+        assert isinstance(node.evaluation_status_beginning, M.CannotEvaluate), node.name
+        assert [m.unicode for m in node.evaluation_status_beginning.messages] == messages, node.name
+        assert node.parenthesised_conclusions is None and node.rule_attributes is None, node.name
+        assert node.evaluation_status_ending == M.READY_CLEAN, node.name
+        assert not await node.operation_slots("beginning")[1].is_initialized()
+    rendered = C.render(forest)
+    assert not any(C.Path(f"TAT_Suite/{name}.thy") in rendered.files for name in refusals)

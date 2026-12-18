@@ -228,6 +228,27 @@ let open MessagePackBinIO.Pack MessagePackBinIO.Unpack in
 end
 \<close>
 
+ML \<open>
+(*an option a registered theory setup puts on (docs/MODULE_STRUCTURE.md §2.4)*)
+val tat_test_setup = Attrib.setup_config_bool \<^binding>\<open>tat_test_setup\<close> (K false)
+\<close>
+
+setup \<open>TAT_Framework.register_theory_setup (Config.put_global tat_test_setup true)\<close>
+
+setup \<open>
+(*whether the slot's theory has the option on: a theory begin_theory began
+  does, through the setup; no other does*)
+let open MessagePackBinIO.Pack in
+  TAT_Framework.register_callback {python_packages = []} (fn env =>
+    {name = \<^unchecked_name>\<open>TAT_test.setup_applied\<close>,
+      on_interrupt = Remote_Procedure_Calling.Reraise,
+      arg_schema = #slot_unpacker env,
+      ret_schema = packBool,
+      function = fn slot => Config.get_global (Toplevel.theory_of (#get slot ())) tat_test_setup,
+      timeout = NONE})
+end
+\<close>
+
 setup \<open>
 (*run_commands from one slot into another.  A run that ends with no state
   leaves the target slot deleted -- `put NONE`.*)

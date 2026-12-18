@@ -72,6 +72,9 @@ class Probes:
     async def begin(self, slot: Isar_State_Slot, header_src: str, session: str = "TAT_TEST") -> None:
         await call(self.conversation, "TAT_test.begin", (slot.to_msgpack(), (session, "", header_src)))
 
+    async def setup_applied(self, slot: Isar_State_Slot) -> bool:
+        return await call(self.conversation, "TAT_test.setup_applied", slot.to_msgpack())
+
     async def begin_fails(self, header_src: str, expect: str, session: str = "TAT_TEST") -> None:
         with pytest.raises(TAT_IsabelleError) as e:
             await self.begin(self.slot(), header_src, session)
@@ -454,6 +457,17 @@ async def test_a_header_isabelle_itself_rejects_fails_the_beginning(probes):
     await probes.begin_fails(
         'theory TAT_Test_G imports Main keywords "tat_bad" :: thy_load (tat_no_such_load_command) begin',
         expect="tat_no_such_load_command")
+
+
+async def test_a_registered_theory_setup_is_applied_to_a_theory_begun_and_no_other(probes):
+    """MODULE_STRUCTURE §2.4: the test plugin's setup puts its option on in
+    a theory begin_theory began; the plugin's own theory, which begin_theory
+    did not begin, has it off."""
+    begun = await probes.begun("theory TAT_Test_S imports Main begin")
+    assert await probes.setup_applied(begun)
+    made = probes.slot()
+    await probes.make(made, top=False)
+    assert not await probes.setup_applied(made)
 
 
 async def test_each_span_parses_against_the_state_it_runs_in(probes):

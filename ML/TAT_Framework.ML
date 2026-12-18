@@ -85,6 +85,12 @@ sig
     (env -> ('a, 'b) Remote_Procedure_Calling.callback) -> theory -> theory
                                           (*the record; the framework makes the wire
                                             callback, logging every run (§2.5)*)
+  val register_theory_setup : (theory -> theory) -> theory -> theory
+                                          (*a setup begin_theory applies to every
+                                            theory a conversation begins (§2.4); the
+                                            file carries nothing of it, so it may only
+                                            refuse more: a build reads the file
+                                            without it*)
 
   (*** Conversation (§2.6) ***)
   val start' : string -> theory list -> string -> int -> string -> unit
@@ -535,8 +541,10 @@ fun apply_transition tr st =
   second argument would provide it (EVALUATOR_DESIGN §1), run from
   Toplevel.make_state NONE.  The header carries no options (TAT's headers
   name the theory and its imports alone), and Resources.begin_theory reads
-  only the name, the position and the keywords of its record.*)
-fun begin_theory theories (context as {session_name, master_dir}) (header : Thy_Header.header) =
+  only the name, the position and the keywords of its record.  The plugins'
+  setups (register_theory_setup) are applied to the theory it begins, in
+  registration order.*)
+fun begin_theory theories setups (context as {session_name, master_dir}) (header : Thy_Header.header) =
   let
     val (name, name_pos) = #name header
     (*theory names carry no dot (MCP_SPECIFICATION §2), so a qualified name
@@ -556,7 +564,7 @@ fun begin_theory theories (context as {session_name, master_dir}) (header : Thy_
       transition Thy_Header.theoryN
       |> Toplevel.position name_pos
       |> Toplevel.provide_init (fn () =>
-          {skip_theory = false, theory = Resources.begin_theory thy parents})
+          {skip_theory = false, theory = Resources.begin_theory thy parents |> fold I setups})
   in
     (case apply_transition tr (Toplevel.make_state NONE) of
       Accepted st => st
@@ -811,6 +819,17 @@ fun make_callback ({name, on_interrupt, arg_schema, ret_schema, function, timeou
 fun register_callback {python_packages} f =
   Registrations.map (cons (serial (), {python_packages = python_packages, make = make_callback o f}))
 
+(*The setups of the theories a conversation begins (§2.4) ride on the theory
+  as registrations do.*)
+structure Theory_Setups = Theory_Data
+(
+  type T = (serial * (theory -> theory)) list
+  val empty = []
+  val merge = Library.merge (eq_fst op =)
+)
+
+fun register_theory_setup setup = Theory_Setups.map (cons (serial (), setup))
+
 (*** Conversation ***)
 
 local open MessagePackBinIO.Pack MessagePackBinIO.Unpack in
@@ -961,10 +980,11 @@ fun start' procedure theories working_directory port client =
     val env : env = {
       slot_unpacker = fn src =>
         let val (name, src') = unpackString src in (Slots.slot slots name, src') end,
-      begin_theory = begin_theory theory_table,
+      begin_theory = begin_theory theory_table setups,
       end_theory = end_theory theory_table,
       fork_job = Jobs.fork jobs}
     val (regs, packages) = collect theories
+    val setups = map #2 (distinct (eq_fst op =) (maps (rev o Theory_Setups.get) theories))
     val callbacks =
       map (fn (_, {make, ...}) => make env) regs @ framework_callbacks slots theory_table jobs
     (*the dispatch table would silently keep one of two same-named callbacks*)

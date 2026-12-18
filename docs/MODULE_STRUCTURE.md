@@ -136,7 +136,10 @@ The mechanism of EVALUATOR_DESIGN §1, for any node.
   `Thy_Header.read` by the caller; `begin_theory` resolves each import
   through §2.3, builds the header's transition in ML (`transition` …
   `|> Toplevel.provide_init`, its init `Resources.begin_theory`) and runs
-  it from `Toplevel.make_state NONE`.
+  it from `Toplevel.make_state NONE`. The init applies to the theory it
+  begins the setups plugins register with `register_theory_setup` (§2.5),
+  in registration order; a setup may only refuse more, since the file
+  carries nothing of it and a build reads the file without it.
 - `transition` — an empty transition of the named command, as every
   operation starts the one it builds: its kind marks `theory` and `end`,
   which `Toplevel.make` checks and `provide_init` requires.
@@ -268,6 +271,9 @@ val register_callback :
                                           conversation start, filling the kind
                                           table (§4.4)*)
   (env -> ('a, 'b) Remote_Procedure_Calling.callback) -> theory -> theory
+val register_theory_setup : (theory -> theory) -> theory -> theory
+                                        (*a setup §2.4's begin_theory applies to
+                                          every theory a conversation begins*)
 ```
 
 The framework makes the wire callback itself
@@ -293,7 +299,9 @@ Until then the registration rides on the theory (`Theory_Data`, applied with
 `setup`), so a conversation's node classes are exactly the classes registered
 in the ancestries of the theories `start` is given (§2.6), and re-evaluating
 a registering theory cannot register twice — the fresh theory value carries
-the registration once. There is no other table of node classes.
+the registration once. There is no other table of node classes. A setup
+registered with `register_theory_setup` rides on the theory the same way
+and is collected at the same start.
 
 What the callback takes and returns is the class's own affair, agreed with its
 Python half (ARCHITECTURE §6.2). One thing is not its own affair: a
@@ -456,7 +464,7 @@ after the plugin's shared structures, `TAT_Proof_Obligation`
 | `Lifting_Closing` | the plugin's shared base of a block whose ending closes a type's Lifting setup, `TAT_Lifting_Closing` (§4.5; node_classes/COMMON.md §6): `TAT.Lifting_Closing.close`, the two transitions of `lifting_update` and `lifting_forget` on the bundle's pointer, read from the bundle `t.lifting`'s one attribute as the two commands read it, as one `operation` from the slot after the last child into the block's resulting slot, answering its messages |
 | `QuotientType` | `TAT.QuotientType.evaluate`: built by `TAT_Proof_Obligation` from `open_goal` — the `quotient_type` transition, its mixfix read through `TAT_Mixfix`, yielding nothing — and `after_admission` — the identity, `Accepted` with the state it was given and `()` (node_classes/QUOTIENT_TYPE.md §6); its ending is `Lifting_Closing`'s |
 | `LiftingContext` | `TAT.LiftingContext.open`: each entry's pointer read from the bundle `t.lifting` as `Lifting_Closing`'s is, and its restore data looked up, the class's sentence answered for an entry with none; an entry whose quotient is registered already left out of `opened`, silently; then the `context` transition, `Toplevel.begin_nested_target` of `Target_Context.context_begin_nested_cmd` on every entry's bundle, under `operation'` into the beginning's resulting slot, answering `opened` beside the messages; `TAT.LiftingContext.close`: the `end` transition, `Toplevel.end_context`, then, for each entry of `opened`, the pointer read again and `Lifting_Closing`'s two transitions on it, as one operation into the block's resulting slot (node_classes/LIFTING_CONTEXT.md §6) |
-| `Concept` | `TAT.Concept.open`: in one `operation'`, the components' types read and told concepts' types or not, the declaration through `Concept_Package.declare'` with ATTRIBUTE_PLAN.md's function asked of each axiom, and the block opened in the same transition into the beginning's resulting slot; then the undeclared and unused variables of the axioms, `defining_type`, and the readings of the axioms in the block, answering `parenthesised_conclusions`, `rule_attributes` and the notice of the declaration beside the messages; `TAT.Concept.close`: the `end` transition, `Toplevel.end_main_target`, under `operation` into the block's resulting slot (node_classes/CONCEPT.md §6) |
+| `Concept` | `TAT.Concept.open`: in one `operation'`, the components' types read and told concepts' types or not, the declaration through `Concept_Package.declare'` with ATTRIBUTE_PLAN.md's function asked of each axiom, and the block opened in the same transition into the beginning's resulting slot; then the undeclared and unused variables of the axioms, `defining_type`, and the readings of the axioms in the block, answering `parenthesised_conclusions`, `rule_attributes` and the notice of the declaration beside the messages; `TAT.Concept.close`: the `end` transition, `Toplevel.end_context`, under `operation` into the block's resulting slot (node_classes/CONCEPT.md §6) |
 | `Context`, … | unspecified (OPEN_QUESTIONS §1) |
 
 `Theory`'s evaluator is registered like every other class's. `Session`

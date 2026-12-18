@@ -9,10 +9,11 @@ text \<open>The theory every theory of a forest imports (docs/PLUGIN_SYSTEM.md �
   (docs/node_classes/INDUCTIVE.md §7) --, registered here once, so that AoA resolves them in
   the theory of every goal of the forest.  It sets the
   configuration option \<open>typedef_overloaded\<close> once, for every type definition of a
-  forest (docs/node_classes/COMMON.md §4).  Nothing of the framework: a finished forest
-  builds on this session alone.\<close>
+  forest (docs/node_classes/COMMON.md §4), and the concept mechanism's strict mode,
+  \<open>concept_strict_mode\<close>, the default of a library built on it (docs/PLUGIN_SYSTEM.md
+  §1).  Nothing of the framework: a finished forest builds on this session alone.\<close>
 
-declare [[typedef_overloaded]]
+declare [[typedef_overloaded, concept_strict_mode]]
 
 setup \<open>
   MiniLang_Agent_Plugin.register_task {python_packages = [\<^unchecked_name>\<open>isabelle_theory_agent.std.define\<close>]}

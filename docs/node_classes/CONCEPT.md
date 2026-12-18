@@ -2,11 +2,12 @@
 
 Status: designed in ai-artifacts/CONCEPT_NODE_PLAN.md (reviewed twice,
 ai-artifacts/review/concept_node_plan_2026-12-14/ and its re-review);
-the agent-facing sentences below are the owner's. The Python half
-implemented 2026-12-14 without `attributes` on an axiom, which waits for
-the shared `Attributes` (ai-artifacts/ATTRIBUTE_PLAN.md §3). The ML half,
-`TAT_Concept.ML`, waits for TAT to run on the concept tree of
-Isabelle2026, where the concept mechanism lives (contrib/concept).
+the agent-facing sentences below are the owner's. Implemented, the
+Python half 2026-12-14 and the ML half, `TAT_Concept.ML`, 2026-12-18 on
+the concept tree of Isabelle2026, where the concept mechanism lives
+(contrib/concept). An axiom has no `attributes` yet, so the declaration's
+`ask` answers nothing (§6); both wait for the shared `Attributes`
+(ai-artifacts/ATTRIBUTE_PLAN.md §3).
 
 A `Concept` declares a concept — the command `concept` of the concept
 mechanism (contrib/concept; its design in the main repository's
@@ -60,8 +61,8 @@ the beginning that goes through, and stored; until a beginning has gone
 through they are None-valued, and every row of the class is read with
 `rows.get`, so that any row missing is refused at start. Each is what
 the beginning found, no choice the evaluation keeps to (COMMON.md §5):
-the emission reads them behind `can_emit` (§5), and `recall` reads
-`parenthesised_conclusions` behind the beginning's instant status (§8).
+the emission reads them behind `can_emit` (§5); `recall` reads neither
+(§8).
 An axiom is called an axiom in every text for the agent; its key stays
 `assumes`.
 
@@ -133,8 +134,9 @@ parent's.
 **The axioms.** Each is one proposition of a `Statement`: its
 `for_any` variables, its premises and its conclusion. Every variable an
 axiom uses is a component, an inherited one included, or declared in its
-`for_any`; a `for_any` variable is never a component's name, which the
-field check refuses (§4). A premise of the second form,
+`for_any`; a `for_any` variable is never the name of a component in
+`components`, which the field check refuses (§4), and one named after an
+inherited component hides it in its axiom, as the command's `for` does. A premise of the second form,
 `{structure, concept}`, is written into the axiom's proposition with
 its mark, and governs that axiom alone; on `𝒮` it is dropped where the
 concept is the one being declared, and an ordinary premise without the
@@ -418,9 +420,8 @@ end
   and `⟧` separated by `; ` and followed by ` ⟹ `, none when there is
   none; a premise of the second form as `C (K :: T) ⟦structure⟧`, on
   `𝒮` as §2 says; then the conclusion, in parentheses where the recorded
-  `parenthesised_conclusions` says so (§6). The file writes it without
-  the `⋀` over the `for_any` variables, which the `for` carries; `recall`
-  writes it with them (§8).
+  `parenthesised_conclusions` says so (§6). No `⋀` binds the `for_any`
+  variables in it: the `for` carries them.
 - Every piece of Isabelle text but a `where` path goes through the
   theory's `print_name` (SESSION_AND_THEORY §2), in the `unicode`
   spelling; the file takes the `\<name>` form from the compile's
@@ -476,9 +477,9 @@ ML writes no text of the declaration. The callback runs one operation:
    its proposition, its `for_any` variables as the clause's `for`, the
    conclusion in parentheses.
 3. The block, in the same transition (`Toplevel.begin_main_target`): the
-   concept's target, opened as `context C begin` opens it, by
-   `Named_Target.init_cmd`, which asks the hook
-   `Named_Target.Other_Target` the concept package registers.
+   concept's target, opened as the command's `begin` opens it,
+   `Named_Target.init_other` on `Concept_Package.target` of the concept's
+   block (`Concept_Package.concept_block`).
 4. The variables of each axiom, from what the entry point handed back:
    a variable the command closed by itself (`undeclared`) is refused as
    undeclared — left alone it gives a concept that reports `Ready` and
@@ -488,8 +489,10 @@ ML writes no text of the declaration. The callback runs one operation:
    command reads it as a variable without a name, for every value.
 5. `defining_type: false` where the concept the command declared has a
    type of its own, `#owner (Concept_Type.the_info thy name) = name`:
-   refused by the last of the evaluation's sentences below; its message
-   joins step 4's in one refusal, after them.
+   refused by the last of the evaluation's sentences below, once for each
+   structure whose `where` leaves a component of it unspecified
+   (`Concept_Type.views_with_anonymous_leaves`); its messages join step
+   4's in one refusal, after them.
 6. Whether each conclusion needs its parentheses, recorded as
    `parenthesised_conclusions`: in the block, with the axiom's `for_any`
    variables fixed, the proposition with the bare conclusion is read
@@ -602,7 +605,7 @@ after it, then the children (PRINT.md §2):
 | `Briefing` | not called |
 | `Relative_Focus`, a focus the agent has not read | `english`, the declaration with each axiom's `english` |
 | `Recall`, depth 0 and 1 | `english`, the declaration with each axiom's `english` |
-| `Recall`, depth 2 and 3 | nothing: the node's line alone |
+| `Recall`, depth 2 and 3 | not called: the node's line alone |
 
 The declaration is one keyed line per authored field in the schema's
 order, the field's name the key: `type_parameters:` by
@@ -610,20 +613,19 @@ order, the field's name the key: `type_parameters:` by
 may reuse its parent's type (it has a parent and no `Constant` among its
 components, as for `(no_type_reuse)`, §5), `true` or `false` as the
 agent wrote it, then `components:` and `assumes:`, each
-heading one line per element one level deeper — a component as the file
-writes it, an axiom as its name, a colon and its proposition as a string
-token, written with the `⋀` over its `for_any` variables —; a field
-holding nothing has no line. An amend replaces every field, so what is
+heading its elements one level deeper — a component on one line as the
+file writes it; an axiom as an inductive rule is written (INDUCTIVE.md
+§8): its name, a colon and its statement's first line, then the rest of
+its statement as a lemma's is written (THEOREM.md §8) and its `english`,
+one level deeper again —; a field holding nothing has no line. An amend replaces every field, so what is
 printed holds every field an amend must resend: `defining_type` where it
 has no line can only be `true`, the field check refusing `false` (§4).
-`shows_every_field` therefore answers true wherever `print_fields`
-writes, at a focus and under `Recall` at depths 0 and 1, and false at
-depths 2 and 3. Every piece is assembled from the stored text as `print_name` writes
-it against no keyword. An axiom's conclusion carries the recorded
-parentheses while the beginning's instant status is `Ready`, none
-otherwise. The text TAT records in `rule_attributes` is not printed.
+Its `shows_every_field` is therefore true. Every piece is assembled from
+the stored text as `print_name` writes it against no keyword. An axiom's premises are printed as written, their
+names with them, a premise of the second form on `𝒮` too, which the file
+leaves out or writes unmarked (§5). Neither recorded field is printed.
 
-`children_header()` answers `concept context`, and `print_fields`
+Its children header is `concept context`, and `print_fields`
 answers that it wrote keyed lines wherever it wrote the declaration
 (PRINT.md §2). A node under `recall`, with one child:
 
@@ -636,11 +638,15 @@ answers that it wrote keyed lines wherever it wrote the declaration
     ord :: "'a order" where carrier = "carrier⇘𝒮⇙"
     norm :: "'a ⇒ real"
   assumes:
-    mono: "⋀x y z. ⟦x ⊑⇘ord⇙ y⟧ ⟹ x * z ⊑⇘ord⇙ y * z"
+    mono: x * z ⊑⇘ord⇙ y * z
+      if "x ⊑⇘ord⇙ y"
+      for x and y and z
       Multiplying on the right keeps the order
   concept context:
     - concept_ordered_group.lemma_mono_left (valid statement, proving)
-      ⋀x. ⋀y. ⋀z. x ⊑⇘ord⇙ y ⟹ z * x ⊑⇘ord⇙ z * y
+      z * x ⊑⇘ord⇙ z * y
+      if "x ⊑⇘ord⇙ y"
+      for x and y and z
       Multiplying on the left keeps the order
 ```
 
@@ -653,7 +659,10 @@ A concept that may reuse its parent's type, with its `defining_type:`:
   parent: "'a group"
   defining_type: false
   assumes:
-    comm: "⋀x y. ⟦x ∈ carrier; y ∈ carrier⟧ ⟹ x * y = y * x"
+    comm: x * y = y * x
+      if "x ∈ carrier"
+         "y ∈ carrier"
+      for x and y
       Multiplication commutes
 ```
 

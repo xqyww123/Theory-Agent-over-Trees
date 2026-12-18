@@ -68,13 +68,23 @@ and `Concept.Concept`, where the `concept` command is defined
 registers the AoA tasks `Define`'s and `Inductive`'s constructions run
 under (node_classes/COMMON.md §3, DEFINE.md §7, INDUCTIVE.md §7), and
 sets the configuration
-option `typedef_overloaded` (node_classes/COMMON.md §4); a finished
-forest builds on that session. The declaration is a module-level call
+options `typedef_overloaded` (node_classes/COMMON.md §4) and
+`concept_strict_mode` (below); a finished forest builds on that session. The declaration is a module-level call
 `TAT_import(<theory name>)`, the name in the `imports` field's qualified
 shape, registered at import as a compile hook is, into a registry of its
 own, swept the same way, and returned by `load` for the listed packages
 beside the hooks, each theory once. How `Theory` adds them to a theory
 that imports no theory of the forest is node_classes/SESSION_AND_THEORY.md §2.
+
+A plugin's theory may also register, with
+`TAT_Framework.register_theory_setup`, a setup that the framework applies to
+every theory a conversation begins (MODULE_STRUCTURE §2.4). The file carries
+nothing of it, so a setup may only refuse more: a build reads the file
+without it. `Isabelle_Std`'s puts on the concept mechanism's strict mode,
+`Concept_Package.strict_mode`, which turns into errors what the mechanism
+otherwise warns of and takes. `TAT_Std` puts it on too, but a theory takes
+an option's value from its first parent that sets one, so a forest theory
+whose first import set flex mode would be in flex mode without the setup.
 
 A package may also give the agents guidance beyond the descriptions in
 its schemas and the sentences of its refusals, through two module-level
