@@ -1,6 +1,6 @@
 # `concept_rules`, and the tools that ask Isabelle about a location: design
 
-Status: designed with the owner; rev 8, 2026-12-14.
+Status: designed with the owner; rev 11, 2026-12-19.
 Reviewed three times on 2026-12-13 (ai-artifacts/review/concept_rules_design_2026-12-13/, never
 committed): rev 2 whole, where no ruling of §2 was found broken and whose findings are answered in
 D15 to D17, §3.2, §3.3, §3.5, §3.6, §6, F5, F6 and F12; then D15 and D17 at rev 3, whose findings are
@@ -8,7 +8,8 @@ answered in the callback's steps of §3.5, in §3.6 and in F12; then those answe
 concern was raised. The third judge: the design is ready to be implemented once the four things of
 §3.8 exist, and no further review of it is required.
 Not seen by that review: `location` last in the schema and the body's names, both following the
-framework's plan (O4), F3's limits, and the wording of D19.
+framework's plan (O4), F3's limits, the wording of D19, and what §3.2 and §6 say of the package's
+functions as they were written.
 Written ahead (D18) and committed in TAT 08f4477 on the owner's word of 2026-12-14
 (「批准提交」): `docs/CONCEPT_RULES.md`, `isabelle_theory_agent/std/concept_rules.py` (what the tool
 is registered with, the answer's types, the layout; the plugin does not import it),
@@ -16,9 +17,16 @@ is registered with, the answer's types, the layout; the plugin does not import i
 2026-12-13 (ai-artifacts/review/concept_rules_code_2026-12-13/, never committed): every
 agent-visible text found as approved; six concerns, all fixed, none the owner's; no re-review
 required.
-What comes next: the body, the callback with the printer of a rule, the tests with Isabelle and the
-body's own tests, then their code review (D14). Each waits for the four things of §3.8; this
-session writes the part a thing unblocks once it exists, and waits until then.
+The callback `Isabelle_Std/ML/TAT_Concept_Rules.ML` is loaded by
+`TAT_Isabelle_Std.thy`; the printer of a rule is `TAT_Theorem.rule_texts` (TAT 64c726b), written by
+the session "TAT attribute" at this session's request. Reviewed on 2026-12-18 with its test and the
+documents (ai-artifacts/review/concept_rules_callback_2026-12-18/, never committed): seven concerns,
+all fixed, none the owner's; no re-review required. Its test, `test_the_callback_answers_the_table`
+(§3.6), and the 17 cases without Isabelle pass on cslh19 (D20) in the copy `/var/tmp/tat_query`, on
+`contrib/concept` 4be24ce and its Isabelle tree 098c10b (2026-12-19); TAT's whole suite passed there
+with the callback loaded on the trees of 2026-12-18 (1141 passed, 1 skipped for want of LaTeX).
+What comes next: the body and the tests through the tool, which wait for the framework's code
+(§3.8); then their code review (D14).
 Maintained by the session "TAT query", a fork of the session "TAT attribute" made on 2026-12-11.
 
 Marks. **Decided**: the owner's ruling, with their words and the time (UTC, read in the transcript,
@@ -145,6 +153,13 @@ in one way (D5, D6) and share what §5 asks of the framework.
     (`C.<parent>`, `C.q`, `C.a`, `C.item_rules(i)`), the other items none;
   - what the package makes stays without a name: completions, strengthened rules, facts taken apart,
     what an activation stores, the copies of an import.
+  - The entries a concept's declaration registers, its view rules and its items, record the name of
+    the declared fact that states them (`C.<parent>`, `C.q`, `C.q.concept`, `C.a`, `C.item_rules(i)`),
+    the same backward and forward. Decided in the session concept B1 on 2026-12-18 by a Fable agent
+    under the owner's standing order (MLML `ai-artifacts/concept_entry_names_2026-12-18/decision.md`),
+    where the owner's 「条目不存名字」 (2026-11-26) and 「同意，记名字」 differed. Nameless stay the
+    companion strengthening puts in an item rule's place, the base `concept u`, completions,
+    simplified shapes, what is taken apart, what an activation stores, the copies of an import.
 - **D17. A rule is printed so that it reads back as the rule.** A variable of a rule whose name the
   location already uses is renamed. 2026-12-13 10:55:18: 「3. 好」, of this session's question after the
   review found that a rule printed in a concept's block as a statement about the block's own
@@ -160,6 +175,8 @@ in one way (D5, D6) and share what §5 asks of the framework.
   「可以」, of this session's proposal after the mark was renamed (ATTRIBUTE_PLAN.md D21): the
   description `List the concept rules that apply to a proposition.` and the line
   `No concept rule applies.`
+- **D20. Isabelle runs on cslh19, where this session may build anything.** 2026-12-17 11:02:14:
+  「建议在 cslh19 上跑／授权你在 cslh19 上进行任意的构建」. The rule against `-c` and `-f` stands.
 
 ## 3. `concept_rules`
 
@@ -226,7 +243,8 @@ A call:
   and reported to the owner at 09:24:02): a rule is listed when the package would use it on some
   instance of the pattern. The rule's own variables and the pattern's `?x`, `_` and the types the text
   leaves open may all be given values; every other name stays as it is. For a proposition without
-  `?x` and `_` the list is exactly what the package's search does on that goal (D9). So `group G`
+  `?x` and `_` the backward list is what the package's search tries on that goal (D9), then the
+  entailments that a user registered by which the search gets the goal's concept. So `group G`
   lists a rule concluding `group X` and not one concluding `group (center H)`; `group ?G` lists both.
 - The head of a statement that is asked about must be a constant. A misspelt predicate would be a
   variable, fit nothing and answer `No concept rule applies.` without a reason; a pattern variable
@@ -234,7 +252,22 @@ A call:
 - A rule is a theorem a user declared or the package made, registered in the theory. What a block
   holds because a fact was activated or taken apart there, its own assumption `group 𝒮` among it, is
   a fact at hand and is not listed (this session's, as ATTRIBUTE_PLAN.md D14 counts "a rule used"). A
-  rule that an earlier node of a block declared is listed at a later place of that block.
+  rule that an earlier node of a block declared is listed at a later place of that block, except in the
+  block of a locale or a class, where the rule takes no effect (§6).
+- A forward rule is never found by its conclusion. An extraction rule is found by its first premise.
+  A rule that concludes a concept fact about a bare variable is found under the concept the package
+  files it under at its registration: mostly the concept of its first top-level concept premise on the
+  variable itself that is not of the predicate `concept` (one of `concept` only where every premise on
+  the variable is), which a fact of that concept or of a concept below it meets. So `p_group G` lists
+  `finite ?G ⟹ p_group ?G ⟹ nilpotent ?G`. The other cases, among them a rule whose concept premises
+  are all on parts of the variable, filed under the concept that owns the variable's type and met by
+  none of its premises: MLML `ai-artifacts/CONCEPT_DESIGN_B_REASONING.md` 31.3. Every rule is printed
+  as it was declared, so that a name has one statement in both lists and can stand for it alone later
+  (D10). The session concept B1 checked these sentences against its code on 2026-12-18.
+- The items of an activation list are all listed. Of the other forward rules, one that concludes, of
+  the fact's own structure (views of major parents aside), the fact's concept or one of its ancestors
+  is not listed, the package never using it there; one that the package can withhold on its way, for
+  a loop, its limit or a fact it has already, is listed.
 - A relation's rules (transitivity, reflexivity, congruence, entailment between relations) are not in
   it: the owner's request names the rules of concepts alone.
 
@@ -369,8 +402,9 @@ For a proposition, the location's context being that of the slot's state:
 
 1. Read it as a pattern in the location's context: `Syntax.read_prop` under
    `Proof_Context.mode_pattern`, the mode of `Proof_Context.read_term_pattern`, which keeps `?x`,
-   makes `_` a variable and leaves a type the text does not fix open. An `ERROR` there is
-   `Unreadable`; nothing else is caught.
+   makes `_` a variable and leaves a type the text does not fix open. A failure there is
+   `Unreadable`, with Isabelle's messages (`Exn.result`, which lets an interrupt through). Isabelle2026
+   raises a reading error inside `Par_Exn`, so a handler of `ERROR` alone would miss it (measured).
 2. Take a `⋀` in front off with `Variable.focus`, which fixes its variables in a context of this
    proposition's; steps 3 and 4 run in that context. A variable that a `_` became is applied to
    every variable bound above it (F12), the ones just fixed its last arguments: those arguments are
@@ -380,7 +414,8 @@ For a proposition, the location's context being that of the slot's state:
 3. A goal or a fact that is not the object logic's judgment of a term (`Object_Logic.is_judgment`),
    such as a premise that is itself a rule, is not asked about, and its group is empty. Of the
    others take the head under the judgment; where one is no `Const`, `No_Constant`, the goal's
-   first.
+   first, the head printed as written, a `_` as `_` (`Term.show_dummy_patterns`, as find_theorems
+   prints a pattern).
 4. Ask the package (§6) for the backward rules of the goal and the forward rules of the fact, and
    take of each list the first 40 and the count.
 5. Print each rule in the location's context, not in step 2's, so that a rule's text depends on the
@@ -404,6 +439,9 @@ statement. The propositions and every text Isabelle gave are `IsaTerm`s (MODULE_
 - Where a term of a pattern or of a rule is no higher-order pattern, the package falls back to its
   search's own matching, the pattern's variables fixed (§6); the answer may then miss a rule that an
   instance of the pattern would meet.
+- The package also tries a statement in its form, as the definitions of its instances rewrite it. The
+  form of a pattern is taken with its variables fixed, so a rule that fits only the form of some
+  instance of the pattern may be missed (the session concept B1, 2026-12-15).
 - A client does not give the model a result whole past its limit (F3). A section is at most 84 rule
   lines; a call with many propositions and long lists can pass the limit. The tool sets no bound of
   its own on the number of propositions.
@@ -430,6 +468,12 @@ Without Isabelle, on the fake wire of the plugin's tests (`test_session_theory.t
 - a proposition's fault in its section beside an answered one; each fault of the call rendering the
   cause alone;
 - the message of the round trip: the slot, the propositions in ascii, 40.
+
+The callback alone, on a raw process of the base heap `TAT_Std` (this session's, written before the
+framework): `test_the_callback_answers_the_table`, a table of 27 propositions covering the cases of the
+list below that need no tool call, the answers checked one by one against this design. Of fourteen
+mutants of the callback each that changes an answer is caught; two change none (the package's context
+in step 4, the context the head is printed in).
 
 With Isabelle (`std_conversation`), on a helper theory `test/TAT_Concept_Rules_Helper.thy` that
 declares a few concepts and rules with the package's own attributes, so that the cases do not wait for
@@ -466,25 +510,26 @@ the `concept_rule` mark:
 ### 3.7 Documents
 
 - New: `docs/CONCEPT_RULES.md`, the content of §3.1 to §3.5 of this document as a specification.
+- `docs/MODULE_STRUCTURE.md` §1 and §4.5 name the two files, `concept_rules.py` and
+  `TAT_Concept_Rules.ML`, the second loaded after `TAT_Theorem.ML`, whose printers it calls.
 - The framework's documents that list the tools and speak of reads are the session "TAT framework"'s
   (§5).
 - The agent's guide: O2.
 
 ### 3.8 Order of work
 
-The owner's order is the design, its review, the code, the code's review (D14). The code waits for
-four things, none of them this session's:
+The owner's order is the design, its review, the code, the code's review (D14). Of the four
+requirements below, only the framework's part remains.
 
-| What | Whose | State on 2026-12-14 |
+| What | Whose | State |
 | --- | --- | --- |
-| TAT's ML on Isabelle2026: no evaluation and no Isabelle-backed test runs before it | ISABELLE2026_PORT_PLAN.md | the plan under review; `tat.scala` alone ported (TAT eb3f765) |
-| The `Concept` class's base: `TAT_Std` imports `Concept.Concept` | the session "TAT concept" | designed; `TAT_Std` imports `Minilang_AoA` alone |
-| The framework's part (§5) | the session "TAT framework" | its plan (rev 2) reviewed, its questions to the owner decided; not in code, waiting for Isabelle_RPC's changes in the plan of "semantic concept" and for the configuration plan |
-| The package's functions (§6) | the session concept B1 | meaning and signature agreed; not in `contrib/concept` |
+| TAT's ML on Isabelle2026: no evaluation and no Isabelle-backed test runs before it | the session "TAT 2026", ISABELLE2026_PORT_PLAN.md | committed (TAT 7db4dea) |
+| The `Concept` class's base: `TAT_Std` imports `Concept.Concept` | the session "TAT concept" | committed (TAT 7db4dea) |
+| The framework's part (§5) | the session "TAT framework" | waiting for plugin tool registration and reading at a location |
+| The package's functions (§6) | the session concept B1 | committed in `contrib/concept` f8d89b2, with the names of D16 in 4be24ce |
 
-What needs none of them is written ahead (D18), in a module the plugin does not load yet: the
-specification, the schema, the layout with its seen keys behind a small interface, and their tests
-without Isabelle.
+Written before the framework (D18 and the status above): the specification, the schema, the layout,
+the callback, and their tests. The body and the tests through the tool wait for the framework.
 
 ## 4. The notation table (another session's, D2)
 
@@ -552,9 +597,8 @@ evaluates and takes no lock (MCP_SPECIFICATION.md §5, MODULE_STRUCTURE.md §4.2
 ## 6. What is asked of other sessions
 
 - **The concept package** (the session concept B1; asked on 2026-12-13 on the owner's order, D14;
-  answered the same day at 09:22:41 and 09:37:45; built after its step 4 of the completion and after
-  the first function of the session "TAT attribute"). Two exported functions in `Concept_Search`,
-  their names that session's:
+  committed in `contrib/concept` f8d89b2, tested in `tests/Search/Rules_Of_Test.thy`). Two exported
+  functions in `Concept_Search`:
 
   ```sml
   type rule = {thm: thm, name: Thm_Name.T}                     (*the empty name for none*)
@@ -562,29 +606,36 @@ evaluates and takes no lock (MCP_SPECIFICATION.md §5, MODULE_STRUCTURE.md §4.2
   val forward_rules: Proof.context -> term -> rule list        (*of a fact*)
   ```
 
-  Two functions and not one giving both lists, since D15 asks them of different terms; that session
-  agreed on 2026-12-13. Neither is ever given a term with `⟹` or `⋀`. They come after the forward half
-  of the package's design, which that session merges first, so `forward_rules` covers its rules from
-  the start.
+  Two functions and not one giving both lists, since D15 asks them of different terms. Neither is
+  ever given a term with `⟹` or `⋀`.
   - The term is a pattern: its schematic term and type variables stand for anything, everything else
     for itself. The rule's variables and the pattern's are both instantiated: `Pattern.unify` where
     the terms are higher-order patterns, the search's own matching, the pattern's variables fixed,
-    where they are not. The package matches one way everywhere today (F6), so this is new code in its
-    matching, in the check of an extraction rule and in the index.
-  - Backward: the rules the search would apply to the goal. The search's own gathering of a goal's
-    rules is split out of its `steps` into a function the search and this one both call, so that the
-    two cannot drift: the entries at the goal's key in rule order, then the rules about an arbitrary
-    structure, then those of the form of the goal. A pattern with a variable in the place of the
-    structure reads every key, key by key in the order of their names; on the tables measured, 92 to
-    577 entries in ten stand-ins and 1510 in a world of 300 instances, a few to some tens of
-    milliseconds by that session's estimate.
-  - Forward: the extraction rules whose first premise the fact fits, in the order of their keys; for
-    a concept fact `C t` the items of `C`'s activation list, in the list's order; as they are built,
-    the forward-use rules and the rules registered under `C` or its ancestors.
+    where they are not.
+  - Backward, each rule once: the entries at the goal's key in rule order, then the rules about an
+    arbitrary structure, then the user-registered entailments on the search's way to the goal's
+    concept; then the same for the form of the goal, where it differs. The search and this function
+    read the first two through one function, so that the two cannot drift. A pattern with a variable in
+    the place of the structure reads every key, key by key in the order of their names; on the tables
+    measured, 92 to 577 entries in ten stand-ins and 1510 in a world of 300 instances, a few to some
+    tens of milliseconds by that session's estimate. It is not measured on a big theory.
+  - Forward: the extraction rules whose first premise the fact fits, the forward-use rules among them,
+    in the order of their keys; for a concept fact `C t` the items of `C`'s activation list, those
+    with a further premise too, in the list's order; then the rules about an arbitrary structure and
+    the user-registered entailments that the fact brings in. Beside the items, which are all given, a
+    rule that concludes, of the fact's own structure (views of major parents aside), the fact's
+    concept or one of its ancestors is left out, as assumption destruction never uses it.
   - The theory part is read, not what a context holds beside it, so a fact at hand is not given
-    (§3.2); that session checks, when it builds, that a block's earlier declarations are in the theory
-    part at a later place of the block.
+    (§3.2). What a block declared earlier is in the theory part in the block of a concept, in the
+    context of an instance and in a block without a name; in the block of a locale or a class it is
+    not.
   - The names are those of D16.
+  - Four choices this document had left open were confirmed to that session on 2026-12-15 (this
+    session's, following D9, D10 and D16): the entailments in the backward list, all items of the
+    activation list, the package's own entries, and each rule as it was registered.
+  - The names of the entries a concept's declaration registers (D16's last bullet) are in the package
+    since `contrib/concept` 4be24ce: `cgrp.cm` and `mixed.ta` are named in both groups, as the test's
+    rows show.
   - It is apart from the two functions the session "TAT attribute" asked for on the same day
     (ATTRIBUTE_PLAN.md O9); each request names the other.
 - **"TAT framework"**: §5.

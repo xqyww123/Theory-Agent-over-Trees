@@ -1,8 +1,8 @@
-"""`concept_rules` (CONCEPT_RULES.md), with no Isabelle: what the tool is
-registered with against the document's description and schema (§2), and
-the layout (§3, §4) — the sections, the headers in their number, the
-warning, the seen set, a proposition's fault in its section.  The body
-and the callback are not built (§5).
+"""`concept_rules` (CONCEPT_RULES.md): what the tool is registered with
+against the document's description and schema (§2), and the layout (§3,
+§4) — the sections, the headers in their number, the warning, the seen
+set, a proposition's fault in its section —, with no Isabelle; and the
+callback alone on the base heap (§5).  The body is not built.
 Run: python -m pytest test/test_concept_rules.py
 """
 
@@ -19,6 +19,7 @@ from isabelle_theory_agent.plugin import check_call, validate_call_schema
 from isabelle_theory_agent.std import concept_rules
 from isabelle_theory_agent.std.concept_rules import (
     Group, No_Constant, Read, Rule, Rules, Unreadable, layout, propositions_of)
+from ml_process import AFTER, ROOT, ml_process, ml_string
 
 CR = DOCS / "CONCEPT_RULES.md"
 ONE, TWO, WITH_PREMISE, OTHER_LINES = fenced_blocks(CR, "3.")
@@ -246,3 +247,132 @@ def test_a_proposition_s_fault_is_its_section():
         UNREADABLE[0], "Inner syntax error", "Failed to parse prop"]
     assert laid_out(["comm_grp G"], [Read(False, COMM_GRP)]) == NO_CONSTANT
     assert laid_out(["comm_grp G", "comm_group (center G)"], [Read(False, COMM_GRP), read(group(CENTER))]) == BESIDE
+
+
+# --- the callback, with Isabelle (§5) ------------------------------------------
+
+RULES_ML = [str(ROOT / "ML" / f) for f in ("TAT_Framework.ML", "TAT_Common_Nodes.ML")] + [
+    str(ROOT / "Isabelle_Std" / "ML" / f)
+    for f in ("TAT_Proof_Obligation.ML", "TAT_Mixfix.ML", "TAT_Subscript_Syntax.ML", "TAT_Theorem.ML",
+              "TAT_Concept_Rules.ML")]
+
+# Concepts and rules declared with the package's own attributes, then each
+# proposition looked up, one line a case: its label and the answer.  `st` is
+# the theory's state after the declarations; `in_block` a later place in
+# cgrp's block, after a rule declared there; `in_mixed` a place in mixed's
+# block.  `mixed`, whose assumption
+# `bc` conjoins two concept facts so that their items are numbered, is
+# declared as a library outside a forest would be, out of TAT_Std's
+# strict mode.
+CASES = AFTER + r"""
+  val thy0 = Context.the_theory (Context.the_generic_context ());
+  val st = state_after thy0 (cat_lines [
+    "declare [[quick_and_dirty]]",
+    "concept 'a mon = carrier :: \"'a set\" + mult :: \"'a \<Rightarrow> 'a \<Rightarrow> 'a\" + one :: 'a",
+    "concept 'a cmon = \"'a mon\"",
+    "concept 'a grp = \"'a mon\" + inv :: \"'a \<Rightarrow> 'a\"",
+    "concept 'a cgrp = \"'a grp\" + assumes cm: \"cmon (grp.mon \<S>)\"",
+    "concept 'a agrp = \"'a grp\" + assumes agrp_triv: \"True\"",
+    "declare [[concept_strict_mode = false]]",
+    "concept 'a mixed = a :: \"'a grp\" + b :: \"'a grp\" + c :: \"'a grp\"",
+    "  + assumes ta: \"cgrp a\" and bc: \"cgrp b \<and> cgrp c\"",
+    "declare [[concept_strict_mode]]",
+    "consts center :: \"'a grp \<Rightarrow> 'a grp\"",
+    "  subgroup :: \"'a grp \<Rightarrow> 'a grp \<Rightarrow> bool\"",
+    "  fin :: \"'a grp \<Rightarrow> bool\"",
+    "lemma center_comm [concept_intro]: \"grp G \<Longrightarrow> cgrp (center G)\" sorry",
+    "lemma cgrp_agrp [concept_intro]: \"cgrp S \<Longrightarrow> agrp S\" sorry",
+    "lemma sub_grp [concept_extraction]: \"subgroup H G \<Longrightarrow> grp H\" sorry",
+    "lemma fin_grp [concept_extraction]: \"fin G \<Longrightarrow> grp G\" sorry"]);
+  val in_block = state_after (Toplevel.theory_of st) (cat_lines [
+    "context cgrp begin",
+    "lemma center_in [concept_intro]: \"cgrp (center \<S>)\" sorry"]);
+  val in_mixed = state_after (Toplevel.theory_of st) "context mixed begin";
+  fun group_text (rules, n) =
+    "[" ^ commas (map (fn ("", s) => s | (name, s) => name ^ ": " ^ s) rules) ^ "] of " ^ string_of_int n;
+  fun answer_text (TAT_Concept_Rules.Unreadable lines) = "Unreadable " ^ space_implode " | " lines
+    | answer_text (TAT_Concept_Rules.Read (premise, reading)) =
+        (if premise then "premise; " else "") ^
+        (case reading of
+          TAT_Concept_Rules.No_Constant head => "No_Constant " ^ head
+        | TAT_Concept_Rules.Rules (b, f) => "backward " ^ group_text b ^ "; forward " ^ group_text f);
+  fun case_ st label texts at_most =
+    TAT_Concept_Rules.lookup st (texts, at_most)
+    |> List.app (fn a => writeln ("CASE " ^ label ^ ": " ^ answer_text a));
+  val _ = case_ st "a backward rule" ["cgrp (center G)"] 40;
+  val _ = case_ st "through an entailment" ["agrp (center G)"] 40;
+  val _ = case_ st "a relation fact" ["subgroup H G"] 40;
+  val _ = case_ st "a concept fact" ["cgrp H"] 40;
+  val _ = case_ st "no forward rule by its conclusion" ["grp H"] 40;
+  val _ = case_ st "a variable" ["cgrp ?G"] 40;
+  val _ = case_ st "a dummy" ["cgrp _"] 40;
+  val _ = case_ st "a name" ["cgrp G"] 40;
+  val _ = case_ st "premises" ["subgroup H G \<Longrightarrow> fin K \<Longrightarrow> cgrp (center K)"] 40;
+  val _ = case_ st "bound, two variables, with premises" ["\<And>G H. subgroup H G \<Longrightarrow> cgrp _"] 40;
+  val _ = case_ st "bound, without premises" ["\<And>G. cgrp (center G)"] 40;
+  val _ = case_ st "a first premise that is a rule" ["(\<And>x. fin x) \<Longrightarrow> cgrp (center G)"] 40;
+  val _ = case_ st "a first premise that is no judgment" ["PROP ?Q \<Longrightarrow> cgrp (center G)"] 40;
+  val _ = case_ st "unreadable" ["cgrp (G :: grrp)"] 40;
+  val _ = case_ st "misspelt" ["cgrpp (center G)"] 40;
+  val _ = case_ st "a variable head" ["?P G"] 40;
+  val _ = case_ st "a dummy head" ["_ (center G)"] 40;
+  val _ = case_ st "a first premise with a variable head" ["?P G \<Longrightarrow> cgrp G"] 40;
+  val _ = case_ st "both heads no constant" ["?P G \<Longrightarrow> cgrpp G"] 40;
+  val _ = case_ st "two in a call" ["cgrpp G", "cgrp (center G)"] 40;
+  val _ = case_ st "at most one" ["agrp (center G)"] 1;
+  val _ = case_ st "a view rule as a backward rule" ["cmon (grp.mon H)"] 40;
+  val _ = case_ st "items with an index" ["mixed K"] 40;
+  val _ = case_ in_block "in the block, its own fact" ["cgrp \<S>"] 40;
+  val _ = case_ in_block "in the block, an earlier rule" ["cgrp (center \<S>)"] 40;
+  val _ = case_ in_mixed "in mixed's block, a notation without a subscript" ["cgrp b"] 40;
+  val _ = writeln "CASES DONE";
+"""
+
+
+@pytest.mark.isabelle(deadline=300)
+async def test_the_callback_answers_the_table(std_harness, tmp_path):
+    """§5's callback alone, on a raw process of the base heap: each case's
+    proposition read at the theory's level or in a concept's block, and the
+    answer the layout takes (§1: the rules of a goal and of a fact, a
+    pattern, a proposition with premises, `⋀` in front, a notation read at
+    its place; §5, step 3: a premise that is a rule; §4: the faults; §3: the
+    names and the statements as printed)."""
+    cases = tmp_path / "concept_rules_cases.ML"
+    cases.write_text(CASES)
+    files = ", ".join(ml_string(f) for f in [*RULES_ML, str(cases)])
+    r = await ml_process(std_harness, f"val _ = in_theory thy0 [{files}];", logic="TAT_Std", base="TAT_Std.TAT_Std")
+    lines = r.stdout.splitlines()
+    assert r.returncode == 0 and "CASES DONE" in lines, (r.stdout[-3000:], r.stderr[-3000:])
+    rows = [IsaTerm.from_isabelle(line.removeprefix("CASE ")).unicode for line in lines if line.startswith("CASE ")]
+    assert rows == TABLE, "\n".join(rows)
+
+
+TABLE = """
+a backward rule: backward [center_comm: grp G ⟹ cgrp (center G)] of 1; forward [cgrp.cm: cgrp 𝒮 ⟹ cmon 𝒮, cgrp_agrp: cgrp S ⟹ agrp S] of 2
+through an entailment: backward [center_comm: grp G ⟹ cgrp (center G), cgrp_agrp: cgrp S ⟹ agrp S] of 2; forward [agrp 𝒮 ⟹ mon 𝒮] of 1
+a relation fact: backward [] of 0; forward [sub_grp: subgroup H G ⟹ grp H] of 1
+a concept fact: backward [] of 0; forward [cgrp.cm: cgrp 𝒮 ⟹ cmon 𝒮, cgrp_agrp: cgrp S ⟹ agrp S] of 2
+no forward rule by its conclusion: backward [] of 0; forward [grp.mon: grp 𝒮 ⟹ mon 𝒮] of 1
+a variable: backward [center_comm: grp G ⟹ cgrp (center G), mixed.ta: mixed 𝒮 ⟹ cgrp a⇘𝒮⇙, mixed.item_rules(1): mixed 𝒮 ⟹ cgrp b⇘𝒮⇙, mixed.item_rules(2): mixed 𝒮 ⟹ cgrp c⇘𝒮⇙] of 4; forward [cgrp.cm: cgrp 𝒮 ⟹ cmon 𝒮, cgrp_agrp: cgrp S ⟹ agrp S] of 2
+a dummy: backward [center_comm: grp G ⟹ cgrp (center G), mixed.ta: mixed 𝒮 ⟹ cgrp a⇘𝒮⇙, mixed.item_rules(1): mixed 𝒮 ⟹ cgrp b⇘𝒮⇙, mixed.item_rules(2): mixed 𝒮 ⟹ cgrp c⇘𝒮⇙] of 4; forward [cgrp.cm: cgrp 𝒮 ⟹ cmon 𝒮, cgrp_agrp: cgrp S ⟹ agrp S] of 2
+a name: backward [] of 0; forward [cgrp.cm: cgrp 𝒮 ⟹ cmon 𝒮, cgrp_agrp: cgrp S ⟹ agrp S] of 2
+premises: premise; backward [center_comm: grp G ⟹ cgrp (center G)] of 1; forward [sub_grp: subgroup H G ⟹ grp H] of 1
+bound, two variables, with premises: premise; backward [center_comm: grp G ⟹ cgrp (center G), mixed.ta: mixed 𝒮 ⟹ cgrp a⇘𝒮⇙, mixed.item_rules(1): mixed 𝒮 ⟹ cgrp b⇘𝒮⇙, mixed.item_rules(2): mixed 𝒮 ⟹ cgrp c⇘𝒮⇙] of 4; forward [sub_grp: subgroup H G ⟹ grp H] of 1
+bound, without premises: backward [center_comm: grp G ⟹ cgrp (center G)] of 1; forward [cgrp.cm: cgrp 𝒮 ⟹ cmon 𝒮, cgrp_agrp: cgrp S ⟹ agrp S] of 2
+a first premise that is a rule: premise; backward [center_comm: grp G ⟹ cgrp (center G)] of 1; forward [] of 0
+a first premise that is no judgment: premise; backward [center_comm: grp G ⟹ cgrp (center G)] of 1; forward [] of 0
+unreadable: Unreadable Undefined type name: "grrp"
+misspelt: No_Constant cgrpp
+a variable head: No_Constant ?P
+a dummy head: No_Constant _
+a first premise with a variable head: premise; No_Constant ?P
+both heads no constant: premise; No_Constant cgrpp
+two in a call: No_Constant cgrpp
+two in a call: backward [center_comm: grp G ⟹ cgrp (center G)] of 1; forward [cgrp.cm: cgrp 𝒮 ⟹ cmon 𝒮, cgrp_agrp: cgrp S ⟹ agrp S] of 2
+at most one: backward [center_comm: grp G ⟹ cgrp (center G)] of 2; forward [agrp 𝒮 ⟹ mon 𝒮] of 1
+a view rule as a backward rule: backward [cgrp.cm: cgrp 𝒮 ⟹ cmon 𝒮] of 1; forward [] of 0
+items with an index: backward [] of 0; forward [mixed.ta: mixed 𝒮 ⟹ cgrp a⇘𝒮⇙, mixed.item_rules(1): mixed 𝒮 ⟹ cgrp b⇘𝒮⇙, mixed.item_rules(2): mixed 𝒮 ⟹ cgrp c⇘𝒮⇙, mixed 𝒮 ⟹ cmon (grp.mon a⇘𝒮⇙), mixed 𝒮 ⟹ cmon (grp.mon b⇘𝒮⇙), mixed 𝒮 ⟹ cmon (grp.mon c⇘𝒮⇙)] of 6
+in the block, its own fact: backward [] of 0; forward [cm: cgrp 𝒮' ⟹ cmon 𝒮', cgrp_agrp: cgrp S ⟹ agrp S] of 2
+in the block, an earlier rule: backward [center_comm: grp G ⟹ cgrp (center G), center_in: cgrp 𝒮' ⟹ cgrp (center 𝒮')] of 2; forward [cm: cgrp 𝒮' ⟹ cmon 𝒮', cgrp_agrp: cgrp S ⟹ agrp S] of 2
+in mixed's block, a notation without a subscript: backward [item_rules(1): mixed 𝒮' ⟹ cgrp b⇘𝒮'⇙] of 1; forward [cgrp.cm: cgrp 𝒮' ⟹ cmon 𝒮', cgrp_agrp: cgrp S ⟹ agrp S] of 2
+""".strip().splitlines()

@@ -1,12 +1,9 @@
 # The concept rules that apply to a proposition: `concept_rules`
 
-Status: decided (2026-12-12 to 2026-12-14). In code: what the tool is
-registered with and the layout (§5). Not built: the body and the
-callback, which wait for the framework's registration of a plugin's tool
-and its reading at a location (ai-artifacts/QUERY_FRAMEWORK_PLAN.md), for
-`TAT_Std` to import `Concept.Concept` (ai-artifacts/CONCEPT_NODE_PLAN.md
-D10), and for the concept package's two functions
-(ai-artifacts/QUERY_TOOLS_PLAN.md §6).
+Status: decided (2026-12-12 to 2026-12-17). In code: what the tool is
+registered with, the layout and the callback (§5). Not built: the body,
+which waits for the framework's registration of a plugin's tool and its
+reading at a location (ai-artifacts/QUERY_FRAMEWORK_PLAN.md).
 
 `concept_rules` lists, for each proposition of a call, the concept rules
 that Isabelle would use on it at a place in a theory: the backward rules
@@ -37,12 +34,32 @@ by which rules Isabelle could have it.
   types the text leaves open may all be given values; every other name
   stays as it is. So `group G` lists a rule concluding `group X` and not
   one concluding `group (center H)`; `group ?G` lists both. For a
-  proposition without `?x` and `_`, the backward rules are exactly those
-  the package's search applies to that goal.
+  proposition without `?x` and `_`, the backward rules are those the
+  package's search tries on that goal, then the entailments between two
+  concepts that a user declared and by which the search gets the goal's
+  concept from another.
 - The package judges whether a rule applies; TAT compares nothing. A
   rule concluding `comm_group X` is listed for the goal `group X`,
   `comm_group` entailing `group` on one structure.
-- A forward rule is found by its first premise, never by its conclusion.
+- A forward rule is never found by its conclusion. An extraction rule
+  is found by its first premise. A rule that concludes a concept fact
+  about a bare variable is found under the concept the package files it
+  under when it is registered: mostly the concept of its first top-level
+  concept premise on the variable itself that is not of the predicate
+  `concept` (one of `concept` only where every premise on the variable
+  is), which a fact of that concept or of a concept below it meets. So
+  `p_group G` lists `finite ?G ⟹ p_group ?G ⟹ nilpotent ?G`. The other
+  cases, among them a rule whose concept premises are all on parts of
+  the variable, filed under the concept that owns the variable's type and
+  met by none of its premises: MLML
+  `ai-artifacts/CONCEPT_DESIGN_B_REASONING.md` 31.3. Every rule is printed
+  as it was declared, its premises in their order.
+- The items of an activation list are all listed. Of the other forward
+  rules, one that concludes, of the fact's own structure (views of major
+  parents aside), the fact's concept or one of its ancestors is not
+  listed: the package never uses it there. One that the package can
+  withhold on its way, for a loop, its limit or a fact it has already, is
+  listed.
 - The head of a statement asked about must be a constant (§4): a misspelt
   predicate would be a variable and fit nothing, and a pattern variable at
   the head would fit every rule.
@@ -50,7 +67,8 @@ by which rules Isabelle could have it.
   the theory. What a block holds because a fact was activated or taken
   apart there, its own assumption among it, is a fact at hand and is not
   listed. A rule that an earlier node of a block declared is listed at a
-  later place of that block.
+  later place of that block, except in the block of a locale or a class,
+  where the rule takes no effect.
 - The rules of a relation (transitivity, reflexivity, congruence,
   entailment between relations) are not listed.
 
@@ -167,10 +185,12 @@ No concept rule applies.
   - The name is the one the concept package recorded when the rule was
     registered, written as Isabelle writes that fact's name at the
     location, with its index (`C.item_rules(2)`): a declared fact's; for
-    an item of an activation list that the concept's own rule states,
-    that rule's. What the package makes has none: completions,
-    strengthened rules, facts taken apart, what an activation stores, the
-    copies of an import.
+    a rule a concept's declaration registers, a view rule or an item, the
+    name of the declared fact that states it (`C.<parent>`, `C.q`,
+    `C.item_rules(i)`), the same in both groups. What the package makes
+    has none: completions, the companion strengthening puts in an item
+    rule's place, the base `concept u`, simplified shapes, facts taken
+    apart, what an activation stores, the copies of an import.
   - The statement is printed in the context of the location, on one
     line, its variables without `?`, as a lemma's statement is written,
     and so that it reads back as the rule: a variable whose name the
@@ -283,8 +303,9 @@ state:
 
 1. Read it as a pattern in the location's context: `Syntax.read_prop`
    under `Proof_Context.mode_pattern`, which keeps `?x`, makes `_` a
-   variable and leaves open a type the text does not fix. An `ERROR`
-   there is `Unreadable`; nothing else is caught.
+   variable and leaves open a type the text does not fix. A failure there
+   is `Unreadable`, with Isabelle's messages (`Exn.result`, which lets an
+   interrupt through; Isabelle raises a reading error inside `Par_Exn`).
 2. Take a `⋀` in front off with `Variable.focus`, which fixes its
    variables in a context of this proposition's; steps 3 and 4 run in
    that context. Isabelle applies the variable a `_` became to every
@@ -297,7 +318,9 @@ state:
    (`Object_Logic.is_judgment`), such as a premise that is itself a rule,
    is not asked about, and its group is empty. Of the others, take the
    head under the judgment; where one is no `Const`, the answer is
-   `No_Constant`, the goal's first.
+   `No_Constant`, the goal's first, its head printed as written: a `_`
+   as `_` (`Term.show_dummy_patterns`, as find_theorems prints a
+   pattern).
 4. Ask the concept package for the backward rules of the goal and the
    forward rules of the fact, and take of each list the first 40 and the
    count.
@@ -324,6 +347,10 @@ text Isabelle gave is an `IsaTerm` (MODULE_STRUCTURE §4.3).
   package falls back to its search's own matching, the pattern's
   variables fixed; the answer may then miss a rule that an instance of
   the pattern would meet.
+- The package also tries a statement as the definitions of its instances
+  rewrite it. It rewrites a pattern with the variables fixed, so a rule
+  that fits only what some instance of the pattern is rewritten to may be
+  missed.
 - The tool sets no bound on the number of propositions. A section is at
   most 84 rule lines, and a call with many propositions and long lists
   can pass the client's limit on a result (CLIENT_HOOKS.md §2, §3).
