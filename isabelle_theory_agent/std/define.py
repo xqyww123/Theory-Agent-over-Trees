@@ -467,15 +467,11 @@ class Define(Defining_Constants, Leaf):
     def print_fields(self, indent, out, mode, depth):
         """§8: the constants with their subscript syntaxes, one level
         deeper, and `english`; under `Recall` the equations after the
-        constants and `auto_reduction` last; nothing under `Recall` below
-        depth 1."""
+        constants and `auto_reduction` last."""
         recalled = mode is RECALL
-        if recalled and depth > 1:
-            return False
         definition = [self.constants_recall(), *(line for e in self.equations if recalled for line in e.recalled())]
-        for line in [*(INDENT + line for line in definition), self.english,
-                     *([f"auto_reduction: {'true' if self.auto_reduction else 'false'}"] if recalled else [])]:
-            out.write(INDENT * indent + line + "\n")
+        emit_lines(indent, out, "\n".join([*(INDENT + line for line in definition), self.english,
+                                           *([f"auto_reduction: {'true' if self.auto_reduction else 'false'}"] if recalled else [])]))
         return recalled
 
     def _command(self) -> str:

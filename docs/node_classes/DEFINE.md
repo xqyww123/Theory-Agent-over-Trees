@@ -763,7 +763,7 @@ briefing the framework writes the evaluation's messages after it:
 | `Briefing` | not called |
 | `Relative_Focus`, a focus the agent has not read | the constants, `english` |
 | `Recall`, depth 0 and 1 | the constants, the equations, `english`, `auto_reduction` |
-| `Recall`, depth 2 and 3 | nothing |
+| `Recall`, depth 2 and 3 | not called |
 
 The constants are one line, `constants_recall()` (COMMON.md §4): each
 name, `::` and its type through `print_name`, then its syntax and its
@@ -787,10 +787,9 @@ auto_reduction: false
 ```
 
 An amend is written from what `recall` shows, which at depths 0 and 1 is
-every field: `shows_every_field` (PRINT.md §3) is the framework's. A
-focus shows the constants and `english` alone, once, so it does not count as
-having read the node: an amend is refused until the agent has called
-`recall` on it. Here `double` is defined by `double x = x * x` in the
+every field. A focus shows the constants and `english` alone, once, so
+its `shows_every_field` is false: an amend is refused until the agent
+has called `recall` on the node. Here `double` is defined by `double x = x * x` in the
 block of a concept:
 
 ```
