@@ -1,17 +1,19 @@
 # Attributes on nodes: plan
 
-Status: the `lemma` node's three marks are in TAT's working tree, 2026-12-17, not committed:
-TAT_Theorem.ML, TAT_Proof_Obligation.ML's `decide`, theorem.py, statement.py, THEOREM.md and
-their tests. The ML half runs on the local Concept heap with stand-ins for TAT's framework
-(ai-artifacts/probes/theorem_marks/, never committed): every case as designed. On cslh19
-(/var/tmp/tat_attr, the port's copy on the concept tree; the owner, 2026-12-18 06:22:04:
-「授权你在 cslh19 上进行任意的构建与测试」), the shared working tree with TAT 277fb73: the builds
-pass, TAT's whole suite passes, 1052 without Isabelle, 88 with it and 1 skipped (no LaTeX there).
-Code review of the `lemma` node's part, 2026-12-18 (ai-artifacts/review/attribute_code_2026-12-18/,
-never committed): the three rulings above hold, every approved text is verbatim; its 13 upheld
-concerns, none the owner's, are fixed, no re-review. HEAD 51d511b with its fix of `setups` and this
-part alone, on cslh19: the builds pass, 1035 without Isabelle, 88 with it and 1 skipped. The
-`concept` node's references to `Attributes` come back with an axiom's marks.
+Status: the `lemma` node's three marks are committed in TAT as 64c726b (2026-12-18, the owner's
+「1,2. 批准」 at 10:05:52; not pushed): TAT_Theorem.ML, TAT_Proof_Obligation.ML's `decide`,
+theorem.py, statement.py, the documents and their tests. The ML half was first run on the local
+Concept heap with stand-ins for TAT's framework (ai-artifacts/probes/theorem_marks/, never
+committed). Code review of that part, 2026-12-18 (ai-artifacts/review/attribute_code_2026-12-18/,
+never committed): the three rulings below hold, every approved text is verbatim; its 13 upheld
+concerns, none the owner's, are fixed, no re-review. Tested on cslh19 (/var/tmp/tat_attr, made
+from the port's copy, concept tree; the owner, 2026-12-18 06:22:04: 「授权你在 cslh19 上进行任意的
+构建与测试」): 51d511b with 3c67d7a's fix and exactly 64c726b's content, the builds pass, 1035
+tests without Isabelle and 88 Isabelle-backed pass, 1 skipped (no LaTeX there).
+An axiom's marks remain, with the session "TAT concept", told on 2026-12-18. The documents'
+references from a concept's axiom to `Attributes` were taken out by the review and come back then:
+THEOREM.md §2 and §6, COMMON.md §4's row, statement.py's docstring.
+To clean at this session's end: cslh19 /var/tmp/tat_attr.
 Designed and reviewed, 2026-12-15. Reviewed twice on 2026-12-11
 (ai-artifacts/review/attribute_plan_2026-12-11/, never committed): the design of the `lemma` node
 stood; what the two reviews found is answered in D8, §4, O2 and F15. The rulings after them were
@@ -34,12 +36,12 @@ Where to read first: §1 for what the design is; D20 for how a relation is regis
 packages do with a relation today.
 
 What comes next, by the owner's word of 2026-12-11 06:59:44 (「你是否应该先聚焦于 attribute 那边，走方案
-评审，然后开始实现。查询工具这边我会交给你的 fork」): the Isabelle-backed run of the `lemma` node's
-marks; an axiom's marks with the session "TAT concept", whose `concept` node calls
-`TAT_Theorem.cong_rule_text`; then the code review. The lookup of D14 is
+评审，然后开始实现。查询工具这边我会交给你的 fork」): an axiom's marks, by the session "TAT concept"
+on HEAD (its `concept` node calls `TAT_Theorem.cong_rule_text` in `declare'`'s callback and
+spreads `ATTRIBUTES_DEFS`), then their code review. The lookup of D14 is
 designed in ai-artifacts/QUERY_TOOLS_PLAN.md by the session "TAT query", a fork of this session, and
 was no part of the reviews; the printer of a rule it shares with the check is
-`TAT_Theorem.rule_text`.
+`TAT_Theorem.rule_texts`.
 
 TAT runs on the concept tree of Isabelle2026 since the port, TAT 7db4dea (2026-12-17), where all
 three marks work: the concept mechanism, extended cong (51cb67c and b1dcbbe are in since
