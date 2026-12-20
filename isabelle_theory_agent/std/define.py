@@ -510,6 +510,6 @@ class Define(Defining_Constants, Leaf):
             lines.append(f"declare {write(names[0] + '_def')} [simp]")
         elif self.form != DEFINITION and not self.auto_reduction:
             # a long identifier, which no keyword can be: written bare
-            lines.append("declare " + " ".join(f"{n}.simps" for n in names) + " [simp del]")
+            lines.append("declare " + " ".join(f"{n}.simps [simp del]" for n in names))
         emit_lines(indent, out, "\n".join(lines))
         return indent

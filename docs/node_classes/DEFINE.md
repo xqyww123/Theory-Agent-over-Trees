@@ -379,7 +379,7 @@ termination
   when the evaluation closed it, `by aoa` or `sorry` otherwise.
 - `declare twice_def [simp]` after a `definition` when `auto_reduction`
   is true, nothing when false; `declare fib.simps [simp del]`, one
-  `<name>.simps` per constant, after a `fun` or after `termination` when
+  `<name>.simps [simp del]` per constant, after a `fun` or after `termination` when
   `auto_reduction` is false, nothing when true: Isabelle makes a
   function's equations simplification rules and a definition's not, and
   the line is written only where the field says otherwise.
@@ -416,12 +416,15 @@ variables, each a name with its type or none —, `auto_reduction`, each
 transition runs through `apply_transition` (MODULE_STRUCTURE §2.4); a
 proper interrupt, and a Bug raised by the step's own code, propagate.
 
-**The reading.** Before anything is defined the equations are read as the
-commands read them, by `Specification.read_multi_specs` on the list
-`TAT_Mixfix.fixes` builds for the constants (COMMON.md §4) and the
-equations with their conditions and their `for_any`, each equation closed
-over its variables; and each is parsed where the command parses it. A
-read that fails is the definition's failure, with Isabelle's messages.
+**The reading.** `TAT_Mixfix.fixes` gives the constants (COMMON.md §4).
+`Specification.read_spec_open` checks a `definition` with its `for_any`
+variables fixed. To check for undeclared names, the evaluator closes over
+those names before type checking can erase their occurrences. For a
+`function`, `Specification.read_multi_specs` closes each equation before
+checking types. With no recorded form, the evaluator tries the open
+reading for a single equation defining one constant. If it fails and the
+closed reading has the shape of a `definition`, the open reading's error
+stands. Only a function-shaped equation can fall back to `function`.
 
 **The variables.** Isabelle takes an undeclared name on the left side or
 in a condition for a variable, a misspelt constructor too. A variable an

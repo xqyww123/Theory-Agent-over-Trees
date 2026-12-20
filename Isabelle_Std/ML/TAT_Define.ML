@@ -71,11 +71,6 @@ fun specs (equations : equation list) : Specification.multi_specs_cmd =
   fails raises, the definition's failure*)
 type reading = {props : term list, parses : (term * term list) list}
 
-fun read ctxt ((constants, equations, _, _) : definition) : reading =
-  let val (fixes, specs) = (TAT_Mixfix.fixes ctxt constants, specs equations) in
-    {props = map snd (#2 (#1 (Specification.read_multi_specs fixes specs ctxt))), parses = TAT_Theorem.parsed ctxt fixes specs}
-  end
-
 fun variable_messages ((_, equations, _, _) : definition) ({props, parses} : reading) =
   TAT_Theorem.variable_messages {field = "equations", noun = "equation", for_any = "for_any"} (map #3 equations) (props, parses)
 
@@ -105,6 +100,44 @@ fun is_definition (([(name, _, _)], [(_, conditions, _)], _, _) : definition) ({
             end)
       end
   | is_definition _ _ = false
+
+(*A definition checks its parameters while fixed. For diagnostics, close over
+  possible undeclared names before checking can erase them by beta reduction.*)
+fun read ctxt (definition as (constants, equations, _, mode) : definition) =
+  let
+    val fixes = TAT_Mixfix.fixes ctxt constants
+    val specs = specs equations
+    val parses = TAT_Theorem.parsed ctxt fixes specs
+    fun reading props = {props = props, parses = parses}
+    fun read_function () = reading (map snd (#2 (#1 (Specification.read_multi_specs fixes specs ctxt))))
+    fun read_definition () =
+      let
+        val ((_, eq), prems, params) = the_single specs
+        val ((_, xs, _, prop), inner) = Specification.read_spec_open fixes params prems eq ctxt
+        val frees = Variable.add_frees ctxt prop [] |> filter_out (member (op =) xs o fst)
+      in (reading [fold (Logic.all o Free) frees prop], inner) end
+    fun diagnostics (shape, inner) =
+      let val (eq, prems) = the_single parses in
+        if null (fold (Variable.add_free_names inner) (eq :: prems) []) then shape
+        else
+          let val concl :: conds = singleton (Specification.dummy_frees inner []) (eq :: prems)
+          in reading [Syntax.check_prop inner (Specification.close_form inner [] conds concl)] end
+      end
+  in
+    (case (mode, fixes, specs) of
+      (SOME "definition", _, _) => (true, diagnostics (read_definition ()))
+    | (NONE, [_], [_]) =>
+        (case Exn.result read_definition () of
+          Exn.Res result =>
+            if is_definition definition (#1 result) then (true, diagnostics result)
+            else (false, read_function ())
+        | Exn.Exn (exn as ERROR _) =>
+            let val closed = read_function () in
+              if is_definition definition closed then Exn.reraise exn else (false, closed)
+            end
+        | Exn.Exn exn => Exn.reraise exn)
+    | _ => (false, read_function ()))
+  end
 
 (*** the transitions ***)
 
@@ -177,7 +210,7 @@ fun run (definition as (constants, equations, auto_reduction, mode) : definition
   let
     val _ = (#put completeness NONE; #put termination NONE)
     val names = map #1 constants
-    val reading = read (Toplevel.context_of st) definition
+    val (use_definition, reading) = read (Toplevel.context_of st) definition
     val apply = TAT_Framework.apply_transition
     fun declare facts attributes st = if null facts then Accepted st else apply (declare_transition facts attributes) st
     fun by_definition st =
@@ -195,16 +228,16 @@ fun run (definition as (constants, equations, auto_reduction, mode) : definition
               |> TAT_Framework.map_answer (rpair (command, cm, tm))))
     fun by_function command st = opened command st |> TAT_Framework.bind_answer (finished command)
     fun defined () =
-      (case mode of
-        SOME "definition" => by_definition st
-      | SOME command => by_function command st
-      | NONE =>
-          if is_definition definition reading then by_definition st
-          else if exists (not o null o #2) equations then by_function plain st
-          else
-            (case opened sequential st of
-              Accepted st_open => finished sequential st_open
-            | Refused _ => by_function plain st))
+      if use_definition then by_definition st
+      else
+        (case mode of
+          SOME command => by_function command st
+        | NONE =>
+            if exists (not o null o #2) equations then by_function plain st
+            else
+              (case opened sequential st of
+                Accepted st_open => finished sequential st_open
+              | Refused _ => by_function plain st))
   in
     (case variable_messages definition reading of
       [] =>

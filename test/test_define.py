@@ -35,7 +35,7 @@ from isabelle_theory_agent.std.define import (
 from isabelle_theory_agent.std.inductive import Monotonicity_Task
 from isabelle_theory_agent.std.statement import VARIABLE_DEFS, Variable
 from isabelle_theory_agent.store import Forest_Store
-from ml_process import ROOT, TAT_STD, ml_process, ml_string, read_back
+from ml_process import AFTER, ROOT, TAT_STD, ml_process, ml_string, read_back
 from std_forest import KINDS, field_check, forest, insert, inv, refused
 from test_descriptions import descriptions
 from test_model import locked, run
@@ -815,7 +815,7 @@ def test_the_emitted_text_is_section_5_s():
     evaluated(eo, *FUN)
     assert emitted(eo) == ["text ‹Definition ‹even› and ‹odd›. Parity of a natural number, by mutual recursion.›",
                            'fun even :: "nat ⇒ bool" (infixl "⊕" 65) and odd :: "nat ⇒ bool" where', '  "even 0 = True"', '| "even (Suc n) = odd n" for n',
-                           '| "odd 0 = False"', '| "odd (Suc n) = even n" for n', "declare even.simps odd.simps [simp del]"]
+                           '| "odd 0 = False"', '| "odd (Suc n) = even n" for n', "declare even.simps [simp del] odd.simps [simp del]"]
     # prose through `latex_of`, a formal comment in a constant's type and in an equation translated (COMPILATION.md §3);
     # `recall` as written
     (c,) = insert(f, x, 6, [definition("c", (eq("c n = n ― ‹x₁›", n=None),), "Sums of n²", type="nat ⇒ nat ― ‹x₁›", auto_reduction=True)])
@@ -926,7 +926,7 @@ async def test_the_three_forms_are_defined_and_the_open_goals_held(std_conversat
     for block in (one, two, [*three[:5], "  sorry", *three[6:]], [*four[:6], "  sorry", *four[7:]],
                   ["text ‹Definition ‹even› and ‹odd›. Parity of a natural number, by mutual recursion.›",
                    'fun even :: "nat ⇒ bool" and odd :: "nat ⇒ bool" where', '  "even 0 = True"', '| "even (Suc n) = odd n" for n',
-                   '| "odd 0 = False"', '| "odd (Suc n) = even n" for n', "declare even.simps odd.simps [simp del]"],
+                   '| "odd 0 = False"', '| "odd (Suc n) = even n" for n', "declare even.simps [simp del] odd.simps [simp del]"],
                   ["text ‹Definition ‹half›. Half, undefined on one.›", 'fun half :: "nat ⇒ nat" where', '  "half 0 = 0"',
                    '| "half (Suc (Suc n)) = Suc (half n)" for n :: nat'],
                   ["text ‹Definition ‹step›. Down to zero, by a non-constructor pattern.›", 'function step :: "nat ⇒ nat" where',
@@ -939,6 +939,23 @@ async def test_the_three_forms_are_defined_and_the_open_goals_held(std_conversat
                    "  by lexicographic_order"]):
         assert "".join(ascii_of_unicode(line) + "\n" for line in block) in file, file
     await read_back(std_harness, file, tmp_path)
+    # `auto_reduction=false` removes both functions' rules in both contexts.
+    mutual = ascii_of_unicode("\n".join(emitted(even_odd)[1:]))
+    await define_cases(std_harness, tmp_path, r"""
+      fun unchanged st =
+        let
+          val ctxt = Toplevel.context_of st;
+          fun check s =
+            let val t = Thm.cterm_of ctxt (Syntax.read_term ctxt s)
+            in \<^assert> (Thm.is_reflexive (Simplifier.rewrite ctxt t)) end;
+        in List.app check ["even 0", "odd 0"] end;
+      val constants = map (fn n => (n, SOME "nat => bool", NONE : string option)) ["even", "odd"];
+      val n = [("n", NONE)];
+      val equations : TAT_Define.equation list = [("even 0 = True", [], []), ("even (Suc n) = odd n", [], n),
+                       ("odd 0 = False", [], []), ("odd (Suc n) = even n", [], n)];
+      val TAT_Framework.Accepted (st, _) = run (constants, equations, false, NONE) (state_after thy0 "");
+      val _ = unchanged st;
+    """ + f"val _ = unchanged (state_after thy0 {ml_string(mutual)});")
     messages, what = await isabelle_driver.call(
         forest.conversation, "TAT.Define.evaluate",
         (fib.state.to_msgpack(), fib.completeness_state.to_msgpack(), fib.termination_state.to_msgpack(),
@@ -962,22 +979,67 @@ DEFINE_ML = [str(ROOT / "ML" / f) for f in ("TAT_Framework.ML", "TAT_Common_Node
     str(ROOT / "Isabelle_Std" / "ML" / f)
     for f in ("TAT_Proof_Obligation.ML", "TAT_Mixfix.ML", "TAT_Subscript_Syntax.ML", "TAT_Theorem.ML", "TAT_Define.ML")]
 
-BLOCK_CASES = r"""
+DEFINE_CASES = AFTER + r"""
   val thy0 = Context.the_theory (Context.the_generic_context ());
-  val in_block = fold (Interactive.setmp true o Toplevel.command_exception)
-    (Outer_Syntax.parse_text thy0 (K {skip_theory = false, theory = thy0}) Position.start (cat_lines [
+  fun slot () =
+    let val state = Unsynchronized.ref (NONE : Toplevel.state option)
+    in {get = fn () => the (! state), put = fn st => state := st} end;
+  fun run def = TAT_Define.run def {completeness = slot (), termination = slot ()};
+"""
+
+async def define_cases(harness, tmp_path, body):
+    cases = tmp_path / "define_cases.ML"
+    cases.write_text(DEFINE_CASES + body + '\nval _ = writeln "DEFINE DONE";')
+    files = ", ".join(ml_string(f) for f in [*DEFINE_ML, str(cases)])
+    r = await ml_process(harness, f"val _ = in_theory thy0 [{files}];", logic="TAT_Std", base="TAT_Std.TAT_Std")
+    lines = r.stdout.splitlines()
+    assert r.returncode == 0 and "DEFINE DONE" in lines, (r.stdout[-3000:], r.stderr[-3000:])
+    return lines
+
+
+@pytest.mark.isabelle(deadline=300)
+async def test_definition_checks_a_condition_with_its_for_types(std_harness, tmp_path):
+    """Only `for` resolves the overloaded bind, both initially and on replay."""
+    await define_cases(std_harness, tmp_path, r"""
+      val prelude = cat_lines ["consts bind_op :: \"'a => ('b => 'c) => 'd\"",
+        "adhoc_overloading bind_op \<rightleftharpoons> Set.bind Predicate.bind Option.bind List.bind"];
+      val st = state_after thy0 prelude;
+      val eq = ("keep_n n = n", ["bind_op m k = m"],
+        [("n", SOME "nat"), ("m", SOME "nat option"), ("k", SOME "nat => nat option")]);
+      fun check mode =
+        (case run ([("keep_n", SOME "nat => nat", NONE)], [eq], false, mode) st of
+          TAT_Framework.Accepted (_, ("definition", _, _, _)) => ()
+        | _ => error "Expected definition");
+      val _ = List.app check [NONE, SOME "definition"];
+      fun refused eq mode =
+        (case run ([("keep_n", SOME "nat => nat", NONE)], [eq], false, mode) st of
+          TAT_Framework.Refused [msg] => msg
+        | _ => "") handle ERROR msg => msg;
+      fun negative mode =
+        let
+          val conflict = ("keep_n n = n", [], [("n", SOME "bool")]);
+          val typo = ("keep_n n = (\<lambda>z::nat. n) typo_arg_xyz", [], [("n", SOME "nat")]);
+          val guard = ("keep_n n = n", ["(\<lambda>z::nat. n = n) typo_guard"], [("n", SOME "nat")]);
+        in
+          \<^assert> (String.isPrefix "Type unification failed" (refused conflict mode));
+          \<^assert> (String.isPrefix "Undeclared variable `typo_arg_xyz`" (refused typo mode));
+          \<^assert> (String.isPrefix "Undeclared variable `typo_guard`" (refused guard mode))
+        end;
+      val _ = List.app negative [NONE, SOME "definition"];
+      val _ = after thy0 (cat_lines [prelude, "definition keep_n :: \"nat => nat\" where",
+        "  \"keep_n n = n\" if \"bind_op m k = m\" for n :: nat and m :: \"nat option\" and k :: \"nat => nat option\""]);
+    """)
+
+
+BLOCK_CASES = r"""
+  val in_block = state_after thy0 (cat_lines [
       "declare [[quick_and_dirty]]",
       "concept 'a monoid = carrier :: \"'a set\" + mult :: \"'a \<Rightarrow> 'a \<Rightarrow> 'a\" (infixl \"**\" 70) + unit :: 'a",
       "  + assumes closed: \"x \<in> carrier \<Longrightarrow> y \<in> carrier \<Longrightarrow> x ** y \<in> carrier\" for x y",
       "context monoid begin",
-      "definition double :: \"'a \<Rightarrow> 'a\" where \"double x = x ** x\" for x"]))
-    (Toplevel.make_state (SOME (Context.Theory thy0)));
-  fun slot () =
-    let val state = Unsynchronized.ref (NONE : Toplevel.state option)
-    in {get = fn () => the (! state), put = fn st => state := st} end;
+      "definition double :: \"'a \<Rightarrow> 'a\" where \"double x = x ** x\" for x"]);
   fun case_ label constants equations =
-    (case TAT_Define.run (map (fn (n, T, mx) => (n, SOME T, mx)) constants, equations, true, NONE)
-        {completeness = slot (), termination = slot ()} in_block of
+    (case run (map (fn (n, T, mx) => (n, SOME T, mx)) constants, equations, true, NONE) in_block of
       TAT_Framework.Accepted (_, (form, _, _, syntaxes)) =>
         writeln (label ^ ": " ^ form ^ " [" ^ commas (map (the_default "none") syntaxes) ^ "]")
     | TAT_Framework.Refused messages => writeln (label ^ ": Refused " ^ space_implode " | " messages));
@@ -993,7 +1055,6 @@ BLOCK_CASES = r"""
   val _ = case_ "misspelt" [("sq", "'a \<Rightarrow> 'a", NONE)] [("sq x = mlt x x", ["x \<in> carier"], [x])];
   val _ = case_ "a component's name declared" [("second", "'a \<Rightarrow> 'a \<Rightarrow> 'a", NONE)]
     [("second x unit = unit", ["x = x"], [x, ("unit", SOME "'a")])];
-  val _ = writeln "BLOCK DONE";
 """
 
 BLOCK_TABLE = r"""
@@ -1016,13 +1077,7 @@ async def test_a_concept_s_block_answers_the_table(std_harness, tmp_path):
     a recursive function; a definition made in the block before; a constant
     with an annotation; one that does not take `𝒮`; a misspelt component
     refused; a component's name declared as a variable."""
-    cases = tmp_path / "block_cases.ML"
-    cases.write_text(BLOCK_CASES)
-    files = ", ".join(ml_string(f) for f in [*DEFINE_ML, str(cases)])
-    r = await ml_process(std_harness, f"val _ = in_theory thy0 [{files}];",
-                         logic="TAT_Std", base="TAT_Std.TAT_Std")
-    lines = r.stdout.splitlines()
-    assert r.returncode == 0 and "BLOCK DONE" in lines, (r.stdout[-3000:], r.stderr[-3000:])
+    lines = await define_cases(std_harness, tmp_path, BLOCK_CASES)
     labels = {line.split(": ", 1)[0] for line in BLOCK_TABLE}
     rows = [line for line in lines if line.split(": ", 1)[0] in labels]
     assert rows == BLOCK_TABLE, rows
