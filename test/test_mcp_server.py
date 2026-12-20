@@ -1653,3 +1653,29 @@ def test_a_trailer_that_is_no_text_or_raises_is_a_bug_that_ends_the_conversation
                 exn = await ended(serve)
                 assert isinstance(exn, exception) and text in str(exn)
     run(scenario)
+
+
+def test_a_refusal_carries_the_trailer_set_on_it(era):
+    async def refuse(agent, arguments):
+        error = NodeNotFound("theory_X", [])
+        error._set_trailer(lambda: "the trailer")
+        raise error
+
+    async def scenario():
+        async with serving(free_port(), [Tool("refuse", "refuses", SCHEMA, refuse, read_only=True)]) as (server, _), \
+                client(server.url, era) as session:
+            result = await session.call_tool("refuse", {})
+            assert (text_of(result), result.is_error) == ("`theory_X` is not found.\n\nthe trailer", True)
+    run(scenario)
+
+
+@pytest.mark.parametrize("server", [Claude_Code_Server, Codex_Server])
+@pytest.mark.parametrize("symbol", [A, SYMBOL, TWO_UNITS])
+def test_a_tool_can_fill_its_result_bound_in_utf8_bytes(server, symbol):
+    duration = mcp_server.TOOL_TIMEOUT_SECONDS
+    size, rest = divmod(server.result_bound, len(symbol.encode()))
+    text = symbol * size + A * rest
+    assert len(text.encode()) == server.result_bound
+    assert server.over_limit(text + A * mcp_server.RESULT_RESERVE, False, duration) is None
+    if symbol == A:
+        assert server.over_limit(text + A * (mcp_server.RESULT_RESERVE + 1), False, duration) is not None

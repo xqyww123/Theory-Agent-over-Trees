@@ -884,7 +884,14 @@ val serving =
        |> Output.protocol_message [Markup.function \<^unchecked_name>\<open>TAT.serving\<close>],
      timeout = NONE}
 
-fun framework_callbacks (slots : Slots.T) (theories : Theories.T) (jobs : Jobs.T) = [
+fun framework_callbacks (slots : Slots.T) (theories : Theories.T) (jobs : Jobs.T) plugins = [
+  make_callback
+    {name = \<^unchecked_name>\<open>TAT.plugins_state\<close>,
+     on_interrupt = Remote_Procedure_Calling.Reraise,
+     arg_schema = unpackString,
+     ret_schema = packUnit,
+     function = fn name => Slots.put slots name (SOME (Lazy.force plugins)),
+     timeout = NONE},
   make_callback
     {name = \<^unchecked_name>\<open>TAT.state_copy\<close>,
      on_interrupt = Remote_Procedure_Calling.Reraise,
@@ -997,8 +1004,12 @@ fun start' procedure theories working_directory port client =
       end_theory = end_theory theory_table,
       fork_job = Jobs.fork jobs}
     val (regs, packages) = collect theories
+    (*Shared by schema functions and tools without a location, across resets.*)
+    val plugins = Lazy.lazy (fn () =>
+      Theory.begin_theory ("TAT_Plugins", Position.none) theories
+      |> Context.Theory |> SOME |> Toplevel.make_state)
     val callbacks =
-      map (fn (_, {make, ...}) => make env) regs @ framework_callbacks slots theory_table jobs
+      map (fn (_, {make, ...}) => make env) regs @ framework_callbacks slots theory_table jobs plugins
     (*the dispatch table would silently keep one of two same-named callbacks*)
     val _ = (case duplicates (op =) (map #name callbacks)
               of [] => ()

@@ -8,8 +8,7 @@ and both descriptions: 2026-09-30).
 forest. It renders and does nothing else — it evaluates nothing, changes
 nothing, and its result carries no quickview. What Isabelle or the AFP
 already provide — theorem search over material TAT did not write — is
-not its business; that is the future `query` tool (MCP_SPECIFICATION
-§1.1).
+not its business, but that of a plugin's tool (MCP_SPECIFICATION §1.1).
 
 ## 1. What it reads
 

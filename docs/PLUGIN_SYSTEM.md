@@ -86,6 +86,53 @@ otherwise warns of and takes. `TAT_Std` puts it on too, but a theory takes
 an option's value from its first parent that sets one, so a forest theory
 whose first import set flex mode would be in flex mode without the setup.
 
+A package may also register tools. `TAT_tool` decorates the async
+function that answers a tool's calls:
+
+```python
+@TAT_tool(name="concept_syntax", description=DESCRIPTION, schema=SCHEMA,
+          location="The position at which the symbols are resolved.")
+async def run(call: Tool_Call) -> str: ...
+```
+
+A conversation listing the package offers the tool after the framework's
+tools, in registration order. MCP's `readOnlyHint` is false for every
+such tool.
+
+- `schema` is the schema of the arguments, in the grammar of
+  MODULE_STRUCTURE §4.4. It may instead be an async function that returns
+  one, called once, at the start of the conversation, with the
+  conversation, the state slot of a tool without `location` (below) and
+  the configuration.
+- `location`, when given, makes the tool read at a location of the
+  forest, and is the description of the argument `location`, which TAT
+  adds to the schema, last and required (TOOL_SCHEMAS.md §2). TAT
+  resolves it, and evaluates up to it when the call asks, before it runs
+  the function; the schema a package writes has no `location`.
+- `when` is that of a text or a skill, below.
+
+The function returns the text the agent reads, or raises a `TAT_Error`.
+It runs under no lock, and its argument has:
+
+| Field | What it is |
+| --- | --- |
+| `arguments` | the call's arguments, checked against the schema, without `location` |
+| `slot` | with `location`, a copy of the state there, deleted after the call: an edit made meanwhile does not change it; without, a state whose theory imports the theories the conversation was started with |
+| `conversation`, `configuration` | the conversation, through which the function calls Isabelle (`isabelle_driver.call`), and its configuration |
+| `seen(item)`, `mark_seen(item)` | whether an earlier answer showed the calling agent `item`, any string that names something the tool shows; and the record that this answer shows it (PRINT.md §4) |
+| `agent_state` | a dict of the tool's own for the calling agent, emptied when that agent's context is replaced |
+| `result_bound` | how many bytes of UTF-8 the text may have for the client to pass it to the model whole |
+
+A client can give up on a call and drop its answer. The call's marks are
+then withdrawn, and what the function put into `agent_state` stays. So
+`agent_state` holds what the call did, and what depends on the agent
+having read an answer is asked of `seen`. A tool that refuses once and
+lets a second call confirm does it so: it returns the refusal as its text,
+since a call that raises leaves no marks; it marks that refusal under a
+string no earlier refusal had, since a call that is given up loses only
+the marks it was the first to make; and it takes a second call for a
+confirmation when that mark is `seen`.
+
 A package may also give the agents guidance beyond the descriptions in
 its schemas and the sentences of its refusals, through two module-level
 calls registered the same way, each entry with its module:
@@ -108,11 +155,11 @@ calls registered the same way, each entry with its module:
   that. The directory is kept as an absolute path and read at every
   launch, so a package ships it as package data.
 
-Either call takes a keyword `when`, a function of the conversation's
-`Configuration` (CONFIGURATION.md §3): the text or the skill is given
-only to a conversation whose configuration it holds of, asked at every
-`load`, since one process can serve conversations started with
-different variables. A package reads the configuration itself through
+Either call, and `TAT_tool`, takes a keyword `when`, a function of the
+conversation's `Configuration` (CONFIGURATION.md §3): the text, the skill
+or the tool is given only to a conversation whose configuration it holds
+of, asked at every `load`, since one process can serve conversations
+started with different variables. A package reads the configuration itself through
 the conversation it reaches, `conversation.configuration`.
 
 A conversation's guidance is the framework's own — what the framework's
@@ -491,6 +538,14 @@ or parsing error is refused with the parser's message. These are the
 checks both clients' own tools hold a skill to, read strictly, so that
 neither client lists the skill under another name or drops it without a
 word; nothing checks how long a text is.
+
+A tool (§1) is checked at each `load` that selects it: its name is one
+MCP allows, no framework tool has it (the files of
+`isabelle_theory_agent/tools/`, whether or not the conversation offers
+the tool), and no other tool selected has it. Its schema, or what its
+schema function returned, is checked as the tools are built: within the
+grammar of MODULE_STRUCTURE §4.4, and, with the description, in NFKC form
+(TOOL_SCHEMAS.md).
 
 A compile hook (§1) is checked at registration too: a plain function of
 one positional argument, neither a coroutine nor a generator. A compile runs on a forest

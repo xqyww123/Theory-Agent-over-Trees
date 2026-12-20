@@ -39,7 +39,7 @@ from isabelle_theory_agent.exceptions import (
     InvalidField,
     MalformedRawAST, MissingField, MoveBesideItself, MoveIntoOwnSubtree, NodeNotFound, NoQuestionPending,
     ProtectedNode, RawASTError, TAT_Error, TAT_InternalError, UnexpectedField)
-from isabelle_theory_agent.mcp_server import Codex_Server, With_Trailer
+from isabelle_theory_agent.mcp_server import Codex_Server, Tool, With_Trailer
 from isabelle_theory_agent.model import EMPTY_NODE, FIELDS, NOT_EVALUATED, QUICKVIEW
 from test_model import CANNOT_EVALUATE, READY
 
@@ -107,6 +107,11 @@ def forest(kinds=KINDS) -> tm.OneTreeForest:
     return f
 
 
+def framework_tools(f, ld, *shown) -> dict[str, Tool]:
+    """The framework's tools over `f`, by name."""
+    return {t.name: t for t in mcp.framework_tools(f, ld, *shown)}
+
+
 def build(kinds=KINDS):
     """Theory > [Section > [a, b], c]; the tools over it, by name — the
     construct tools among them when `kinds` names job classes."""
@@ -115,7 +120,7 @@ def build(kinds=KINDS):
     sec = add(thy, Block(thy, slot(), "Section"))
     a = add(sec, T(sec, slot(), "a")); b = add(sec, T(sec, slot(), "b"))
     c = add(thy, T(thy, slot(), "c"))
-    tools = {t.name: t for t in mcp.tools(f, loaded(kinds))}
+    tools = framework_tools(f, loaded(kinds))
     return f, thy, sec, a, b, c, tools
 
 
@@ -182,9 +187,10 @@ def test_the_tools_their_descriptions_and_schemas_as_the_documents_state_them():
     at start read as CONSTRUCT_INTERACTION §5's `Theorem` examples."""
     f, *_, _ = build(JOB_KINDS)
     ld = loaded(JOB_KINDS)
-    tools = {t.name: t for t in mcp.tools(f, ld)}
+    tools = framework_tools(f, ld)
     assert list(tools) == ["edit", "move", "delete", "recall", "evaluate_to",
                            "construct", "cancel_construct", "check_construct", "answer"]
+    assert plugin.FRAMEWORK_TOOL_NAMES == set(tools)
     assert [tools[n].description for n in ("edit", "move", "delete", "recall")] == \
         stated(TOOL_SCHEMAS, "Tool description") + stated(RECALL, "Tool description")
     assert [tools[n].description for n in ("evaluate_to", "construct", "cancel_construct", "check_construct",
@@ -197,7 +203,7 @@ def test_the_tools_their_descriptions_and_schemas_as_the_documents_state_them():
         "Answer the question a construction job asked you"]
     assert [t.read_only for t in tools.values()] == [False, False, False, True, False, False, False, True, False]
     parse = jsoncomment.JsonComment().loads
-    [edit], [move], [delete] = (fenced_blocks(TOOL_SCHEMAS, s) for s in ("1.", "2.", "3."))
+    [edit], [move, _], [delete] = (fenced_blocks(TOOL_SCHEMAS, s) for s in ("1.", "2.", "3."))
     evaluate_to, construct, cancel_construct, check_construct, answer = fenced_blocks(TOOL_SCHEMAS, "5.")
     recall, _ = fenced_blocks(RECALL, "3.")
     assert ld.edit_schema == parse("\n".join(edit))        # the envelope `Loaded.edit_schema` fills
@@ -210,7 +216,7 @@ def test_the_tools_their_descriptions_and_schemas_as_the_documents_state_them():
     # `tools` validates what it advertises (`plugin.validate_call_schema`), naming the tool.
     broken = {**EDIT_SCHEMA, "properties": {**EDIT_SCHEMA["properties"], "extra": {"type": "null"}}}
     with pytest.raises(TAT_InternalError, match=r"edit\.extra: not of one JSON type"):
-        mcp.tools(f, plugin.Loaded(KINDS, broken))
+        mcp.framework_tools(f, plugin.Loaded(KINDS, broken))
 
 
 def test_the_construct_tools_exist_by_the_job_classes_loaded():
@@ -268,7 +274,7 @@ def test_codex_is_shown_given_later_alone_and_a_list_is_still_accepted():
     f = forest()
     add(f, Block(f, slot(), "Theory"))
     schema = {**EDIT_SCHEMA, "$defs": plugin.assemble([T, Block])}
-    edit = {t.name: t for t in mcp.tools(f, plugin.Loaded(KINDS, schema), Codex_Server.advertised_schema)}["edit"]
+    edit = framework_tools(f, plugin.Loaded(KINDS, schema), Codex_Server.advertised_schema)["edit"]
     assert edit.input_schema["$defs"]["Block"]["properties"]["children"] == plugin.GIVEN_LATER_ARM
     for construct in (block("S", t("u")), {**block("R"), "children": plugin.GIVEN_LATER}):
         assert call(edit, action="append", target_id="block_Theory", constructs=[construct],
@@ -288,7 +294,7 @@ def test_a_tool_renders_for_the_agent_that_called_it():
     kinds = {**KINDS, "loud": Loud}
     f = tm.OneTreeForest(tm.CONN, kinds=kinds)
     add(f, Block(f, slot(), "Theory"))
-    edit = {t.name: t for t in mcp.tools(f, plugin.Loaded(kinds, EDIT_SCHEMA))}["edit"]
+    edit = framework_tools(f, plugin.Loaded(kinds, EDIT_SCHEMA))["edit"]
     one, other = Agent("main", True), Agent("a9f3c2d1e4b5", False)
 
     def append(caller, construct, evaluate) -> str:
@@ -325,7 +331,7 @@ def test_the_success_lines_of_render_baselines_section_6():
     add(x, Block(x, slot(), "Basics"), "section")
     add(x, Lemma(x, slot(), "P"), "lemma")
     add(f, Block(f, slot(), "Sorting"), "theory")
-    tools = {t.name: t for t in mcp.tools(f, loaded(kinds))}
+    tools = framework_tools(f, loaded(kinds))
     assert done == [
         call(tools["edit"], action="append", target_id="theory_X",
              constructs=[{"kind": "lemma", "name": "Q"}], evaluate=False)[0],
@@ -401,7 +407,7 @@ def test_evaluate_to_s_result_the_background_line_and_blocking():
     for node in f._tree_order():
         if node.job() is not None:
             node.job().outcome = Succeeded("by simp")           # proven, unchecked: the walk starts the check
-    tools = {t.name: t for t in mcp.tools(f, loaded(kinds))}
+    tools = framework_tools(f, loaded(kinds))
     n = f.resolve
 
     async def scenario():
@@ -583,7 +589,7 @@ def fielded():
     sec = add(thy, Fielded_Block(thy, slot(), "Section"))
     a = add(sec, Fielded_T(sec, slot(), "a")); b = add(sec, Fielded_T(sec, slot(), "b"))
     c = add(thy, Fielded_T(thy, slot(), "c"))
-    tools = {t.name: t for t in mcp.tools(f, loaded(FIELDED))}
+    tools = framework_tools(f, loaded(FIELDED))
     me, other = stand_ins.agent(f.conversation), stand_ins.agent(f.conversation, "a9f3c2d1e4b5", False)
     return f, thy, sec, c, tools, me, other
 
@@ -711,7 +717,7 @@ def test_an_amended_node_counts_as_new_for_the_keys_of_its_class():
     f = forest(kinds)
     thy = add(f, Block(f, slot(), "Theory"))
     add(thy, Told_T(thy, slot(), "a"))
-    tools = {t.name: t for t in mcp.tools(f, loaded(kinds))}
+    tools = framework_tools(f, loaded(kinds))
     me, other = stand_ins.agent(f.conversation), stand_ins.agent(f.conversation, "a9f3c2d1e4b5", False)
     told = lambda lines: [line.rsplit("named ", 1)[1] for line in lines if "named " in line]   # noqa: E731
     look = lambda caller: told(call(tools["evaluate_to"], caller, node_id=f.id_of(thy.sub_nodes[0])))   # noqa: E731
@@ -755,7 +761,7 @@ def test_a_notice_shows_again_when_it_differs_from_the_last_runs_and_an_error_af
     thy = add(f, Block(f, slot(), "Theory"))
     for n in "abcd":
         add(thy, (Noted_Block if n == "c" else Noted_T)(thy, slot(), n))
-    tools = {t.name: t for t in mcp.tools(f, loaded(kinds))}
+    tools = framework_tools(f, loaded(kinds))
     me, other = stand_ins.agent(f.conversation), stand_ins.agent(f.conversation, "a9f3c2d1e4b5", False)
     shown = lambda lines: [line.strip() for line in lines if "about" in line]   # noqa: E731
 
@@ -795,7 +801,7 @@ def test_an_ending_given_ready_without_running_is_no_run():
     thy = add(f, Block(f, slot(), "Theory"))
     add(thy, T(thy, slot(), "a"))
     last = add(thy, Noted_At_End(thy, slot(), "B"))
-    tools, me = {t.name: t for t in mcp.tools(f, loaded(kinds))}, stand_ins.agent(f.conversation)
+    tools, me = framework_tools(f, loaded(kinds)), stand_ins.agent(f.conversation)
 
     def evaluated(fail_beginning=False):
         last.fail_beginning = fail_beginning
@@ -1101,7 +1107,7 @@ def theories():
         add(y, Checked(y, slot(), name), "lemma")
     add(y, Unready_Lemma(y, slot(), "U"), "unready")
     add(y, Searched(y, slot(), "V"), "searched")
-    tools = {t.name: t for t in mcp.tools(f, loaded(THEORIES))}
+    tools = framework_tools(f, loaded(THEORIES))
     return f, tools, f.resolve
 
 
@@ -1622,4 +1628,23 @@ def test_answer_on_another_agent_s_run_that_asked_nothing_is_no_question_pending
             await tools["answer"].run(me, {"node_id": P, "answer": {"verdict": "accept"}})
         assert e.value.id == P and n(P).job().outcome is RUNNING
         await settled(f)
+    tm.run(scenario())
+
+
+def test_a_read_that_started_a_construction_keeps_the_trailer_on_refusal():
+    async def scenario():
+        f, tools, resolve = theories()
+        me = agent()
+        await tools["edit"].run(me, dict(action="append", target_id="theory_Y", evaluate=False,
+                                         auto_construct=True, constructs=[{"kind": "lemma", "name": "W"}]))
+        async def refuse(slot):
+            assert not f.lock.locked()
+            raise NodeNotFound("missing", [])
+        try:
+            with pytest.raises(NodeNotFound) as error:
+                await mcp._read(f, me, dict(position="into", node_id="theory_Y", evaluate=True), refuse)
+            assert resolve("theory_Y.lemma_W").job().owner is me
+            assert error.value._trailer().startswith("Automatically started the proof construction on `lemma_W`")
+        finally:
+            await settled(f)
     tm.run(scenario())

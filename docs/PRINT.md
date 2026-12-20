@@ -309,10 +309,11 @@ are in the agent's context, and `(identity, "quickview")` that a
 quickview's focus has written what the class shows there, which was not
 all of them. Those five keys are the framework's, and so is every
 key under the forest root's identity, `Forest.ROOT_IDENTITY`: `(0,
-"background")` (CONSTRUCT_INTERACTION §5) and, per node class, `(0,
+"background")` (CONSTRUCT_INTERACTION §5), per node class `(0,
 "construct <class name>")`, the class's Python name, for the line
-telling the agent to call `construct` (§2); the root has no operations,
-so only a compaction clears these. A class chooses any other key. Every
+telling the agent to call `construct` (§2), and, for an item a plugin's
+tool marks as shown (PLUGIN_SYSTEM §1), `(0, "<tool name>: <item>")`; the
+root has no operations, so only a compaction clears these. A class chooses any other key. Every
 rendering that writes the thing records it, `Recall` included,
 so a quickview after a `recall` does not repeat it; a class checks the
 set to keep a quickview from repeating itself, never to abridge a
@@ -349,7 +350,9 @@ kept on a list of the call's, and when the client gives up on the call the
 tool boundary removes those keys from the caller's set
 (MODULE_STRUCTURE §4.6), so what that call would have shown is shown
 again. A result over the client's limit keeps its keys: TAT cannot tell
-what the client dropped.
+what the client dropped. What a plugin's tool marks is seen within the call
+at once, and its keys join the set when the tool's function has returned its
+text; a refusal adds none.
 
 A compaction event — TAT learning that an agent's context was replaced:
 on Codex the `PreCompact` and `PostCompact` hooks, which name the agent,
@@ -358,7 +361,8 @@ names the agent, a compaction boundary in the agent's own transcript,
 a new transcript path, or the part of the transcript TAT had read no
 longer there, found at the agent's next announcement
 (CLIENT_HOOKS.md, MODULE_STRUCTURE §4.6) — clears that agent's set
-whole, and that agent's alone: nothing it was shown can be assumed. On
+whole, with what the plugins' tools keep for it (`agent_state`,
+PLUGIN_SYSTEM §1), and that agent's alone: nothing it was shown can be assumed. On
 Claude Code a `/clear` or a `/resume` counts as a compaction of every agent running
 across it, a background subagent whose context it leaves in place
 included. The agent then reads the briefing itself, `recall` with no id

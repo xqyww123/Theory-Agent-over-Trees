@@ -7,18 +7,22 @@ invalidation.  Every fake records the order it ran in.
 Run: python -m pytest test/test_forest_walk.py
 """
 
+import asyncio
+import json
+
 import pytest
 
 import stand_ins
 import test_model as tm
 import test_session_theory as ts
-from baselines import DOCS, fenced_lines
+from baselines import DOCS, fenced_blocks, fenced_lines
 from invariants import assert_invariants, assert_store_mirrors
 from test_model import locked, run, st
 
 import isabelle_theory_agent.model as M
-from isabelle_theory_agent import edit, mcp, plugin
+from isabelle_theory_agent import edit, isabelle_driver, jobs, mcp, plugin
 from isabelle_theory_agent.jobs import Agent
+from isabelle_theory_agent.mcp_server import Claude_Code_Server
 from isabelle_theory_agent.model import BRIEFING, NOT_EVALUATED, EvaluationResult, Session
 from isabelle_theory_agent.store import Forest_Store
 from test_model import CANNOT_EVALUATE, READY
@@ -278,7 +282,7 @@ def test_blocked_by_a_failed_header():
     records = stand_ins.records("evaluation")[walk_start:]
     id_a, id_b = f.full_id(a), f.full_id(b)
     assert records[0]["event"] == "walk_started" and records[0]["data"] == {
-        "destination": id_b, "ignore_error": False, "checks": "no"}
+        "destination": id_b, "beginning_only": False, "ignore_error": False, "checks": "no"}
     operations = {(r["data"]["node"], r["data"]["operation"]): r["data"]
                   for r in records if r["event"] == "operation"}
     begin_a = operations[id_a, "beginning"]
@@ -812,7 +816,7 @@ def test_the_tools_compose_the_order_constraints_sentence():
     me = Agent("main", True)
 
     def tools_over(f):
-        return {tool.name: tool for tool in mcp.tools(f, plugin.Loaded(KINDS, mcp._schema("edit")))}
+        return {tool.name: tool for tool in mcp.framework_tools(f, plugin.Loaded(KINDS, mcp._schema("edit")))}
     f = forest(session("S", theory("B", "S.C"), theory("C")))
     tools = tools_over(f)
     result = run(tools["evaluate_to"].run(me, {"node_id": "theory_B"}))
@@ -833,3 +837,240 @@ def test_the_tools_compose_the_order_constraints_sentence():
     insert(f, c, 0, [t("y", fail=True)])
     result = run(tools_over(f)["evaluate_to"].run(me, {"node_id": "theory_C"}))
     assert result.text.splitlines()[1].startswith("session_S")       # no sentence: the quickview follows
+
+
+@pytest.mark.parametrize("children", [[], [t("first")]])
+def test_a_walk_to_the_first_position_runs_the_beginning_alone(children):
+    f = forest(session("S", theory("A"), theory("B", "A"), theory("C", "B")))
+    a, b, c = f.sub_nodes[0].sub_nodes
+    x, block, y = insert(f, b, 0, [t("x"), {"kind": "block", "name": "P", "children": children}, t("y")])
+    ev = run(tm.walked(f, M.Location(block, 0)))
+    assert ev.stopped_at is None and RUNS == ["begin A", "end A", "begin B", "x"]
+    assert st(block) == (READY, NOT_EVALUATED) and block.end_runs == 0
+    assert tm.TABLE.values[block._state_at(0).name] == "begin P"
+    assert all(n.runs == 0 for n in [*block.sub_nodes, y])
+    assert st(b) == (READY, NOT_EVALUATED)
+    [start] = [r for r in stand_ins.records("evaluation") if r["event"] == "walk_started"]
+    assert start["data"]["destination"] == f.full_id(block) and start["data"]["beginning_only"]
+    inv(f)
+    run(c.evaluate_to(None, False))
+    assert st(c) == (READY, READY)
+    run(tm.walked(f, M.Location(block, 0)))
+    assert st(block) == (READY, NOT_EVALUATED) and block.begin_runs == block.end_runs == 1
+    assert all(st(n) is NOT_EVALUATED for n in [*block.sub_nodes, y])
+    not_evaluated(c)
+    inv(f)
+    run(tm.walked(f, M.Location(b, 1)))
+    assert st(x) is READY and st(block) == NE
+    inv(f)
+
+
+@pytest.mark.parametrize("header", [False, True])
+def test_a_failed_beginning_stops_a_walk_to_its_first_position(header):
+    f = forest(session("S", theory("T", kind="bad_header" if header else "theory")))
+    (tree,) = f.sub_nodes[0].sub_nodes
+    (block,) = insert(f, tree, 0, [{"kind": "block", "name": "P", "fail": True}])
+    parent = tree if header else block
+    ev = run(tm.walked(f, M.Location(parent, 0)))
+    assert ev.stopped_at is parent
+    assert isinstance(st(parent)[0], M.CannotEvaluate) and st(parent)[1] is NOT_EVALUATED
+    assert parent._source_before(0) is None
+    inv(f)
+
+
+EMPTY = {"type": "object", "properties": {}, "required": [], "additionalProperties": False}
+
+
+def reading_tool(f, body):
+    tool = plugin.Plugin_Tool("lookup", "Look up", EMPTY, "Where to read.", body)
+    return mcp._plugin_tool(f, tool, EMPTY, M.Isar_State_Slot.assign(f.conversation), 500)
+
+
+def at(node, position="into", evaluate=True):
+    return {"location": {"position": position, "node_id": node, "evaluate": evaluate}}
+
+
+def plugin_tools(f, *tools):
+    """The plugin's tools as a conversation with Claude Code builds them."""
+    return run(mcp.tools(f, plugin.Loaded(KINDS, mcp._schema("edit"), tools=tools), Claude_Code_Server))[-len(tools):]
+
+
+def test_plugin_tools_share_the_plugins_slot_but_not_an_agents_keys_or_state():
+    f = forest(session("S", theory("X")))
+    slots = []
+
+    async def schema(conversation, slot, configuration):
+        assert conversation is f.conversation and configuration is conversation.configuration
+        assert tm.TABLE.values[slot.name] == "the plugins' theories"
+        slots.append(slot)
+        return EMPTY
+
+    async def body(call):
+        assert call.slot is slots[0] is slots[1] and call.configuration is f.conversation.configuration
+        assert call.arguments == {} and call.result_bound == Claude_Code_Server.result_bound
+        old = call.seen("x")
+        assert old == bool(call.agent_state)
+        call.mark_seen("x")
+        assert call.seen("x")
+        call.agent_state["x"] = 1
+        return str(old)
+
+    one, two = plugin_tools(f, *(plugin.Plugin_Tool(name, "Read", schema, None, body) for name in ("one", "two")))
+    assert (one.name, two.name) == ("one", "two") and not (one.read_only or two.read_only)
+    me = Agent("me", True)
+    assert run(one.run(me, {})) == "False" and run(one.run(me, {})) == "True"
+    assert run(two.run(me, {})) == run(one.run(Agent("other", False), {})) == "False"
+    assert me.seen == {(0, "one: x"), (0, "two: x")}
+
+
+def test_a_schema_functions_result_is_checked_and_gets_the_location_last():
+    f = forest(session("S", theory("X")))
+    fields = {"term": {"type": "string"}}
+
+    async def schema(conversation, slot, configuration):
+        return {**EMPTY, "properties": fields, "required": ["term"]}
+
+    async def body(call):
+        return "done"
+
+    tool = plugin.Plugin_Tool("lookup", "Look up", schema, "Where to read.", body)
+    (built,) = plugin_tools(f, tool)
+    assert list(built.input_schema["properties"]) == built.input_schema["required"] == ["term", "location"]
+    assert list(fields) == ["term"]
+    fields["term"] = {"type": "string", "minLength": 4}
+    with pytest.raises(plugin.CannotLoadPlugin, match=f"{__name__}.*minLength"):
+        plugin_tools(f, tool)
+
+
+def test_a_call_marks_for_itself_at_once_and_for_the_agent_when_it_answers(monkeypatch):
+    """PRINT.md §4: a key stands for text the agent received."""
+    from isabelle_theory_agent.exceptions import NodeNotFound
+    f = forest(session("S", theory("X")))
+    me, key = Agent("main", True), (0, "lookup: x")
+
+    async def body(call):
+        if call.seen("x"):
+            return "seen"
+        call.mark_seen("x")
+        assert call.seen("x") and key not in me.seen
+        return "x"
+
+    async def refuse(call):
+        call.mark_seen("x")
+        raise NodeNotFound("missing", [])
+
+    with pytest.raises(NodeNotFound):
+        run(reading_tool(f, refuse).run(me, at("theory_X")))
+    assert not me.seen
+    deleting, proceed = asyncio.Semaphore(0), asyncio.Event()
+
+    async def state_delete(conversation, names):
+        deleting.release()
+        await proceed.wait()
+
+    async def scenario():
+        tool = reading_tool(f, body)
+        first = asyncio.create_task(tool.run(me, at("theory_X")))
+        await deleting.acquire()
+        second = asyncio.create_task(tool.run(me, at("theory_X")))    # the first has not answered yet
+        await deleting.acquire()
+        proceed.set()
+        assert [await first, await second] == ["x", "x"] and me.seen == {key}
+        assert await tool.run(me, at("theory_X")) == "seen"
+        me.seen.clear()
+        added: list = []                            # what the boundary withdraws when the client gives up
+        jobs.call_seen.set(added)
+        await tool.run(me, at("theory_X"))
+        assert added == [key]
+
+    monkeypatch.setattr(isabelle_driver, "state_delete", state_delete)
+    run(scenario())
+
+
+def test_a_read_checks_the_form_then_the_location_and_copies_a_snapshot():
+    from isabelle_theory_agent.exceptions import (
+        HoldsNoChildren, LocationNotEvaluated, LocationOutsideTheory, MissingField, NodeNotFound)
+    f = forest(session("S", theory("X")))
+    x = f.sub_nodes[0].sub_nodes[0]
+    a, b = insert(f, x, 0, [t("a"), t("b")])
+    slots = []
+
+    async def body(call):
+        assert not f.lock.locked() and call.arguments == {}
+        slots.append(call.slot.name)
+        return tm.TABLE.values[call.slot.name]
+
+    tool, me = reading_tool(f, body), Agent("main", True)
+    assert tool.input_schema["required"] == ["location"] and EMPTY["properties"] == {}
+    location = tool.input_schema["properties"]["location"]
+    assert list(location["properties"]) == location["required"] == ["position", "node_id", "evaluate"]
+    assert location["description"] == "Where to read."
+    _, evaluate = fenced_blocks(DOCS / "TOOL_SCHEMAS.md", "2.")
+    assert {"evaluate": location["properties"]["evaluate"]} == json.loads("{" + "".join(evaluate) + "}")
+    for error, args in [(MissingField, {"location": {"node_id": "unknown", "position": "into"}}),
+                        (NodeNotFound, at("unknown")), (HoldsNoChildren, at("t_a")),
+                        (LocationOutsideTheory, at("Sessions", "before")),
+                        (LocationOutsideTheory, at("Sessions", "after")),
+                        (LocationOutsideTheory, at("Sessions")), (LocationOutsideTheory, at("session_S")),
+                        (LocationOutsideTheory, at("theory_X", "before")),
+                        (LocationNotEvaluated, at("t_b", "before", False))]:
+        with pytest.raises(error):
+            run(tool.run(me, args))
+    assert not slots and not RUNS
+    answer = run(tool.run(me, at("t_b", "before")))
+    assert answer.text == "after a" and answer.trailer() == ""
+    assert a.runs == 1 and not b.runs
+    assert run(tool.run(me, at("t_a", "after", False))) == "after a"
+    assert len(set(slots)) == 2 and all(slot in tm.TABLE.deleted for slot in slots)
+    assert tm.TABLE.values[b.state.name] == "after a"
+    inv(f)
+
+
+def test_the_predecessors_obstacle_writes_a_state_but_an_earlier_stop_does_not():
+    f = forest(session("S", theory("X"), theory("B", "S.C"), theory("C")))
+    x = f.sub_nodes[0].sub_nodes[0]
+    insert(f, x, 0, [t("a", fail=True), t("b")])
+    async def body(call):
+        return tm.TABLE.values[call.slot.name]
+    tool, me = reading_tool(f, body), Agent("main", True)
+    assert run(tool.run(me, at("theory_X"))).text == "Evaluation stopped at t_a."
+    assert run(tool.run(me, at("t_a", "after", False))) == "begin X"
+    run(locked(f, edit.amend(f.resolve("t_a"), [t("a", fail=True)])))
+    answer = run(tool.run(me, at("t_a", "after")))                # the walk itself meets the obstacle
+    assert answer.text == "begin X" and f.resolve("t_a").runs == 1 and not f.resolve("t_b").runs
+    sentence = fenced_lines(DOCS / "RENDER_BASELINES.md", "3.")[0]
+    assert run(tool.run(me, at("theory_B"))).text == "Evaluation stopped at theory_B.\n" + sentence
+    inv(f)
+
+
+def test_a_read_cleans_up_on_refusal_but_starts_no_round_trip_on_a_bug():
+    from isabelle_theory_agent.exceptions import NodeNotFound
+    f = forest(session("S", theory("T")))
+    me = Agent("main", True)
+    slots = []
+    async def refuse(call):
+        slots.append(call.slot.name)
+        raise NodeNotFound("missing", [])
+    with pytest.raises(NodeNotFound) as refusal:
+        run(reading_tool(f, refuse).run(me, at("theory_T")))
+    assert refusal.value._trailer() == "" and slots[0] in tm.TABLE.deleted
+    async def bug(call):
+        slots.append(call.slot.name)
+        raise RuntimeError("bug")
+    with pytest.raises(RuntimeError, match="bug"):
+        run(reading_tool(f, bug).run(me, at("theory_T")))
+    assert slots[1] not in tm.TABLE.deleted
+
+
+def test_a_read_can_edit_away_the_original_state_while_holding_its_copy():
+    f = forest(session("S", theory("X")))
+    x = f.sub_nodes[0].sub_nodes[0]
+    a, b = insert(f, x, 0, [t("a"), t("b")])
+    async def body(call):
+        async with f.lock:
+            await edit.delete(a)
+        assert tm.TABLE.values[b.state.name] == "begin X"
+        return tm.TABLE.values[call.slot.name]
+    answer = run(reading_tool(f, body).run(Agent("main", True), at("t_b", "before")))
+    assert answer.text == "after a"
+    inv(f)

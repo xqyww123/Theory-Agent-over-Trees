@@ -36,6 +36,7 @@ SHIPPED = list(M.FRAMEWORK_NODE_CLASSES)
 def fresh_registry(monkeypatch):
     monkeypatch.setattr(plugin, "registry", {})
     monkeypatch.setattr(plugin, "compile_hooks", {})
+    monkeypatch.setattr(plugin, "tools", [])
     monkeypatch.setattr(plugin, "instructions", [])
     monkeypatch.setattr(plugin, "skills", [])
     monkeypatch.setattr(M, "FRAMEWORK_NODE_CLASSES", [])
@@ -934,7 +935,7 @@ def test_a_call_is_checked_against_its_schema_down_to_the_innermost_argument():
     takes and requires, each JSON type, an `enum`, `minItems`, an object's
     fields, a typed `items`' elements — and the constructs, left alone
     though `$defs` holds `Construct`, as the assembled `edit` schema's does."""
-    plugin.validate_call_schema(CALL, "t")
+    plugin.validate_call_schema(CALL, "edit")                     # whose `constructs` alone are left so
     plugin.check_call(CALL, "t", {"names": ["x"], "at": {"row": 1.5, "tag": "a", "line": 3},
                                   "constructs": [5, "not a construct"], "flag": True})
 
@@ -1311,7 +1312,7 @@ def test_what_the_tools_advertise_is_unchanged_by_nfkc():
         elif isinstance(value, (list, tuple)):
             for item in value:
                 yield from strings(item)
-    tools = mcp.tools(Forest_Under_Test(kinds=std_forest.KINDS), STD_LOADED)
+    tools = mcp.framework_tools(Forest_Under_Test(kinds=std_forest.KINDS), STD_LOADED)
     assert [s for tool in tools for s in strings([tool.name, tool.description, tool.input_schema])
             if unicodedata.normalize("NFKC", s) != s] == []
 
@@ -1326,7 +1327,7 @@ def test_a_definition_a_text_names_carries_its_name_in_its_description():
     import std_forest
     from test_descriptions import descriptions
     from test_session_theory import Forest_Under_Test
-    tools = mcp.tools(Forest_Under_Test(kinds=std_forest.KINDS), STD_LOADED)
+    tools = mcp.framework_tools(Forest_Under_Test(kinds=std_forest.KINDS), STD_LOADED)
     skill_texts = [path.read_text(encoding="utf-8") for directory in STD_LOADED.guidance.skills.values()
                    for path in sorted(directory.rglob("*")) if path.is_file()]
     texts = [*(tool.description for tool in tools), *(d for tool in tools for d in descriptions(tool.input_schema)),
@@ -1747,3 +1748,37 @@ def test_json_null_is_an_arm_of_an_any_of_and_nothing_else():
     with pytest.raises(TAT_InternalError, match="not of one JSON type of the tool schema grammar"):
         plugin.validate_call_schema({"type": "object", "properties": {"v": {"type": "null"}}, "required": [],
                                      "additionalProperties": False}, "t")
+
+
+def test_plugin_tools_are_selected_per_load_and_checked_by_mcp_name(monkeypatch):
+    monkeypatch.setattr(M, "FRAMEWORK_NODE_CLASSES", [Sec])
+    schema = {"type": "object", "properties": {}, "additionalProperties": False}
+
+    @plugin.TAT_tool(name="one", description="One", schema=schema, when=lambda c: c.write_experience)
+    @plugin.TAT_tool(name="two.test-1", description="Two", schema=schema)
+    async def body(call):
+        return "done"
+
+    assert not plugin.load([]).tools
+    assert [t.name for t in plugin.load([__name__]).tools] == ["two.test-1", "one"]
+    off = plugin.Configuration(write_experience=False)
+    assert [t.name for t in plugin.load([__name__], off).tools] == ["two.test-1"]
+    plugin.TAT_tool(name="one", description="Again", schema=schema)(body)
+    with pytest.raises(CannotLoadPlugin, match="one"):
+        plugin.load([__name__])
+    assert len(plugin.load([__name__], off).tools) == 2
+    for name in ["not valid", *plugin.FRAMEWORK_TOOL_NAMES]:
+        plugin.TAT_tool(name=name, description="Bad", schema=schema)(body)
+        with pytest.raises(CannotLoadPlugin, match=name):
+            plugin.load([__name__], off)
+        plugin.tools.pop()
+
+
+def test_only_edits_constructs_are_left_to_edit():
+    def schema(argument):
+        return {"type": "object", "properties": {argument: {"type": "array", "items": {"$ref": "#/$defs/Construct"}}},
+                "additionalProperties": False}
+    plugin.validate_call_schema(schema("constructs"), "edit")
+    for tool, argument in [("lookup", "constructs"), ("edit", "entries")]:
+        with pytest.raises(TAT_InternalError, match=rf"{tool}\.{argument}\[\]: not of one JSON type"):
+            plugin.validate_call_schema(schema(argument), tool)

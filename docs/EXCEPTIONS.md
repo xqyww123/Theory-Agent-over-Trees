@@ -174,13 +174,20 @@ A bracketed tag marks who raises the class; an untagged class is for node
 class authors.
 
 ```
-TAT_Error                     two framework-written fields: raw_ast_path (§5), opr (§4)
+TAT_Error                     framework-written fields: raw_ast_path (§5), opr (§4), and
+│                             the trailer of the evaluation a plugin's tool ran before
+│                             its function refused (CONSTRUCT_INTERACTION §5)
 ├─ ResolutionError            an id failed to designate exactly one node
 │  ├─ NodeNotFound            id, near_matches — the closest existing ids,
 │  │                          a guess list                        [framework]
 │  └─ AmbiguousId             id, candidates — every node the id matches,
 │                             each in its shortest unambiguous form
 │                             (MCP_SPECIFICATION §2.1)            [framework]
+├─ LocationOutsideTheory      the location a plugin's tool is to read at is
+│                             in no theory (TOOL_SCHEMAS §2)      [framework]
+├─ LocationNotEvaluated       the state at that location does not exist,
+│                             and the call did not ask for an evaluation
+│                             (TOOL_SCHEMAS §2)                   [framework]
 ├─ RawASTError                a submitted RawAST, or a tool call's own
 │  │                          arguments, is malformed.  The group carries
 │  │                          of_tool, written after the raise only when
@@ -335,9 +342,9 @@ TAT_StartupError              outside both; TAT cannot run here (§1)
 │                             theory of it begins; the conversation ends
 │                             (§1; MODULE_STRUCTURE §4.1)           [Theory]
 └─ CannotLoadPlugin           package, node_class, reason — a package would
-                              not import, or a node class failed a check
-                              of PLUGIN_SYSTEM §5; node_class is None when
-                              no class is named                   [plugin]
+                              not import, or what it registers failed a
+                              check of PLUGIN_SYSTEM §5; node_class is None
+                              when no class is named              [plugin]
 
 TAT_DisasterError             outside all three; memory and the database
                               have parted, the conversation ends (§1);

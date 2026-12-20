@@ -74,7 +74,10 @@ class Table:
             self._no_transaction_open()
             self.theory_deletes.append(tuple(names))
             self.theories.difference_update(names)
-        for f in (state_delete, state_exists, state_copy, theory_delete):
+        async def plugins_state(conversation, name):
+            self.calls.append(("plugins_state", name))
+            self.values[name] = "the plugins' theories"
+        for f in (state_delete, state_exists, state_copy, theory_delete, plugins_state):
             monkeypatch.setattr(isabelle_driver, f.__name__, f)
         # Wrap the store itself, so every store is watched whoever made it.
         transaction, put, delete_node = (

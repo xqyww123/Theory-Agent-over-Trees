@@ -277,7 +277,8 @@ class _Evaluation(_Category):
     category = "evaluation"
 
     @_event("info")
-    def walk_started(self, *, destination: Any, ignore_error: bool, checks: Any) -> None: ...
+    def walk_started(self, *, destination: Any, beginning_only: bool, ignore_error: bool,
+                     checks: Any) -> None: ...
 
     @_event("info")
     def operation(self, *, node: Any, operation: Literal["own", "beginning", "ending"], ran: bool,

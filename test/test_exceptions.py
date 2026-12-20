@@ -11,7 +11,8 @@ from isabelle_theory_agent.exceptions import (
     AmbiguousId, BadAnswer, BadEdit, BadNodeParent, BadSessionNodeParent, BadTheoryNodeParent,
     ChildrenNotInheritable, ConstructionError,
     ConstructNotSupported, ConstructOwnedByAnother, DuplicateName, DuplicateTheoryShortName,
-    FieldsNotSeen, HoldsNoChildren, IncompatibleFields, InvalidField, InvalidName, MalformedRawAST, MissingField,
+    FieldsNotSeen, HoldsNoChildren, IncompatibleFields, InvalidField, InvalidName, LocationNotEvaluated,
+    LocationOutsideTheory, MalformedRawAST, MissingField,
     MoveBesideItself, MoveIntoOwnSubtree, NodeNotFound, NoQuestionPending, ProtectedNode, RawASTError,
     ReservedSessionName, ReservedTheoryName, ResolutionError, TAT_DisasterError, TAT_Error,
     TAT_InternalError,
@@ -53,6 +54,10 @@ def test_ambiguous_id():
                       candidates=["theory_X.lemma_P", "theory_Y.lemma_P"]),
           "The id `lemma_P` matches more than one node: `theory_X.lemma_P`,"
           " `theory_Y.lemma_P`. Choose the one you meant.")
+
+def test_the_location_of_a_read():
+    check(LocationOutsideTheory(), "The location must be inside a theory.")
+    check(LocationNotEvaluated(), "The location is not evaluated yet.")
 
 def test_malformed_raw_ast():
     check(MalformedRawAST(missing_kind=False),

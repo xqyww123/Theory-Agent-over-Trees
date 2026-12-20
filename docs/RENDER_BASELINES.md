@@ -45,6 +45,14 @@ renders:
 The id `lemma_P` matches more than one node: `theory_X.lemma_P`, `theory_Y.lemma_P`. Choose the one you meant.
 ```
 
+`LocationOutsideTheory`, then `LocationNotEvaluated`, of a tool that
+reads at a location (TOOL_SCHEMAS.md §2):
+
+```
+The location must be inside a theory.
+The location is not evaluated yet.
+```
+
 `MalformedRawAST`, its two cases:
 
 ```
@@ -468,6 +476,8 @@ Evaluation stopped at definition_f.
 
 When the stop is the order constraint's, its sentence (§3) follows on
 the line after the stop line — after an edit's `Done` line just the same.
+The stop line, with that sentence, is also the whole answer of a plugin's
+tool whose evaluation left no state at its location (TOOL_SCHEMAS.md §4).
 
 A successful `construct` or `cancel_construct` opens instead with each job
 class's `starting_notice` or `cancelling_notice`, one per class, composed from its title

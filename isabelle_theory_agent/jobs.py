@@ -43,7 +43,7 @@ class Agent:
     (LOGGING.md §3's `agent` field) and `main` whether it is the main
     conversation.  `seen` is the record of what this agent's context
     holds (PRINT.md §4); `Conversation.forget` removes a key from every
-    agent's, and a compaction clears this one's.
+    agent's, and a compaction clears this one's and its per-tool state.
     `mailbox` holds the messages posted to it and not yet delivered
     (§3.4); a change to it wakes the agent.  `working_calls` counts its TAT
     tool calls whose bodies are running: the tool boundary holds
@@ -54,6 +54,7 @@ class Agent:
         self.identity = identity
         self.main = main
         self.seen: set[Key] = set()
+        self.tool_state: dict[str, dict[str, Any]] = {}
         self.mailbox: list[Message] = []
         self.working_calls = 0
         self._woken = asyncio.Event()

@@ -610,10 +610,13 @@ def test_a_compaction_boundary_clears_the_compacting_agents_set_at_its_next_anno
             main, sub = server.agents["main"], server.agents[CC_SUBAGENT]
             main.seen.add((1, None))
             sub.seen.add((2, "beginning"))
+            sub.tool_state["query"] = {"last": "x"}
+            main.tool_state["query"] = {"last": "y"}
             first = compact_boundary()
             append(file, first)
             await announce(url, "toolu_s2", transcript_path, CC_SUBAGENT)
             assert sub.seen == set() and main.seen == {(1, None)}
+            assert sub.tool_state == {"query": {}} and main.tool_state == {"query": {"last": "y"}}
             assert compactions() == [(CC_SUBAGENT, {"learned_from": "compact_boundary", "seen_cleared": 1,
                                                     "uuid": uuid_of(first)})]
             sub.seen.add((3, None))

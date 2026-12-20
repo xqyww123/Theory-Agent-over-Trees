@@ -990,7 +990,8 @@ consumes it; at each tool call `agent_of_call(context)` names the
 calling `Agent`.
 
 A **compaction event** is TAT learning that an agent's context was
-replaced; it clears that agent's seen set (§6), and nothing more: TAT
+replaced; it clears that agent's seen set (§6) and what the plugins'
+tools keep for it (PLUGIN_SYSTEM §1), and nothing more: TAT
 pushes no briefing, the agent reads one itself with `recall` and no id
 (PRINT.md §5, RECALL.md), told to by the framework's own guidance
 (PLUGIN_SYSTEM §1) after a compaction. Every compaction is detected, but for one exception below,

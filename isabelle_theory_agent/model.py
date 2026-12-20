@@ -202,11 +202,16 @@ class Evaluation:
     the states it releases, deleted in one round trip at each flush — an
     evaluating walk's at each tree's end and when it ends
     (`Forest._handle_tree`, `Forest._run`), an edit's after its commit.
-    `destination` is the node an evaluating walk runs up to and including;
-    an edit's invalidation has none."""
+    `destination` is the last node to run, its beginning alone with
+    `beginning_only`; given as a location, the node before the location, or
+    the beginning it directly follows.  An edit's invalidation has none."""
 
-    def __init__(self, destination: Node | None, ignore_error: bool, starter: Agent | None = None,
+    def __init__(self, destination: Node | Location | None, ignore_error: bool, starter: Agent | None = None,
                  checks: str = "no"):
+        self.beginning_only = isinstance(destination, Location) and destination.index == 0
+        if isinstance(destination, Location):
+            destination = destination.parent if self.beginning_only else \
+                destination.parent.sub_nodes[destination.index - 1]
         self.destination = destination
         self.ignore_error = ignore_error
         self.starter = starter               # the caller: the starter of the jobs the walk starts; None starts none
@@ -220,6 +225,12 @@ class Evaluation:
         self.dropped: list[int] = []         # the evaluation jobs dropped, their ids sent as cancel(ids) at flush
         self._released: set[str] = set()
         self.releases = 0                    # the slots deleted over every flush: `walk_ended`'s `slots_released`
+
+    def ends_under(self, node: Node) -> bool:
+        """Whether the walk's end lies under `node`: its destination, or the
+        place after `node`'s own beginning."""
+        return self.destination is not None and (
+            self.destination._is_under(node) or self.beginning_only and self.destination is node)
 
     def release(self, slot: Isar_State_Slot) -> None:
         self._released.add(slot.name)
@@ -1725,7 +1736,7 @@ class StdBlock(NonLeaf_Node):
         if isinstance(self.evaluation_status_beginning, CannotEvaluate):   # the children have no context
             for child in self.sub_nodes:
                 child._invalidate(ev)
-            if ev.destination is not None and ev.destination._is_under(self):
+            if ev.ends_under(self):
                 # the tree's walk ends here: a stop to this call alone (ARCHITECTURE §3.3)
                 return EvaluationResult(None if ev.ignore_error else self, None)
             # The input stands as the result; a standing copy is left alone.
@@ -1735,6 +1746,8 @@ class StdBlock(NonLeaf_Node):
                 self._set_ending(ev, READY_CLEAN, None)
             return await self._reached(ev)
 
+        if ev.beginning_only and ev.destination is self:
+            return EvaluationResult(None, None)
         r = await self._evaluate_children(ev, mode)
         if r.mode is None:                        # the destination or a stop lies under: nothing more runs
             return r
@@ -2354,7 +2367,7 @@ class Forest(Unchained_Node):
         destination = ev.destination
         assert destination is not None, "an evaluating walk has a destination"
         log = self.conversation.log.evaluation
-        log.walk_started(destination=self.full_id(destination),
+        log.walk_started(destination=self.full_id(destination), beginning_only=ev.beginning_only,
                          ignore_error=ev.ignore_error, checks=ev.checks)
         started = time.monotonic()
         try:
@@ -2509,10 +2522,14 @@ class Forest(Unchained_Node):
         destination = ev.destination
         assert destination is not None                    # an evaluating walk has one (`_run`)
         stop = (await tree._evaluate(ev, Evaluating())).stopped_at
-        after = destination if stop is None or destination._is_under(stop) else stop
+        after = destination if stop is None or ev.ends_under(stop) else stop
         if self._tree_of(after) is tree:
-            assert after.parent is not None               # a node of a tree
-            self._invalidate_from(Location(after.parent, after.index_of() + 1), ev)
+            if ev.beginning_only and after is destination:
+                assert isinstance(after, NonLeaf_Node)
+                self._invalidate_from(Location(after, 0), ev)
+            else:
+                assert after.parent is not None           # a node of a tree
+                self._invalidate_from(Location(after.parent, after.index_of() + 1), ev)
         return stop
 
     async def _handle_tree(self, ev: Evaluation, tree: Theory) -> Node | None:

@@ -5,44 +5,136 @@ builds what the server advertises and runs for one conversation.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Generator
+import json
+import unicodedata
+from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
-from pathlib import Path
 from typing import Any
 
 import jsoncomment
 
-from . import edit
+from . import edit, isabelle_driver
 from .exceptions import (
     ConstructNotSupported, ConstructOwnedByAnother, FieldsNotSeen, HoldsNoChildren, MoveBesideItself,
-    NoQuestionPending, ProtectedNode, TAT_Error, TAT_InternalError, series)
+    LocationNotEvaluated, LocationOutsideTheory, NoQuestionPending, ProtectedNode, TAT_Error, TAT_InternalError, series)
 from .jobs import RUNNING, Agent, Construction_Job, Job_Class, Standing, by_title, standing, state_lines
-from .mcp_server import Body, Tool, Trailer, With_Trailer
+from .mcp_server import TOOL_TIMEOUT_SECONDS, Body, TAT_Server, Tool, Trailer, With_Trailer
 from .model import (
-    BRIEFING, FIELDS, Evaluation, Forest, JSON_Schema, Node, NonLeaf_Node, RECALL, Relative_Focus, Theory)
-from .plugin import Loaded, agent_arguments, check_call, validate_call_schema
+    BRIEFING, FIELDS, Evaluation, Forest, Isar_State_Slot, JSON_Schema, Location, Node, NonLeaf_Node,
+    RECALL, Relative_Focus, Session, Theory)
+from .plugin import (
+    TOOLS_DIRECTORY, CannotLoadPlugin, Loaded, Plugin_Tool, Tool_Call, agent_arguments, check_call,
+    validate_call_schema)
 
 # `check_construct`'s clamps on `wait_seconds` (CONSTRUCT_INTERACTION §5, §8): at
 # least 3 seconds, and a minute under the clients' twelve-hour tool limit
 WAIT_AT_LEAST = 3
-WAIT_AT_MOST = 12 * 3600 - 60
+WAIT_AT_MOST = TOOL_TIMEOUT_SECONDS - 60
 NO_JOB = "No job is running."     # `check_construct`'s one-line body when nothing stands (CONSTRUCT_INTERACTION §5)
 EDIT_DESCRIPTION = ("Edit Isabelle theory constructs. In every field written in English, surround every Isabelle/HOL"
                     " term with ‹ ›, e.g. ‹x ∈ A›. The rest of such a field is LaTeX: % and $ are LaTeX special characters.")
 
-_TOOLS = Path(__file__).parent / "tools"
 
 
 def _schema(tool: str) -> JSON_Schema:
-    return jsoncomment.JsonComment().loads((_TOOLS / f"{tool}.jsonc").read_text())
+    return jsoncomment.JsonComment().loads((TOOLS_DIRECTORY / f"{tool}.jsonc").read_text())
 
 
 # `edit`'s adding actions as the Location they name (TOOL_SCHEMAS.md §1, §2)
 _ACTION_POSITION = {"append": "into", "insert_before": "before", "insert_after": "after"}
 
 
-def tools(forest: Forest, loaded: Loaded,
-          shown: Callable[[JSON_Schema], JSON_Schema] = lambda schema: schema) -> list[Tool]:
+async def tools(forest: Forest, loaded: Loaded, client: type[TAT_Server]) -> list[Tool]:
+    """The complete list for a conversation, each schema built once."""
+    result = framework_tools(forest, loaded, client.advertised_schema)
+    if not loaded.tools:
+        return result
+    conversation = forest.conversation
+    slot = Isar_State_Slot.assign(conversation)
+    await isabelle_driver.plugins_state(conversation, slot.name)
+    for tool in loaded.tools:
+        schema = tool.schema
+        if callable(schema):
+            schema = await schema(conversation, slot, conversation.configuration)
+        result.append(_plugin_tool(forest, tool, schema, slot, client.result_bound))
+    return result
+
+
+def _plugin_tool(forest: Forest, tool: Plugin_Tool, schema: JSON_Schema,
+                 plugins: Isar_State_Slot, bound: int) -> Tool:
+    conversation = forest.conversation
+    if tool.location is not None:
+        location = _schema("move")["properties"]["location"]
+        location["description"] = tool.location
+        location["properties"]["evaluate"] = {
+            "type": "boolean", "description": "Whether to evaluate up to the location if it is not evaluated yet"}
+        location["required"].append("evaluate")
+        schema = {**schema, "properties": {**schema["properties"], "location": location},
+                  "required": [*schema.get("required", []), "location"]}
+
+    async def run(agent: Agent, arguments: dict[str, Any]) -> str | With_Trailer:
+        marked: list[str] = []            # by this call; the agent's once it answers
+
+        def key(item: str) -> tuple[int, str]:
+            return Forest.ROOT_IDENTITY, f"{tool.name}: {item}"
+
+        async def invoke(slot: Isar_State_Slot) -> str:
+            return await tool.body(Tool_Call(
+                arguments, conversation, slot, lambda item: item in marked or key(item) in agent.seen,
+                marked.append, agent.tool_state.setdefault(tool.name, {}), conversation.configuration, bound))
+
+        result = await (invoke(plugins) if tool.location is None else
+                        _read(forest, agent, arguments.pop("location"), invoke))
+        for item in marked:
+            conversation.remember(agent, key(item))
+        return result
+
+    try:
+        result = _tool(tool.name, tool.description, schema, run, read_only=False)
+    except TAT_InternalError as e:                # the schema's, which of a tool of TAT's own is a bug
+        raise CannotLoadPlugin(tool.body.__module__, None, str(e)) from e
+    if not unicodedata.is_normalized("NFKC", json.dumps([tool.description, schema], ensure_ascii=False)):
+        raise CannotLoadPlugin(tool.body.__module__, None, f"tool {tool.name!r} is not in NFKC")
+    return result
+
+
+async def _read(forest: Forest, agent: Agent, location: dict[str, Any],
+                invoke: Callable[[Isar_State_Slot], Awaitable[str]]) -> str | With_Trailer:
+    """Copy a state under the lock. Only a normal return or a refusal
+    leaves the conversation live for another round trip."""
+    trailer = None
+    async with forest.lock:
+        position, anchor = location["position"], location["node_id"]
+        if position != "into" and anchor == forest.id_of(forest):
+            raise LocationOutsideTheory()
+        parent, index = _location(forest, position, anchor)
+        if parent is forest or isinstance(parent, Session):
+            raise LocationOutsideTheory()
+        source = parent._source_before(index)
+        if source is None:
+            if not location["evaluate"]:
+                raise LocationNotEvaluated()
+            ev = await _evaluate(forest, Location(parent, index), agent)
+            trailer = _evaluation_trailer(forest, agent, ev)
+            source = parent._source_before(index)
+            if source is None:
+                assert ev.stopped_at is not None
+                return With_Trailer(_opening(forest, _stop_line(forest, ev.stopped_at), ev.stopped_at), trailer)
+        slot = Isar_State_Slot.assign(forest.conversation)
+        await source.copy_to(slot)
+    try:
+        text = await invoke(slot)
+    except TAT_Error as error:
+        await slot.delete()
+        if trailer is not None:
+            error._set_trailer(trailer)
+        raise
+    await slot.delete()
+    return With_Trailer(text, trailer) if trailer is not None else text
+
+
+def framework_tools(forest: Forest, loaded: Loaded,
+                    shown: Callable[[JSON_Schema], JSON_Schema] = lambda schema: schema) -> list[Tool]:
     """`edit`, `move` and `delete` (TOOL_SCHEMAS.md): each holds the
     forest's lock across the change, the evaluation the call asks for and
     the quickview, names the refused operation on a `TAT_Error` the change
@@ -99,7 +191,7 @@ def tools(forest: Forest, loaded: Loaded,
                             starter=agent, checks=arguments.get("checks", "quick"))
             await forest._run(ev)
             line = f"Evaluation reached {forest.id_of(node)}." if ev.stopped_at is None \
-                else f"Evaluation stopped at {forest.id_of(ev.stopped_at)}."
+                else _stop_line(forest, ev.stopped_at)
             return _answer(forest, agent, line, ev, [node], 0)
 
     async def run_delete(agent: Agent, arguments: dict[str, Any]) -> str | With_Trailer:
@@ -389,7 +481,7 @@ def _location(forest: Forest, position: str, anchor_id: str,
     return parent, index + (1 if position == "after" else 0)
 
 
-async def _evaluate(forest: Forest, destination: Node, agent: Agent) -> Evaluation:
+async def _evaluate(forest: Forest, destination: Node | Location, agent: Agent) -> Evaluation:
     """`evaluate` true (MCP_SPECIFICATION §3.2): run up to the change's
     natural destination under the lock the call holds, `ignore_error`
     unset, the checks `quick` (MODULE_STRUCTURE §4.2 step 4); the walk,
@@ -410,6 +502,14 @@ def _done(forest: Forest, agent: Agent, what: str, ev: Evaluation | None, nodes:
     return _answer(forest, agent, line + ".", ev, nodes, depth)
 
 
+def _stop_line(forest: Forest, stop: Node) -> str:
+    return f"Evaluation stopped at {forest.id_of(stop)}."
+
+
+def _opening(forest: Forest, line: str, stop: Node | None) -> str:
+    return "\n".join([line, *_order_constraint_sentence(forest, stop)])
+
+
 def _answer(forest: Forest, agent: Agent, line: str, ev: Evaluation | None, focuses: list[Node],
             depth: int) -> str | With_Trailer:
     """A successful call's result over the quickview (TOOL_SCHEMAS.md §4,
@@ -419,6 +519,6 @@ def _answer(forest: Forest, agent: Agent, line: str, ev: Evaluation | None, focu
     (CONSTRUCT_INTERACTION §5)."""
     assert forest.lock.locked(), "a call's answer is rendered under the forest lock"
     stop = ev.stopped_at if ev is not None else None
-    text = "\n".join([line, *_order_constraint_sentence(forest, stop),
+    text = "\n".join([_opening(forest, line, stop),
                       forest.render(forest, Relative_Focus(frozenset(focuses), depth), agent)])
     return text if ev is None else With_Trailer(text, _evaluation_trailer(forest, agent, ev))

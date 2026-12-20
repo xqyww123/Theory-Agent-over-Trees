@@ -22,7 +22,10 @@ from __future__ import annotations
 import re
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
-from typing import Literal, get_args
+from typing import TYPE_CHECKING, Literal, get_args
+
+if TYPE_CHECKING:
+    from .mcp_server import Trailer
 
 
 class TAT_Error(Exception, ABC):
@@ -48,6 +51,14 @@ class TAT_Error(Exception, ABC):
             raise TypeError(
                 f"abstract class {type(self).__name__} cannot be raised")
         super().__init__()
+
+    _trailer: Trailer | None = None
+
+    def _set_trailer(self, trailer: Trailer) -> None:
+        """A reading tool evaluated before its body refused the call."""
+        if self._trailer is not None:
+            raise TAT_InternalError("two evaluation trailers")
+        self._trailer = trailer
 
     def _set_operation(self, opr: str, target: str) -> None:
         """Framework-only, at the tool entry.  `opr` is one of the
@@ -155,6 +166,16 @@ def compose_refusal(kind: str, ancestor_id: str, remedy: str) -> str:
 
 class ResolutionError(TAT_Error, ABC):
     """Remediation direction: fix the id you gave (EXCEPTIONS.md §2)."""
+
+
+class LocationOutsideTheory(TAT_Error):
+    def _cause(self) -> str:
+        return "The location must be inside a theory."
+
+
+class LocationNotEvaluated(TAT_Error):
+    def _cause(self) -> str:
+        return "The location is not evaluated yet."
 
 
 class NodeNotFound(ResolutionError):

@@ -120,6 +120,22 @@ theory under a session, every other node inside a theory
 is `Sessions` (`ProtectedNode`); and the moved node's id component is
 free among its new siblings (`DuplicateName`).
 
+**A plugin's tool that reads at a location** (PLUGIN_SYSTEM §1) takes the
+same `location`, its description the tool's own, with one more required
+property:
+
+```jsonc
+"evaluate": { "type": "boolean", "description": "Whether to evaluate up to the location if it is not evaluated yet" }
+```
+
+The tool reads the state a node placed there would run on. Beyond the
+schema, TAT checks: `into`'s node can hold children (`HoldsNoChildren`);
+the location is inside a theory (`LocationOutsideTheory`); and, with
+`evaluate` false, the state there exists (`LocationNotEvaluated`). With
+`evaluate` true the evaluation runs up to the location and no further:
+the node that stands there is not evaluated, and at a nesting node's first
+place the nesting node's beginning alone is.
+
 ## 3. `delete` *(decided 2026-09-04)*
 
 Tool description: `Delete an Isabelle theory construct`.
@@ -181,6 +197,13 @@ constraint's, RENDER_BASELINES §3's sentence follows on the next line,
 as it does after an edit's `Done` line; then the quickview, the
 destination at depth 0 (PRINT.md §5).
 
+A **plugin's tool** answers with the text its function returned, with no
+line of TAT's before it and no quickview. When the evaluation a call
+asked for leaves no state at the location, the tool does not run, and the
+answer is `evaluate_to`'s stop line, with the order constraint's sentence
+where it applies. A failed node directly before the location does leave
+one, the state it ran on, and the tool reads that.
+
 A **failed** `edit`, `move` or `delete` — the tools that change the forest
 (the glossary's broad **edit**, ARCHITECTURE §1) — opens with one line
 naming the refused operation and its target, echoed from the call — the
@@ -193,10 +216,11 @@ names: `append`, `insert_before`, `insert_after`, `amend`, `move`,
 `delete`.
 
 Any other tool's failure — `recall`, `evaluate_to`, `construct`,
-`cancel_construct`, `check_construct`, `answer` — renders the cause
-alone: it asked for nothing to be made or
+`cancel_construct`, `check_construct`, `answer`, a plugin's tool —
+renders the cause alone: it asked for nothing to be made or
 unmade, and a first line would only repeat the tool the agent just
-called.
+called. A plugin's tool that answers several questions in one call may
+give the cause of one question's failure where its answer would stand.
 
 ## 5. `evaluate_to` and the construct tools *(decided 2026-09-30 and 2026-10-01, CONSTRUCT_INTERACTION §5)*
 

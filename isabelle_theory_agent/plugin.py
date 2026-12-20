@@ -27,7 +27,7 @@ import os
 import re
 import sys
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import UnionType
@@ -38,6 +38,7 @@ from typing import (
 import jsoncomment
 import jsonschema
 import yaml
+from mcp.shared.tool_name_validation import validate_tool_name
 
 from . import model
 from .configuration import Configuration
@@ -75,7 +76,8 @@ CONSTRUCT = "Construct"                        # the union's reserved `$defs` na
 GIVEN_LATER = "GivenLater"                     # `children` given in later calls (MCP_SPECIFICATION §3.1)
 GIVEN_LATER_ARM = {"type": "string", "enum": [GIVEN_LATER]}   # its arm beside a class's `children` array
 _REF = re.compile(r"^#/\$defs/([^/]+)$")
-_EDIT_SCHEMA = Path(__file__).parent / "tools" / "edit.jsonc"
+TOOLS_DIRECTORY = Path(__file__).parent / "tools"
+FRAMEWORK_TOOL_NAMES = frozenset(path.stem for path in TOOLS_DIRECTORY.glob("*.jsonc"))   # one schema file a tool
 
 
 _N = TypeVar("_N", bound=Node)
@@ -124,12 +126,58 @@ def TAT_compile_hook(hook: Compile_Hook) -> Compile_Hook:
 
 # What the module-level calls below register (PLUGIN_SYSTEM §1), each
 # entry with the module that registered it; like `registry`, an entry is
-# kept while that module is in `sys.modules`.  A guidance entry ends with
+# kept while that module is in `sys.modules`.  A conditional entry ends with
 # its `when`, None for always (`load`).
 When = Callable[[Configuration], bool]
 imports: list[tuple[str, str]] = []                 # the theories the forest's theories import besides the agent's
 instructions: list[tuple[str, str, When | None]] = []        # texts every agent has in its context
 skills: list[tuple[str, str, Path, When | None]] = []        # a skill's name and directory
+
+
+@dataclass(frozen=True)
+class Tool_Call:
+    """One plugin call. The framework resolves and removes `location`.
+
+    `mark_seen` marks an item this call's answer shows: `seen` at once
+    within the call, and in the agent's later calls once the answer is
+    returned, until the client gives up on the call or the agent's context
+    is compacted.  `agent_state` keeps what holds whether or not the answer
+    arrives; what holds only if the agent read it is `seen`'s to say."""
+    arguments: dict[str, Any]
+    conversation: model.Conversation
+    slot: model.Isar_State_Slot
+    seen: Callable[[str], bool]
+    mark_seen: Callable[[str], None]
+    agent_state: dict[str, Any]
+    configuration: Configuration
+    result_bound: int                  # UTF-8 bytes
+
+
+Tool_Body: TypeAlias = Callable[[Tool_Call], Awaitable[str]]
+Tool_Schema: TypeAlias = JSON_Schema | Callable[[model.Conversation, model.Isar_State_Slot, Configuration],
+                                               Awaitable[JSON_Schema]]
+
+
+@dataclass(frozen=True)
+class Plugin_Tool:
+    name: str
+    description: str
+    schema: Tool_Schema
+    location: str | None
+    body: Tool_Body
+
+
+tools: list[tuple[str, Plugin_Tool, When | None]] = []
+
+
+def TAT_tool(*, name: str, description: str, schema: Tool_Schema, location: str | None = None,
+             when: When | None = None) -> Callable[[Tool_Body], Tool_Body]:
+    """Register an async tool. `location` describes a required reading position."""
+    def register(body: Tool_Body) -> Tool_Body:
+        tools.append((body.__module__, Plugin_Tool(name, description, schema, location, body), when))
+        return body
+    return register
+
 
 # The framework's modules that register its own guidance, selected for
 # every conversation (PLUGIN_SYSTEM §1); none before its first text.
@@ -236,6 +284,7 @@ class Loaded:
     evaluation_job_classes: tuple[type[Evaluation_Job], ...] = ()
     imports: tuple[str, ...] = ()             # the theories the listed packages declare (PLUGIN_SYSTEM §1)
     guidance: Guidance = Guidance()           # the framework's own, then the listed packages'
+    tools: tuple[Plugin_Tool, ...] = ()
 
 
 def load(python_packages: list[str], configuration: Configuration = Configuration()) -> Loaded:
@@ -243,7 +292,7 @@ def load(python_packages: list[str], configuration: Configuration = Configuratio
     load did, import every package — importing registers, and a package
     the process holds already registers nothing again — then select this
     conversation's classes and guidance: the framework's, and those
-    defined in a listed package or a module under it, a text or a skill
+    defined in a listed package or a module under it, a tool, text or skill
     only when its `when`, given, holds of `configuration` — asked here at
     every load, since the registries outlive a conversation; each theory
     and each text once, at its first registration."""
@@ -253,9 +302,12 @@ def load(python_packages: list[str], configuration: Configuration = Configuratio
         del registry[cls]
     for hook in [h for h in compile_hooks if h.__module__ not in sys.modules]:
         del compile_hooks[hook]
-    imports[:] = [r for r in imports if r[0] in sys.modules]
-    instructions[:] = [r for r in instructions if r[0] in sys.modules]
-    skills[:] = [r for r in skills if r[0] in sys.modules]
+    def retain(entries: list[_R]) -> None:
+        entries[:] = [r for r in entries if r[0] in sys.modules]
+    retain(imports)
+    retain(instructions)
+    retain(skills)
+    retain(tools)
     for cls in model.FRAMEWORK_NODE_CLASSES:
         if cls not in registry:
             TAT_node(cls)
@@ -274,9 +326,18 @@ def load(python_packages: list[str], configuration: Configuration = Configuratio
         """The entries of the modules of each selection in turn."""
         return [r for packages in selections for r in registrations if _module_in(r[0], packages)]
     def offered(registrations: list[_R], *selections: list[str]) -> list[_R]:
-        """The guidance entries selected whose `when`, the entry's last, is
+        """The entries selected whose `when`, the entry's last, is
         None or holds of the configuration."""
         return [r for r in selected(registrations, *selections) if r[-1] is None or r[-1](configuration)]
+    chosen: dict[str, Plugin_Tool] = {}
+    for module, tool, _ in offered(tools, python_packages):
+        if not validate_tool_name(tool.name).is_valid:
+            raise CannotLoadPlugin(module, None, f"invalid MCP tool name {tool.name!r}")
+        if tool.name in FRAMEWORK_TOOL_NAMES:
+            raise CannotLoadPlugin(module, None, f"tool {tool.name!r} already defined by TAT")
+        if tool.name in chosen:
+            raise CannotLoadPlugin(module, None, f"tool {tool.name!r} registered twice")
+        chosen[tool.name] = tool
     framework = list(FRAMEWORK_GUIDANCE_MODULES)
     return Loaded({kind: cls for cls in classes for kind in registry[cls]}, edit_schema(classes),
                   tuple(h for h in compile_hooks if _defined_in(h, python_packages)),
@@ -284,7 +345,8 @@ def load(python_packages: list[str], configuration: Configuration = Configuratio
                   _job_classes(classes, lambda cls: cls.evaluation_job_class),
                   tuple(dict.fromkeys(theory for _, theory in selected(imports, python_packages))),
                   Guidance(tuple(dict.fromkeys(text for _, text, _ in offered(instructions, framework, python_packages))),
-                           {name: directory for _, name, directory, _ in offered(skills, framework, python_packages)}))
+                           {name: directory for _, name, directory, _ in offered(skills, framework, python_packages)}),
+                  tuple(chosen.values()))
 
 
 def _job_classes(classes: list[type[Node]], named_by: Callable[[type[Node]], Any]) -> tuple[Any, ...]:
@@ -314,7 +376,7 @@ AUTO_CONSTRUCT_PROPERTY: JSON_Schema = {
 def edit_schema(classes: list[type[Node]]) -> JSON_Schema:
     """The `edit` tool's schema with its `$defs` filled in from `classes`
     (PLUGIN_SYSTEM §4), checked whole."""
-    schema = jsoncomment.JsonComment().loads(_EDIT_SCHEMA.read_text())
+    schema = jsoncomment.JsonComment().loads((TOOLS_DIRECTORY / "edit.jsonc").read_text())
     schema["$defs"] = assemble(classes)
     if any(cls.construction_job_class is not None for cls in classes):
         schema["properties"]["auto_construct"] = AUTO_CONSTRUCT_PROPERTY
@@ -1316,7 +1378,9 @@ def _one_of(values: Iterable[Any]) -> str:
 # argument schema grammar above, so that every rendering stays within
 # RENDER_BASELINES §2's vocabulary; `validate_call_schema` refuses a schema
 # saying anything more.
-_CONSTRUCTS = {"$ref": f"#/$defs/{CONSTRUCT}"}   # `items` the check leaves to `edit.py`
+# `items` the check leaves to `edit.py`, and the one argument that has it
+_CONSTRUCTS = {"$ref": f"#/$defs/{CONSTRUCT}"}
+_CONSTRUCTS_ARGUMENT = "edit.constructs"
 
 
 def validate_call_schema(schema: JSON_Schema, where: str) -> None:
@@ -1343,7 +1407,7 @@ def _validate_schema(schema: Any, where: str, top: bool) -> None:
     json_type = _validate_node(schema, top, "tool schema", refuse)
     if top and json_type != "object":
         raise refuse("a tool takes an object of arguments")
-    if json_type == "array" and schema.get("items") != _CONSTRUCTS:
+    if json_type == "array" and not (where == _CONSTRUCTS_ARGUMENT and schema.get("items") == _CONSTRUCTS):
         _validate_schema(schema.get("items"), where + "[]", top=False)
     if json_type == "object":
         for field, property in schema["properties"].items():

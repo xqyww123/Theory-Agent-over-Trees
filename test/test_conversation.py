@@ -852,3 +852,30 @@ async def test_a_fresh_conversation_forgets_the_previous_ones_state(conversation
         assert await isabelle_driver.state_exists(renewed.forest.conversation, name) is False
     await fresh.begin_fails("theory TAT_Test_B imports TAT_Test_A begin",
                             expect=not_found("TAT_TEST.TAT_Test_A"))
+
+
+async def test_a_schema_and_a_tool_read_the_plugins_state_after_reset(conversation, harness, monkeypatch):
+    from isabelle_theory_agent import plugin
+    monkeypatch.setattr(plugin, "tools", [])
+    monkeypatch.setattr(harness, "packages", [*harness.packages, __name__])
+    slots = []
+
+    async def schema(conv, slot, configuration):
+        assert not await Probes(conv).is_toplevel(slot)
+        slots.append(slot.name)
+        return {"type": "object", "properties": {}, "additionalProperties": False}
+
+    @plugin.TAT_tool(name="probe", description="Probe", schema=schema)
+    async def probe(call):
+        assert call.slot.name == slots[-1]
+        assert not await Probes(call.conversation).is_toplevel(call.slot)
+        return "ok"
+
+    for i in range(2):
+        conversation = await conversation.restart()
+        async with conversation.client() as client:
+            assert text_of(await client.call_tool("probe", {})) == "ok"
+        assert len(slots) == i + 1
+    conv = conversation.forest.conversation
+    assert not await isabelle_driver.state_exists(conv, slots[0])
+    assert await isabelle_driver.state_exists(conv, slots[1])

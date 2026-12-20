@@ -65,6 +65,20 @@ CLAUDE_CODE_RESULT_MAX_UNITS = 128_000
 CLAUDE_CODE_ERROR_MAX_UNITS = 11_024
 # the `output_token_limit` TAT sets for each of its tools on Codex, in estimated tokens (CLIENT_HOOKS.md §3)
 CODEX_OUTPUT_TOKEN_LIMIT = 32_000
+TOOL_TIMEOUT_SECONDS = 12 * 3600
+CODEX_RESULT_BUDGET = -(-6 * CODEX_OUTPUT_TOKEN_LIMIT // 5)
+RESULT_RESERVE = 4096             # bytes for messages and the evaluation trailer
+
+
+def _estimated_tokens(text: str) -> int:
+    """The text's estimated tokens as Codex counts them: a quarter of its
+    UTF-8 bytes, rounded up."""
+    return -(-len(text.encode(errors="surrogatepass")) // 4)
+
+
+def _codex_header_tokens(duration: float) -> int:
+    return _estimated_tokens(f"Wall time: {duration:.4f} seconds\nOutput:")
+
 
 # A call no `PreToolUse` announced (CONSTRUCT_INTERACTION §8): the client's
 # hooks do not reach TAT; the `unannounced` record's message, never shown.
@@ -594,6 +608,7 @@ class TAT_Server:
     experimental: ClassVar[dict[str, dict[str, Any]]] = {}     # declared in the server's capabilities
     skills_directory: ClassVar[str]         # where the client reads the agent directory's skills
     written_whole: ClassVar[tuple[str, ...]]    # removed at every launch before the files are written
+    result_bound: ClassVar[int]              # a plugin tool's UTF-8 byte budget
     tool_meta: ClassVar[dict[str, Any] | None] = None   # every listed tool's `_meta`
 
     def __init__(self, ending: Ending, sock: socket.socket, tools: list[Tool], agents: dict[str, Agent]):
@@ -637,6 +652,8 @@ class TAT_Server:
             self._asgi, host=HOST, port=port,
             interface="asgi3",              # uvicorn's detection reads a bound method as ASGI 2
             lifespan="off", ws="none",
+            # an idle connection is the client's to close: closed here, it could cut off a call just sent
+            timeout_keep_alive=TOOL_TIMEOUT_SECONDS,
             log_config=None, log_level="warning", access_log=False)
         config.load()
         self._uvicorn = uvicorn.Server(config)
@@ -817,12 +834,14 @@ class TAT_Server:
 
     def _compaction(self, agent: Agent | None, learned_from: Learned_From, **facts: Any) -> None:
         """One compaction event (CONSTRUCT_INTERACTION §8, PRINT.md §4): the
-        agent's seen set cleared, and nothing more — nothing to clear for an
+        agent's seen set and per-tool state cleared — nothing to clear for an
         agent TAT has not met; the `compaction` record."""
         cleared = 0
         if agent is not None:
             cleared = len(agent.seen)
             agent.seen.clear()
+            for state in agent.tool_state.values():     # each kept: a call running now may hold it
+                state.clear()
         self.ending.log.agent.compaction(learned_from=learned_from, seen_cleared=cleared, **facts)
 
     def _check_failed(self, check: str, message: str, **facts: Any) -> None:
@@ -1197,7 +1216,7 @@ class TAT_Server:
                     text, trailer = body.result()
                     return Result(text, False, None, trailer)
                 if isinstance(exn, TAT_Error):
-                    return Result(str(exn), True, type(exn).__name__, None)
+                    return Result(str(exn), True, type(exn).__name__, exn._trailer)
                 self.ending.end(exn)
         except Exception as bug:
             self.ending.end(bug)
@@ -1235,6 +1254,7 @@ class Claude_Code_Server(TAT_Server):
     skills_directory = ".claude/skills"
     written_whole = (instructions_file, skills_directory)
     tool_meta = {"anthropic/maxResultSizeChars": CLAUDE_CODE_RESULT_MAX_UNITS}
+    result_bound = CLAUDE_CODE_RESULT_MAX_UNITS - RESULT_RESERVE
     main_identity = "main"                  # LOGGING.md §3
     boundary_wait: ClassVar[float] = 10.0   # seconds a `PostCompact` and its boundary may lie apart (the second check)
     boundary_poll: ClassVar[float] = 0.25   # seconds between the readings while a hook waits
@@ -1521,7 +1541,7 @@ class Claude_Code_Server(TAT_Server):
                 "PostCompact": [hook("hook.py")],
                 "WorktreeCreate": [hook("guard.py")]}}
         return {".mcp.json": _json({"mcpServers": {SERVER_NAME: {"type": "http", "url": self.url,
-                                                                 "timeout": 43_200_000}}}),
+                                                                 "timeout": TOOL_TIMEOUT_SECONDS * 1000}}}),
                 ".claude/settings.json": _json(settings),
                 # the empty frontmatter block, which Claude Code drops, so no text is read as one
                 **({self.instructions_file: "---\n---\n" + instructions} if instructions else {})}
@@ -1529,6 +1549,7 @@ class Claude_Code_Server(TAT_Server):
 
 class Codex_Server(TAT_Server):
     name = "codex"
+    result_bound = 4 * (CODEX_RESULT_BUDGET - _codex_header_tokens(TOOL_TIMEOUT_SECONDS)) - RESULT_RESERVE
     client_name = "codex-mcp-client"
     measured_version = "0.175.0"
     call_key = "callId"
@@ -1619,7 +1640,7 @@ class Codex_Server(TAT_Server):
             "",
             f"[mcp_servers.{SERVER_NAME}]",
             f"url = {toml_string(self.url)}",
-            "tool_timeout_sec = 43200",
+            f"tool_timeout_sec = {TOOL_TIMEOUT_SECONDS}",
             f"tool_input_schema_max_bytes = {CODEX_SCHEMA_MAX_BYTES}",
             'default_tools_approval_mode = "approve"',
             "",
@@ -1648,10 +1669,8 @@ class Codex_Server(TAT_Server):
         text each cost a quarter of their UTF-8 bytes, rounded up, against
         a budget of 1.2 times the tool's `output_token_limit`, rounded up;
         an error result alike."""
-        header = f"Wall time: {duration:.4f} seconds\nOutput:"
-        measure = _estimated_tokens(header) + _estimated_tokens(text)
-        budget = -(-6 * CODEX_OUTPUT_TOKEN_LIMIT // 5)
-        return Over(measure, budget, "estimated tokens") if measure > budget else None
+        measure = _codex_header_tokens(duration) + _estimated_tokens(text)
+        return Over(measure, CODEX_RESULT_BUDGET, "estimated tokens") if measure > CODEX_RESULT_BUDGET else None
 
     @staticmethod
     def launch_arguments(agent_directory: Path) -> list[str]:
@@ -1748,12 +1767,6 @@ def _composed(text: str, messages: list[str], trailer: str | None) -> str:
 def _utf16_units(text: str) -> int:
     """The text's length as Claude Code counts it."""
     return len(text.encode("utf-16-le", "surrogatepass")) // 2   # a lone surrogate is one unit
-
-
-def _estimated_tokens(text: str) -> int:
-    """The text's estimated tokens as Codex counts them: a quarter of its
-    UTF-8 bytes, rounded up."""
-    return -(-len(text.encode(errors="surrogatepass")) // 4)
 
 
 def _call_tool_result(text: str, is_error: bool) -> types.CallToolResult:

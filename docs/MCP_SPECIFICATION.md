@@ -34,6 +34,9 @@ the nodes' automatic construction (`auto_construct`): while it is on,
 an evaluation that reaches the node starts its construction job when
 the node needs it.
 
+The plugins a conversation loads can add tools of their own
+(PLUGIN_SYSTEM §1).
+
 Every tool call's strings are repaired before the call is checked, by
 one rule for every string — a term, a mixfix template, a name, a node
 id, prose: a lone UTF-16 surrogate (a `\ud800` escape in the JSON with
@@ -66,8 +69,7 @@ never evaluates: TAT submits the commands, so nothing runs unless TAT asks for
 it.
 
 What Isabelle or the AFP already provide — theorem search over material TAT
-did not write — is not `recall`'s business. That will be a separate `query`
-tool, not yet designed; its errors are designed with it.
+did not write — is not `recall`'s business, but that of a plugin's tool.
 
 ## 2. Naming nodes
 
@@ -319,12 +321,15 @@ Evaluation is synchronous, so a result arrives as the return of the call that
 caused it. The result of a call that holds the forest's lock — `edit`,
 `move`, `delete`, `evaluate_to` — describes the forest as of the moment the
 call released it; another agent's call may have changed it since
-(ARCHITECTURE §9). A read — `recall`, the future `query` — is advertised
+(ARCHITECTURE §9). `recall` is advertised
 with MCP's `readOnlyHint`, takes no lock and reads the forest in memory,
 never the database, as it stands at that instant: whole (MODULE_STRUCTURE
 §4.2), and with evaluation possibly under way, since an evaluating call
 changes statuses one node at a time, and a job's settlement lands between
-two of its awaits (CONSTRUCT_INTERACTION §9). The four construct tools
+two of its awaits (CONSTRUCT_INTERACTION §9). A plugin's tool that reads
+at a location may evaluate, so it is not advertised as read-only; it
+holds the lock while it resolves the location, evaluates up to it and
+copies the state there, then answers from the copy. The four construct tools
 take no lock either, each synchronous from its checks to its change;
 `check_construct` changes no node and no job and is advertised
 read-only like `recall` — delivering the caller's messages, which every

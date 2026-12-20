@@ -370,7 +370,10 @@ the agent client's name, and starts the conversation:
    `TAT.state_copy`, `TAT.state_delete` and
    `TAT.state_exists` on state slots (§2.1's `copy`, `delete` and `exists`;
    `get` and `put` ride inside the classes' own callbacks and need no wire
-   name), `TAT.theory_delete` on the theory table (§2.2's `delete`),
+   name), `TAT.plugins_state`, which puts into the slot it is given a state
+   whose theory, `TAT_Plugins`, imports the theories `start` was given —
+   made at the first such call and kept for the life of the command, past
+   a `TAT.reset` —, `TAT.theory_delete` on the theory table (§2.2's `delete`),
    `TAT.check_new_theory_short_name` (§2.3), whose three answers travel as
    `["taken", <long name>]`, `["reserved"]` and `["free"]`,
    `TAT.check_session` (§2.3), whose answers travel as `["ok"]`,
@@ -497,9 +500,9 @@ isabelle_theory_agent/
   hook.py              the conversation's hooks' script, copied into the working directory's .tat/ by configure (CLIENT_HOOKS.md §1)
   guard.py             the guard script that keeps Claude Code's agents in the agent directory, copied likewise, and the list of the files of the agent clients the server classes read (CLIENT_HOOKS.md §5)
   isabelle_driver.py   typed calls to the ML side's callbacks; IsaTerm in, IsaTerm out for Isabelle text
-  plugin.py            loading node classes and their table, and the compile hooks, imports and guidance the packages register; the input layer's repair of a tool call's strings; the argument schema grammar
+  plugin.py            loading node classes and their table, and the compile hooks, imports, guidance and tools the packages register; the input layer's repair of a tool call's strings; the argument schema grammar
   std/                 the Python half of the plugin Isabelle_Std (§4.5): common.py, what its classes share — With_Proof_Obligations and under it Proof_Obligation with Proof_Job and Proof_Check, text_line (the text line), the shared $defs and their writers, Lifting_Closing (the StdBlock whose ending closes a type's Lifting setup), the compile hook for AoA's proof stores (node_classes/COMMON.md; COMPILATION.md §5) — then one module per node class, named after it, with the class's document under node_classes/ (INDEX.md); statement.py, the statement's schema definitions, Statement, its reader, its check and the lines the agent reads it in (Statement.lines), shared by Theorem, Concept and Inductive, and Attributes with ATTRIBUTES_DEFS, the marks of a lemma or a concept's axiom; concept_rules.py, the plugin's tool `concept_rules` (CONCEPT_RULES.md §5)
-  mcp.py               the tools, recall
+  mcp.py               the tools, recall, and the reading at a location for the plugins' tools
   mcp_server.py        the Streamable HTTP MCP server and its tool boundary, which delivers an agent's mailbox; TAT_Server and its two client subclasses (CONSTRUCT_INTERACTION §8)
   toplevel.py          the two RPC entry points Isabelle calls into, launch_TAT and compile_TAT: the ending object, the Conversation, the Forest, the server
   tools/*.jsonc        the tools' schemas; edit's $defs filled at start (PLUGIN_SYSTEM §4)
@@ -963,7 +966,7 @@ passed node has ended (CONSTRUCT_INTERACTION §3.3, §5) — and, for an
 edit's unconditional invalidation, `Forest._invalidate_from(position,
 ev)`, a plain function run inside the edit's commit block (§4.2 step
 3), which runs nothing and awaits nothing — both under the forest's lock
-(above), starting from the forest. Two shapes of destination: an
+(above), starting from the forest. An
 evaluating walk has a destination node; an edit's invalidation starts at
 a `Location`. A walk's constants, what it releases, drops and stores,
 and the nodes it passed travel in one `Evaluation`; where the walk is
@@ -975,6 +978,10 @@ class Evaluation:                    # one walk: made by the walk's entry for `F
                                      # `stored` emptied at each tree's end, `passed` kept
                                      # — `destination`: the node an evaluating walk runs up to and
                                      # including; none for an edit's invalidation
+    beginning_only: bool             # the walk ends after the destination's beginning (ARCHITECTURE §3.5)
+                                     # — set when the constructor is given a Location with index 0, whose
+                                     # parent is then the destination; with any other Location, the sibling
+                                     # before it is
     ignore_error: bool
     starter: Agent | None            # the caller, starter of the jobs the walk starts; None starts none
     checks: str                      # "no" | "quick" | "blocking" (CONSTRUCT_INTERACTION §5)
@@ -989,6 +996,8 @@ class Evaluation:                    # one walk: made by the walk's entry for `F
     dropped: list[int]               # the evaluation jobs dropped, their ids sent as cancel(ids) at flush
     stored: set[Node]                # the nodes whose status the walk wrote — a setter adds each —
                                      # stored whole at each tree's end and when the walk ends
+    def ends_under(self, node)       # whether the walk's end lies under `node`: the destination does, or is
+                                     # `node` itself with `beginning_only`
     def release(self, slot)          # deleted together when the Evaluation is flushed
 
 class Evaluating                            # before the destination: run what is not_evaluated
@@ -1030,9 +1039,13 @@ and already handled, so its statuses are current. The mode changes in
 when `ignore_error` is unset, and otherwise `Evaluating`, and at a
 nesting node whose beginning failed, which answers `None` when the
 destination lies under it (below).
-An evaluating walk's destination is a node, reached at its ending;
+An evaluating walk's destination is a node, reached at its ending, or,
+with `beginning_only`, once its beginning has run;
 there, as at a stop when `ignore_error` is unset, `_evaluate` returns,
-and `_handle_tree` hands what follows to `_invalidate_from` (below).
+and `_handle_tree` hands what follows to `_invalidate_from` (below). In
+the rest of this section the destination of a walk with `beginning_only`
+is that place: it lies under the node, and the position after it is the
+node's first place.
 
 Invalidation is the two plain functions, which run nothing and await
 nothing, so the edit's commit block can hold them (§4.2 step 3), and
@@ -1209,9 +1222,10 @@ untouched: there is no rollback, because nothing happened to roll back.
 
 **Entry points and the lock.** The tool entries that hold the forest's
 lock — `edit`, `move`, `delete`, `evaluate_to` — hold it across the whole
-call; `recall`, the future `query`, and the four construct tools —
+call; `recall` and the four construct tools —
 `construct`, `cancel_construct`, `check_construct`, `answer`, each
-synchronous from its checks to its change — take none (MCP_SPECIFICATION
+synchronous from its checks to its change — take none, and a plugin's tool
+at most until it has copied the state it reads (§4.6) (MCP_SPECIFICATION
 §5, CONSTRUCT_INTERACTION §9). A call is cancelled only by the
 conversation's ending (ARCHITECTURE §9). `evaluate_to`'s tool entry
 takes it and drives the walk through `Forest._run`, holding it through
@@ -1253,7 +1267,8 @@ with the `round_trip` record — and one function per callback the
 framework's ML side offers (§2.6): each knows the callback's name and the
 MessagePack shape of its arguments and result, and nothing else does; the
 framework's modules, and a `gen` reading over the wire, call these
-functions. `theory_delete` removes vanished qualified names from the
+functions. `plugins_state` fills the slot of the tools without a
+`location` (§2.6, §4.6); `theory_delete` removes vanished qualified names from the
 theory table in one round trip; `check_new_theory_short_name` answers one
 of `Taken(holder)`, `Reserved()` and `Free()` (§2.3), the wire's tagged
 list read here and nowhere else; `check_session` answers the first
@@ -1304,18 +1319,19 @@ Imports every package in the list `launch_TAT` or `compile_TAT` received
 `@TAT_compile_hook` a registry of its own, `compile_hooks`, in
 registration order, as module-level functions of one argument, the
 forest root, register (COMPILATION.md §5); `TAT_import`,
-`TAT_instructions` and `TAT_skill` fill three more, `imports`,
-`instructions` and `skills`, each entry with the module that registered
+`TAT_instructions`, `TAT_skill` and `TAT_tool` fill four more, `imports`,
+`instructions`, `skills` and `tools`, each entry with the module that registered
 it; the sweep at the start of `load` clears every registry of entries
 whose module is gone, and `load` returns, in `Loaded`, this
 conversation's kind table — the framework's two classes and the listed
 packages' — the assembled `edit` schema from it (PLUGIN_SYSTEM §1), the
-compile hooks and the imports the listed packages define, and
+compile hooks, the imports and the tools the listed packages define
+(`Loaded.tools`, each a `Plugin_Tool`), and
 `Loaded.guidance`, a `Guidance`: the instructions and the skills of the
 modules `FRAMEWORK_GUIDANCE_MODULES` names, a module under one counting,
-then the listed packages', a text or a skill registered with `when` only
-when its `when` holds of the conversation's `Configuration`, which
-`load` takes (PLUGIN_SYSTEM §1). Each theory and each text is selected once,
+then the listed packages', a text, a skill or a tool registered with
+`when` only when its `when` holds of the conversation's `Configuration`,
+which `load` takes (PLUGIN_SYSTEM §1). Each theory and each text is selected once,
 at its first registration. The loader checks a hook is a plain function of one
 positional argument, neither a coroutine nor a generator. The forest keeps
 the table (§4.1). What the loader
@@ -1388,8 +1404,9 @@ grammar of its own: a well-formed JSON schema that is an object carrying
 `properties`, `additionalProperties: false` and a `required` within
 them; a `string`, an `integer` or a `number`, each optionally with an
 `enum` of one or more values of its type; a `boolean`; an `array` with
-`items`, either a schema of this grammar or the `$ref` to `Construct`,
-whose elements the check leaves to `edit.py` (above), and
+`items`, a schema of this grammar — or, for `edit`'s `constructs` alone,
+the `$ref` to `Construct`,
+whose elements the check leaves to `edit.py` (above) —, and
 optionally `minItems: 1`, the only count its sentence can say;
 `description` anywhere, `$defs` at the top alone; and one property
 declared as a bare `object`, `answer`'s `answer`, which the check reads
@@ -1507,9 +1524,10 @@ returns its text, alone or with the trailer it asks for (`With_Trailer`),
 and the tool boundary in `mcp_server.py` (below) makes the result: the
 body's text, then the caller's undelivered messages — `jobs.deliver`
 takes the mailbox — then the trailer, made once the messages are taken
-(CONSTRUCT_INTERACTION §5); the future `query` tool
-(MCP_SPECIFICATION §1.1) lands here too. `tools(forest, loaded, shown)`
-builds all nine tools — `edit`, `move`, `delete` (TOOL_SCHEMAS.md), `recall`
+(CONSTRUCT_INTERACTION §5). `tools(forest, loaded, client)` answers
+the conversation's list: `framework_tools`, then the plugins' (below).
+`framework_tools(forest, loaded, shown)`
+builds all nine of TAT's own — `edit`, `move`, `delete` (TOOL_SCHEMAS.md), `recall`
 (RECALL.md §3), `evaluate_to`, and `construct`, `cancel_construct`,
 `check_construct` and `answer` (CONSTRUCT_INTERACTION §5), the last four
 only when a loaded class names the job class each needs
@@ -1555,6 +1573,25 @@ Relative_Focus(…))` with PRINT.md §5's nodes and depth. `recall`'s entry
 resolves its id through `Forest.resolve`, `Sessions` included, and
 answers `Forest.render(node, Recall)` alone; with no id it answers
 `Forest.render(forest, Briefing)` alone, the briefing (RECALL.md §2).
+
+A plugin's tool (PLUGIN_SYSTEM §1) is built from its `Plugin_Tool` through
+`_tool` too, so its calls are repaired and checked as any other's. When
+there is one, `tools` first fills one slot of the conversation's with the
+state of the plugins' theories (`isabelle_driver.plugins_state`), which every
+schema function and every tool without `location` is given. A tool with
+`location` goes through `_read`. Under the forest's lock it resolves the
+location as `move`'s is, through `_location`, and refuses one outside every
+theory; when the state there (`_source_before`) is not written, it refuses
+the call or, with `evaluate`, runs a walk up to the location, its starter
+the caller and its `checks` `quick`; and it copies the state into a
+slot of the call's own. The tool's function then runs on the copy, the lock
+released. The slot is deleted when the function returns or raises a
+`TAT_Error`, and on no other path, where the conversation is ending and no
+round trip may start (§4.3). A call that ran a walk has `evaluate_to`'s
+trailer: with the function's text, with the stop line when the walk did
+not reach the location, or set on the `TAT_Error` the function raised
+(`_set_trailer`), from which the tool boundary takes it.
+
 `mcp_server.py` builds the server: one Streamable HTTP server on
 `127.0.0.1:<port>`, one endpoint `/mcp`, a low-level `mcp.server.Server`
 from the Python `mcp` SDK, listing each tool with its description, its
@@ -1691,7 +1728,9 @@ of a result and its limit (CLIENT_HOOKS.md §2, §3): after the `result`
 record, the text about to be sent — the body's, the messages and the
 trailer composed — is measured, and when the client would not pass it
 to the model whole a `result_over_limit` warning is written (LOGGING.md
-§4); the text is sent as it is.
+§4); the text is sent as it is. A plugin's tool is told beforehand how long
+its text may be, the subclass's `result_bound` in bytes of UTF-8: that
+limit less 4,096 bytes for the messages and the trailer.
 
 The server has one path beside `/mcp`: `POST /hook`, to which the
 conversation's hooks post their payloads (CLIENT_HOOKS.md §1). `TAT_Server` has
@@ -1736,7 +1775,8 @@ the payload, then, in one synchronous step under no lock, tests for the
 ending and judges the event: a stop or an interruption by
 CONSTRUCT_INTERACTION §7's rule, the interruption reading the agents'
 working-call counts in that same step, a compaction by clearing that agent's seen
-set (PRINT.md §4) and nothing more — the agent reads the briefing itself,
+set and what the plugins' tools keep for it (PRINT.md §4), and nothing
+more — the agent reads the briefing itself,
 `recall` with no id (PRINT.md §5). On Claude Code the announcement of a call is
 also where a compaction is detected. The subclass keeps, for each
 transcript file it reads, how far it has read it and the
@@ -1813,8 +1853,9 @@ two procedures sharing the first two:
 3. **`launch_TAT` alone:** the socket, bound and listening on the port
    asked for — 0 for one the system assigns — a port that cannot be
    bound being a `TAT_StartupError`, `TAT cannot serve on
-   127.0.0.1:<port>: <strerror>`; the `TAT_Server` subclass the client's
-   name selects, constructed on that socket, from which its port and URL
+   127.0.0.1:<port>: <strerror>`; the tools (`mcp.tools`, above), for the
+   `TAT_Server` subclass the client's
+   name selects; that subclass, constructed on the socket, from which its port and URL
    derive; its `configure`, given `Loaded.guidance`, which makes the
    agent directory, `TAT.agents/`, when it is absent, and writes the
    client's files into it, the guidance among them, and the two scripts

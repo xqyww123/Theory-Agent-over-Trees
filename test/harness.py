@@ -778,7 +778,6 @@ class Harness:
         # default client arrives, and with the bound in its environment
         packages, launcher_directory, port, client, pairs = arg
         assert packages == self.registered, packages
-        packages = self.packages
         environment = [(name, value) for name, value in pairs]
         assert (launcher_directory, port, client) == \
             (str(self.launcher_directory), self.port, Claude_Code_Server.name), arg
@@ -792,7 +791,7 @@ class Harness:
                 self.last_taken = request
                 try:
                     await isabelle_driver.reset(connection)
-                    async with toplevel.served(packages, str(request.working_directory), port, client,
+                    async with toplevel.served(self.packages, str(request.working_directory), port, client,
                                                environment, connection
                                                ) as (forest, loaded, server):
                         self.serving = (request, forest.conversation.ending)

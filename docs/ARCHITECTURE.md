@@ -38,8 +38,8 @@ language. A concept that needs a name gets one here first.
 | **agent directory** | `<working directory>/TAT.agents/`, the directory the agent client is started in: it holds the client's files, which the server's `configure` writes at launch — the guidance the plugins and the framework register among them (PLUGIN_SYSTEM §1) — and whatever the agents write, and apart from it the agents' shell and file tools read and write no file of the user's, short of the gaps listed at the end of CLIENT_HOOKS.md §5; `TAT_new` does not make it |
 | **edit** | any change to the forest — the `edit`, `move` and `delete` tools all make edits; the tool named `edit` (MCP_SPECIFICATION §1) is the narrow sense |
 | **construct** | what the agent submits to become a node: a JSON object whose `kind` names the node class and whose other fields are the class's own (TOOL_SCHEMAS.md); in the code it is a `RawAST` |
-| **Location** | a position in the forest: on the wire, the destination forms of `edit` and `move` (TOOL_SCHEMAS.md); resolved by the framework to a parent and an index within its children, which is what the move hooks receive (MODULE_STRUCTURE §4.1) |
-| **anchor** | the node a Location is relative to: `edit`'s `target_id` under `append`, `insert_before` and `insert_after`, `move`'s `location.node_id` (TOOL_SCHEMAS.md) |
+| **Location** | a position in the forest: on the wire, the destination forms of `edit` and `move`, and where a plugin's tool reads (TOOL_SCHEMAS.md); resolved by the framework to a parent and an index within its children, which is what the move hooks receive (MODULE_STRUCTURE §4.1) |
+| **anchor** | the node a Location is relative to: `edit`'s `target_id` under `append`, `insert_before` and `insert_after`, and `location.node_id` (TOOL_SCHEMAS.md) |
 | **placement check** | the framework's question, for a node and each of its ancestors in its tree, outermost first, of the ancestor's `cannot_hold` and the node's `cannot_stand_under`, at evaluation, before the node's first own operation; the first answer is the refusal (PLUGIN_SYSTEM §2) |
 | **field check** | the framework's question of a node's `check_fields`, at evaluation, after the placement check and before the node's first own operation; the `InvalidField` it raises, for the first thing wrong with the node's authored fields (§6.1), is the message of that operation's `cannot_evaluate` (PLUGIN_SYSTEM §2) |
 | **remedy** | the sentences after the head saying what the agent does instead or may not do: a class's answer to the placement check, pinned in the class's own document, or one of the forest's shape's three, whose home is RENDER_BASELINES §2 |
@@ -490,6 +490,13 @@ a written operation is not rerun — whatever stands after one that ran is
 tree's end (§3.4) — and a nesting node whose ending is `ready` is still
 entered, since an obstacle passed under `ignore_error` may sit inside it.
 
+A plugin's tool that reads at a Location evaluates up to it
+(TOOL_SCHEMAS.md §2). Where a sibling stands before the Location, that
+sibling is the destination. At a nesting node's first place, the walk ends
+once the node's beginning has run, and what is after the beginning is
+invalidated; a beginning that failed is the stop, as for a destination
+under the node.
+
 An edit's invalidation evaluates nothing. It has a position — a parent
 and an index among its children — reached before whatever stands there:
 inside a tree, the node standing there whole, together with what follows
@@ -925,12 +932,14 @@ nothing for either.
 `delete` and `evaluate_to` — hold it across the whole call
 (MODULE_STRUCTURE §4.2), so they serialise: a parent and its subagents run
 at once, and one client may send several calls at once, but while one
-`evaluate_to` runs the other edits wait, as in AoA. `recall`, the future
-`query`, and the four construct tools — `construct`, `cancel_construct`,
-`check_construct`, `answer` — take no lock: the readers read the forest in
-memory as it stands and answer meanwhile (MCP_SPECIFICATION §5), and each
+`evaluate_to` runs the other edits wait, as in AoA. `recall`
+and the four construct tools — `construct`, `cancel_construct`,
+`check_construct`, `answer` — take no lock: `recall` reads the forest in
+memory as it stands and answers meanwhile (MCP_SPECIFICATION §5), and each
 construct tool is synchronous from its checks to its change
-(CONSTRUCT_INTERACTION §9), so several calls are working at once. A tool
+(CONSTRUCT_INTERACTION §9), so several calls are working at once. A
+plugin's tool that reads at a location holds the lock until it has copied
+the state there, and none after. A tool
 call is cancelled only by the conversation's ending (MODULE_STRUCTURE
 §4.6): a client that gives up on a call loses its answer, and the call
 finishes and releases what it holds; the ending cancels every working call

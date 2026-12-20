@@ -95,6 +95,13 @@ async def state_copy(conversation: Conversation, src: str, dst: str) -> None:
     await call(conversation, "TAT.state_copy", (src, dst))
 
 
+async def plugins_state(conversation: Conversation, name: str) -> None:
+    """Afterwards `name` holds a state whose theory imports the theories the
+    conversation was started with: the state of the tools and the schema
+    functions that read at no location (MODULE_STRUCTURE §2.6)."""
+    await call(conversation, "TAT.plugins_state", name)
+
+
 async def theory_delete(conversation: Conversation, names: list[str]) -> None:
     """Remove the qualified names from the conversation's theory table
     (MODULE_STRUCTURE §2.2), in one round trip.  A name that is not there
