@@ -186,7 +186,7 @@ The mechanism of EVALUATOR_DESIGN §1, for any node.
   on success — with the product the work yields, if it yields one,
   packed by the class, a construction's; or, when the work raised a
   `Bug` — found as `operation`
-  and the callback wrapper of §2.5 find one, by a test the framework
+  and `record_callback` (§2.5) find one, by a test the framework
   holds for all three — the `Bug`'s
   message, which the task also logs as the `isabelle` record `bug` and
   which ends the conversation (CONSTRUCT_INTERACTION §3.3); on the wire
@@ -271,23 +271,33 @@ val register_callback :
                                           conversation start, filling the kind
                                           table (§4.4)*)
   (env -> ('a, 'b) Remote_Procedure_Calling.callback) -> theory -> theory
+val register_callbacks :                (*callbacks that share a state, as a
+                                          plugin's tools' may (PLUGIN_SYSTEM §1)*)
+  {python_packages : string list} ->
+  (env -> Remote_Procedure_Calling.callback' list) -> theory -> theory
 val register_theory_setup : (theory -> theory) -> theory -> theory
                                         (*a setup §2.4's begin_theory applies to
                                           every theory a conversation begins*)
 ```
 
-The framework makes the wire callback itself
-(`Remote_Procedure_Calling.mk_callback`), once it has put one wrapper
-around the record's `function`: the wrapper times the function, records
+`register_callback` makes the wire callback from the record
+(`Remote_Procedure_Calling.mk_callback`); `register_callbacks` takes
+callbacks already made so, and its function is applied once, as `start`
+begins, so what it makes they share until `start` ends, past a
+`TAT.reset`. The command of a conversation, and a compile's, runs under an
+observer of callbacks (`Remote_Procedure_Calling.observe_callbacks`, §2.6),
+`record_callback`: it times a callback's function, records
 whether it returned, raised or was interrupted as the `isabelle` log event
-`callback`, writes the event `bug` when a `TAT_Framework.Bug` left it —
-found by the test `operation` and `fork_job` use — and releases the result
-unchanged (LOGGING.md §4, §5). The framework's own callbacks (§2.6) are
-made the same way, so no callback of a conversation goes unrecorded. On
+`callback`, and writes the event `bug` when a `TAT_Framework.Bug` left it —
+found by the test `operation` and `fork_job` use (LOGGING.md §4, §5). It
+sees a class's callbacks, the framework's own (§2.6) and the global ones
+of `Isabelle_RPC` and its libraries alike, so no callback of that command
+goes unrecorded; a command that a job's work calls on a thread of its own,
+as AoA's, is not observed. On
 the wire a state slot is its name (§4.1), and `slot_unpacker` is how a
 callback's `arg_schema` takes one: it reads the name and yields the slot —
 read, write and delete all on the handle, so the callback never touches a
-name. The duplicate check of §2.6 reads the record's `name`.
+name. The duplicate check of §2.6 reads the callbacks' names.
 `begin_theory` and `end_theory` are in the environment because the
 theory table they use is the conversation's: the table has exactly one writer,
 and a `theory` value that is not the yield of `Toplevel.end_theory` cannot
@@ -392,7 +402,8 @@ the agent client's name, and starts the conversation:
    `TAT.reset`, which cancels every job's future, empties both tables
    (§2.1's and §2.2's `clear`) and begins a fresh Isabelle-side log
    (LOGGING.md §5);
-4. `Remote_Procedure_Calling.load ["isabelle_theory_agent"]`, then call the
+4. `Remote_Procedure_Calling.load ["isabelle_theory_agent"]`, then, with
+   every callback observed (§2.5), call the
    procedure `launch_TAT` (§4.6) with the collected package list, the
    working directory, the port, the client's name and every variable of
    the environment whose name begins with `TAT_`, as `(name, value)`
@@ -1263,7 +1274,10 @@ current, so no release would otherwise clear it.
 `Conversation`, for its connection and for the log, in which it records
 every round trip (LOGGING.md §5); the shield and the classification
 below are one private function of a connection, which `call` is together
-with the `round_trip` record — and one function per callback the
+with the `round_trip` record, and which makes the bare round trip,
+`Connection.raw_callback`; `toplevel.conversation()` makes `call` the
+connection's `callback_handler`, so what a library asks through
+`Connection.callback` goes through `call` too — and one function per callback the
 framework's ML side offers (§2.6): each knows the callback's name and the
 MessagePack shape of its arguments and result, and nothing else does; the
 framework's modules, and a `gen` reading over the wire, call these
@@ -1288,7 +1302,10 @@ it itself, through `call`, from its evaluation hooks (§4.1), the shape
 being between the class and its own ML half (ARCHITECTURE §6.2). `call`
 raises `TAT_IsabelleError` from an exception the callback let escape, or
 from a failure of the wire contract such as no callback registered under
-the name — a bug either way (EXCEPTIONS.md §1). The connection going away
+the name — a bug either way (EXCEPTIONS.md §1), a library's callback
+included: a library function that reads an answer out of an
+`IsabelleError`, as `Isabelle_RPC_Host`'s `universal_key_of` reads an
+undefined name, ends the conversation instead. The connection going away
 answers every round trip in flight with a connection error instead, not
 an `IsabelleError`; that is the conversation's ending (§4.6), not a bug.
 A round trip begun after the connection has gone is never answered, so a
@@ -1839,7 +1856,8 @@ two procedures sharing the first two:
      exit before it leaves the procedure, and the exit writes `ended`
      once the ending was entered;
    - the `Conversation` (§4.1), from the connection, the working
-     directory, the `Log`, the ending object and the configuration;
+     directory, the `Log`, the ending object and the configuration, and its
+     `isabelle_driver.call` as the connection's `callback_handler` (§4.3);
    - the log directory's absolute path told to the Isabelle side
      (`TAT.log_directory`, §2.6), through `isabelle_driver.call` — the
      one framework callback a compile's command carries (COMPILATION.md

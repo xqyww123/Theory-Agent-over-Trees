@@ -17,12 +17,13 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from Isabelle_RPC_Host import IsabelleError
 
 import stand_ins
 from baselines import DOCS, fenced_blocks
 from harness import free_port
 from isabelle_theory_agent import edit, model, plugin, toplevel
-from isabelle_theory_agent.exceptions import TAT_DisasterError, TAT_StartupError
+from isabelle_theory_agent.exceptions import TAT_DisasterError, TAT_IsabelleError, TAT_StartupError
 from isabelle_theory_agent.mcp_server import HOST, Claude_Code_Server, Codex_Server
 
 DIRECTORY_NAME = re.compile(r"^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{6}Z$")
@@ -233,6 +234,27 @@ def test_a_start_that_fails_after_the_log_exists_writes_ending_and_ended(tmp_pat
     assert (tmp_path / "tat.lock").read_bytes() == b""
 
 
+def test_a_librarys_callback_goes_through_call(tmp_path):
+    """MODULE_STRUCTURE §4.3: `Connection.callback` is routed to the
+    conversation's `call`, which logs it and takes a failure for a bug."""
+    class Library_Wire(stand_ins.Recorder):
+        async def raw_callback(self, name, args):
+            self.calls.append((name, args))
+            if name == "Library.fails":
+                raise IsabelleError(["library-bug"], None)
+
+    async def scenario():
+        wire = Library_Wire()
+        async with toplevel.conversation([], str(tmp_path), cast(Any, wire)) as (forest, _, _):
+            await wire.callback_handler("Library.ask", 1)
+            assert wire.calls[-1] == ("Library.ask", 1)
+            with pytest.raises(TAT_IsabelleError, match="library-bug"):
+                await wire.callback_handler("Library.fails", 2)
+            trips = stand_ins.records("round_trip", forest.conversation.log.directory)
+            assert [t["data"]["name"] for t in trips] == ["TAT.log_directory", "Library.ask", "Library.fails"]
+    run(scenario)
+
+
 MOMENT = "2026-10-01T07:24:05.039123Z"
 
 
@@ -271,7 +293,7 @@ class Wire(stand_ins.Recorder):
     """The Isabelle side of the conversation that leaves a forest behind:
     creation's checks pass, and so does every operation of a `Theory` but
     the header of one named `Broken`."""
-    async def callback(self, name: str, args: Any) -> Any:
+    async def raw_callback(self, name: str, args: Any) -> Any:
         self.calls.append((name, args))
         match name:
             case "TAT.check_session":

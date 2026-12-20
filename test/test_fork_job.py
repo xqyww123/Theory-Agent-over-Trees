@@ -151,6 +151,7 @@ async def test_a_reset_cancels_the_jobs_and_their_records_stay_in_their_conversa
     await until(lambda: records(old, "job_ended", job.id), "the job's end in the old log", 30.0)
     [reset] = records(old, "reset")
     assert reset["futures_cancelled"] == 1
+    assert records(old, "callback")[-1]["name"] == "TAT.reset"      # recorded where it began
     assert [e["cancelled"] for e in records(old, "job_ended", job.id)] == [True]
     assert records(new, "job_forked") == [] and records(new, "job_ended") == []
     assert not job.reported.is_set()

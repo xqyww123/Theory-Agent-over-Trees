@@ -151,6 +151,28 @@ async def test_a_fresh_conversation_holds_nothing(conversation):
     assert all(r["category"] == "isabelle" and "agent" not in r and "call" not in r for r in isabelle)
 
 
+async def test_a_librarys_callback_is_logged_on_both_sides(conversation):
+    """MODULE_STRUCTURE §2.5, §4.3: what a library asks over the
+    conversation's connection, here a global callback of the RPC library's,
+    is a round trip of `call`'s, and the Isabelle side records its run."""
+    conv = conversation.forest.conversation
+    await conv.connection.writeln("from a library")
+    trip = stand_ins.records("round_trip", conv.log.directory)[-1]["data"]
+    assert trip["name"] == "log" and trip["arguments"][1] == "from a library"
+    run = stand_ins.records("isabelle", conv.log.directory)[-1]
+    assert run["event"] == "callback" and (run["data"]["name"], run["data"]["outcome"]) == ("log", "returned")
+
+
+async def test_callbacks_registered_together_share_a_state_past_a_reset(conversation):
+    async def noted():
+        return await isabelle_driver.call(conversation.forest.conversation, "TAT_test.noted", None)
+    before = await noted()
+    await isabelle_driver.call(conversation.forest.conversation, "TAT_test.note", 3)
+    assert await noted() == [*before, 3]
+    conversation = await conversation.restart()
+    assert await noted() == [*before, 3]
+
+
 async def test_restart_serves_the_next_conversation_on_the_same_directory(conversation):
     """`restart()` returns the next conversation's handle; the old handle has
     ended and says so on any access."""
@@ -495,7 +517,7 @@ async def test_an_exception_escaping_a_callback_is_a_bug(conversation, probes):
     await probes.operation_escapes("bug", "tat-bug")                     # a framework Bug propagates
     await probes.operation_escapes("nothing", "a refusal with no message")
     await probes.operation_escapes("silent", "a refusal with no message")   # an exception rendering to no message
-    # The records (LOGGING.md §4): on the Isabelle side the wrapper's
+    # The records (LOGGING.md §4): on the Isabelle side a
     # `callback` for every run, `raised` for the three that escaped, and
     # `bug` for each Bug -- the explicit one and the two `operation` raises;
     # on the Python side the round trip's error.

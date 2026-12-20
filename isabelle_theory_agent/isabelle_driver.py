@@ -2,7 +2,8 @@
 it, and one function per callback the framework itself offers.
 
 A node class's own callback is called by that class, not from here — but
-through `call`, since an exception escaping any callback is a bug
+through `call`, and a library's `Connection.callback` goes through it too
+(`toplevel.conversation`), since an exception escaping any callback is a bug
 (EXCEPTIONS.md §1): the ML side answers every failure of an operation as
 data, so what it lets through — or a failure of the wire contract, such as
 no callback registered under the name — is raised here as
@@ -45,7 +46,7 @@ async def _call(conn: Connection, name: str, args: Any, log: Log | None) -> Any:
     its result dropped (MODULE_STRUCTURE §4.3); the record is written when
     the trip completes, whether or not the caller still waits.  `reset`
     alone passes no log: it runs before any `Conversation` exists."""
-    trip = asyncio.ensure_future(conn.callback(name, args))
+    trip = asyncio.ensure_future(conn.raw_callback(name, args))
     trip.add_done_callback(partial(_trip_done, log, name, args, time.monotonic()))
     try:
         return await asyncio.shield(trip)

@@ -268,8 +268,9 @@ interrupts deferred and every exception captured, as
 (`contrib/Performant_Isabelle_ML/library/event_log.ML`), out of which
 the function is factored. So no record changes what a callback answers,
 which exception unwinds, or whether `fork_job`'s report is sent. The
-records `callback` and `bug` of a callback are written by the wrapper
-the framework puts around every callback's function (MODULE_STRUCTURE
+records `callback` and `bug` of a callback are written by
+`record_callback`, the observer under which a conversation's or a
+compile's command runs every callback (MODULE_STRUCTURE
 §2.5); `breakdown` by the loop that runs again what ended in one
 (§2.5); `job_forked`, `job_ended`, `report_undelivered` and a job's `bug`
 by `fork_job` (§2.4); `theory_loaded` by the loader (§2.3); `reset` by
@@ -279,7 +280,7 @@ The Isabelle side's log is a value that belongs to one conversation: it
 holds the records made so far, in memory, or, once told, the directory.
 One cell of the process holds the current one, an empty log from the
 moment `TAT_Framework.ML` is loaded, so the theories `TAT.start` loads
-before the conversation begins are recorded; the callback wrapper, the
+before the conversation begins are recorded; `record_callback`, the
 loader and `TAT.log_directory` act on what the cell holds, `TAT.reset`
 writes its `reset` record into the old log and then installs a fresh one,
 and a job keeps the log it found at its fork.

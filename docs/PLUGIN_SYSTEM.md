@@ -118,7 +118,7 @@ It runs under no lock, and its argument has:
 | --- | --- |
 | `arguments` | the call's arguments, checked against the schema, without `location` |
 | `slot` | with `location`, a copy of the state there, deleted after the call: an edit made meanwhile does not change it; without, a state whose theory imports the theories the conversation was started with |
-| `conversation`, `configuration` | the conversation, through which the function calls Isabelle (`isabelle_driver.call`), and its configuration |
+| `conversation`, `configuration` | the conversation, through which the function calls Isabelle — `isabelle_driver.call`, or a library given `conversation.connection` (MODULE_STRUCTURE §4.3) — and its configuration |
 | `seen(item)`, `mark_seen(item)` | whether an earlier answer showed the calling agent `item`, any string that names something the tool shows; and the record that this answer shows it (PRINT.md §4) |
 | `agent_state` | a dict of the tool's own for the calling agent, emptied when that agent's context is replaced |
 | `result_bound` | how many bytes of UTF-8 the text may have for the client to pass it to the model whole |

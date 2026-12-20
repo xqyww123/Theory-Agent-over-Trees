@@ -33,6 +33,7 @@ import pytest
 
 import fake_agent_client as fake
 import harness as H
+import stand_ins
 from harness import STARTUP, deadline, group, proc, run_tool, running, tool, until
 from isabelle_theory_agent import edit
 from isabelle_theory_agent.mcp_server import AGENTS, HOST, Claude_Code_Server, Codex_Server, agent_directory
@@ -249,6 +250,9 @@ async def test_a_compile_writes_what_a_conversation_left_and_isabelle_reads_it(
     assert r.returncode == 0 and r.stderr == "", r
     log, *report = r.stdout.splitlines()
     assert log == f"Log: {sorted((wd / '.tat' / 'log').iterdir())[-1]}"
+    [told] = [r["data"] for r in stand_ins.records("isabelle", Path(log.removeprefix("Log: ")))
+              if r["event"] == "callback"]
+    assert (told["name"], told["outcome"]) == ("TAT.log_directory", "returned")
     assert report == ["TAT_C/TAT_C_A.thy written", "TAT_C/TAT_C_B.thy written", "ROOT written"]
     assert (wd / "ROOT").read_text() == \
         'session "TAT_C" in "TAT_C" = "HOL" +\n  theories\n    "TAT_C_A"\n    "TAT_C_B"\n'

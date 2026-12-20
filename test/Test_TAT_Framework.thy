@@ -435,24 +435,42 @@ let open MessagePackBinIO.Pack MessagePackBinIO.Unpack in
 end
 \<close>
 
+setup \<open>
+(*two callbacks of one registration, sharing a state: the numbers noted so far*)
+let open MessagePackBinIO.Pack MessagePackBinIO.Unpack Remote_Procedure_Calling in
+  TAT_Framework.register_callbacks {python_packages = []} (fn _ =>
+    let val noted = Unsynchronized.ref ([] : int list) in
+      [mk_callback
+        {name = \<^unchecked_name>\<open>TAT_test.note\<close>, on_interrupt = Reraise,
+         arg_schema = unpackInt, ret_schema = packUnit,
+         function = fn n => noted := n :: !noted, timeout = NONE},
+       mk_callback
+        {name = \<^unchecked_name>\<open>TAT_test.noted\<close>, on_interrupt = Reraise,
+         arg_schema = unpackUnit, ret_schema = packList packInt,
+         function = fn () => rev (!noted), timeout = NONE}]
+    end)
+end
+\<close>
+
 ML \<open>
 (*a duplicated callback wire name is rejected before anything starts*)
 let
-  fun reg name =
-    TAT_Framework.register_callback {python_packages = []} (fn _ =>
-      {name = name,
-        on_interrupt = Remote_Procedure_Calling.Reraise,
-        arg_schema = MessagePackBinIO.Unpack.unpackUnit,
-        ret_schema = MessagePackBinIO.Pack.packUnit, function = I, timeout = NONE})
-  val thy' = \<^theory> |> reg \<^unchecked_name>\<open>TAT_test.dup\<close> |> reg \<^unchecked_name>\<open>TAT_test.dup\<close>
-in
-  case Exn.capture_body (fn () => TAT_Framework.start' "never_called" [thy'] "" 0 "") of
-    Exn.Exn (ERROR msg) =>
-      if String.isSubstring "Callback registered twice" msg then ()
-      else raise Fail ("wrong rejection: " ^ msg)
-  | Exn.Exn e => Exn.reraise e
-  | Exn.Res _ => raise Fail "duplicate callback name was not rejected"
-end
+  fun dup _ =
+    {name = \<^unchecked_name>\<open>TAT_test.dup\<close>,
+      on_interrupt = Remote_Procedure_Calling.Reraise,
+      arg_schema = MessagePackBinIO.Unpack.unpackUnit,
+      ret_schema = MessagePackBinIO.Pack.packUnit, function = I, timeout = NONE}
+  fun one thy = TAT_Framework.register_callback {python_packages = []} dup thy
+  fun two thy = TAT_Framework.register_callbacks {python_packages = []}
+    (replicate 2 o Remote_Procedure_Calling.mk_callback o dup) thy
+  fun check register =
+    (case Exn.capture_body (fn () => TAT_Framework.start' "never_called" [register \<^theory>] "" 0 "") of
+      Exn.Exn (ERROR msg) =>
+        if String.isSubstring "Callback registered twice" msg then ()
+        else raise Fail ("wrong rejection: " ^ msg)
+    | Exn.Exn e => Exn.reraise e
+    | Exn.Res _ => raise Fail "duplicate callback name was not rejected")
+in List.app check [one #> one, two] end
 \<close>
 
 end

@@ -45,7 +45,7 @@ class Recorder:
         self.lock: str | None = None
         self.server = SimpleNamespace(logger=logging.getLogger(LOGGER))
 
-    async def callback(self, name: str, args: Any) -> None:
+    async def raw_callback(self, name: str, args: Any) -> None:
         self.calls.append((name, args))
         if name == "TAT.serving":
             _, agent_directory, _ = args          # the lock lies beside the agent directory

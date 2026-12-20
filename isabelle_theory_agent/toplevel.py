@@ -16,6 +16,7 @@ import fcntl
 import os
 from collections.abc import AsyncGenerator, Callable, Generator, Iterable
 from contextlib import asynccontextmanager, contextmanager
+from functools import partial
 from importlib.metadata import version
 from pathlib import Path
 from typing import NoReturn
@@ -104,7 +105,8 @@ async def conversation(python_packages: list[str], working_directory: str, conne
     ends: the configuration read from `environment`, the `TAT_` variables
     the Isabelle side sent, before anything is touched (CONFIGURATION.md);
     the lock; the log directory and the `Log`; the ending object, which
-    whatever escapes from here on enters; the `Conversation`; then the
+    whatever escapes from here on enters; the `Conversation`, through whose
+    `isabelle_driver.call` every `Connection.callback` then goes; then the
     store — `read_only` for a compile — the plugins and the `Forest`.
     `port` and `client` are a conversation's, recorded in `start`.  Yields
     the `Forest`, the loaded plugins and the lock's `announce` for the
@@ -115,6 +117,7 @@ async def conversation(python_packages: list[str], working_directory: str, conne
         log = Log(_log_directory(directory), connection.server.logger)
         async with Ending(log) as ending:
             conv = Conversation(connection, directory, log, ending, configuration=configuration)
+            connection.callback_handler = partial(isabelle_driver.call, conv)    # cleared as the request ends
             log.conversation.start(
                 version=version("isabelle_theory_agent"), pid=os.getpid(),
                 working_directory=str(directory), python_packages=python_packages, port=port,

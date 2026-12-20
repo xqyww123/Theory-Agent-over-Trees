@@ -4,15 +4,16 @@ not a `TAT_Error` (EXCEPTIONS.md §1); a connection error reaches the caller
 unwrapped (MODULE_STRUCTURE §4.3); every round trip is recorded in the
 conversation's log when it completes, whether or not its caller still
 waits (LOGGING.md §5); and it is the one door — no other line of the
-package calls `Connection.callback`.  `Connection`'s other wire coroutines
-(`config_lookup`, `writeln`, `warning`, `tracing`) are round trips too, and
-a node class does not use them; they are not scanned for, since their
-names are ordinary.  The ML side of the rule is exercised by
+package calls `Connection.callback` or `Connection.raw_callback`, and a
+conversation routes every `Connection.callback` of a library, and so
+`Connection`'s other wire coroutines (`config_lookup`, `writeln`, `warning`,
+`tracing`), through it (test/test_toplevel.py).  The ML side of the rule is exercised by
 test/test_conversation.py.  Run: python -m pytest test/test_isabelle_driver.py
 """
 
 import asyncio
 import gc
+import re
 from pathlib import Path
 from typing import Any, cast
 
@@ -31,7 +32,7 @@ class Fake_Connection:
     and interrupts `TAT.interrupted`; lets every other raise as the RPC
     library does when the ML side let an exception escape: one entry per
     message, a message spanning lines."""
-    async def callback(self, name, args):
+    async def raw_callback(self, name, args):
         if name == "TAT.state_exists":
             return args == "held"
         if name == "TAT.reset":
@@ -114,7 +115,7 @@ def test_a_cancelled_caller_unwinds_while_the_round_trip_completes():
         def __init__(self):
             self.release = asyncio.Event()
             self.finished = False
-        async def callback(self, name, args):
+        async def raw_callback(self, name, args):
             await self.release.wait()          # the wire's phases, in flight
             self.finished = True
             return args
@@ -144,7 +145,7 @@ def test_an_abandoned_round_trips_failure_is_nobodys_and_not_reported():
     class Failing_Connection:
         def __init__(self):
             self.release = asyncio.Event()
-        async def callback(self, name, args):
+        async def raw_callback(self, name, args):
             await self.release.wait()
             raise ConnectionResetError("peer closed connection")
 
@@ -171,18 +172,16 @@ def test_an_abandoned_round_trips_failure_is_nobodys_and_not_reported():
 
 def test_call_is_the_one_door_to_the_wire():
     """Every round trip goes through `call` (EXCEPTIONS.md §1, MODULE_STRUCTURE
-    §4.3): a node class calling `Connection.callback` itself would let an
+    §4.3): `Connection.raw_callback` called elsewhere would let an
     escaped ML exception arrive as a raw `IsabelleError`, which no boundary
-    expects — and a test case doing so would let a deadline cut the
-    two-phase exchange in the middle.  Judged on the source of the package
+    expects, and a cancellation cut the two-phase exchange in the middle.  Judged on the source of the package
     and of the suite: code lines only, comments left out; the door's one
-    call and this guard's own needle are the two lines that may name it."""
+    call is the line that may name it."""
     root = Path(isabelle_theory_agent.__file__).parent.parent
     hits = [(str(path.relative_to(root)), n)
             for folder in ("isabelle_theory_agent", "test")
             for path in sorted((root / folder).rglob("*.py"))
             for n, line in enumerate(path.read_text().splitlines(), 1)
-            if ".callback(" in line.split("#")[0]]
-    assert [f for f, _ in hits] == ["isabelle_theory_agent/isabelle_driver.py",
-                                    "test/test_isabelle_driver.py"], \
-        f"Connection.callback called outside isabelle_driver.call: {hits}"
+            if re.search(r"\.(raw_)?callback\(", line.split("#")[0])]
+    assert [f for f, _ in hits] == ["isabelle_theory_agent/isabelle_driver.py"], \
+        f"the wire reached outside isabelle_driver.call: {hits}"

@@ -78,13 +78,18 @@ sig
                         evaluation's yields none; retry: whether the work may be
                         run again after a breakdown*)
   }
-  val register_callback :
+  val register_callbacks :
     {python_packages : string list} ->    (*the class's Python half; imported at
                                             conversation start, filling the kind
                                             table (§4.4)*)
+    (env -> Remote_Procedure_Calling.callback' list) -> theory -> theory
+                                          (*applied once, as `start` begins: what it makes
+                                            the callbacks share until `start` ends, past a
+                                            TAT.reset*)
+  val register_callback :
+    {python_packages : string list} ->
     (env -> ('a, 'b) Remote_Procedure_Calling.callback) -> theory -> theory
-                                          (*the record; the framework makes the wire
-                                            callback, logging every run (§2.5)*)
+                                          (*the one callback of the record*)
   val register_theory_setup : (theory -> theory) -> theory -> theory
                                           (*a setup begin_theory applies to every
                                             theory a conversation begins (§2.4); the
@@ -118,7 +123,7 @@ struct
 exception Bug of string
 
 (*A Bug may arrive wrapped: inside the Par_Exn of a parallel computation, or
-  inside an Exn.EXCEPTIONS.  One test for `operation`, the callback wrapper
+  inside an Exn.EXCEPTIONS.  One test for `operation`, record_callback
   and fork_job; a Bug beside an interrupt is still a Bug.*)
 fun bug_message (Bug message) = SOME message
   | bug_message (Exn.EXCEPTIONS exns) = get_first bug_message exns
@@ -779,45 +784,44 @@ structure Registrations = Theory_Data
 (
   type T =
     (serial *
-     {python_packages : string list, make : env -> Remote_Procedure_Calling.callback'}) list
+     {python_packages : string list, make : env -> Remote_Procedure_Calling.callback' list}) list
   val empty = []
   val merge = Library.merge (eq_fst op =)
 )
 
-(*The framework makes every wire callback itself (§2.5), around the record's
-  function: the log event `callback` -- how long the function ran, whether
-  it returned, raised or was interrupted -- and `bug` when a Bug left it;
-  the result released as it arrived.  The log is the one current when the
-  callback began, so TAT.reset's own record lands in the conversation it
-  ends.*)
-fun make_callback ({name, on_interrupt, arg_schema, ret_schema, function, timeout}
-                   : ('a, 'b) Remote_Procedure_Calling.callback) =
-  Remote_Procedure_Calling.mk_callback
-    {name = name, on_interrupt = on_interrupt, arg_schema = arg_schema, ret_schema = ret_schema,
-     timeout = timeout,
-     function = fn arg =>
-       let
-         val log = Log.get_current ()
-         val start = Time.now ()
-         val result = Exn.capture_body (fn () => function arg)
-         val outcome =
-           (case result of
-             Exn.Res _ => "returned"
-           | Exn.Exn exn => if Exn.is_interrupt exn then "interrupted" else "raised")
-         val _ =
-           Log.record log {event = "callback", level = "info",
-             data = [("name", Log.String name), ("duration", Log.seconds (Time.now () - start)),
-                     ("outcome", Log.String outcome)]}
-         val _ =
-           (case Option.mapPartial bug_message (Exn.get_exn result) of
-             SOME message =>
-               Log.record log {event = "bug", level = "error",
-                 data = [("message", Log.String message), ("callback", Log.String name)]}
-           | NONE => ())
-       in Exn.release result end}
+(*The observer of every callback a command of TAT's runs (§2.5): the log
+  event `callback` -- how long the callback's function ran, whether it
+  returned, raised or was interrupted -- and `bug` when a Bug left it.  The
+  log is the one current when the callback began, so TAT.reset's own record
+  lands in the conversation it ends.*)
+fun record_callback name =
+  let
+    val log = Log.get_current ()
+    val start = Time.now ()
+    fun finish exn =
+      let
+        val outcome =
+          (case exn of
+            NONE => "returned"
+          | SOME exn => if Exn.is_interrupt exn then "interrupted" else "raised")
+        val _ =
+          Log.record log {event = "callback", level = "info",
+            data = [("name", Log.String name), ("duration", Log.seconds (Time.now () - start)),
+                    ("outcome", Log.String outcome)]}
+      in
+        (case Option.mapPartial bug_message exn of
+          SOME message =>
+            Log.record log {event = "bug", level = "error",
+              data = [("message", Log.String message), ("callback", Log.String name)]}
+        | NONE => ())
+      end
+  in finish end
 
-fun register_callback {python_packages} f =
-  Registrations.map (cons (serial (), {python_packages = python_packages, make = make_callback o f}))
+fun register_callbacks {python_packages} make =
+  Registrations.map (cons (serial (), {python_packages = python_packages, make = make}))
+
+fun register_callback packages f =
+  register_callbacks packages (single o Remote_Procedure_Calling.mk_callback o f)
 
 (*The setups of the theories a conversation begins (§2.4) ride on the theory
   as registrations do.*)
@@ -857,7 +861,7 @@ fun pack_session_answer answer =
   TAT.finished tells it.  The one framework callback a compile's command
   carries too (COMPILATION.md §5).*)
 val log_directory =
-  make_callback
+  Remote_Procedure_Calling.mk_callback
     {name = \<^unchecked_name>\<open>TAT.log_directory\<close>,
      on_interrupt = Remote_Procedure_Calling.Reraise,
      arg_schema = unpackString,
@@ -872,7 +876,7 @@ val log_directory =
   on to the launcher as the protocol message TAT.serving, sent as
   TAT.finished is; a conversation's alone, never a compile's.*)
 val serving =
-  make_callback
+  Remote_Procedure_Calling.mk_callback
     {name = \<^unchecked_name>\<open>TAT.serving\<close>,
      on_interrupt = Remote_Procedure_Calling.Reraise,
      arg_schema = unpackTuple3 (unpackString, unpackString, unpackList unpackString),
@@ -885,40 +889,40 @@ val serving =
      timeout = NONE}
 
 fun framework_callbacks (slots : Slots.T) (theories : Theories.T) (jobs : Jobs.T) plugins = [
-  make_callback
+  Remote_Procedure_Calling.mk_callback
     {name = \<^unchecked_name>\<open>TAT.plugins_state\<close>,
      on_interrupt = Remote_Procedure_Calling.Reraise,
      arg_schema = unpackString,
      ret_schema = packUnit,
      function = fn name => Slots.put slots name (SOME (Lazy.force plugins)),
      timeout = NONE},
-  make_callback
+  Remote_Procedure_Calling.mk_callback
     {name = \<^unchecked_name>\<open>TAT.state_copy\<close>,
      on_interrupt = Remote_Procedure_Calling.Reraise,
      arg_schema = unpackPair (unpackString, unpackString),
      ret_schema = packUnit, function = Slots.copy slots, timeout = NONE},
-  make_callback
+  Remote_Procedure_Calling.mk_callback
     {name = \<^unchecked_name>\<open>TAT.state_delete\<close>,
      on_interrupt = Remote_Procedure_Calling.Reraise,
      arg_schema = unpackList unpackString,
      ret_schema = packUnit, function = Slots.delete slots, timeout = NONE},
-  make_callback
+  Remote_Procedure_Calling.mk_callback
     {name = \<^unchecked_name>\<open>TAT.state_exists\<close>,
      on_interrupt = Remote_Procedure_Calling.Reraise,
      arg_schema = unpackString,
      ret_schema = packBool, function = Slots.exists slots, timeout = NONE},
-  make_callback
+  Remote_Procedure_Calling.mk_callback
     {name = \<^unchecked_name>\<open>TAT.theory_delete\<close>,
      on_interrupt = Remote_Procedure_Calling.Reraise,
      arg_schema = unpackList unpackString,
      ret_schema = packUnit, function = Theories.delete theories, timeout = NONE},
-  make_callback
+  Remote_Procedure_Calling.mk_callback
     {name = \<^unchecked_name>\<open>TAT.check_new_theory_short_name\<close>,
      on_interrupt = Remote_Procedure_Calling.Reraise,
      arg_schema = unpackString,
      ret_schema = pack_short_name_answer, function = Loader.check_new_theory_short_name,
      timeout = NONE},
-  make_callback
+  Remote_Procedure_Calling.mk_callback
     {name = \<^unchecked_name>\<open>TAT.check_session\<close>,
      on_interrupt = Remote_Procedure_Calling.Reraise,
      arg_schema = unpackTuple3 (unpackString, unpackOption unpackString,
@@ -927,7 +931,7 @@ fun framework_callbacks (slots : Slots.T) (theories : Theories.T) (jobs : Jobs.T
   log_directory,
   serving,
   (*the futures of the evaluation jobs whose ids it is given, cancelled (§2.4)*)
-  make_callback
+  Remote_Procedure_Calling.mk_callback
     {name = \<^unchecked_name>\<open>TAT.job_cancel\<close>,
      on_interrupt = Remote_Procedure_Calling.Reraise,
      arg_schema = unpackList unpackInt,
@@ -936,7 +940,7 @@ fun framework_callbacks (slots : Slots.T) (theories : Theories.T) (jobs : Jobs.T
     cancelled first, both tables emptied, recorded into this conversation's
     log, which a fresh one then replaces (LOGGING.md §5); a cancelled job's
     task ends later, into the log it found at its fork*)
-  make_callback
+  Remote_Procedure_Calling.mk_callback
     {name = \<^unchecked_name>\<open>TAT.reset\<close>,
      on_interrupt = Remote_Procedure_Calling.Reraise,
      arg_schema = unpackUnit,
@@ -963,12 +967,13 @@ fun collect theories =
   in (regs, distinct (op =) (maps (#python_packages o #2) regs)) end
 
 (*What both entries end on (§2.6): the Python package loaded, its procedure
-  called, a failure of the call an ERROR -- its message the Python traceback
+  called, every callback it runs recorded, a failure of the call an ERROR -- its message the Python traceback
   without the line end it ends in, which the launcher would print as a line
   of its own*)
 fun call_python command arg =
   (Remote_Procedure_Calling.load ["isabelle_theory_agent"];
-   Remote_Procedure_Calling.call_command command arg
+   Remote_Procedure_Calling.observe_callbacks record_callback
+       (fn () => Remote_Procedure_Calling.call_command command arg)
      handle Remote_Procedure_Calling.Remote_Calling_Failure {message, ...} => error (trim_line message))
 
 (*Every variable of the environment whose name begins with TAT_, as
@@ -1009,7 +1014,7 @@ fun start' procedure theories working_directory port client =
       Theory.begin_theory ("TAT_Plugins", Position.none) theories
       |> Context.Theory |> SOME |> Toplevel.make_state)
     val callbacks =
-      map (fn (_, {make, ...}) => make env) regs @ framework_callbacks slots theory_table jobs plugins
+      maps (fn (_, {make, ...}) => make env) regs @ framework_callbacks slots theory_table jobs plugins
     (*the dispatch table would silently keep one of two same-named callbacks*)
     val _ = (case duplicates (op =) (map #name callbacks)
               of [] => ()
