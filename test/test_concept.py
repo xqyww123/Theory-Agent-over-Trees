@@ -53,13 +53,14 @@ def test_the_schema_and_the_descriptions_are_the_documents():
     [example, schema, structure_spec] = fenced_blocks(CO, "2.")
     assert jsoncomment.JsonComment().loads("\n".join(example)) == ORDERED_GROUP
     expected = jsoncomment.JsonComment().loads("\n".join(schema).replace(
-        '{ ...TYPE_PARAMETER_DEFS, ...CONSTANT_DEFS, ...STRUCTURE_SPEC_DEFS, ...STATEMENT_DEFS, ...MIXFIX_DEFS }', "{}"))
+        '{ ...TYPE_PARAMETER_DEFS, ...CONSTANT_DEFS, ...STRUCTURE_SPEC_DEFS, ...STATEMENT_DEFS, ...ATTRIBUTES_DEFS,'
+        ' ...MIXFIX_DEFS }', "{}"))
     expected["$defs"] = {**common.TYPE_PARAMETER_DEFS, **common.CONSTANT_DEFS, **concept.STRUCTURE_SPEC_DEFS,
-                         **statement.STATEMENT_DEFS, **common.MIXFIX_DEFS}
+                         **statement.STATEMENT_DEFS, **statement.ATTRIBUTES_DEFS, **common.MIXFIX_DEFS}
     assert Concept.construct_schema == expected
     assert jsoncomment.JsonComment().loads("\n".join(structure_spec)) == concept.STRUCTURE_SPEC_DEFS
     shared = [d for defs in (common.TYPE_PARAMETER_DEFS, common.CONSTANT_DEFS, statement.STATEMENT_DEFS,
-                             common.MIXFIX_DEFS) for d in descriptions(defs)]
+                             statement.ATTRIBUTES_DEFS, common.MIXFIX_DEFS) for d in descriptions(defs)]
     own = descriptions(Concept.construct_schema)
     for d in shared:
         own.remove(d)
@@ -219,6 +220,43 @@ def test_an_axiom_is_recalled_as_an_inductive_rule_is():
         "     \"ordered_group (\\<S> :: 'a ordered_group)\" ⟦structure⟧",
         "  for H :: \"'b group\" and x",
         "  A homomorphism maps into the carrier"]
+
+
+# --- an axiom's marks (§1, §5, §6, §8) ----------------------------------------------------
+
+MARKED = with_(assumes=[
+    {**ORDERED_GROUP["assumes"][0], "attributes": {"simp": True, "concept_rule": {"safe": False}, "cong_rule": "eqm p"}},
+    {"name": "eq_equiv", "statement": {"english": "eq is an equivalence", "conclusion": "equivp eq"},
+     "attributes": {"cong_rule": "eq"}},
+    {"name": "plain", "statement": {"english": "Nothing marked", "conclusion": "norm one = 0"}, "attributes": {}}])
+
+
+def test_an_axiom_s_marks_are_stored_sent_written_and_recalled(tmp_path):
+    """§1: the marks read and stored, no key without a mark; §6: `simp` and
+    the relation sent, `concept_rule` left out; §5: `simp`, then the text
+    `rule_attributes` records; §8: the marks after the name, as a lemma's
+    are shown, `concept_rule` among them."""
+    [before], [after] = reloaded(tmp_path / "TAT.sqlite", MARKED)
+    assert [a.attributes for a in after.assumes] == [a.attributes for a in before.assumes]
+    mono, _, plain = before.assumes
+    assert mono.attributes == statement.Attributes(True, False, IsaTerm.from_agent("eqm p"))
+    assert "attributes" not in plain.image() and plain.attributes == statement.Attributes()
+    assert [a[4] for a in before.declaration_wire()[5]] == [(True, "eqm p"), (False, "eq"), (False, None)]
+    f, x = forest(MARKED)
+    (c,) = x.sub_nodes
+    x.keywords = frozenset()
+    c.parenthesised_conclusions = (False,) * 3
+    c.rule_attributes = ('cong "eqm p"', 'simplifier_relation "eq"', None)
+    out = io.StringIO()
+    c.emit_beginning(0, out)
+    heads = [line.split(": ")[0] for line in out.getvalue().splitlines() if line.startswith("  + assumes ")]
+    assert heads == ['  + assumes mono [simp, cong "eqm p"]', '  + assumes eq_equiv [simplifier_relation "eq"]',
+                     "  + assumes plain"]
+    out = io.StringIO()
+    c.print_fields(0, out, M.RECALL, 0)
+    recalled = out.getvalue().splitlines()
+    assert '  mono [simp, unsafe concept_rule, cong_rule "eqm p"]: x * z ⊑⇘ord⇙ y * z' in recalled
+    assert '  eq_equiv [cong_rule "eq"]: equivp eq' in recalled and "  plain: norm one = 0" in recalled
 
 
 # --- what it prints (§8) -------------------------------------------------------------
@@ -392,6 +430,53 @@ async def test_concepts_are_declared_with_their_notices_and_the_file_is_read_bac
     assert "\nconcept (no_type_reuse) 'a cgroup2 = \"'a cgroup\"\n" in file
     assert "\"cgroup (G :: 'a cgroup)\" (structure)" in file
     assert "(infixl " in file                                     # `mult`'s annotation
+    await read_back(std_harness, file, tmp_path)
+
+
+# Axioms with marks (§5, §6): relations of the concept's own registered for the simplifier (ATTRIBUTE_PLAN.md D20)
+CSETOID = declared(
+    "csetoid", "A carrier with equivalences and an action that respects one",
+    components=[constant("eq", "'a ⇒ 'a ⇒ bool"), constant("eqm", "nat ⇒ 'a ⇒ 'a ⇒ bool"), constant("act", "'a ⇒ 'a"),
+                constant("pt", "'a")],
+    assumes=[{**axiom("eq_equiv", "equivp eq", "eq is an equivalence"), "attributes": {"cong_rule": "eq"}},
+             {**axiom("act_cong", "eq (act x) (act y)", "The action respects eq", ("x", "y"), ("eq x y",)),
+              "attributes": {"cong_rule": "eq"}},
+             {**axiom("act_pt", "act pt = pt", "The action fixes pt"), "attributes": {"simp": True}},
+             {**axiom("eqm_equiv", "∀p. equivp (eqm p)", "Every eqm p is an equivalence"),
+              "attributes": {"cong_rule": "eqm p"}}])
+CBAD = declared("cbad", "A relation marked that its axiom does not state",
+                components=[constant("eq", "'a ⇒ 'a ⇒ bool"), constant("eq2", "'a ⇒ 'a ⇒ bool")],
+                assumes=[{**axiom("eq_equiv", "equivp eq", "eq is an equivalence"), "attributes": {"cong_rule": "eq2"}}])
+BAD_RELATION = ['This fact is about the relation "eq⇘𝒮⇙", not about the relation "eq2⇘𝒮⇙":\nequivp eq⇘𝒮⇙']
+
+
+@pytest.mark.isabelle(deadline=900)
+async def test_an_axiom_s_marks_are_declared_and_the_file_is_read_back(std_conversation, std_harness, tmp_path):
+    """§5, §6 through `TAT.Concept.open`: an axiom marked `simp`, three
+    marked `cong_rule`, the texts `rule_attributes` records — `rule_format`
+    first where the axiom states `∀` —, the file written as §5 has it and
+    read back whole by Isabelle; a relation that is not the axiom's refused
+    with Isabelle's message, no records."""
+    forest = std_conversation.forest
+    async with std_conversation.client() as session:
+        result = await session.call_tool("edit", {
+            "action": "append", "target_id": "Sessions", "evaluate": True,
+            "constructs": [ts.session("TAT_Suite", ts.theory("TAT_Std_CM") | {"children": [CSETOID]},
+                                      ts.theory("TAT_Std_CR") | {"children": [CBAD]})]})
+        text = text_of(result)
+        assert not result.is_error and text.count("Error:") == 1, text
+    (s,) = forest.sub_nodes
+    (marked,), (bad,) = (t.sub_nodes for t in s.sub_nodes)
+    assert isinstance(marked.evaluation_status_beginning, M.Ready), marked.evaluation_status_beginning
+    assert marked.rule_attributes == ('simplifier_relation "eq"', 'cong "eq"', None,
+                                      'rule_format, simplifier_relation "eqm p"')
+    assert isinstance(bad.evaluation_status_beginning, M.CannotEvaluate), bad.evaluation_status_beginning
+    assert [m.unicode for m in bad.evaluation_status_beginning.messages] == BAD_RELATION
+    assert bad.rule_attributes is None
+    file = C.render(forest).files[C.Path("TAT_Suite/TAT_Std_CM.thy")]
+    for head in ('  + assumes eq_equiv [simplifier_relation "eq"]: ', '  + assumes act_cong [cong "eq"]: ',
+                 "  + assumes act_pt [simp]: ", '  + assumes eqm_equiv [rule_format, simplifier_relation "eqm p"]: '):
+        assert head in file, file
     await read_back(std_harness, file, tmp_path)
 
 

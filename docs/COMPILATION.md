@@ -880,9 +880,10 @@ spelling through `_comments_translated` (prose.py) and writes the result,
 in the `unicode` spelling again, as a string token; so every piece of the
 agent's Isabelle text that can carry into the file a formal comment whose
 body a build evaluates is translated in this one place, but for the
-relation of a lemma's `cong_rule`: the file carries the attribute the
-evaluation recorded from it, so the relation goes to the evaluation
-translated (`Attributes.wire`; node_classes/THEOREM.md §5).
+relation of a `cong_rule`, a lemma's or a concept's axiom's: the file
+carries the attribute the evaluation recorded from it, so the relation
+goes to the evaluation translated (`Attributes.wire`;
+node_classes/THEOREM.md §5, node_classes/CONCEPT.md §6).
 `_comments_translated` reads as `Comment.read_body` does (comment.ML),
 symbol by symbol: a comment symbol followed — with Isabelle's blanks after
 `\<comment>`, with nothing after the others — by a paired cartouche opens

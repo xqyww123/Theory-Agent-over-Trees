@@ -145,10 +145,11 @@ Neither the class nor `kind` carries a description: the class name says
 what it is, and the four kinds need no telling apart.
 
 `attributes` is the plugin's `Attributes`, defined in `ATTRIBUTES_DEFS`
-(COMMON.md §4): the agent's marks on the fact, each optional, one left
-out declaring nothing. The
-agent never names an Isabelle attribute; §6 says what each mark is
-written as.
+(COMMON.md §4) and shared through it with a concept's axiom (CONCEPT.md
+§1): the agent's marks on the fact, each optional, one left out
+declaring nothing. On an axiom `concept_rule` is ignored, the package
+using an axiom that is a concept fact already. The agent never names an
+Isabelle attribute; §6 says what each mark is written as.
 
 ```json
 { "simp": true, "concept_rule": { "safe": true }, "cong_rule": "eqm p" }
@@ -392,7 +393,8 @@ run again with it.
 - `cong_rule: R` is written, at every evaluation, from the open goal's
   statement — the premises assumed past the input state's context, then
   the conclusion, in the normal form the stored fact has
-  (`Drule.norm_hhf`) — by `TAT_Theorem.cong_rule_text`:
+  (`Drule.norm_hhf`) — by `TAT_Theorem.cong_rule_text`, which a
+  concept's axiom uses too (CONCEPT.md §6):
   `simplifier_relation "R"` where the conclusion of its
   rule form under `⋀` and `⟹` is `equivp t`, `cong "R"` otherwise, `R`
   the agent's text as Isabelle's string token. `[simplifier_relation]`

@@ -26,7 +26,9 @@ from .lift_definition import LiftDefinition
 from .lifting_context import LiftingContext
 from .quotient_type import QuotientType
 from .section import Section
-from .statement import STATEMENT_DEFS, Premise, Statement, Statement_RawAST, Variable, check_statement, statement_of
+from .statement import (
+    ATTRIBUTES_DEFS, STATEMENT_DEFS, Attributes, Attributes_RawAST, Premise, Statement, Statement_RawAST, Variable,
+    check_statement, statement_of)
 from .typedef import Typedef
 
 KINDS = ("concept",)
@@ -67,7 +69,15 @@ When the types alone cannot tell which operator is meant (e.g. several implicit 
 
 #### Block
 
-In the block of a `concept` node, a special variable `𝒮` is fixed (also written `\\<S>`), representing an arbitrary instance of the concept. The axiom `concept_predicate 𝒮` is assumed, and `𝒮` is an implicit structure. So `⇘𝒮⇙` can be left out, as above."""
+In the block of a `concept` node, a special variable `𝒮` is fixed (also written `\\<S>`), representing an arbitrary instance of the concept. The axiom `concept_predicate 𝒮` is assumed, and `𝒮` is an implicit structure. So `⇘𝒮⇙` can be left out, as above.
+
+#### Inference
+
+Isabelle can reason incompletely about whether a given structure belongs to a given concept. Mark rules with attribute `concept_rule` to strengthen this automation, e.g. `group G ⟹ comm_group (center G)` or `subgroup H G ⟹ group H`.
+
+### Simplify by relations
+
+Isabelle's simplifier is extended to support an arbitrary equivalence relation `R` other than HOL.eq, if you first prove `equivp R` and then provide congruence rules `R' x x' ⟹ R'' y y' ⟹ R (f x y) (f x' y')`, to simplify the arguments of `f` by potentially different relations `R'`, `R''`. To provide the rules, mark `equivp R` and each congruence rule with attribute `cong_rule`."""
 CHILDREN_HEADER = "concept context"       # §8 (PRINT.md §2)
 SCRIPT_S = "\\<S>"                         # the structure of the concept's block, `𝒮`, in `ascii`
 
@@ -86,6 +96,7 @@ class Structure_Spec_RawAST(TypedDict):
 class Axiom_RawAST(TypedDict):
     name: str
     statement: Statement_RawAST
+    attributes: NotRequired[Attributes_RawAST]
 
 
 class Concept_RawAST(TypedDict):
@@ -191,16 +202,28 @@ def component_text(component: Component, write: Callable[[str | IsaTerm], str]) 
 
 @dataclass(frozen=True)
 class Axiom:
-    """An axiom (§1): its name and its statement."""
+    """An axiom (§1): its name, its statement and its marks."""
     name: IsaTerm
     statement: Statement
+    attributes: Attributes
 
     def image(self) -> dict[str, Any]:
-        return {"name": self.name.unicode, "statement": self.statement.image()}
+        """The store's row: no `attributes` key without a mark."""
+        attributes = self.attributes.image()
+        return {"name": self.name.unicode, "statement": self.statement.image(),
+                **({"attributes": attributes} if attributes is not None else {})}
 
     @classmethod
     def of_image(cls, raw: dict[str, Any]) -> Axiom:
-        return cls(IsaTerm.from_agent(raw["name"]), Statement.of_image(raw["statement"]))
+        return cls(IsaTerm.from_agent(raw["name"]), Statement.of_image(raw["statement"]),
+                   Attributes.of_image(raw.get("attributes")))
+
+    def marks_wire(self) -> tuple[bool, str | None]:
+        """The marks as `TAT.Concept.open` reads them (§6): whether `simp`,
+        and `cong_rule`'s relation or None; `concept_rule`, ignored on an
+        axiom, left out."""
+        simp, _, cong_rule = self.attributes.wire()
+        return (simp, cong_rule)
 
 
 def proposition_text(statement: Statement, concept: str, parenthesised: bool) -> str:
@@ -300,7 +323,8 @@ class Concept(StdBlock):
             "assumes": {"type": "array",
                         "items": {"type": "object",
                                   "properties": {"name": {"type": "string"},
-                                                 "statement": {"$ref": "#/$defs/Statement"}},
+                                                 "statement": {"$ref": "#/$defs/Statement"},
+                                                 "attributes": {"$ref": "#/$defs/Attributes"}},
                                   "required": ["name", "statement"], "additionalProperties": False},
                         "description": "the axioms of the structure"},
             "children": {"type": "array", "items": {"$ref": "#/$defs/Construct"},
@@ -308,7 +332,8 @@ class Concept(StdBlock):
         },
         "required": ["kind", "english", "name", "defining_type"],
         "additionalProperties": False,
-        "$defs": {**TYPE_PARAMETER_DEFS, **CONSTANT_DEFS, **STRUCTURE_SPEC_DEFS, **STATEMENT_DEFS, **MIXFIX_DEFS},
+        "$defs": {**TYPE_PARAMETER_DEFS, **CONSTANT_DEFS, **STRUCTURE_SPEC_DEFS, **STATEMENT_DEFS, **ATTRIBUTES_DEFS,
+                  **MIXFIX_DEFS},
     }
     argument_schema = Concept_RawAST
 
@@ -348,7 +373,8 @@ class Concept(StdBlock):
                    type_parameters_of(raw.get("type_parameters", [])),
                    IsaTerm.from_agent(parent) if parent else None, raw["defining_type"],
                    tuple(component_of(dict(c)) for c in raw.get("components", [])),
-                   tuple(Axiom(IsaTerm.from_agent(normalised(a["name"])), statement_of(a["statement"]))
+                   tuple(Axiom(IsaTerm.from_agent(normalised(a["name"])), statement_of(a["statement"]),
+                               Attributes.of_image(a.get("attributes")))
                          for a in raw.get("assumes", [])))
 
     def check_fields(self):
@@ -456,9 +482,10 @@ class Concept(StdBlock):
         None; the name; the parent or None; the components, each its name,
         whether it is a structure, its type or concept, its annotation's text
         or None and its `where` entries, each the path and the term; the axioms, each its name, the
-        proposition as the file writes it, its `for` variables and the form
-        with the conclusion bare; whether `defining_type` is false — every
-        text in `ascii`."""
+        proposition as the file writes it, its `for` variables, the form
+        with the conclusion bare and its marks, whether `simp` and
+        `cong_rule`'s relation or None (`Attributes.wire`); whether
+        `defining_type` is false — every text in `ascii`."""
         def component(c: Component) -> Any:
             if isinstance(c, Variable_With_Syntax):
                 return (c.name.ascii, False, c.type.ascii if c.type is not None else "", mixfix_wire(c.syntax), [])
@@ -467,15 +494,16 @@ class Concept(StdBlock):
                 self.parent_concept.ascii if self.parent_concept is not None else None, [component(c) for c in self.components],
                 [(a.name.ascii, ascii_of_unicode(proposition_text(a.statement, self.name, True)),
                   [v.wire() for v in a.statement.for_any],
-                  ascii_of_unicode(proposition_text(a.statement, self.name, False))) for a in self.assumes],
+                  ascii_of_unicode(proposition_text(a.statement, self.name, False)), a.marks_wire())
+                 for a in self.assumes],
                 not self.defining_type)
 
     async def _eval_beginning_opr(self):
         """`TAT.Concept.open` with the beginning's two slots and the header
         (§6): its messages make the beginning an obstacle, the records
         untouched; none records `parenthesised_conclusions` and
-        `rule_attributes`, and the status is `Ready` with the notice of the
-        declaration."""
+        `rule_attributes`, the latter in the `unicode` spelling, and the
+        status is `Ready` with the notice of the declaration."""
         input_slot, resulting_slot = self.operation_slots("beginning")
         messages, records, notice = await isabelle_driver.call(
             self.forest().conversation, "TAT.Concept.open",
@@ -484,7 +512,8 @@ class Concept(StdBlock):
             return status_of_errors(messages)
         parenthesised, rule_attributes = records
         self.parenthesised_conclusions = tuple(parenthesised)
-        self.rule_attributes = tuple(rule_attributes)
+        self.rule_attributes = tuple(IsaTerm.from_isabelle(t).unicode if t is not None else None
+                                     for t in rule_attributes)
         return Ready((IsaTerm.from_agent(notice_lines(notice)),))
 
     async def _eval_ending_opr(self):
@@ -505,8 +534,8 @@ class Concept(StdBlock):
         `english`, then one keyed line per authored field in the schema's
         order, the field's name the key, `defining_type` where it decides,
         the others where they hold something, each axiom as
-        `Statement.recalled` writes it; every piece through `print_name` against
-        no keyword."""
+        `Statement.recalled` writes it with its marks; every piece through
+        `print_name` against no keyword."""
         lines = [self.english]
         if self.type_parameters:
             lines.append("type_parameters: " + type_parameters_text(self.type_parameters, print_name))
@@ -517,7 +546,8 @@ class Concept(StdBlock):
         if self.components:
             lines += ["components:", *(INDENT + component_text(c, print_name) for c in self.components)]
         if self.assumes:
-            lines += ["assumes:", *(INDENT + line for a in self.assumes for line in a.statement.recalled(a.name))]
+            lines += ["assumes:", *(INDENT + line for a in self.assumes
+                                    for line in a.statement.recalled(a.name, a.attributes.text()))]
         emit_lines(indent, out, "\n".join(lines))
         return True
 
@@ -528,7 +558,8 @@ class Concept(StdBlock):
         decide, the type parameters, the name and `=`, the parent on the same
         line; each component and each axiom on a line of its own after ` + `
         — the first component without it where there is no parent —, an
-        axiom's attributes after its name, its `for` clause after its
+        axiom's attributes after its name, `simp` where the mark is set and
+        then what `rule_attributes` records, its `for` clause after its
         proposition and its `english` as a formal comment under it; `begin`;
         one empty line when the block has children."""
         assert self.parenthesised_conclusions is not None and self.rule_attributes is not None  # recorded (`can_emit`)
@@ -541,7 +572,8 @@ class Concept(StdBlock):
         for n, c in enumerate(self.components):
             lines.append(("  " if n == 0 and self.parent_concept is None else "  + ") + component_text(c, write))
         for a, parenthesised, added in zip(self.assumes, self.parenthesised_conclusions, self.rule_attributes):
-            attributes = f" [{added}]" if added is not None else ""
+            written = [*(["simp"] if a.attributes.simp else []), *([added] if added is not None else [])]
+            attributes = f" [{', '.join(written)}]" if written else ""
             proposition = write(IsaTerm.from_agent(proposition_text(a.statement, self.name, parenthesised)))
             clause = for_text(a.statement.for_any, write)
             lines.append(f"  + assumes {write(a.name)}{attributes}: {proposition}" + (f" {clause}" if clause else ""))

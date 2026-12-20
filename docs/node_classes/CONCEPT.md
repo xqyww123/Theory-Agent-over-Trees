@@ -5,9 +5,8 @@ ai-artifacts/review/concept_node_plan_2026-12-14/ and its re-review);
 the agent-facing sentences below are the owner's. Implemented, the
 Python half 2026-12-14 and the ML half, `TAT_Concept.ML`, 2026-12-18 on
 the concept tree of Isabelle2026, where the concept mechanism lives
-(contrib/concept). An axiom has no `attributes` yet, so the declaration's
-`ask` answers nothing (§6); both wait for the shared `Attributes`
-(ai-artifacts/ATTRIBUTE_PLAN.md §3).
+(contrib/concept); an axiom's marks, the shared `Attributes` (THEOREM.md
+§2), with them.
 
 A `Concept` declares a concept — the command `concept` of the concept
 mechanism (contrib/concept; its design in the main repository's
@@ -50,7 +49,7 @@ One kind, `concept`, which heads the id component:
 | `parent` | an `IsaTerm`, the concept this one extends, written as a type, `'a group`; none when left out | authored |
 | `defining_type` | `bool`, whether the concept has a type of its own (§2) | authored |
 | `components` | what the concept adds, in the order written, each a `Constant` (COMMON.md §4) or a `StructureSpec` (§2); empty when there are none | authored |
-| `assumes` | the axioms, each a name and a `Statement` (THEOREM.md §2); empty when there are none | authored |
+| `assumes` | the axioms, each a name, a `Statement` and its marks, the `Attributes` a lemma carries (THEOREM.md §2), of which `simp` and `cong_rule` act on an axiom and `concept_rule` is ignored; empty when there are none | authored |
 | `parenthesised_conclusions` | one `bool` per axiom: whether the file writes the axiom's conclusion in parentheses (§5), which the evaluation finds (§6) | recorded |
 | `rule_attributes` | one entry per axiom: the attribute text the declaration added to an axiom marked `cong_rule`, `simplifier_relation "R"` or `cong "R"` with `rule_format` before it where ATTRIBUTE_PLAN.md D15 asks it, or none (§6) | recorded |
 | `children` | the nodes inside the block, the framework's row (PLUGIN_SYSTEM §3) | — |
@@ -149,8 +148,9 @@ mark otherwise, `𝒮` being an implicit structure already. A premise's
 
 `TypeParameter` is shared through `TYPE_PARAMETER_DEFS`, `Constant`
 through `CONSTANT_DEFS`, `Mixfix`, which `Constant` reaches, through
-`MIXFIX_DEFS`, `Statement` and `Variable` through `STATEMENT_DEFS`, all
-the plugin's (COMMON.md §4); `StructureSpec` is the class's own,
+`MIXFIX_DEFS`, `Statement` and `Variable` through `STATEMENT_DEFS`,
+`Attributes`, a lemma's marks, through `ATTRIBUTES_DEFS`, all the
+plugin's (COMMON.md §4); `StructureSpec` is the class's own,
 `STRUCTURE_SPEC_DEFS` of concept.py; an axiom is an inline object of
 this class.
 
@@ -176,7 +176,8 @@ The class's construct schema:
     "assumes":         { "type": "array",
                          "items": { "type": "object",
                                     "properties": { "name": { "type": "string" },
-                                                    "statement": { "$ref": "#/$defs/Statement" } },
+                                                    "statement": { "$ref": "#/$defs/Statement" },
+                                                    "attributes": { "$ref": "#/$defs/Attributes" } },
                                     "required": ["name", "statement"], "additionalProperties": false },
                          "description": "the axioms of the structure" },
     "children":        { "type": "array", "items": { "$ref": "#/$defs/Construct" },
@@ -184,7 +185,7 @@ The class's construct schema:
   },
   "required": ["kind", "english", "name", "defining_type"],
   "additionalProperties": false,
-  "$defs": { ...TYPE_PARAMETER_DEFS, ...CONSTANT_DEFS, ...STRUCTURE_SPEC_DEFS, ...STATEMENT_DEFS, ...MIXFIX_DEFS }
+  "$defs": { ...TYPE_PARAMETER_DEFS, ...CONSTANT_DEFS, ...STRUCTURE_SPEC_DEFS, ...STATEMENT_DEFS, ...ATTRIBUTES_DEFS, ...MIXFIX_DEFS }
 }
 ```
 
@@ -317,8 +318,8 @@ constructs in the concept's block, under the axioms
 ```
 
 The descriptions of `TypeParameter`, `Constant`, `Mixfix` are COMMON.md
-§4's, and those of `Statement` and `Variable` THEOREM.md §3's, pinned
-there alone. The children header, which stands over the children where
+§4's, and those of `Statement`, `Variable` and `Attributes` THEOREM.md
+§3's, pinned there alone. The children header, which stands over the children where
 the declaration is printed, is `concept context` (§8).
 
 ## 4. `gen` and the field check
@@ -407,9 +408,12 @@ end
   `where` entries, each its path, `=` and its term. The path is written
   bare, as the evaluation read it with the command's own parser (§6):
   `print_name` would quote a dotted path, which the parser does not take.
-- Each axiom on a line of its own after `+`: `assumes`, its name, the
-  attribute text `rule_attributes` records in brackets where it records
-  one, a colon, its proposition, and its `for_any` variables as the
+- Each axiom on a line of its own after `+`: `assumes`, its name, its
+  attributes in brackets where it has any — `simp` where the mark is
+  set, then the text `rule_attributes` records, in the order the
+  evaluation took them (§6), `assumes l_one [simp]: "…"`, `assumes
+  eqm_equiv [rule_format, simplifier_relation "eqm p"]: "∀p. equivp (eqm p)"`
+  —, a colon, its proposition, and its `for_any` variables as the
   clause's `for` — Isabelle's `Parse.for_fixes`, the variables in their
   order, a typed one `x :: "T"` with `and` on either side, `for x y z`,
   `for x and y :: "'a" and z`. Under the line, indented six spaces, the
@@ -422,7 +426,8 @@ end
   `𝒮` as §2 says; then the conclusion, in parentheses where the recorded
   `parenthesised_conclusions` says so (§6). No `⋀` binds the `for_any`
   variables in it: the `for` carries them.
-- Every piece of Isabelle text but a `where` path goes through the
+- Every piece of Isabelle text but a `where` path and an axiom's
+  attributes, written as recorded, goes through the
   theory's `print_name` (SESSION_AND_THEORY §2), in the `unicode`
   spelling; the file takes the `\<name>` form from the compile's
   conversion (COMPILATION.md §2).
@@ -458,9 +463,13 @@ a structure — what step 1 judges against —, its type or concept, a
 constant's annotation as `mixfix_wire` sends it or none, and its `where`
 entries, each its path and its term; the axioms, each its
 name, its proposition as the file writes it (§5), its `for_any`
-variables with their types, and the proposition with the conclusion
-bare; and whether `defining_type` is false — every text in `ascii`. The
-ML writes no text of the declaration. The callback runs one operation:
+variables with their types, the proposition with the conclusion
+bare, and its marks, whether `simp` and `cong_rule`'s relation or none,
+`concept_rule` left out, the relation with its formal comments
+translated (`Attributes.wire`), since the text `rule_attributes` records
+from it is what the file carries; and whether `defining_type` is false
+— every text in `ascii`. The ML writes no text of the declaration. The
+callback runs one operation:
 
 1. Each component's type is read as the command reads a `+` item, with
    `Type.mode_abbrev`, and told a concept's type or not by
@@ -475,7 +484,8 @@ ML writes no text of the declaration. The callback runs one operation:
    text by the package's own parser, `TAT_Mixfix.read_text
    Concept_Package.path`. Each axiom is an `assumes` clause of its own:
    its proposition, its `for_any` variables as the clause's `for`, the
-   conclusion in parentheses.
+   conclusion in parentheses, `simp` in its binding where it carries the
+   mark.
 3. The block, in the same transition (`Toplevel.begin_main_target`): the
    concept's target, opened as the command's `begin` opens it,
    `Named_Target.init_other` on `Concept_Package.target` of the concept's
@@ -500,8 +510,9 @@ ML writes no text of the declaration. The callback runs one operation:
    read to one term. A form that does not read there keeps the
    parentheses, so does an axiom holding `_`.
 7. What Isabelle refuses — a parent that is no concept's type, an axiom
-   naming the concept itself, a type error, a reserved or clashing name
-   — is the beginning's failure with Isabelle's messages.
+   naming the concept itself, a type error, a reserved or clashing name,
+   an attribute refused, a `cong_rule` relation that is not the axiom's
+   among them — is the beginning's failure with Isabelle's messages.
 
 The entry point: `declare' ask header thy` declares the concept once,
 and asks `ask`, for each assumption after the assumptions are read and
@@ -512,14 +523,12 @@ after the written attributes, and from there on is a written attribute,
 so the file carries it as text and means what was evaluated. It hands
 back, per assumption, `undeclared` and `unused_for`, per proposition,
 and `added`. TAT's `ask` answers nothing for an axiom without the mark
-`cong_rule`; for one with it, ATTRIBUTE_PLAN.md's function (its B8) with
-the relation `R` the agent wrote: `simplifier_relation "R"` where the
-axiom concludes `equivp t`, `cong "R"` otherwise, either with
-`rule_format` before it where that plan's D15 asks it. `cong "R"` is then
-not written in the axiom's binding; `ask` tells the axioms apart by
-name. It is asked at every
-evaluation, and `rule_attributes` records what was added, for the file to
-be written from.
+`cong_rule`; for one with it, what `TAT_Theorem.cong_rule_text` answers
+of the proposition `ask` is given and the relation the agent wrote, as
+for a lemma (THEOREM.md §6). That text is not written in the axiom's
+binding; `ask` tells the axioms apart by name. It is asked at every
+evaluation, and `rule_attributes` records what was added, in the
+`unicode` spelling, for the file to be written from.
 
 The sentences of the variables, one message for the beginning:
 
@@ -615,7 +624,9 @@ components, as for `(no_type_reuse)`, §5), `true` or `false` as the
 agent wrote it, then `components:` and `assumes:`, each
 heading its elements one level deeper — a component on one line as the
 file writes it; an axiom as an inductive rule is written (INDUCTIVE.md
-§8): its name, a colon and its statement's first line, then the rest of
+§8): its name, its marks after a space where it has any, in the words a
+lemma's are shown in (THEOREM.md §8), `[simp, cong_rule "eq"]`, a colon
+and its statement's first line, then the rest of
 its statement as a lemma's is written (THEOREM.md §8) and its `english`,
 one level deeper again —; a field holding nothing has no line. An amend replaces every field, so what is
 printed holds every field an amend must resend: `defining_type` where it
@@ -623,7 +634,9 @@ has no line can only be `true`, the field check refusing `false` (§4).
 Its `shows_every_field` is therefore true. Every piece is assembled from
 the stored text as `print_name` writes it against no keyword. An axiom's premises are printed as written, their
 names with them, a premise of the second form on `𝒮` too, which the file
-leaves out or writes unmarked (§5). Neither recorded field is printed.
+leaves out or writes unmarked (§5). A `concept_rule` on an axiom is
+printed though it is ignored, so that an amend written from what is
+shown keeps it. Neither recorded field is printed.
 
 Its children header is `concept context`, and `print_fields`
 answers that it wrote keyed lines wherever it wrote the declaration
@@ -711,8 +724,16 @@ When the types alone cannot tell which operator is meant (e.g. several implicit 
 #### Block
 
 In the block of a `concept` node, a special variable `𝒮` is fixed (also written `\<S>`), representing an arbitrary instance of the concept. The axiom `concept_predicate 𝒮` is assumed, and `𝒮` is an implicit structure. So `⇘𝒮⇙` can be left out, as above.
+
+#### Inference
+
+Isabelle can reason incompletely about whether a given structure belongs to a given concept. Mark rules with attribute `concept_rule` to strengthen this automation, e.g. `group G ⟹ comm_group (center G)` or `subgroup H G ⟹ group H`.
+
+### Simplify by relations
+
+Isabelle's simplifier is extended to support an arbitrary equivalence relation `R` other than HOL.eq, if you first prove `equivp R` and then provide congruence rules `R' x x' ⟹ R'' y y' ⟹ R (f x y) (f x' y')`, to simplify the arguments of `f` by potentially different relations `R'`, `R''`. To provide the rules, mark `equivp R` and each congruence rule with attribute `cong_rule`.
 ```
 
-The guide's sections on simplifying by relations and on the mark for
-rules that tell whether a structure belongs to a concept come with
-attributes (ATTRIBUTE_PLAN.md D13).
+The last two sections are ATTRIBUTE_PLAN.md's (its D13): `#### Inference`
+on the mark `concept_rule`, and `### Simplify by relations`, which stands
+after the whole of `### Concept`, being about any relation.

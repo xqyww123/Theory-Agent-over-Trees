@@ -619,7 +619,7 @@ spreads only the definitions its schema reaches (PLUGIN_SYSTEM §5).
 | --- | --- | --- |
 | `VARIABLE_DEFS` | `Variable` (THEOREM.md §2) | `STATEMENT_DEFS`; `Define` for its equations |
 | `STATEMENT_DEFS` | `VARIABLE_DEFS`'s `Variable`, `Statement` (THEOREM.md §2) | `Theorem`; `Concept` for its axioms; `Inductive` for its rules |
-| `ATTRIBUTES_DEFS` | `Attributes`, the marks on a fact (THEOREM.md §2); `std/statement.py` holds it, with `Attributes`, what a node keeps of the marks | `Theorem` |
+| `ATTRIBUTES_DEFS` | `Attributes`, the marks on a fact (THEOREM.md §2); `std/statement.py` holds it, with `Attributes`, what a node keeps of the marks | `Theorem`, `Concept` for its axioms |
 | `TYPE_PARAMETER_DEFS` | `TypeParameter` | `Datatype`, `Record`, `Typedef`, `Concept` |
 | `TYPE_MIXFIX_DEFS` | `TypeMixfix` | `Typedef`, `QuotientType`, and `Datatype` for a type's syntax |
 | `MIXFIX_DEFS` | `Mixfix` | `Datatype` for a constructor's syntax, `Define`, `Inductive`, `LiftDefinition`, `Concept` and `Notation` for a constant's |

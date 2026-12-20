@@ -1,7 +1,8 @@
 """The statement (node_classes/THEOREM.md §2, §3; COMMON.md §4): the schema
 definitions `Variable` and `Statement`, which every class stating
 something shares, so that the `edit` schema merges one definition
-(PLUGIN_SYSTEM §5), and `Attributes`, the marks a lemma puts on its fact;
+(PLUGIN_SYSTEM §5), and `Attributes`, the marks a lemma or a concept's
+axiom puts on its fact;
 the argument declarations a `gen` reads them through; `Statement`, what a
 node keeps of one, with its reader, which judges nothing, and its check
 under the field's path — `statement` for a `Theorem`, `assumes[i].statement`
@@ -251,13 +252,15 @@ class Statement:
         premises = [premise_text(p.name, p, print_name, "⟦structure⟧") for p in self.premises]
         return if_for_lines(self.conclusion.unicode, premises, self.for_any, print_name)
 
-    def recalled(self, name: IsaTerm) -> list[str]:
+    def recalled(self, name: IsaTerm, marks: str | None = None) -> list[str]:
         """An item that is a name and this statement, a concept's axiom or an
         inductive rule, as `recall` shows it (CONCEPT.md §8, INDUCTIVE.md
-        §8): the name, `: ` and the first of `lines`, the rest and
+        §8): the name, the marks after a space where there are any
+        (`Attributes.text`), `: ` and the first of `lines`, the rest and
         `english` one level deeper."""
         first, *rest = self.lines()
-        return [f"{print_name(name)}: {first}", *(INDENT + line for line in [*rest, self.english])]
+        head = print_name(name) + (f" {marks}" if marks else "")
+        return [f"{head}: {first}", *(INDENT + line for line in [*rest, self.english])]
 
     def image(self) -> dict[str, Any]:
         """The store's row, in the `unicode` spelling (THEOREM.md §2)."""
