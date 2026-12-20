@@ -18,7 +18,7 @@ from ..plugin import TAT_node
 from .common import Proof_Obligation, require_id_name, text_line
 from .statement import (
     ATTRIBUTES_DEFS, STATEMENT_DEFS, Any_Premise, Attributes, Attributes_RawAST, Statement, Statement_RawAST,
-    Structure_Premise, Variable, check_statement, statement_of, variables_text)
+    Variable, check_statement, premise_text, statement_of, variables_text)
 
 KINDS = ("lemma", "theorem", "corollary", "proposition")   # the Isar commands Isabelle treats alike
 
@@ -160,17 +160,12 @@ def long_form(kind: str, name: str | IsaTerm, for_any: Sequence[Variable],
     the name it is written with, as `Statement.premise_names` gives it, a
     name and a colon when it has one, a premise of the second form its
     proposition and `(structure)` —, `shows`, the terminal proof."""
-    def premise(name: IsaTerm | None, p: Any_Premise) -> str:
-        head = f"{write(name)}: " if name is not None else ""
-        if isinstance(p, Structure_Premise):
-            return f"{head}{write(p.proposition())} (structure)"
-        return head + write(p.term)
     brackets = f" [{', '.join(attributes)}]" if attributes else ""
     lines = [f"{kind} {write(name)}{brackets}:"]
     if for_any:
         lines.append("  fixes " + variables_text(for_any, write))
     if premises:
-        lines.append("  assumes " + " and ".join(premise(n, p) for n, p in premises))
+        lines.append("  assumes " + " and ".join(premise_text(n, p, write, "(structure)") for n, p in premises))
     lines.append(f"  shows {write(conclusion)}")
     lines.append("  " + proof)
     return "\n".join(lines)

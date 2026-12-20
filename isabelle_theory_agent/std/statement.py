@@ -184,6 +184,14 @@ class Structure_Premise:
 Any_Premise = Premise | Structure_Premise
 
 
+def premise_text(name: IsaTerm | None, premise: Any_Premise,
+                 write: Callable[[str | IsaTerm], str], mark: str) -> str:
+    """Use the written premise name for display and the name from `premise_names` for emission."""
+    head = f"{write(name)}: " if name is not None else ""
+    suffix = f" {mark}" if isinstance(premise, Structure_Premise) else ""
+    return head + write(premise.proposition()) + suffix
+
+
 @dataclass(frozen=True)
 class Statement:
     """A `Statement` as the node holds it (THEOREM.md §2): every piece of
@@ -240,12 +248,8 @@ class Statement:
         joined by `and`; every premise, name and type through
         `print_name`; no `if` without premises, no `for` without
         variables."""
-        def premise(p: Any_Premise) -> str:
-            head = f"{print_name(p.name)}: " if p.name is not None else ""
-            if isinstance(p, Structure_Premise):
-                return f"{head}{print_name(p.proposition())} ⟦structure⟧"
-            return head + print_name(p.term)
-        return if_for_lines(self.conclusion.unicode, [premise(p) for p in self.premises], self.for_any, print_name)
+        premises = [premise_text(p.name, p, print_name, "⟦structure⟧") for p in self.premises]
+        return if_for_lines(self.conclusion.unicode, premises, self.for_any, print_name)
 
     def recalled(self, name: IsaTerm) -> list[str]:
         """An item that is a name and this statement, a concept's axiom or an
