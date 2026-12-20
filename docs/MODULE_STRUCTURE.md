@@ -18,7 +18,7 @@ lib/tat.jar                   the launcher compiled by `isabelle scala_build`; c
 etc/build.props               what `isabelle scala_build` builds into lib/tat.jar against Isabelle_RPC's jar, and the classes that register the tools and the Scala functions
 ROOT                          declares the Isabelle session `Theory_Agent_over_Trees`, by which the launcher loads TAT's theory (§5), and `directories "test"`; its heap is a compile check nothing runs on
 etc/settings                  the Isabelle component: TAT_HOME="$COMPONENT", lib/tat.jar on the classpath
-Isabelle_Std/                 the plugin of Isabelle's standard commands (§4.5): TAT_Isabelle_Std.thy and ML/ with the plugin's shared ML — TAT_Proof_Obligation.ML, TAT_Mixfix.ML, TAT_Lifting_Closing.ML, TAT_Subscript_Syntax.ML — and one file per node class whose evaluation runs a command, LiftDefinition's with TAT_Lift_Definition_Command.ML beside it, the `lift_definition` command with its refusals rendered, the search for the Lifting setups a refused definition needs and the verdict on `(code_dt)`; TAT_Concept_Rules.ML, the callback of the plugin's tool `concept_rules` (CONCEPT_RULES.md §5); TAT_Std/TAT_Std.thy, the theory every forest theory imports (PLUGIN_SYSTEM §1); TAT's own ROOT declares its sessions `TAT_Std in "Isabelle_Std/TAT_Std"` and `TAT_Isabelle_Std in Isabelle_Std`
+Isabelle_Std/                 the plugin of Isabelle's standard commands (§4.5): TAT_Isabelle_Std.thy and ML/ with the plugin's shared ML — TAT_Proof_Obligation.ML, TAT_Mixfix.ML, TAT_Lifting_Closing.ML, TAT_Subscript_Syntax.ML — and one file per node class whose evaluation runs a command, LiftDefinition's with TAT_Lift_Definition_Command.ML beside it, the `lift_definition` command with its refusals rendered, the search for the Lifting setups a refused definition needs and the verdict on `(code_dt)`; TAT_Concept_Rules.ML and TAT_Concept_Syntax.ML, the callbacks of the plugin's tools `concept_rules` (CONCEPT_RULES.md §5) and `concept_syntax` (CONCEPT_SYNTAX.md §5); TAT_Std/TAT_Std.thy, the theory every forest theory imports (PLUGIN_SYSTEM §1); TAT's own ROOT declares its sessions `TAT_Std in "Isabelle_Std/TAT_Std"` and `TAT_Isabelle_Std in Isabelle_Std`
 isabelle_theory_agent/        the Python package (§4); the pip and conda packages carry the same name
 isabelle_theory_agent/tools/  the tools' hand-written JSON schemas (TOOL_SCHEMAS.md)
 test/                         test_*.py for the Python side, Test_*.thy for the ML side,
@@ -512,7 +512,7 @@ isabelle_theory_agent/
   guard.py             the guard script that keeps Claude Code's agents in the agent directory, copied likewise, and the list of the files of the agent clients the server classes read (CLIENT_HOOKS.md §5)
   isabelle_driver.py   typed calls to the ML side's callbacks; IsaTerm in, IsaTerm out for Isabelle text
   plugin.py            loading node classes and their table, and the compile hooks, imports, guidance and tools the packages register; the input layer's repair of a tool call's strings; the argument schema grammar
-  std/                 the Python half of the plugin Isabelle_Std (§4.5): common.py, what its classes share — With_Proof_Obligations and under it Proof_Obligation with Proof_Job and Proof_Check, text_line (the text line), the shared $defs and their writers, Lifting_Closing (the StdBlock whose ending closes a type's Lifting setup), the compile hook for AoA's proof stores (node_classes/COMMON.md; COMPILATION.md §5) — then one module per node class, named after it, with the class's document under node_classes/ (INDEX.md); statement.py, the statement's schema definitions, Statement, its reader, its check and the lines the agent reads it in (Statement.lines), shared by Theorem, Concept and Inductive, and Attributes with ATTRIBUTES_DEFS, the marks of a lemma or a concept's axiom; concept_rules.py, the plugin's tool `concept_rules` (CONCEPT_RULES.md §5)
+  std/                 the Python half of the plugin Isabelle_Std (§4.5): common.py, what its classes share — With_Proof_Obligations and under it Proof_Obligation with Proof_Job and Proof_Check, text_line (the text line), the shared $defs and their writers, Lifting_Closing (the StdBlock whose ending closes a type's Lifting setup), the compile hook for AoA's proof stores (node_classes/COMMON.md; COMPILATION.md §5) — then one module per node class, named after it, with the class's document under node_classes/ (INDEX.md); statement.py, the statement's schema definitions, Statement, its reader, its check and the lines the agent reads it in (Statement.lines), shared by Theorem, Concept and Inductive, and Attributes with ATTRIBUTES_DEFS, the marks of a lemma or a concept's axiom; concept_rules.py and concept_syntax.py, the plugin's tools `concept_rules` (CONCEPT_RULES.md §5) and `concept_syntax` (CONCEPT_SYNTAX.md §5)
   mcp.py               the tools, recall, and the reading at a location for the plugins' tools
   mcp_server.py        the Streamable HTTP MCP server and its tool boundary, which delivers an agent's mailbox; TAT_Server and its two client subclasses (CONSTRUCT_INTERACTION §8)
   toplevel.py          the two RPC entry points Isabelle calls into, launch_TAT and compile_TAT: the ending object, the Conversation, the Forest, the server
@@ -1503,12 +1503,15 @@ runs the `lift_definition` command with its refusals rendered
 (node_classes/LIFT_DEFINITION.md §6), and `TAT_Inductive.ML` after
 `TAT_Theorem.ML`, whose unused-variable check and the writer of its
 sentence (node_classes/COMMON.md §4), whose `lemma` transition and whose
-printers of a term and a type it calls; and `TAT_Concept_Rules.ML`, the
-callback of the plugin's tool `concept_rules` (CONCEPT_RULES.md §5),
-after `TAT_Theorem.ML`, whose printers of a rule and a term it calls.
+printers of a term and a type it calls; and, also after `TAT_Theorem.ML`,
+the callbacks of the plugin's tools: `TAT_Concept_Rules.ML`, of
+`concept_rules` (CONCEPT_RULES.md §5), which calls its printers of a rule
+and a term, and `TAT_Concept_Syntax.ML`, of `concept_syntax`
+(CONCEPT_SYNTAX.md §5), which calls its `premise`.
 The Python half is the subpackage `isabelle_theory_agent.std`, which the theory's
 registrations name (§2.5), `common.py`, one module per class
-(node_classes/COMMON.md) and `concept_rules.py`, the tool's. A working directory takes the plugin with `-P
+(node_classes/COMMON.md), and `concept_rules.py` and `concept_syntax.py`,
+the tools'. A working directory takes the plugin with `-P
 TAT_Isabelle_Std.TAT_Isabelle_Std` to `isabelle TAT_new` or `isabelle
 TAT` (§5) and is launched on the base heap `TAT_Std` (`-l`), so
 that neither AoA's theory nor `TAT_Std` is loaded from source at every launch;

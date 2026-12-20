@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from typing import Any, NotRequired, TypedDict
+from typing import Any, NotRequired, TypedDict, cast
 
 from Isabelle_RPC_Host.unicode import IsaTerm, is_identifier
 
@@ -37,6 +37,11 @@ VARIABLE_DEFS: dict[str, JSON_Schema] = {
     },
 }
 
+STRUCTURE_FIELDS: dict[str, JSON_Schema] = {
+    "structure": {"type": "string", "description": "an Isabelle/HOL term"},
+    "concept": {"type": "string", "description": "with its type arguments, e.g. `'a group`"},
+}
+
 STATEMENT_DEFS: dict[str, JSON_Schema] = {
     **VARIABLE_DEFS,
     "Statement": {
@@ -53,10 +58,8 @@ STATEMENT_DEFS: dict[str, JSON_Schema] = {
                 {"type": "object",
                  "description": "assumes that a structure belongs to a concept and activates its"
                                 " concept-parameterized syntax",
-                 "properties": {"name": {"type": "string"},
-                                "structure": {"type": "string", "description": "an Isabelle/HOL term"},
-                                "concept": {"type": "string", "description": "with its type arguments, e.g. `'a group`"}},
-                 "required": ["structure", "concept"], "additionalProperties": False},
+                 "properties": {"name": {"type": "string"}, **STRUCTURE_FIELDS},
+                 "required": list(STRUCTURE_FIELDS), "additionalProperties": False},
             ]}},
             "conclusion": {"type": "string", "description": TERM_DESCRIPTION},
         },
@@ -122,6 +125,10 @@ class Attributes_RawAST(TypedDict):
     cong_rule: NotRequired[str]
 
 
+def _text(raw: str) -> IsaTerm:
+    return IsaTerm.from_agent(normalised(raw))
+
+
 @dataclass(frozen=True)
 class Variable:
     name: IsaTerm
@@ -160,6 +167,11 @@ class Structure_Premise:
     name: IsaTerm | None
     structure: IsaTerm
     concept: IsaTerm
+
+    @classmethod
+    def of_image(cls, raw: Structure_Premise_RawAST) -> Structure_Premise:
+        """A statement's premise or an additional structure of `concept_syntax`."""
+        return cls(_text(raw["name"]) if "name" in raw else None, _text(raw["structure"]), _text(raw["concept"]))
 
     def predicate(self) -> str:
         """The concept's predicate, the name of the type constructor written
@@ -275,16 +287,13 @@ class Statement:
         its Isabelle texts normalised, `for_any` by `variables_of`, a list
         left out empty, a premise told by its `term`; `english` as given,
         which `statement_of` normalises for a construct.  Judges nothing."""
-        def text(raw: str) -> IsaTerm:
-            return IsaTerm.from_agent(normalised(raw))
-
         def premise(raw: Premise_RawAST | Structure_Premise_RawAST) -> Any_Premise:
-            name = text(raw["name"]) if "name" in raw else None
             if "term" in raw:
-                return Premise(name, text(raw["term"]))
-            return Structure_Premise(name, text(raw["structure"]), text(raw["concept"]))
+                term = cast(Premise_RawAST, raw)["term"]
+                return Premise(_text(raw["name"]) if "name" in raw else None, _text(term))
+            return Structure_Premise.of_image(raw)
         return cls(image["english"], variables_of(image.get("for_any", [])),
-                   tuple(premise(p) for p in image.get("premises", [])), text(image["conclusion"]))
+                   tuple(premise(p) for p in image.get("premises", [])), _text(image["conclusion"]))
 
 
 @dataclass(frozen=True)
