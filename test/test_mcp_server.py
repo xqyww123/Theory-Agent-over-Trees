@@ -622,7 +622,7 @@ def test_a_task_unwinding_after_the_ending_still_reads_the_store(tmp_path):
             raise
 
     async def scenario():
-        async with toplevel.served([], str(tmp_path), free_port(), "claude-code", "",
+        async with toplevel.served([], str(tmp_path), free_port(), "claude-code", (),
                                    cast(Any, stand_ins.Recorder())) as (forest, _, server):
             forest.conversation.ending.spawn(reader(forest))
             serve = asyncio.create_task(server.serve())

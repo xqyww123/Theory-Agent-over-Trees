@@ -964,11 +964,23 @@ fun call_python command arg =
    Remote_Procedure_Calling.call_command command arg
      handle Remote_Procedure_Calling.Remote_Calling_Failure {message, ...} => error (trim_line message))
 
+(*Every variable of the environment whose name begins with TAT_, as
+  (name, value) pairs: the configuration, which the Python side reads
+  (docs/CONFIGURATION.md); nothing here interprets it.  Isabelle/ML reads a
+  variable only by its name, so the Scala function TAT.environment of
+  lib/tat.jar lists them, from the environment the launcher started this
+  process with (§5).*)
+fun tat_environment () =
+  let
+    fun pairs (name :: value :: rest) = (name, value) :: pairs rest
+      | pairs [] = []
+      | pairs _ = raise Fail "TAT.environment answered an odd number of strings"
+  in pairs (\<^scala>\<open>TAT.environment\<close> []) end
+
+val pack_environment = packList (packPair (packString, packString))
+
 fun start' procedure theories working_directory port client =
   let
-    (*the bound on the construction jobs running at once, as text: empty when
-      unset, which the Python side takes as no bound (§4.6)*)
-    val max_concurrent_construction_jobs = getenv "TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS"
     val slots = Slots.create ()
     val theory_table = Theories.create ()
     val jobs = Jobs.create ()
@@ -992,13 +1004,13 @@ fun start' procedure theories working_directory port client =
               of [] => ()
                | names => error ("Callback registered twice: " ^ commas_quote names))
     val conversation
-          : (string list * string * int * string * string, unit) Remote_Procedure_Calling.command =
+          : (string list * string * int * string * (string * string) list, unit)
+              Remote_Procedure_Calling.command =
       {name = procedure,
-       arg_schema = packTuple5 (packList packString, packString, packInt, packString, packString),
+       arg_schema = packTuple5 (packList packString, packString, packInt, packString, pack_environment),
        ret_schema = unpackUnit, callback = callbacks, timeout = NONE}
   in
-    call_python conversation
-      (packages, working_directory, port, client, max_concurrent_construction_jobs)
+    call_python conversation (packages, working_directory, port, client, tat_environment ())
   end
 
 (*The compile's command carries the framework's TAT.log_directory and no
@@ -1007,11 +1019,13 @@ fun start' procedure theories working_directory port client =
 fun compile theories working_directory =
   let
     val (_, packages) = collect theories
-    val command : (string list * string, bool * string list) Remote_Procedure_Calling.command =
-      {name = "compile_TAT", arg_schema = packPair (packList packString, packString),
+    val command
+          : (string list * string * (string * string) list, bool * string list)
+              Remote_Procedure_Calling.command =
+      {name = "compile_TAT", arg_schema = packTuple3 (packList packString, packString, pack_environment),
        ret_schema = unpackPair (unpackBool, unpackList unpackString),
        callback = [log_directory], timeout = NONE}
-  in call_python command (packages, working_directory) end
+  in call_python command (packages, working_directory, tat_environment ()) end
 
 end
 

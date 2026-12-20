@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import fcntl
 import os
-from collections.abc import AsyncGenerator, Callable, Generator
+from collections.abc import AsyncGenerator, Callable, Generator, Iterable
 from contextlib import asynccontextmanager, contextmanager
 from importlib.metadata import version
 from pathlib import Path
@@ -24,6 +24,7 @@ from Isabelle_RPC_Host import Connection, isabelle_remote_procedure
 
 from . import isabelle_driver, mcp, plugin
 from .compile import compile, report_lines
+from .configuration import read as read_configuration
 from .exceptions import TAT_StartupError
 from .log import Log, now
 from .mcp_server import DOT_TAT, SERVERS, Ending, TAT_Server, _bind, agent_directory
@@ -93,38 +94,27 @@ def _log_directory(working_directory: Path) -> Path:
     return directory
 
 
-def _max_concurrent_construction_jobs(text: str) -> int | None:
-    """The bound on the construction jobs running at once, from the text of
-    `TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS` as the Isabelle side read it
-    (MODULE_STRUCTURE §4.6): empty is no bound, and any other text that is
-    not a positive integer refuses the start."""
-    if text == "":
-        return None
-    if not (text.isascii() and text.isdecimal()) or int(text) == 0:
-        raise TAT_StartupError("TAT requires TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS to be a positive "
-                               f"integer, but it is {text}")
-    return int(text)
-
-
 @asynccontextmanager
 async def conversation(python_packages: list[str], working_directory: str, connection: Connection,
                        port: int | None = None, client: str | None = None,
-                       max_concurrent_construction_jobs: int | None = None, read_only: bool = False
+                       environment: Iterable[tuple[str, str]] = (), read_only: bool = False
                        ) -> AsyncGenerator[tuple[Forest, plugin.Loaded, Announce]]:
     """The first two layers of the start (MODULE_STRUCTURE §4.6), which a
     conversation and a compile share, torn down in reverse when the block
-    ends: the lock; the log directory and the `Log`; the ending object,
-    which whatever escapes from here on enters; the `Conversation`; then
-    the store — `read_only` for a compile — the plugins and the `Forest`.
-    `port`, `client` and the bound are a conversation's, the first two
-    recorded in `start`; a compile has none.  Yields the `Forest`, the
-    loaded plugins and the lock's `announce` for the third layer."""
+    ends: the configuration read from `environment`, the `TAT_` variables
+    the Isabelle side sent, before anything is touched (CONFIGURATION.md);
+    the lock; the log directory and the `Log`; the ending object, which
+    whatever escapes from here on enters; the `Conversation`; then the
+    store — `read_only` for a compile — the plugins and the `Forest`.
+    `port` and `client` are a conversation's, recorded in `start`.  Yields
+    the `Forest`, the loaded plugins and the lock's `announce` for the
+    third layer."""
+    configuration = read_configuration(environment)
     directory = Path(working_directory)
     with _held(directory) as announce:
         log = Log(_log_directory(directory), connection.server.logger)
         async with Ending(log) as ending:
-            conv = Conversation(connection, directory, log, ending,
-                                max_concurrent_construction_jobs=max_concurrent_construction_jobs)
+            conv = Conversation(connection, directory, log, ending, configuration=configuration)
             log.conversation.start(
                 version=version("isabelle_theory_agent"), pid=os.getpid(),
                 working_directory=str(directory), python_packages=python_packages, port=port,
@@ -132,7 +122,7 @@ async def conversation(python_packages: list[str], working_directory: str, conne
             await isabelle_driver.log_directory(conv, log.directory)
             with Forest_Store(directory / DATABASE, log, read_only=read_only) as store:
                 log.conversation.store_opened(schema_version=SCHEMA_VERSION, nodes=len(store.nodes()))
-                loaded = plugin.load(python_packages)
+                loaded = plugin.load(python_packages, configuration)
                 log.conversation.plugins_loaded(
                     kinds={kind: cls.__module__ for kind, cls in loaded.kinds.items()})
                 forest = Forest(conv, store, loaded.kinds, loaded.imports)
@@ -142,16 +132,14 @@ async def conversation(python_packages: list[str], working_directory: str, conne
 
 @asynccontextmanager
 async def served(python_packages: list[str], working_directory: str, port: int, client: str,
-                 max_concurrent_construction_jobs: str, connection: Connection
+                 environment: Iterable[tuple[str, str]], connection: Connection
                  ) -> AsyncGenerator[tuple[Forest, plugin.Loaded, TAT_Server]]:
     """All three layers: a conversation; the port bound, 0 for one the
     system assigns; its server — the `TAT_Server` subclass `client` names
     — which writes the client's files and accepts, the bound port then
     announced in the lock and the Isabelle side told.  Whoever holds the
-    block serves it.  The bound's text is checked first, before anything
-    is touched."""
-    bound = _max_concurrent_construction_jobs(max_concurrent_construction_jobs)
-    async with conversation(python_packages, working_directory, connection, port, client, bound
+    block serves it."""
+    async with conversation(python_packages, working_directory, connection, port, client, environment
                             ) as (forest, loaded, announce):
         with _bind(port) as sock:           # the port is TAT's from here on: the files name its URL
             server = SERVERS[client](forest.conversation.ending, sock,
@@ -169,26 +157,28 @@ async def served(python_packages: list[str], working_directory: str, port: int, 
 
 
 @isabelle_remote_procedure("launch_TAT")
-async def launch_TAT(arg: tuple[list[str], str, int, str, str], connection: Connection) -> NoReturn:
+async def launch_TAT(arg: tuple[list[str], str, int, str, list[tuple[str, str]]],
+                     connection: Connection) -> NoReturn:
     """`arg` as `TAT_Framework.start'` packs it: the packages the node class
     theories registered, the working directory, the port, the client's name
-    and the text of `TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS` (MODULE_STRUCTURE
-    §2.6).  The conversation, served until its ending."""
-    python_packages, working_directory, port, client, max_concurrent_construction_jobs = arg
-    async with served(python_packages, working_directory, port, client,
-                      max_concurrent_construction_jobs, connection) as (_, _, server):
+    and the `TAT_` variables of the Isabelle side's environment, as
+    `(name, value)` pairs (MODULE_STRUCTURE §2.6).  The conversation,
+    served until its ending."""
+    python_packages, working_directory, port, client, environment = arg
+    async with served(python_packages, working_directory, port, client, environment, connection) as (_, _, server):
         await server.serve()
 
 
 @isabelle_remote_procedure("compile_TAT")
-async def compile_TAT(arg: tuple[list[str], str], connection: Connection) -> tuple[bool, list[str]]:
+async def compile_TAT(arg: tuple[list[str], str, list[tuple[str, str]]],
+                      connection: Connection) -> tuple[bool, list[str]]:
     """`arg` as `TAT_Framework.compile` packs it: the packages, the working
-    directory.  The stored forest written under the working directory
+    directory, the `TAT_` variables as `launch_TAT`'s.  The stored forest written under the working directory
     (COMPILATION.md §5): whether every tree was written, and the report's
     lines.  Its one call over the connection is `TAT.log_directory`, and
     its store cannot write."""
-    python_packages, working_directory = arg
-    async with conversation(python_packages, working_directory, connection, read_only=True
-                            ) as (forest, loaded, _):
+    python_packages, working_directory, environment = arg
+    async with conversation(python_packages, working_directory, connection, environment=environment,
+                            read_only=True) as (forest, loaded, _):
         report = compile(forest, loaded.compile_hooks)
         return all(reason is None for _, reason in report.trees), report_lines(report)

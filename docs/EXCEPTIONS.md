@@ -54,9 +54,9 @@ report carries it to Python, which raises it as a `TAT_InternalError`
 `TAT_StartupError` is the third kind: TAT cannot run in this
 environment — the working directory's database was written by another
 schema version or is not a database, a node class package cannot be
-loaded (PLUGIN_SYSTEM §1, §5), the Isabelle environment variable
-`TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS` holds a value that is neither
-empty nor a positive integer (MODULE_STRUCTURE §4.6), another
+loaded (PLUGIN_SYSTEM §1, §5), a `TAT_` environment variable is
+unknown, holds a bad value or a forbidden combination
+(CONFIGURATION.md §2), another
 conversation or a compile holds
 the working directory (ARCHITECTURE §9), its lock file cannot be opened,
 its log directory cannot be made (LOGGING.md §2), a `Session`'s folder

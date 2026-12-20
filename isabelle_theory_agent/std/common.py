@@ -783,10 +783,17 @@ class Proof_Job(jobs.Construction_Job):
             return True
         return isinstance(node.check_outcome(), Failed)
 
+    def _switches(self) -> tuple[bool, bool]:
+        """The conversation's experience switches, reading and saving
+        (CONFIGURATION.md), which every construction's callback takes."""
+        configuration = self.node.forest().conversation.configuration
+        return configuration.read_experience, configuration.write_experience
+
     async def _construct(self, slot: Isar_State_Slot, setup: Construction_Setup = NO_SETUP) -> dict[str, Any] | Failed:
         """One call of `TAT.Proof_Obligation.construct` (§3) on the goal
-        `slot` holds, under `setup`, and what it reports."""
-        return construction_from_wire(*await self.forked("TAT.Proof_Obligation.construct", (slot.to_msgpack(), setup)))
+        `slot` holds, under `setup` and the switches, and what it reports."""
+        return construction_from_wire(*await self.forked("TAT.Proof_Obligation.construct",
+                                                         (slot.to_msgpack(), setup, self._switches())))
 
     async def _run(self):
         node = self.node

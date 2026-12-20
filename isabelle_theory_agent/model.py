@@ -38,6 +38,7 @@ from .jobs import (
     Succeeded, Unchecked, Unfinished, Unfinished_Check, Unfinished_Construction, call_seen, cancel_jobs,
     cancel_jobs_at_once, check_image, check_of_image, current_run, discard, job_image, job_of_image,
     register, with_message)
+from .configuration import Configuration
 from .log import Log
 from .prose import _comments_translated, document_cartouche
 from .store import Forest_Store, MissingRow, Node_Rows
@@ -1894,9 +1895,8 @@ class Conversation:
     """What one conversation, or one compile, is given and the forest does
     not store (ARCHITECTURE §1, §9; MODULE_STRUCTURE §4.1): the connection
     to the Isabelle side, the working directory (ARCHITECTURE §4), the log
-    (LOGGING.md) and the ending object (MODULE_STRUCTURE §4.6); the bound
-    on the construction jobs running at once, None for none
-    (CONSTRUCT_INTERACTION §3.2; a compile has none); and the agents of
+    (LOGGING.md) and the ending object (MODULE_STRUCTURE §4.6); the
+    configuration (CONFIGURATION.md), a compile's too; and the agents of
     the client process, by the identity the client gives them
     (CONSTRUCT_INTERACTION §4) — the server creates them, the seen sets
     are theirs (PRINT.md §4).  A node reaches it through
@@ -1905,7 +1905,7 @@ class Conversation:
     working_directory: Path
     log: Log
     ending: Ending
-    max_concurrent_construction_jobs: int | None = None
+    configuration: Configuration = Configuration()
     agents: dict[str, Agent] = field(default_factory=dict)
 
     def forget(self, key: Key) -> None:
@@ -1992,7 +1992,7 @@ class Forest(Unchained_Node):
         self._index = None
         self._above = None
         self._agent = None
-        bound = conversation.max_concurrent_construction_jobs
+        bound = conversation.configuration.max_concurrent_construction_jobs
         self._construction_slots = asyncio.Semaphore(bound) if bound is not None else None
         try:
             if store.nodes():

@@ -247,10 +247,8 @@ every earlier run's task of the job that has not unwound yet
 (`asyncio.wait` over them — an `await` of a cancelled task would cancel
 this run too); `result = await self._run()`, under the bound on runs
 when the conversation has one — the runs of every class's construction
-jobs at once, read at the start from the Isabelle environment variable
-`TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS`, unset or empty meaning no bound,
-a value that is not a positive integer refused as MODULE_STRUCTURE §4.6
-says; a compile has none — the place is held from
+jobs at once, the parameter `TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS`
+(CONFIGURATION.md), unset meaning no bound — the place is held from
 the start of `_run` until it returns or its cancellation has propagated
 out of it, the wait in `ask` and a cancelled run's cleanup included; a
 run waiting for its place is `RUNNING`, and a cancellation while it
@@ -1158,8 +1156,8 @@ the `goal_state` slot the evaluation fills, one call of AoA's
 times beside the text — forked through `fork_job`, the proof store read and
 written on AoA's own path, the product returned with its times —, the
 driver and the budget from Isabelle's configuration, the bound on
-concurrent runs from the Isabelle environment variable
-`TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS` (§3.2), the function AoA
+concurrent runs and the experience switches from TAT's configuration
+(§3.2, CONFIGURATION.md), the function AoA
 exports for the replay of one record, and emission keeping `by aoa`.
 
 Still the round's: the question kinds — AoA's `request` tool, which

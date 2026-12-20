@@ -466,16 +466,19 @@ fun setup ({head, positions, typ, ...} : lemma) : TAT_Proof_Obligation.setup =
   ({name = \<^unchecked_name>\<open>TAT.monotonicity\<close>, payload = packTuple3 (packString, packList packInt, packOption packString)
       (head, positions, typ)}, NONE, [], false)
 
-(*the proof construction: the input slot and the record; the construction loop
-  over the lemmas' goals, each under its setup, as the job's work*)
+(*the proof construction: the input slot, the record and the conversation's
+  switches; the construction loop over the lemmas' goals, each under its setup,
+  as the job's work*)
 val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn env =>
   {name = \<^unchecked_name>\<open>TAT.Inductive.construct\<close>,
    on_interrupt = Remote_Procedure_Calling.Reraise,
-   arg_schema = unpackPair (unpackPair (#slot_unpacker env, unpack_monos), unpackInt),    (*`forked`'s (args, id)*)
+   arg_schema =
+     unpackPair (unpackTuple3 (#slot_unpacker env, unpack_monos, TAT_Proof_Obligation.unpack_switches),
+                 unpackInt),    (*`forked`'s (args, id)*)
    ret_schema = packUnit,
-   function = fn ((input, (_, lemmas)), id) =>
+   function = fn ((input, (_, lemmas), switches), id) =>
      let val items = goals input lemmas ~~ map setup lemmas in
-       #fork_job env {id = id, retry = false, work = TAT_Proof_Obligation.construct_each items}
+       #fork_job env {id = id, retry = false, work = TAT_Proof_Obligation.construct_each switches items}
      end,
    timeout = NONE}))
 

@@ -24,10 +24,12 @@ import test_model as tm
 import test_session_theory as ts
 from baselines import DOCS, fenced_blocks, fenced_lines
 from harness import text_of
+from Isabelle_RPC_Host import rpc
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
 from IsaMini.AoA.model import Role_Major, Role_Worker
 from IsaMini.AoA.task import TASK_REGISTRY
 from isabelle_theory_agent import compile as C, edit, isabelle_driver, model as M
+from isabelle_theory_agent.configuration import Configuration
 from isabelle_theory_agent.exceptions import InvalidField, InvalidName, RawASTError, ordinal
 from isabelle_theory_agent.jobs import NOT_STARTED, PASSED, RUNNING, Failed, Succeeded
 from isabelle_theory_agent.std import common, inductive, statement
@@ -746,7 +748,7 @@ def test_the_construction_is_one_call_and_records_the_lemma_it_failed_on():
         return reports[len(calls) - 1]
     job.forked = forked
     assert run(job._run()) == Failed("No idea.", "surrender")
-    assert calls == [("TAT.Inductive.construct", (p.state.to_msgpack(), monos.wire()))]
+    assert calls == [("TAT.Inductive.construct", (p.state.to_msgpack(), monos.wire(), (True, True)))]
     assert monos.wire() == (["myor_def"], [MYORF_LEMMA.wire(), CHOOSE.wire()])
     assert p.failed_obligation == CHOOSE.goal() and p.check_outcome() is None
     assert job.failure_header(Failed("No idea.")) == (
@@ -759,6 +761,10 @@ def test_the_construction_is_one_call_and_records_the_lemma_it_failed_on():
                                          CHOOSE.goal(): {"text": "by simp", "thread_cpu": 3, "wall": 4}})
     assert p.failed_obligation is None and p.check_outcome() is PASSED
     assert len(calls) == 4
+    f.conversation = replace(f.conversation, configuration=Configuration(write_experience=False))
+    reports.append(([], ["proofs", [["by auto", 1, 2], ["by simp", 3, 4]]]))
+    run(job._run())
+    assert calls[-1][1][2] == (True, False)                          # the switches, (read, write)
 
 
 def test_a_failure_block_stands_only_while_the_lemma_it_names_is_recorded():
@@ -1717,7 +1723,7 @@ async def test_the_lemmas_are_recorded_constructed_checked_and_emitted(std_conve
 
 
 @pytest.mark.isabelle(deadline=900)
-async def test_a_false_second_lemma_fails_under_a_scripted_agent(std_conversation):
+async def test_a_false_second_lemma_fails_under_a_scripted_agent(std_conversation, monkeypatch):
     """§7 through `TAT.Inductive.construct` over two lemmas, the proof agent
     AoA's test driver — test/TAT_Inductive_Helper.thy declares it for a
     theory that imports it, and the case registered under its name here
@@ -1727,7 +1733,8 @@ async def test_a_false_second_lemma_fails_under_a_scripted_agent(std_conversatio
     about `myimpf`, antitone in its first argument.  The run settles
     `FAILED` on the second lemma, the node recording it, the header §7's
     failed assertion.  (The test driver reports no refutation: AoA settles a
-    scripted run by what it left unproved.)"""
+    scripted run by what it left unproved.)  Reading and saving experiences
+    off, every AoA call gets both options off (CONFIGURATION.md)."""
     from IsaMini.AoA import test as aoa_test
     from IsaMini.AoA.helper import MyIO
     from IsaMini.AoA.model import Obvious
@@ -1761,6 +1768,15 @@ async def test_a_false_second_lemma_fails_under_a_scripted_agent(std_conversatio
                                    rule("suc", "ev (Suc n)", premises=("myorf (ev n) (ev n)", "myimpf (ev n) False"),
                                         for_any=("n",))]}
     forest = std_conversation.forest
+    flags: list = []                                  # each AoA call's memory flags, in AoA's order (write, read)
+    aoa = rpc.Remote_Procedures["IsaMini.AoA"]
+
+    async def recording(data, connection):
+        flags.append(list(data[9]))
+        return await aoa(data, connection)
+    monkeypatch.setitem(rpc.Remote_Procedures, "IsaMini.AoA", recording)
+    monkeypatch.setattr(forest, "conversation", replace(
+        forest.conversation, configuration=Configuration(read_experience=False, write_experience=False)))
     with aoa_test._isolated_semantic_db_process():
         async with std_conversation.client() as session:
             result = await session.call_tool("edit", {
@@ -1780,6 +1796,7 @@ async def test_a_false_second_lemma_fails_under_a_scripted_agent(std_conversatio
             from harness import until
             await until(lambda: job.outcome is not RUNNING, "the proof construction's outcome", 600.0)
             assert isinstance(job.outcome, Failed) and job.outcome.kind != "refute", (job.outcome, calls)
+            assert flags and all(f == [False, False] for f in flags), flags
             clauses = ["`myorf` is monotone in its first and second arguments", "`myimpf` is monotone in its first argument"]
             assert [call["clause"] for call in calls] == clauses, calls
             assert all(call["initial"].startswith(inductive.task_text(c)) for call, c in zip(calls, clauses)), calls

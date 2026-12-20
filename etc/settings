@@ -1,3 +1,12 @@
 # -*- shell-script -*- :mode=shellscript:
 TAT_HOME="$COMPONENT"
 classpath "$TAT_HOME/lib/tat.jar"
+
+# TAT's parameters (docs/CONFIGURATION.md); copy a line into your own
+# $ISABELLE_HOME_USER/etc/settings to set it.
+# The bound on the construction jobs running at once: a positive integer; unset, no bound.
+#TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS=4
+# Whether agents and AoA runs read stored experiences: true or false; unset, true.
+#TAT_READ_EXPERIENCE=true
+# Whether agents and AoA runs save experiences: true or false; unset, true.
+#TAT_WRITE_EXPERIENCE=true

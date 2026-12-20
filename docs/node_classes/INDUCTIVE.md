@@ -666,8 +666,9 @@ input slot with the opening function before the fork, so that no
 transition runs inside the work (EVALUATOR_DESIGN §6):
 
 - `Inductive_Proof_Job` calls `TAT.Inductive.construct` with the input
-  slot and `monos`; the work is `TAT_Proof_Obligation`'s construction
-  loop over the lemmas' goals, each under its task (below), stopping at
+  slot, `monos` and the experience switches (COMMON.md §3); the work is
+  `TAT_Proof_Obligation`'s construction loop over the lemmas' goals, each
+  under its task (below) and the switches, stopping at
   the first give-up. A lemma is known by its goal, its variables with
   their types and its statement, not by its name, its place in a record
   that may be decided again. The product is one proof per lemma, by its

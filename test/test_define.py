@@ -9,6 +9,7 @@ harness, the evaluation (§6), `recall` (§8) and the rendered file (§5).
 Run: python -m pytest test/test_define.py
 """
 
+import dataclasses
 import io
 import json
 import re
@@ -23,8 +24,10 @@ from harness import text_of
 from invariants import assert_store_mirrors
 from IsaMini.AoA.model import Role_Major, Role_Worker
 from IsaMini.AoA.task import TASK_REGISTRY
+from Isabelle_RPC_Host import rpc
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
 from isabelle_theory_agent import compile as C, edit, isabelle_driver, model as M
+from isabelle_theory_agent.configuration import Configuration
 from isabelle_theory_agent.exceptions import DuplicateName, InvalidField, InvalidName, RawASTError, TAT_StartupError
 from isabelle_theory_agent.jobs import NOT_STARTED, PASSED, RUNNING, Failed, Succeeded
 from isabelle_theory_agent.std import common, define
@@ -1152,7 +1155,8 @@ async def test_a_template_with_a_malformed_symbol_is_refused_at_evaluation(std_c
 # --- the construction, end to end, the proof agent a scripted one (§7) -------
 
 @pytest.mark.isabelle(deadline=900)
-async def test_a_termination_proof_is_constructed_by_a_scripted_agent_checked_and_emitted(std_conversation):
+async def test_a_termination_proof_is_constructed_by_a_scripted_agent_checked_and_emitted(std_conversation,
+                                                                                        monkeypatch):
     """§7 through `TAT.Proof_Obligation.construct` and `check`, the proof
     agent AoA's test driver — test/TAT_Define_Helper.thy declares it for a
     theory that imports it, and the case registered under its name here
@@ -1163,7 +1167,8 @@ async def test_a_termination_proof_is_constructed_by_a_scripted_agent_checked_an
     `construct` on `sum_upto` settles `SUCCEEDED` with the proof under
     `termination`, the check `PASSED`, the line `valid definition`, the file
     `termination by aoa`; invalidated and evaluated with checks, the proof
-    is replayed and passes again."""
+    is replayed and passes again.  Saving experiences off, every AoA call
+    gets its saving option off and its reading option on (CONFIGURATION.md)."""
     from IsaMini.AoA import test as aoa_test
     from IsaMini.AoA.helper import MyIO
     from IsaMini.AoA.model import GoalNode, Obvious, Role_Major, Tactic
@@ -1215,6 +1220,15 @@ async def test_a_termination_proof_is_constructed_by_a_scripted_agent_checked_an
 
     aoa_test.TESTS["tat_define_termination"] = Scripted("tat_define_termination", "", 0, script, isolated_db=True)
     forest = std_conversation.forest
+    flags: list = []                                  # each AoA call's memory flags, in AoA's order (write, read)
+    aoa = rpc.Remote_Procedures["IsaMini.AoA"]
+
+    async def recording(data, connection):
+        flags.append(list(data[9]))
+        return await aoa(data, connection)
+    monkeypatch.setitem(rpc.Remote_Procedures, "IsaMini.AoA", recording)
+    monkeypatch.setattr(forest, "conversation", dataclasses.replace(
+        forest.conversation, configuration=Configuration(write_experience=False)))
     try:
         with aoa_test._isolated_semantic_db_process():      # the whitelist's interpretations go into a throwaway DB
             async with std_conversation.client() as session:
@@ -1234,6 +1248,7 @@ async def test_a_termination_proof_is_constructed_by_a_scripted_agent_checked_an
                 assert job.outcome is RUNNING and p.mark(M.BRIEFING, 0) == "unverified definition, proving"
                 await until(lambda: job.outcome is not RUNNING, "the proof construction's outcome", 600.0)
                 assert isinstance(job.outcome, Succeeded), (job.outcome, seen)
+                assert flags and all(f == [False, True] for f in flags), flags
                 # what the scripted agent saw
                 assert seen["task"] == (Termination_Task, ["sum_upto"], [SUM_UPTO_LINE])
                 assert seen["tactics"] == ["relation", "size_change"]

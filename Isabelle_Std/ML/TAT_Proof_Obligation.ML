@@ -57,12 +57,16 @@ sig
   type setup =
     MiniLang_Agent_Plugin.task * (string * string list) option * (string * string) list * bool
   val unpack_product : product MessagePackBinIO.Unpack.unpacker
+  type switches = bool * bool
+    (*the conversation's experience switches, reading and saving formalization
+      experiences (docs/CONFIGURATION.md), which every construction takes*)
+  val unpack_switches : switches MessagePackBinIO.Unpack.unpacker
   val goal_of : Toplevel.state -> goal
     (*the goal a state with a toplevel goal open holds: the Proof.state's context
       and goal*)
-  val construct_each : (goal * setup) list -> unit -> MessagePackBinIO.Pack.raw_packer option
+  val construct_each : switches -> (goal * setup) list -> unit -> MessagePackBinIO.Pack.raw_packer option
     (*the construction loop (COMMON.md §3), a job's work for fork_job: each
-      goal's construction in turn under its setup, stopping at the first
+      goal's construction in turn under its setup and the switches, stopping at the first
       give-up; its report on the wire ["proofs", [proof, ...]], one per goal in
       order, or ["gave_up", [index, reason, message]], the index the number of
       proofs made before it*)
@@ -194,29 +198,39 @@ fun declared ((_, hint, tactics, kept) : setup) (ctxt, sequent) =
             if g aconv goal then SOME Auto_Intro.No_Intro else NONE))
       | _ => I)
 
+type switches = bool * bool
+
+val unpack_switches = unpackPair (unpackBool, unpackBool)
+
+(*a switch off puts AoA's option off for the call; one on leaves it alone, so a
+  theory's own declaration still holds*)
+fun switched ((read, write) : switches) =
+  (if read then I else Config.put MiniLang_Agent_AoA.AoA_enable_read_memory false)
+  #> (if write then I else Config.put MiniLang_Agent_AoA.AoA_enable_write_memory false)
+
 (*one construction: one call of AoA's standard entry on the goal, under the
-  call's setup, the proof store read and written on AoA's own path; the proof,
-  or the agent's give-up with its reason.  The engine's own failure is the error
-  `method_error` renders it as; any other Auto_Fail is re-raised.  Sync raises
-  them at the call, the join joins a value*)
-fun construction ((ctxt, sequent) : goal, setup as (task, _, _, _) : setup) =
+  call's setup and the conversation's switches, the proof store read and written
+  on AoA's own path; the proof, or the agent's give-up with its reason.  The
+  engine's own failure is the error `method_error` renders it as; any other
+  Auto_Fail is re-raised.  Sync raises them at the call, the join joins a value*)
+fun construction switches ((ctxt, sequent) : goal, setup as (task, _, _, _) : setup) =
   let val (fut, _) =
         MiniLang_Agent_AoA.hammer_or_AoA'
           {fact_override = Sledgehammer_Fact.no_fact_override, proof_id = NONE,
            hammer_timeout = NONE, async_mode = Phi_Sledgehammer_Solver.Sync,
            read_store = SOME true, write_store = SOME true,
-           task = task, user_operations = []} (declared setup (ctxt, sequent)) sequent
+           task = task, user_operations = []} (declared setup (ctxt, sequent) |> switched switches) sequent
       val (times, text) = Future.join fut
       val (cpu, wall) = Phi_Proof_Store.ms_of_times times
   in Proof (text, cpu, wall) end
   handle MiniLang_Agent_AoA.Agent_Give_Up (reason, detail, _) => gave_up (reason, detail)
        | exn as Phi_Sledgehammer_Solver.Auto_Fail _ => MiniLang_Agent_AoA.method_error exn
 
-fun construct_each goals () =
+fun construct_each switches goals () =
   let
     fun loop proofs [] = packPair (packString, packList pack_product) ("proofs", rev proofs)
       | loop proofs (goal :: rest) =
-          (case construction goal of
+          (case construction switches goal of
             Proof proof => loop (proof :: proofs) rest
           | Gave_Up (reason, message) =>
               packPair (packString, packTuple3 (packInt, packString, packString))
@@ -224,18 +238,19 @@ fun construct_each goals () =
   in SOME (loop [] goals) end
 
 (*the proof construction (COMMON.md §3): one construction on the goal the slot
-  holds, under the call's setup, forked as the job's work, which is not run
-  again after a breakdown: a run may have cost a long AoA session; its product
-  the construction.  AoA's Python half is served by this process: the plugin's
-  package imports it.*)
+  holds, under the call's setup and the conversation's switches, forked as the
+  job's work, which is not run again after a breakdown: a run may have cost a long
+  AoA session; its product the construction.  AoA's Python half is served by this
+  process: the plugin's package imports it.*)
 val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn env =>
   {name = \<^unchecked_name>\<open>TAT.Proof_Obligation.construct\<close>,
     on_interrupt = Remote_Procedure_Calling.Reraise,
-    arg_schema = unpackPair (unpackPair (#slot_unpacker env, unpack_setup), unpackInt),    (*`forked`'s (args, id)*)
+    arg_schema =
+      unpackPair (unpackTuple3 (#slot_unpacker env, unpack_setup, unpack_switches), unpackInt),  (*`forked`'s (args, id)*)
     ret_schema = packUnit,
-    function = fn ((slot, setup), id) =>
+    function = fn ((slot, setup, switches), id) =>
       let val goal = goal_of (#get slot ()) in
-        #fork_job env {id = id, retry = false, work = fn () => SOME (pack_construction (construction (goal, setup)))}
+        #fork_job env {id = id, retry = false, work = fn () => SOME (pack_construction (construction switches (goal, setup)))}
       end,
     timeout = NONE}))
 

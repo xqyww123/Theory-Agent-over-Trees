@@ -235,7 +235,8 @@ class Inductive_Proof_Job(Proof_Job):
         assert isinstance(node, Inductive) and node.monos is not None
         lemmas = node.monos.lemmas
         constructions, index = constructions_from_wire(
-            *await self.forked("TAT.Inductive.construct", (node.state.to_msgpack(), node.monos.wire())))
+            *await self.forked("TAT.Inductive.construct",
+                               (node.state.to_msgpack(), node.monos.wire(), self._switches())))
         node.failed_obligation = lemmas[index].goal() if index is not None else None
         if isinstance(constructions, Failed):
             return constructions

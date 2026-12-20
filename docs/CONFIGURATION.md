@@ -1,0 +1,57 @@
+# TAT's configuration
+
+TAT's parameters are Isabelle environment variables named `TAT_…`. Set
+one in your own Isabelle settings, `$ISABELLE_HOME_USER/etc/settings`, or
+in the environment `isabelle` is started in: Isabelle loads its settings
+at every start, and TAT reads the variables when a conversation or a
+compile starts. TAT's own `etc/settings` lists every parameter as a
+commented-out line, to copy into your settings.
+
+## 1. The parameters
+
+| variable | values | unset | what it governs | who reads it |
+| --- | --- | --- | --- | --- |
+| `TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS` | a positive integer | no bound | how many construction jobs run at once (CONSTRUCT_INTERACTION §3.2) | the framework: `Forest`'s bound |
+| `TAT_READ_EXPERIENCE` | `true`, `false` | `true` | whether the AoA runs of construction jobs read stored formalization experiences (AoA's `AoA_enable_read_memory`) | `Isabelle_Std`'s construction jobs (node_classes/COMMON.md §3) |
+| `TAT_WRITE_EXPERIENCE` | `true`, `false` | `true` | whether those runs save experiences (AoA's `AoA_enable_write_memory`) | the same |
+
+An empty value is taken as unset. A switch set to `false` turns its AoA
+option off for those runs; `true` leaves the option as the goal's theory
+declares it, which is on unless the theory declares it off.
+
+Every `TAT_` variable in the environment TAT starts in is TAT's: the
+agent client inherits that environment, so a variable meant for the
+client does not begin with `TAT_`. The variables TAT sets for its own
+processes are passed over: `TAT_HOME`, the component's home, which TAT's
+`etc/settings` sets.
+
+## 2. The refusals
+
+The Python side checks the variables before taking the working-directory
+lock, creating logs or opening the store. The launcher may already have
+created the directory and `TAT.sqlite`. A refusal lists one fault per
+line: the unknown names, then each bad value, then any forbidden
+combination, checked once every value is good. For example:
+
+```
+TAT does not know the environment variables TAT_MAX_JOBS and TAT_READ_EXPERIENCES.
+TAT requires TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS to be a positive integer, but it is 0
+TAT requires TAT_WRITE_EXPERIENCE to be true or false, but it is yes
+```
+
+```
+TAT does not know the environment variable TAT_MAX_JOBS.
+```
+
+```
+TAT_READ_EXPERIENCE = false requires TAT_WRITE_EXPERIENCE = false: saving an experience shows the stored ones that overlap with it.
+```
+
+## 3. Reading the values
+
+The Python side reads them, once per start (MODULE_STRUCTURE §4.6), into
+`Conversation.configuration`, a frozen `configuration.Configuration`
+with a field per parameter, its value typed; a plugin reaches it through
+the conversation (PLUGIN_SYSTEM §1). The Isabelle side reads none: it
+sends every `TAT_` variable of its environment, and a value its code
+needs travels in a callback's arguments.

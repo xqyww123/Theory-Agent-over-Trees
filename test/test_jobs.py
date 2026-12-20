@@ -23,6 +23,7 @@ from isabelle_theory_agent import edit, isabelle_driver, jobs, model as M, plugi
 from isabelle_theory_agent.exceptions import (
     BadAnswer, InvalidName, NoQuestionPending, TAT_InternalError, TAT_StartupError)
 from isabelle_theory_agent.jobs import NOT_STARTED, PASSED, RUNNING, Answered, Failed, Message, Succeeded
+from isabelle_theory_agent.configuration import Configuration
 from isabelle_theory_agent.log import current_agent
 from isabelle_theory_agent.store import Forest_Store
 from test_model import CONN, READY, Block, T, add, locked, run, slot
@@ -833,7 +834,8 @@ def test_the_ending_cancels_every_running_job_with_no_round_trip_and_no_write():
 class Bounded(tm.OneTreeForest):
     """A forest of a conversation bounding its construction runs to one."""
     def __init__(self, conn):
-        conversation = dataclasses.replace(stand_ins.conversation(conn), max_concurrent_construction_jobs=1)
+        conversation = dataclasses.replace(stand_ins.conversation(conn),
+                                           configuration=Configuration(max_concurrent_construction_jobs=1))
         M.Forest.__init__(self, conversation, Forest_Store(":memory:", stand_ins.log()), KINDS)
         self._end = M.Isar_State_Slot.assign(self.conversation)
 

@@ -573,8 +573,8 @@ is `Proof_Job`'s, true; `With_Proof_Obligations`'s `_unfinished` answers
 `None` when the last evaluation recorded no open obligation, and the
 framework's table otherwise (CONSTRUCT_INTERACTION §3.1). Its `_run` calls
 `TAT.Proof_Obligation.construct` once per open obligation, in command
-order, with the obligation's slot, the call's setup (below) and the id
-of the run's fork; each call is what `Proof_Job`'s one call is — AoA's
+order, with the obligation's slot, the call's setup (below), the
+experience switches (COMMON.md §3) and the id of the run's fork; each call is what `Proof_Job`'s one call is — AoA's
 `hammer_or_AoA'` on the slot's goal, the proof store read and written on
 AoA's own path, the driver and the budget Isabelle's configuration —
 under the setup's task, with its declarations added to the goal's proof
@@ -589,9 +589,10 @@ product: one proof per open obligation, under the obligation's name,
 each the method text with its two times in the store's standard-machine
 form, the proof `Proof_Job` returns for its one goal (COMMON.md §3).
 
-The setup is `TAT.Proof_Obligation.construct`'s argument beside the slot
-and the fork id — the call's task with its payload, its goal hint, its
-tactic whitelist, and whether its goal is kept as it stands —, empty for
+The setup — the call's task with its payload, its goal hint, its
+tactic whitelist, and whether its goal is kept as it stands — is
+`TAT.Proof_Obligation.construct`'s argument beside the slot, the
+experience switches (COMMON.md §3) and the fork id, empty for
 `Theorem` and `Typedef`, whose call stays `task = usual` with no
 declaration (COMMON.md §3); the body makes the declarations on the goal's
 proof context through the three ML entries AoA exports for it,

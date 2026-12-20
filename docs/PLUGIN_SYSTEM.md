@@ -108,6 +108,13 @@ calls registered the same way, each entry with its module:
   that. The directory is kept as an absolute path and read at every
   launch, so a package ships it as package data.
 
+Either call takes a keyword `when`, a function of the conversation's
+`Configuration` (CONFIGURATION.md §3): the text or the skill is given
+only to a conversation whose configuration it holds of, asked at every
+`load`, since one process can serve conversations started with
+different variables. A package reads the configuration itself through
+the conversation it reaches, `conversation.configuration`.
+
 A conversation's guidance is the framework's own — what the framework's
 modules register through the same two calls, `FRAMEWORK_GUIDANCE_MODULES`
 in `plugin.py`, selected for every conversation — then that of its

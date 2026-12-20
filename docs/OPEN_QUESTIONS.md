@@ -23,8 +23,8 @@ slot; the construction job calls AoA's `hammer_or_AoA'` on it through
 proof store read and written on AoA's own path, the product and its
 times returned; the check replays the product on the same goal; the
 driver and the budget are Isabelle's configuration; the bound on
-concurrent runs is the Isabelle environment variable
-`TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS`; emission keeps
+concurrent runs and the experience switches are TAT's
+(CONFIGURATION.md); emission keeps
 `by aoa`. What remains of the round: the kinds of question the search
 asks — AoA's `request` tool, which today lets the AoA agent add subgoals
 in AoA's own global environment, reports instead to the TAT agent that

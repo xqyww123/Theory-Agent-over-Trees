@@ -32,12 +32,13 @@ def run(scenario):
     asyncio.run(asyncio.wait_for(scenario(), 30))
 
 
-async def launch(directory, port, client="claude-code", max_concurrent_construction_jobs=""):
+async def launch(directory, port, client="claude-code", environment=()):
     """A conversation started and serving: its task and recorder — or what
-    refused it, raised."""
+    refused it, raised.  `environment` as the wire delivers it, a list per
+    variable."""
     connection = stand_ins.Recorder()
     task = asyncio.create_task(cast(Any, toplevel.launch_TAT(
-        ([], str(directory), port, client, max_concurrent_construction_jobs), cast(Any, connection))))
+        ([], str(directory), port, client, [list(pair) for pair in environment]), cast(Any, connection))))
     served = asyncio.create_task(connection.served.wait())
     await asyncio.wait({task, served}, return_when=asyncio.FIRST_COMPLETED)
     if task.done():
@@ -96,7 +97,7 @@ def test_a_conversation_serves_until_the_host_cancels_it_and_releases_the_lock(t
             await launch(tmp_path, free_port())
         assert str(refused.value) == held
         with pytest.raises(TAT_StartupError) as refused:
-            await toplevel.compile_TAT(([], str(tmp_path)), cast(Any, stand_ins.Recorder()))
+            await toplevel.compile_TAT(([], str(tmp_path), []), cast(Any, stand_ins.Recorder()))
         assert str(refused.value) == held
         assert log_directories(tmp_path) == [log_directory]
         assert not (tmp_path / "ROOT").exists()
@@ -132,7 +133,8 @@ def test_the_client_selects_the_server_and_the_bound_is_read(tmp_path):
             directory = tmp_path / client
             directory.mkdir()
             connection = stand_ins.Recorder()
-            async with toplevel.served([], str(directory), free_port(), client, text,
+            async with toplevel.served([], str(directory), free_port(), client,
+                                       [("TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS", text)],
                                        cast(Any, connection)) as (forest, _, server):
                 assert type(server) is server_class
                 defs = server._tools["edit"].input_schema["$defs"]
@@ -142,7 +144,7 @@ def test_the_client_selects_the_server_and_the_bound_is_read(tmp_path):
                     shown = plugin.GIVEN_LATER_ARM if client == "codex" else \
                         {"anyOf": [declared, plugin.GIVEN_LATER_ARM]}
                     assert defs[cls.__name__]["properties"]["children"] == {"description": description, **shown}
-                assert forest.conversation.max_concurrent_construction_jobs == bound
+                assert forest.conversation.configuration.max_concurrent_construction_jobs == bound
                 [log_directory] = log_directories(directory)
                 assert stand_ins.records("conversation", log_directory)[0]["data"]["client"] == client
                 # the Isabelle side told the class's launch arguments for the agent directory
@@ -153,7 +155,7 @@ def test_the_client_selects_the_server_and_the_bound_is_read(tmp_path):
         directory.mkdir()
         for text in ("0", "-1", "abc", "3.0", " 3", "+3"):
             with pytest.raises(TAT_StartupError) as refused:
-                await launch(directory, free_port(), max_concurrent_construction_jobs=text)
+                await launch(directory, free_port(), environment=[("TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS", text)])
             assert str(refused.value) == ("TAT requires TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS to be a "
                                           f"positive integer, but it is {text}")
         assert list(directory.iterdir()) == []
@@ -166,7 +168,7 @@ def test_port_0_serves_on_a_port_the_system_assigns(tmp_path):
     and what the Isabelle side is told all carry the one bound."""
     async def scenario():
         connection = stand_ins.Recorder()
-        async with toplevel.served([], str(tmp_path), 0, "claude-code", "", cast(Any, connection)
+        async with toplevel.served([], str(tmp_path), 0, "claude-code", (), cast(Any, connection)
                                    ) as (_, _, server):
             assert server.port != 0 and server.url == f"http://{HOST}:{server.port}/mcp"
             assert (tmp_path / "tat.lock").read_text() == f"{os.getpid()}\n{server.port}\n"
@@ -305,7 +307,7 @@ def test_a_compile_writes_the_stored_forest_and_returns_its_report(tmp_path):
         await leave(tmp_path, "A", "Broken")
         database = (tmp_path / "TAT.sqlite").read_bytes()
         connection = stand_ins.Recorder()
-        answer = await toplevel.compile_TAT(([], str(tmp_path)), cast(Any, connection))
+        answer = await toplevel.compile_TAT(([], str(tmp_path), []), cast(Any, connection))
         assert answer == (False, ["S/A.thy written",
                                   "S/Broken.thy not written: theory_Broken failed",
                                   f"  {BROKEN}",
@@ -327,7 +329,7 @@ def test_a_compile_writes_the_stored_forest_and_returns_its_report(tmp_path):
 def test_a_compile_of_a_forest_written_whole_answers_true(tmp_path):
     async def scenario():
         await leave(tmp_path, "A", "B")
-        answer = await toplevel.compile_TAT(([], str(tmp_path)), cast(Any, stand_ins.Recorder()))
+        answer = await toplevel.compile_TAT(([], str(tmp_path), []), cast(Any, stand_ins.Recorder()))
         assert answer == (True, ["S/A.thy written", "S/B.thy written", "ROOT written"])
     run(scenario)
 
@@ -344,7 +346,7 @@ def test_a_compile_cannot_write_the_database(tmp_path):
     fresh.close()
     database = (tmp_path / "TAT.sqlite").read_bytes()
     async def scenario():
-        assert await toplevel.compile_TAT(([], str(tmp_path)), cast(Any, stand_ins.Recorder())) == \
+        assert await toplevel.compile_TAT(([], str(tmp_path), []), cast(Any, stand_ins.Recorder())) == \
             (True, ["ROOT written"])
         assert (tmp_path / "TAT.sqlite").read_bytes() == database
         await leave(tmp_path, "A")
@@ -375,7 +377,7 @@ def test_a_compile_runs_the_hooks_of_the_packages_it_is_given(tmp_path, monkeypa
     directory.mkdir()
     async def scenario():
         await leave(directory, "A")
-        await toplevel.compile_TAT((["listed_hook_pkg"], str(directory)), cast(Any, stand_ins.Recorder()))
+        await toplevel.compile_TAT((["listed_hook_pkg"], str(directory), []), cast(Any, stand_ins.Recorder()))
     run(scenario)
     assert (directory / "listed_hook_pkg.ran").exists()
     assert not (directory / "held_hook_pkg.ran").exists()
@@ -391,7 +393,7 @@ def test_what_escapes_a_compile_enters_its_ending(tmp_path):
         (tmp_path / "S").rmdir()
         (tmp_path / "S").write_text("not a directory")
         with pytest.raises(TAT_StartupError) as refused:
-            await toplevel.compile_TAT(([], str(tmp_path)), cast(Any, stand_ins.Recorder()))
+            await toplevel.compile_TAT(([], str(tmp_path), []), cast(Any, stand_ins.Recorder()))
         assert str(refused.value) == (not_a_directory.replace("<working directory>", str(tmp_path))
                                       .replace("<Session name>", "S"))
     run(scenario)

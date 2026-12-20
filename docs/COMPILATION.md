@@ -1264,12 +1264,14 @@ the hook; a build's `by aoa` replays them.
 
 ```python
 @isabelle_remote_procedure("compile_TAT")
-async def compile_TAT(arg: tuple[list[str], str], connection: Connection) -> tuple[bool, list[str]]
+async def compile_TAT(arg: tuple[list[str], str, list[tuple[str, str]]],
+                      connection: Connection) -> tuple[bool, list[str]]
 ```
 
-The same first two arguments — the packages, the working directory — and
-no port. It builds what `launch_TAT` builds before the server — the
-lock, the log directory and its `Log` (LOGGING.md §2, §5), the ending
+The same first two arguments — the packages, the working directory —
+then the `TAT_` variables as `launch_TAT` receives them, and no port. It
+builds what `launch_TAT` builds before the server — the configuration
+(CONFIGURATION.md), the lock, the log directory and its `Log` (LOGGING.md §2, §5), the ending
 object, the `Conversation`, the `TAT.log_directory` round trip, the
 store, the plugins, the `Forest` — through the same context manager
 split so that the server is one layer above the rest, and the lock file

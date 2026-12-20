@@ -133,6 +133,22 @@ object TAT {
 
 
 
+  /** the configuration, for the ML side to ask (docs/CONFIGURATION.md) **/
+
+  /* the variables, names and values in turn, of the environment the
+     launcher starts the Isabelle process with (Isabelle_Process.start's
+     default) whose names begin with TAT_: Isabelle/ML reads a variable only
+     by its name */
+
+  object Environment extends Scala.Fun_Strings("TAT.environment") {
+    val here = Scala_Project.here
+    def apply(args: List[String]): List[String] =
+      Isabelle_System.Settings.env().asScala.toList.filter(_._1.startsWith("TAT_")).sortBy(_._1).
+        flatMap({ case (name, value) => List(name, value) })
+  }
+
+
+
   /** isabelle TAT_new **/
 
   val tat_new_tool: Isabelle_Tool =
@@ -784,4 +800,4 @@ object TAT_Process {
 class TAT_Tools
   extends Isabelle_Scala_Tools(TAT.tat_tool, TAT.tat_new_tool, TAT.tat_mcp_tool, TAT.tat_compile_tool)
 
-class TAT_Functions extends Scala.Functions(TAT.Reserved_Name, TAT.Check_Options)
+class TAT_Functions extends Scala.Functions(TAT.Reserved_Name, TAT.Check_Options, TAT.Environment)

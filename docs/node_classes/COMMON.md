@@ -325,7 +325,14 @@ goal's index with the give-up, which `constructions_from_wire` reads;
 and the check loop, every goal's stored proof replayed in order, a goal
 without one failing it. The ML setup holds a built AoA task: the
 Python side sends a task's name and payload, or none for AoA's `usual`,
-and `TAT_Proof_Obligation` builds it as it unpacks the setup.
+and `TAT_Proof_Obligation` builds it as it unpacks the setup. Every
+construction also takes the conversation's experience switches, reading
+and saving formalization experiences (CONFIGURATION.md), a required
+argument of `construction` and of the construction loop apart from the
+setup: both construct callbacks receive the pair, which `Proof_Job`'s
+`_switches` reads from the configuration, and a switch off puts AoA's
+`AoA_enable_read_memory` or `AoA_enable_write_memory` off for the call,
+one on leaving the option as the theory declares it.
 
 `Proof_Job`: `title()` is `proof construction`, `title(plural=True)`
 `proof constructions`; `compulsory` is true, so the node is finished
@@ -334,7 +341,7 @@ only when `proof` is `SUCCEEDED` and the proof check `PASSED`
 `TAT.Proof_Obligation.construct` with `goal_state`, an empty setup — the
 call's task, goal hint, tactic whitelist and whether its goal is kept as
 it stands, which `Define`'s calls fill
-(DEFINE.md §7) — and the id of the run's fork (CONSTRUCT_INTERACTION
+(DEFINE.md §7) —, the switches and the id of the run's fork (CONSTRUCT_INTERACTION
 §3.2), and waits for the report. The
 callback takes the slot's `Proof.state` (`Toplevel.proof_of`), its
 context and goal (`Proof.goal`), and forks through the framework's

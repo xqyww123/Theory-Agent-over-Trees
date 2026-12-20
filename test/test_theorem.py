@@ -8,6 +8,7 @@ constructed again (§7).
 Run: python -m pytest test/test_theorem.py
 """
 
+import dataclasses
 import io
 import re
 
@@ -22,6 +23,7 @@ from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode, is_identifier
 from invariants import assert_invariants, assert_store_mirrors
 from harness import text_of, until
 from isabelle_theory_agent import compile as C, edit, isabelle_driver, jobs, model as M, plugin
+from isabelle_theory_agent.configuration import Configuration
 from isabelle_theory_agent.exceptions import InvalidName, RawASTError, TAT_InternalError
 from isabelle_theory_agent.jobs import NOT_STARTED, PASSED, RUNNING, Failed, Succeeded
 from isabelle_theory_agent.std import common, statement, theorem
@@ -491,7 +493,14 @@ def test_the_construction_reads_the_report_and_keeps_a_give_ups_kind():
     job.forked = forked
     report["value"] = (["e1", "e2"], None)
     assert run(job._run()) == Failed("e1\ne2") and p.check_outcome() is None
-    assert calls == [("TAT.Proof_Obligation.construct", (p.goal_state.to_msgpack(), common.NO_SETUP))]
+    assert calls == [("TAT.Proof_Obligation.construct", (p.goal_state.to_msgpack(), common.NO_SETUP, (True, True)))]
+    f.conversation = dataclasses.replace(                            # the configuration's switches, (read, write)
+        f.conversation, configuration=Configuration(write_experience=False))
+    calls.clear()
+    run(job._run())
+    assert calls == [("TAT.Proof_Obligation.construct", (p.goal_state.to_msgpack(), common.NO_SETUP, (True, False)))]
+    f.conversation = dataclasses.replace(f.conversation, configuration=Configuration())
+    calls.clear()
     report["value"] = ([], ["gave_up", ["refute", "w"]])              # the lists msgpack delivers
     outcome = run(job._run())
     assert outcome == Failed("w", "refute") and p.check_outcome() is None

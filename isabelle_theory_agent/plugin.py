@@ -40,6 +40,7 @@ import jsonschema
 import yaml
 
 from . import model
+from .configuration import Configuration
 from .jobs import Construction_Job, Evaluation_Job
 from .exceptions import (
     IncompatibleFields, InvalidField, MissingField, RawASTError, TAT_InternalError, TAT_StartupError,
@@ -123,10 +124,12 @@ def TAT_compile_hook(hook: Compile_Hook) -> Compile_Hook:
 
 # What the module-level calls below register (PLUGIN_SYSTEM §1), each
 # entry with the module that registered it; like `registry`, an entry is
-# kept while that module is in `sys.modules`.
+# kept while that module is in `sys.modules`.  A guidance entry ends with
+# its `when`, None for always (`load`).
+When = Callable[[Configuration], bool]
 imports: list[tuple[str, str]] = []                 # the theories the forest's theories import besides the agent's
-instructions: list[tuple[str, str]] = []            # texts every agent has in its context
-skills: list[tuple[str, str, Path]] = []            # a skill's name and directory
+instructions: list[tuple[str, str, When | None]] = []        # texts every agent has in its context
+skills: list[tuple[str, str, Path, When | None]] = []        # a skill's name and directory
 
 # The framework's modules that register its own guidance, selected for
 # every conversation (PLUGIN_SYSTEM §1); none before its first text.
@@ -150,19 +153,21 @@ def TAT_import(theory: str) -> None:
     imports.append((module, theory))
 
 
-def TAT_instructions(text: str) -> None:
+def TAT_instructions(text: str, *, when: When | None = None) -> None:
     """Module-level call: a Markdown text every agent of a conversation
-    listing the package has in its context (PLUGIN_SYSTEM §1)."""
+    listing the package has in its context — of a conversation whose
+    configuration `when` holds of, when given (PLUGIN_SYSTEM §1)."""
     module = _registering_module()
     if not isinstance(text, str) or not text.strip():
         raise CannotLoadPlugin(module, None, "instructions are a string with something other than white space in it")
-    instructions.append((module, text))
+    instructions.append((module, text, when))
 
 
-def TAT_skill(directory: str | os.PathLike[str]) -> str:
+def TAT_skill(directory: str | os.PathLike[str], *, when: When | None = None) -> str:
     """Module-level call: a skill, the directory holding its `SKILL.md`
     and the files beside it in the clients' common format, checked as
-    PLUGIN_SYSTEM §5 says; the skill's name, its directory's."""
+    PLUGIN_SYSTEM §5 says, offered as `TAT_instructions` offers a text;
+    the skill's name, its directory's."""
     module = _registering_module()
     skill_directory = Path(directory).absolute()
     def refuse(reason: str) -> CannotLoadPlugin:
@@ -199,10 +204,10 @@ def TAT_skill(directory: str | os.PathLike[str]) -> str:
     description = frontmatter.get("description")
     if not isinstance(description, str) or not description.strip():
         raise refuse(f"the frontmatter of {file} gives no `description` with something other than white space")
-    for earlier, registered, _ in skills:
+    for earlier, registered, *_ in skills:
         if registered == name:
             raise refuse(f"a skill named `{name}` is registered already, by {earlier}")
-    skills.append((module, name, skill_directory))
+    skills.append((module, name, skill_directory, when))
     return name
 
 
@@ -233,13 +238,15 @@ class Loaded:
     guidance: Guidance = Guidance()           # the framework's own, then the listed packages'
 
 
-def load(python_packages: list[str]) -> Loaded:
+def load(python_packages: list[str], configuration: Configuration = Configuration()) -> Loaded:
     """Register the framework's classes and guidance unless an earlier
     load did, import every package — importing registers, and a package
     the process holds already registers nothing again — then select this
     conversation's classes and guidance: the framework's, and those
-    defined in a listed package or a module under it; each theory and each
-    text once, at its first registration."""
+    defined in a listed package or a module under it, a text or a skill
+    only when its `when`, given, holds of `configuration` — asked here at
+    every load, since the registries outlive a conversation; each theory
+    and each text once, at its first registration."""
     # a module a failed import dropped from sys.modules re-executes below;
     # what it registered before it failed goes with it
     for cls in [c for c in registry if c.__module__ not in sys.modules]:
@@ -266,14 +273,18 @@ def load(python_packages: list[str]) -> Loaded:
     def selected(registrations: list[_R], *selections: list[str]) -> list[_R]:
         """The entries of the modules of each selection in turn."""
         return [r for packages in selections for r in registrations if _module_in(r[0], packages)]
+    def offered(registrations: list[_R], *selections: list[str]) -> list[_R]:
+        """The guidance entries selected whose `when`, the entry's last, is
+        None or holds of the configuration."""
+        return [r for r in selected(registrations, *selections) if r[-1] is None or r[-1](configuration)]
     framework = list(FRAMEWORK_GUIDANCE_MODULES)
     return Loaded({kind: cls for cls in classes for kind in registry[cls]}, edit_schema(classes),
                   tuple(h for h in compile_hooks if _defined_in(h, python_packages)),
                   _job_classes(classes, lambda cls: cls.construction_job_class),
                   _job_classes(classes, lambda cls: cls.evaluation_job_class),
                   tuple(dict.fromkeys(theory for _, theory in selected(imports, python_packages))),
-                  Guidance(tuple(dict.fromkeys(text for _, text in selected(instructions, framework, python_packages))),
-                           {name: directory for _, name, directory in selected(skills, framework, python_packages)}))
+                  Guidance(tuple(dict.fromkeys(text for _, text, _ in offered(instructions, framework, python_packages))),
+                           {name: directory for _, name, directory, _ in offered(skills, framework, python_packages)}))
 
 
 def _job_classes(classes: list[type[Node]], named_by: Callable[[type[Node]], Any]) -> tuple[Any, ...]:

@@ -13,7 +13,7 @@ repository, one version number for both.
 Theory_Agent_over_Trees.thy   ML_file "ML/TAT_Framework.ML"; ML_file "ML/TAT_Common_Nodes.ML"
 ML/TAT_Framework.ML           structure TAT_Framework (§2)
 ML/TAT_Common_Nodes.ML        structure TAT_Common_Nodes (§3)
-src/scala/tat.scala           the launcher: the Isabelle tools `TAT`, `TAT_new`, `TAT_mcp` and `TAT_compile`, and the Scala functions `TAT.reserved_name` and `TAT.check_options` (§5)
+src/scala/tat.scala           the launcher: the Isabelle tools `TAT`, `TAT_new`, `TAT_mcp` and `TAT_compile`, and the Scala functions `TAT.reserved_name`, `TAT.check_options` and `TAT.environment` (§5)
 lib/tat.jar                   the launcher compiled by `isabelle scala_build`; committed, as Isabelle_RPC's jar is
 etc/build.props               what `isabelle scala_build` builds into lib/tat.jar against Isabelle_RPC's jar, and the classes that register the tools and the Scala functions
 ROOT                          declares the Isabelle session `Theory_Agent_over_Trees`, by which the launcher loads TAT's theory (§5), and `directories "test"`; its heap is a compile check nothing runs on
@@ -391,10 +391,12 @@ the agent client's name, and starts the conversation:
    (LOGGING.md §5);
 4. `Remote_Procedure_Calling.load ["isabelle_theory_agent"]`, then call the
    procedure `launch_TAT` (§4.6) with the collected package list, the
-   working directory, the port, the client's name and the text of the
-   Isabelle environment variable `TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS`,
-   empty when it is unset; `launch_TAT` does
-   not return.
+   working directory, the port, the client's name and every variable of
+   the environment whose name begins with `TAT_`, as `(name, value)`
+   pairs (`tat_environment`, which asks the Scala function `TAT.environment`
+   of `lib/tat.jar`, §5, since Isabelle/ML reads a variable only by its name;
+   CONFIGURATION.md),
+   which nothing on this side interprets; `launch_TAT` does not return.
 
 The callbacks go in the `callback` field of that one command, as AoA's
 `aoa_cmd` does (`contrib/Isa-Mini/Agent/agent_server.ML`); none enters
@@ -405,8 +407,8 @@ conversation rejects a duplicated name instead.
 A compile (COMPILATION.md) runs step 2 — one function both entries
 call — and, of step 3, makes `TAT.log_directory` alone; then
 `Remote_Procedure_Calling.load` and the procedure
-`compile_TAT` (§4.6) with the collected package list and the working
-directory, which returns whether every tree was written and the report's
+`compile_TAT` (§4.6) with the collected package list, the working
+directory and the `TAT_` variables, which returns whether every tree was written and the report's
 lines. Its command carries the framework's `TAT.log_directory` and no
 class's callback, so nothing a compile does can run anything in
 Isabelle.
@@ -454,11 +456,11 @@ after the plugin's shared structures, `TAT_Proof_Obligation`
 | --- | --- |
 | `operation` | not a class: the helper of §2.5 — a run's state into the slot, its failure as messages, an interrupt's among them, a run that ends in a breakdown run again; a `Bug` through; `operation'`, its general form, a value beside the state |
 | `Theory` | the header through §2.4's `begin_theory`, writing the first child's slot and answering, beside its messages, the session of each import — `Resources.theory_qualifier` of the resolved name — which the class records as `import_sessions` (COMPILATION.md §2), and the identifier-shaped words of the theory's keyword table, the two lexicons of `Thy_Header.get_keywords`, which it records as `keywords` (node_classes/SESSION_AND_THEORY.md §2); `end` through an ML-built `Toplevel.end_context` transition, writing the tree's resulting slot, and the theory value into the theory table through `end_theory` |
-| `Proof_Obligation` | the plugin's shared base, `TAT_Proof_Obligation` (§4.5), for the classes that derive from `Proof_Obligation` (node_classes/COMMON.md §3): it builds a class's evaluation callback from its two steps — `open_goal`, from the input state to the state with the goal open together with what the class records, or to the messages of its failure; `after_admission`, from the admitted state, likewise — and the packer of what they yield: the arguments are the three slots and the class's message; `open_goal` runs under `operation'` into the node's `goal_state` slot, then `sorry`'s half, `Toplevel.end_proof Proof.global_skip_proof`, and `after_admission` as one operation into the resulting slot; the answer is the messages and, when there are none, the pair of what the two steps yielded; beside `admit`, the admission a step may try on a state of its own, `decide`, what a command runs with, decided on a probe (node_classes/COMMON.md §3, §5): the command run with the probe's value and the class's `needed` asked of the probe's state, the probe's state kept where it answers that value and the command run again with the answer otherwise, a value given beforehand — a recorded choice — being the probe's; `TAT.Proof_Obligation.construct`: the proof construction — AoA's `hammer_or_AoA'`, the entry with the replay times beside the text, on the `goal_state` slot's goal under the call's setup (its task, its goal hint, its tactic whitelist and whether its goal is kept as it stands, the three declared on the goal's context for the call alone; node_classes/DEFINE.md §7), forked through §2.4's `fork_job`, the construction reported — the proof, or the agent's give-up, its reason and its message; `TAT.Proof_Obligation.check`: the proof check — a list of goals, each with its stored product, replayed in order through the function AoA exports, no Toplevel transition — forked the same way; the setup unpacked into a built AoA task; and, exported for a class with callbacks of its own, the construction loop over a list of goals, each under its setup, stopping at the first give-up, reporting one proof per goal or the failed goal's index with the give-up, and the check loop over a list of goals with their proofs |
+| `Proof_Obligation` | the plugin's shared base, `TAT_Proof_Obligation` (§4.5), for the classes that derive from `Proof_Obligation` (node_classes/COMMON.md §3): it builds a class's evaluation callback from its two steps — `open_goal`, from the input state to the state with the goal open together with what the class records, or to the messages of its failure; `after_admission`, from the admitted state, likewise — and the packer of what they yield: the arguments are the three slots and the class's message; `open_goal` runs under `operation'` into the node's `goal_state` slot, then `sorry`'s half, `Toplevel.end_proof Proof.global_skip_proof`, and `after_admission` as one operation into the resulting slot; the answer is the messages and, when there are none, the pair of what the two steps yielded; beside `admit`, the admission a step may try on a state of its own, `decide`, what a command runs with, decided on a probe (node_classes/COMMON.md §3, §5): the command run with the probe's value and the class's `needed` asked of the probe's state, the probe's state kept where it answers that value and the command run again with the answer otherwise, a value given beforehand — a recorded choice — being the probe's; `TAT.Proof_Obligation.construct`: the proof construction — AoA's `hammer_or_AoA'`, the entry with the replay times beside the text, on the `goal_state` slot's goal under the call's setup (its task, its goal hint, its tactic whitelist and whether its goal is kept as it stands, the three declared on the goal's context for the call alone; node_classes/DEFINE.md §7) and the conversation's experience switches (node_classes/COMMON.md §3), forked through §2.4's `fork_job`, the construction reported — the proof, or the agent's give-up, its reason and its message; `TAT.Proof_Obligation.check`: the proof check — a list of goals, each with its stored product, replayed in order through the function AoA exports, no Toplevel transition — forked the same way; the setup unpacked into a built AoA task; and, exported for a class with callbacks of its own, the construction loop over a list of goals, each under its setup and the switches, stopping at the first give-up, reporting one proof per goal or the failed goal's index with the give-up, and the check loop over a list of goals with their proofs |
 | `Theorem` | `TAT.Theorem.evaluate`: built by `TAT_Proof_Obligation` from the statement's transition with the fact's attributes, decided from the agent's marks through `decide`, and, on the open goal, the undeclared-variable check and the unused-variable check (node_classes/COMMON.md §4), yielding the attributes decided and the notice of a covered rule; after the admission, the hint on a lemma that could be marked `concept_rule` (THEOREM.md §6) |
 | `Define` | `TAT.Define.evaluate`: the arguments the input slot, the two goal slots, the resulting slot and the definition with its recorded form or none; one `operation'` into the resulting slot — the equations, each with its conditions and its variables, parsed and read as the command parses and reads them, the definition refused when an equation uses a variable its `for_any` does not declare, or declares one it does not use (node_classes/COMMON.md §4); with no recorded form the command decided on that reading, `definition` by the equations' shape, else plain `function` where an equation has conditions, else `function (sequential, no_partials)`, `fun`'s configuration, and, when that command refuses them, plain `function`; with a recorded form that command alone (node_classes/COMMON.md §5) —, then `definition`'s `declare`, or the function command and `termination`, each goal closed by `fun`'s own method as a terminal proof, or put into its slot, the completeness goal split by `pat_completeness` where that applies, and admitted through `TAT_Proof_Obligation.admit`, then the `declare` of the `simps`; answering the command run, the two methods and each constant's subscript syntax or none (node_classes/COMMON.md §4); a refusal empties both goal slots (node_classes/DEFINE.md §6); its jobs are `TAT_Proof_Obligation`'s, one call per open obligation under the call's setup |
 | `Datatype` | `TAT.Datatype.evaluate`: one transition, `co_datatype_cmd` on the structure built inside the local theory's function, each mixfix annotation read as the plugin wrote it by `Parse.mixfix` through `TAT_Mixfix` (node_classes/COMMON.md §4), under `operation` (DATATYPE.md §6) |
-| `Inductive` | `TAT.Inductive.evaluate`: one `operation'` into the resulting slot — each rule parsed where the command parses it, then the rules read as the command reads them, both under the bracket's marks, with the constants and the recorded fixed parameters; the definition refused when a rule uses a variable its `for_any` does not declare, or declares one it does not use (node_classes/COMMON.md §4); the fixed parameters decided on that reading when none are recorded (node_classes/COMMON.md §5), then one transition, `add_inductive_cmd` under the same marks on the constants, the parameters, the rules and the recorded monotonicity facts, the lemmas among them opened and admitted first; with no record, or a record whose run is refused, and the bare transition refused, the missing facts found — definition equations, or lemmas — and the transition run again with them —, answering the parameters run, the notice's variables, the `monos` record and each constant's subscript syntax or none (node_classes/COMMON.md §4; node_classes/INDUCTIVE.md §6); `TAT.Inductive.construct` and `TAT.Inductive.check`: the lemmas opened from the input slot before the fork, then `TAT_Proof_Obligation`'s construction loop, each lemma under the task `TAT.monotonicity`, or its check loop, as the job's work (node_classes/INDUCTIVE.md §7) |
+| `Inductive` | `TAT.Inductive.evaluate`: one `operation'` into the resulting slot — each rule parsed where the command parses it, then the rules read as the command reads them, both under the bracket's marks, with the constants and the recorded fixed parameters; the definition refused when a rule uses a variable its `for_any` does not declare, or declares one it does not use (node_classes/COMMON.md §4); the fixed parameters decided on that reading when none are recorded (node_classes/COMMON.md §5), then one transition, `add_inductive_cmd` under the same marks on the constants, the parameters, the rules and the recorded monotonicity facts, the lemmas among them opened and admitted first; with no record, or a record whose run is refused, and the bare transition refused, the missing facts found — definition equations, or lemmas — and the transition run again with them —, answering the parameters run, the notice's variables, the `monos` record and each constant's subscript syntax or none (node_classes/COMMON.md §4; node_classes/INDUCTIVE.md §6); `TAT.Inductive.construct` and `TAT.Inductive.check`: the lemmas opened from the input slot before the fork, then `TAT_Proof_Obligation`'s construction loop, each lemma under the task `TAT.monotonicity` and the switches, or its check loop, as the job's work (node_classes/INDUCTIVE.md §7) |
 | `Typedef` | `TAT.Typedef.evaluate`: built by `TAT_Proof_Obligation` from `open_goal` — the `typedef` transition, its structure built inside the local theory's function and the type's mixfix annotation read as the plugin wrote it by `Parse.mixfix` through `TAT_Mixfix` (node_classes/COMMON.md §4), yielding nothing — and `after_admission` — the `setup_lifting` transition as the recorded `lifting` says: tried once with none, its state kept when Isabelle accepts it and the admitted one otherwise; run with true, a refusal the failure; nothing with false — yielding `lifting` (node_classes/TYPEDEF.md §6); its ending is `Lifting_Closing`'s, which runs nothing while the recorded `lifting` is false (node_classes/COMMON.md §6) |
 | `LiftDefinition` | `TAT.LiftDefinition.evaluate`: built by `TAT_Proof_Obligation` from `open_goal` — the `lift_definition` transition through `TAT_Lift_Definition_Command`, its structure built inside the local theory's function, the function's mixfix annotation read as the plugin wrote it through `TAT_Mixfix`, its option `(code_dt)` decided through `decide` under the recorded-choice convention: as recorded, or, with none, without it when `code_dt` is false and otherwise by `TAT_Lift_Definition_Command.code_dt_verdict` on the function with its type and the term — not needed or without effect, without the option; undecided, the probe with the option and the admission tried on its state through `admit`, the probe's state kept when the trial passes and the command run without the option otherwise —; the command's two refusals at the open goal rendered as the class's sentence naming the Lifting setups the definition needs or as Isabelle renders them; yielding `with_code_dt` — and `after_admission`, the identity (node_classes/LIFT_DEFINITION.md §6) |
 | `Lifting_Closing` | the plugin's shared base of a block whose ending closes a type's Lifting setup, `TAT_Lifting_Closing` (§4.5; node_classes/COMMON.md §6): `TAT.Lifting_Closing.close`, the two transitions of `lifting_update` and `lifting_forget` on the bundle's pointer, read from the bundle `t.lifting`'s one attribute as the two commands read it, as one `operation` from the slot after the last child into the block's resulting slot, answering its messages |
@@ -926,9 +928,8 @@ the same `Evaluation` (the invalidation functions, below).
 `Conversation` is what one conversation, or one compile, is given and
 the forest does not store — this list and no other: the connection to the
 Isabelle side, the working directory (ARCHITECTURE §4), the log
-(LOGGING.md §2), the ending object (§4.6), the bound on the
-construction jobs running at once, None for none (CONSTRUCT_INTERACTION
-§3.2; a compile has none), and the agents of the client process by the
+(LOGGING.md §2), the ending object (§4.6), the configuration, a
+compile's too (CONFIGURATION.md), and the agents of the client process by the
 identity the client gives them (CONSTRUCT_INTERACTION §4), which the
 server creates and whose seen sets `forget` and `forget_node` reach (§4.1). A node
 reaches it through `forest().conversation` (PLUGIN_SYSTEM §2).
@@ -1312,7 +1313,9 @@ packages' — the assembled `edit` schema from it (PLUGIN_SYSTEM §1), the
 compile hooks and the imports the listed packages define, and
 `Loaded.guidance`, a `Guidance`: the instructions and the skills of the
 modules `FRAMEWORK_GUIDANCE_MODULES` names, a module under one counting,
-then the listed packages'. Each theory and each text is selected once,
+then the listed packages', a text or a skill registered with `when` only
+when its `when` holds of the conversation's `Configuration`, which
+`load` takes (PLUGIN_SYSTEM §1). Each theory and each text is selected once,
 at its first registration. The loader checks a hook is a plain function of one
 positional argument, neither a coroutine nor a generator. The forest keeps
 the table (§4.1). What the loader
@@ -1770,18 +1773,18 @@ built on the same settings object the session manager is given. Like
 
 `toplevel.py` holds the two procedures Isabelle calls: `launch_TAT`
 (`@isabelle_remote_procedure("launch_TAT")`) with the package list, the
-working directory, the port, the client's name and the text of
-`TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS` (§2.6), which does not
-return — an empty text is no bound on the construction jobs running at
-once, and any other that is not a positive integer is a
-`TAT_StartupError`, `TAT requires TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS
-to be a positive integer, but it is <value>` (CONSTRUCT_INTERACTION
-§3.2); and `compile_TAT` with the package list and the working
-directory, which returns whether every tree was written and the
-report's lines (COMPILATION.md §5). The start is three layers of context
-managers, the two procedures sharing the first two:
+working directory, the port, the client's name and the `TAT_`
+variables (§2.6), which does not return; and `compile_TAT` with the
+package list, the working directory and the `TAT_` variables, which
+returns whether every tree was written and the report's lines
+(COMPILATION.md §5). The start is three layers of context managers, the
+two procedures sharing the first two:
 
 1. **`toplevel.conversation()`**, entered by both:
+   - the configuration, read from the `TAT_` variables by
+     `configuration.read` before anything is touched — every fault, an
+     unknown name, a bad value or a forbidden combination, a line of one
+     `TAT_StartupError` (CONFIGURATION.md §2);
    - the working directory's lock, `tat.lock` (below), a working
      directory whose lock file TAT cannot open refused with a
      `TAT_StartupError`, `TAT cannot use <working directory> as its
@@ -1796,7 +1799,7 @@ managers, the two procedures sharing the first two:
      exit before it leaves the procedure, and the exit writes `ended`
      once the ending was entered;
    - the `Conversation` (§4.1), from the connection, the working
-     directory, the `Log` and the ending object;
+     directory, the `Log`, the ending object and the configuration;
    - the log directory's absolute path told to the Isabelle side
      (`TAT.log_directory`, §2.6), through `isabelle_driver.call` — the
      one framework callback a compile's command carries (COMPILATION.md
@@ -1872,7 +1875,8 @@ descriptor.
 
 `src/scala/tat.scala` defines the Isabelle tools `TAT`, `TAT_new`,
 `TAT_mcp` and `TAT_compile` (ARCHITECTURE §9) and the Scala functions
-`TAT.reserved_name` and `TAT.check_options` (§2.3), registered through
+`TAT.reserved_name` and `TAT.check_options` (§2.3) and `TAT.environment`
+(§2.6), registered through
 `etc/build.props` the way `contrib/Isabelle_RPC` registers its Scala
 functions — the tools through `Isabelle_Scala_Tools`, the functions
 through a `Scala.Functions` service. TAT's ML names the functions through

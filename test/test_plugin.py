@@ -1617,7 +1617,7 @@ def test_guidance_is_registered_at_import_and_selected_by_load(tmp_path, monkeyp
     assert both.guidance == plugin.Guidance(("F1", "F2", "C", "A", "B"), {"fw": fw, "gamma": gamma, "alpha": alpha})
     assert list(both.guidance.skills) == ["fw", "gamma", "alpha"] and both.imports == ("S.T",)
     assert plugin.load([]).guidance == plugin.Guidance(("F1", "F2"), {"fw": fw})
-    assert [text for _, text in plugin.instructions] == ["C", "A", "F1", "F2", "A", "B"]   # each registration
+    assert [text for _, text, _ in plugin.instructions] == ["C", "A", "F1", "F2", "A", "B"]   # each registration
 
     half = tmp_path / "halfguided_pkg.py"
     half.write_text(module("plugin.TAT_instructions('H')", "plugin.TAT_skill('skills/half')",
@@ -1628,7 +1628,7 @@ def test_guidance_is_registered_at_import_and_selected_by_load(tmp_path, monkeyp
                            "# mended"))                             # another size: no stale bytecode
     mended = plugin.load(["halfguided_pkg"])
     assert mended.guidance == plugin.Guidance(("F1", "F2", "H"), {"fw": fw, "half": half_skill})
-    assert mended.imports == () and [text for _, text in plugin.instructions].count("H") == 1
+    assert mended.imports == () and [text for _, text, _ in plugin.instructions].count("H") == 1
 
 
 def test_a_registration_of_guidance_is_checked(tmp_path):
@@ -1700,7 +1700,7 @@ def test_a_registration_of_guidance_is_checked(tmp_path):
     with pytest.raises(CannotLoadPlugin, match="registered already, by " + __name__) as e:
         exec("plugin.TAT_skill(directory)", elsewhere)
     assert e.value.package == "another_tat_module"
-    assert [name for _, name, _ in plugin.skills] == [*accepted, "crlf", "ruled"]
+    assert [name for _, name, _, _ in plugin.skills] == [*accepted, "crlf", "ruled"]
 
 
 def test_json_null_is_an_arm_of_an_any_of_and_nothing_else():

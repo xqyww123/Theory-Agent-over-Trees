@@ -774,14 +774,15 @@ class Harness:
     async def launch_TAT(self, arg: list[Any], connection: Connection) -> NoReturn:
         """What the ML side calls under the product's wire name: one
         conversation per request, `TAT.reset` first, until the suite is over."""
-        # the wire delivers a list; the child is started without -c, so the
+        # the wire delivers lists; the child is started without -c, so the
         # default client arrives, and with the bound in its environment
-        packages, launcher_directory, port, client, max_concurrent_construction_jobs = arg
+        packages, launcher_directory, port, client, pairs = arg
         assert packages == self.registered, packages
         packages = self.packages
-        assert (launcher_directory, port, client, max_concurrent_construction_jobs) == \
-            (str(self.launcher_directory), self.port, Claude_Code_Server.name,
-             MAX_CONCURRENT_CONSTRUCTION_JOBS), arg
+        environment = [(name, value) for name, value in pairs]
+        assert (launcher_directory, port, client) == \
+            (str(self.launcher_directory), self.port, Claude_Code_Server.name), arg
+        assert ("TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS", MAX_CONCURRENT_CONSTRUCTION_JOBS) in environment, arg
         self.launched.set_result(None)
         try:
             while True:
@@ -792,7 +793,7 @@ class Harness:
                 try:
                     await isabelle_driver.reset(connection)
                     async with toplevel.served(packages, str(request.working_directory), port, client,
-                                               max_concurrent_construction_jobs, connection
+                                               environment, connection
                                                ) as (forest, loaded, server):
                         self.serving = (request, forest.conversation.ending)
                         request.handed_over.set_result(Handle(

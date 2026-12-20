@@ -2,7 +2,7 @@
 and `codex` (`#!` this interpreter, then this file).  It writes a report of
 what it was given — its pid, `cwd`, `argv`, TAT's URL from the file the
 client reads, the HTTP status of a request to it, the signals it got, the
-children it started — prints one line on stdout and acts as TAT_FAKE_ACT
+children it started — prints one line on stdout and acts as FAKE_CLIENT_ACT
 says.  A signal is recorded, and SIGTERM then ends the fake as it ends a
 client, unless the act says otherwise.  test_launcher.py imports the
 constants."""
@@ -34,12 +34,12 @@ report: dict = {"signals": [], "children": []}
 def variables(act: str, report_path: Path, marker: Path | None = None) -> dict[str, str]:
     """What a case puts in the tool's environment for the fake — the client
     inherits the JVM's: the act, the report's path, `exit_on_marker`'s marker."""
-    return {"TAT_FAKE_ACT": act, "TAT_FAKE_REPORT": str(report_path),
-            **({"TAT_FAKE_MARKER": str(marker)} if marker is not None else {})}
+    return {"FAKE_CLIENT_ACT": act, "FAKE_CLIENT_REPORT": str(report_path),
+            **({"FAKE_CLIENT_MARKER": str(marker)} if marker is not None else {})}
 
 
 def write_report() -> None:
-    path = Path(os.environ["TAT_FAKE_REPORT"])
+    path = Path(os.environ["FAKE_CLIENT_REPORT"])
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(report))
     os.replace(tmp, path)
@@ -84,10 +84,10 @@ def started() -> None:
 
 
 def exit_on_marker() -> None:
-    """The terminal's mode sane while it runs; exits once TAT_FAKE_MARKER exists."""
+    """The terminal's mode sane while it runs; exits once FAKE_CLIENT_MARKER exists."""
     subprocess.run(["stty", "sane"], check=True)
     started()
-    marker = Path(os.environ["TAT_FAKE_MARKER"])
+    marker = Path(os.environ["FAKE_CLIENT_MARKER"])
     while not marker.exists():
         time.sleep(0.05)
     sys.exit(MARKER_EXIT)
@@ -115,7 +115,7 @@ def refused() -> None:
     SIGTERM_LINE, SIGKILLs the `sh` (orphaning its `sleep`), starts a second
     `sleep`, reports both, and is otherwise ignored."""
     global on_sigterm
-    pidfile = Path(os.environ["TAT_FAKE_REPORT"]).with_name("sh.pid")
+    pidfile = Path(os.environ["FAKE_CLIENT_REPORT"]).with_name("sh.pid")
     sh = subprocess.Popen(["sh", "-c", 'sleep 3600 & echo $! > "$1"; wait', "sh", str(pidfile)])
 
     def kill_the_sh() -> None:
@@ -178,4 +178,4 @@ if __name__ == "__main__":
     logging.disable(logging.CRITICAL)       # stderr carries this fake's lines alone, not the MCP client's logging
     signal.signal(signal.SIGINT, on_signal)
     signal.signal(signal.SIGTERM, on_signal)
-    ACTS[os.environ["TAT_FAKE_ACT"]]()
+    ACTS[os.environ["FAKE_CLIENT_ACT"]]()
