@@ -1,33 +1,12 @@
 # `concept_rules`, and the tools that ask Isabelle about a location: design
 
-Status: designed with the owner; rev 11, 2026-12-19.
-Reviewed three times on 2026-12-13 (ai-artifacts/review/concept_rules_design_2026-12-13/, never
-committed): rev 2 whole, where no ruling of §2 was found broken and whose findings are answered in
-D15 to D17, §3.2, §3.3, §3.5, §3.6, §6, F5, F6 and F12; then D15 and D17 at rev 3, whose findings are
-answered in the callback's steps of §3.5, in §3.6 and in F12; then those answers at rev 4, where no
-concern was raised. The third judge: the design is ready to be implemented once the four things of
-§3.8 exist, and no further review of it is required.
-Not seen by that review: `location` last in the schema and the body's names, both following the
-framework's plan (O4), F3's limits, the wording of D19, and what §3.2 and §6 say of the package's
-functions as they were written.
-Written ahead (D18) and committed in TAT 08f4477 on the owner's word of 2026-12-14
-(「批准提交」): `docs/CONCEPT_RULES.md`, `isabelle_theory_agent/std/concept_rules.py` (what the tool
-is registered with, the answer's types, the layout; the plugin does not import it),
-`test/test_concept_rules.py` (17 cases without Isabelle). These three files were reviewed on
-2026-12-13 (ai-artifacts/review/concept_rules_code_2026-12-13/, never committed): every
-agent-visible text found as approved; six concerns, all fixed, none the owner's; no re-review
-required.
-The callback `Isabelle_Std/ML/TAT_Concept_Rules.ML` is loaded by
-`TAT_Isabelle_Std.thy`; the printer of a rule is `TAT_Theorem.rule_texts` (TAT 64c726b), written by
-the session "TAT attribute" at this session's request. Reviewed on 2026-12-18 with its test and the
-documents (ai-artifacts/review/concept_rules_callback_2026-12-18/, never committed): seven concerns,
-all fixed, none the owner's; no re-review required. Its test, `test_the_callback_answers_the_table`
-(§3.6), and the 17 cases without Isabelle pass on cslh19 (D20) in the copy `/var/tmp/tat_query`, on
-`contrib/concept` 4be24ce and its Isabelle tree 098c10b (2026-12-19); TAT's whole suite passed there
-with the callback loaded on the trees of 2026-12-18 (1141 passed, 1 skipped for want of LaTeX).
-What comes next: the body and the tests through the tool, which wait for the framework's code
-(§3.8); then their code review (D14).
-Maintained by the session "TAT query", a fork of the session "TAT attribute" made on 2026-12-11.
+Status: designed with the owner, written and reviewed; rev 12, 2026-12-20.
+Committed, with their tests: the specification `docs/CONCEPT_RULES.md`, the schema and the layout
+(TAT 08f4477); the printer of a rule, `TAT_Theorem.rule_texts` (TAT 64c726b, by the session "TAT
+attribute"); the callback `Isabelle_Std/ML/TAT_Concept_Rules.ML` (TAT b91ec0f); the body and its
+registration (2026-12-22).
+What remains: O2.
+Maintained by the session "concept_rules" (formerly "TAT query").
 
 Marks. **Decided**: the owner's ruling, with their words and the time (UTC, read in the transcript,
 queued messages included). **This session's**: a decision of the design made under the owner's
@@ -44,13 +23,13 @@ asks before it marks a lemma `concept_rule` (ATTRIBUTE_PLAN.md), to see what is 
 proof construction fails on a concept fact, to see by which rules Isabelle could have it.
 
 It is one of three tools that ask Isabelle about the state at a place in a theory. They name the place
-in one way (D5, D6) and share what §5 asks of the framework.
+in one way (D5, D6) and share the framework's part (§5).
 
 | Tool | Answers | Designed in |
 | --- | --- | --- |
 | `query` | a semantic search over what is visible there, with the lookup of an entity by its exact name | `contrib/Semantic_Embedding/ai-artifacts/CONCEPT_SEARCH_PLAN.md` §8, the session "semantic concept" |
 | `concept_rules` | the concept rules that apply to a proposition | this document, §3 |
-| the notation table | what each concept notation stands for there | another session, to be named by the owner (§4) |
+| `concept_syntax` | what each symbol written without its subscript denotes there | `ai-artifacts/CONCEPT_SYNTAX_PLAN.md` |
 
 ## 2. Decided
 
@@ -66,7 +45,7 @@ in one way (D5, D6) and share what §5 asks of the framework.
     import (「TAT 的检索不要搜那个位置尚未 import 的 theory」).
 - **D2. A tool prints the concept notations of a location; it is another session's.** 2026-12-12
   14:18:47: 「除此外，我们还需要查询一个上下文（某个 node 的）的语法（concept notations 分别解析为什么）」;
-  2026-12-13 09:15:22: 「notation table 我会交给另一个 agent 去做」. What this session leaves for it: §4.
+  2026-12-13 09:15:22: 「notation table 我会交给另一个 agent 去做」. The tool: §4.
 - **D3. The first version has no function that reads a term back.** 2026-12-12 14:23:50: 「赞同第一版
   不做」. What an agent has in its place: the echo of a `lemma` node after it is read, which the owner
   asked for on 2026-11-22 (`MLML/ai-artifacts/CONCEPT_TAT_NOTES.md` item 15) and nobody has designed;
@@ -80,7 +59,7 @@ in one way (D5, D6) and share what §5 asks of the framework.
     read in; `after N`, the state after `N`, for a block after its `end`; `into C`, the state inside
     `C`'s block after its last child (F1).
   - In the code the keys and the two sentences exist once, taken at start by `move` and by these
-    tools, whose object has one property more (D6) (this session's; the framework's to build, §5).
+    tools, whose object has one property more (D6) (this session's; built by the framework, §5).
 - **D6. The `location` of the three tools carries a required boolean `evaluate`; `move`'s does not.**
   A location whose state is not written is refused when it is false; when it is true the call first
   evaluates up to the location and no further.
@@ -170,7 +149,7 @@ in one way (D5, D6) and share what §5 asks of the framework.
     session's correction of the `𝒮a` its question had shown.
 - **D18. What is written before the four things of §3.8 exist.** 2026-12-13 15:17:06: 「现在可以先写
   不依赖别人的三样」: the specification `docs/CONCEPT_RULES.md`; the schema and the layout; their tests
-  without Isabelle. The module is one the plugin does not load yet.
+  without Isabelle.
 - **D19. The tool's texts say "concept rule", as the mark `concept_rule` does.** 2026-12-14 10:05:39:
   「可以」, of this session's proposal after the mark was renamed (ATTRIBUTE_PLAN.md D21): the
   description `List the concept rules that apply to a proposition.` and the line
@@ -274,7 +253,7 @@ A call:
 ### 3.3 The answer
 
 A successful call answers the sections alone: no `Done` line and no quickview, as `recall`. After a
-call that evaluated, the framework's trailer follows them (§5). Each example below has rules of its
+call that evaluated, the framework's trailer follows them (CONSTRUCT_INTERACTION.md §5). Each example below has rules of its
 own, invented to show the layout.
 
 One proposition, `comm_group (center G)`:
@@ -355,7 +334,7 @@ Approved (D6, D11), the first two the whole call's, the last two a proposition's
 
 With `evaluate` true, an evaluation that leaves the location's state unwritten is no refusal: the
 framework answers, as a successful result, `Evaluation stopped at <id>.` and the trailer, and the tool
-gives no answer (§5; QUERY_FRAMEWORK_PLAN.md §1, §2.2).
+gives no answer (TOOL_SCHEMAS.md §4).
 
 ### 3.5 How it is built
 
@@ -371,13 +350,12 @@ the plugin has the tool.
 
 **The body** (Python) is registered with the framework's decorator, which is given the schema
 without `location` and the sentence of D12 as the object's description (QUERY_FRAMEWORK_PLAN.md
-§2.1). Before the body runs, the framework reads the location (§5 item 2): it resolves, refuses or
+§2.1). Before the body runs, the framework reads the location (TOOL_SCHEMAS.md §2): it resolves, refuses or
 evaluates, and gives the body a `Tool_Call` whose `slot` is a state slot of the call's own. The body
 holds no rule of its own:
 
-1. It makes one round trip for all the propositions,
-   `isabelle_driver.call(call.conversation, "TAT.Concept_Rules.lookup", (call.slot, propositions, 40))`,
-   each proposition in its ascii through `IsaTerm`, as a node class sends a term.
+1. It makes one round trip for all the propositions (`concept_rules.lookup`): the slot's name, each
+   proposition in its ascii through `IsaTerm`, and 40, to `TAT.Concept_Rules.lookup`.
 2. It lays the answer out (§3.3), reading what was shown through `call.seen` and recording what it
    prints in full through `call.mark_seen`, and returns the text.
 
@@ -448,64 +426,59 @@ statement. The propositions and every text Isabelle gave are `IsaTerm`s (MODULE_
 - A pattern with a variable in the place of the structure (`group ?G`) reads every key of the
   package's table: a few to some tens of milliseconds on the tables measured (§6). It runs at a call
   of the tool and in no proof.
-- The call waits for the forest's lock before it reads the location (§5 item 2), so behind another
+- The call waits for the forest's lock before it reads the location (MCP_SPECIFICATION.md §5), so behind another
   agent's call that holds the lock, a walk with `blocking` checks included, it answers only once that
   call has ended (F5).
 
 ### 3.6 Tests
 
-Without Isabelle, on the fake wire of the plugin's tests (`test_session_theory.table`), in
-`test/test_concept_rules.py`:
+All in `test/test_concept_rules.py`. Without Isabelle:
 
-- the description and the schema equal the document's;
+- the description and the schema that a conversation of the plugin advertises equal the document's;
 - the layout: one proposition and several; each header in the singular and the plural; a group left
   out; `No concept rule applies.`; exactly 40 and more than 40; a rule with and without a name;
 - the warning: with rules under it, with none, above a head that is no constant, in a section of
   several, and absent for a proposition without premises;
 - the seen set: a named rule abridged in a later section and in a later call; a rule without a name
-  printed again; the three kinds of line in their order; a changed statement; another agent's set
-  untouched; a compaction clearing it;
-- a proposition's fault in its section beside an answered one; each fault of the call rendering the
-  cause alone;
-- the message of the round trip: the slot, the propositions in ascii, 40.
+  printed again; the three kinds of line in their order; a changed statement;
+- a proposition's fault in its section beside an answered one;
+- the body on a fake connection: the message of the one round trip (the slot, the propositions in
+  ascii, 40), and the text made of each kind of answer.
 
-The callback alone, on a raw process of the base heap `TAT_Std` (this session's, written before the
-framework): `test_the_callback_answers_the_table`, a table of 27 propositions covering the cases of the
-list below that need no tool call, the answers checked one by one against this design. Of fourteen
-mutants of the callback each that changes an answer is caught; two change none (the package's context
-in step 4, the context the head is printed in).
+The framework's tests cover what every tool with a `location` shares: each `position`, a location
+outside every theory, a state not written with `evaluate` false and true, the trailer, the keys of
+one agent apart from another's, a compaction clearing them (`test_forest_walk.py`, `test_hooks.py`).
 
-With Isabelle (`std_conversation`), on a helper theory `test/TAT_Concept_Rules_Helper.thy` that
-declares a few concepts and rules with the package's own attributes, so that the cases do not wait for
-the `concept_rule` mark:
+The callback alone, on a raw process of the base heap `TAT_Std`
+(`test_the_callback_answers_the_table`): a table of 27 propositions, on concepts and rules declared
+with the package's own attributes, the answers checked one by one against this design:
 
 - a backward rule by its conclusion, and one through an entailment between two concepts of one type;
 - a forward rule by its first premise on a relation fact; the items of an activation list on a concept
   fact; no forward rule listed by its conclusion;
-- the pattern: with a rule concluding `comm_group (center H)` in the helper, `comm_group ?G` and
-  `comm_group _` list it and `comm_group G` does not;
+- the pattern: where a rule concludes `comm_group (center H)`, `comm_group ?G` and `comm_group _` list
+  it and `comm_group G` does not;
 - in a concept's block: a proposition with `𝒮` and a notation without a subscript; asked about
   `group 𝒮` in `group`'s block, the block's own fact is not listed; a rule declared by an earlier node
   of the block is listed at a later place of it;
 - a proposition with premises: the warning, the backward rules of its conclusion and the forward
   rules of its first premise, a rule that only its second premise would meet not listed;
-- a `⋀` in front: `⋀G. group G ⟹ comm_group _` gives the warning and lists the helper's rule
-  concluding `comm_group (center H)`, as `comm_group _` does; at the level of a theory, one call with
-  `comm_group (center G)` and then `⋀G. comm_group (center G)` answers the second with
-  `shown earlier: center_comm` and no warning;
+- a `⋀` in front: with a premise and the conclusion `comm_group _`, the warning and the backward rules
+  that `comm_group _` lists; without premises, `⋀G. comm_group (center G)` gives no warning and lists
+  the same rules, printed the same, as `comm_group (center G)`;
 - a first premise that is itself a rule, in parentheses with `⋀`: the warning, the backward rules of
   the conclusion, no forward group;
 - a proposition Isabelle does not read; a head that is a misspelt name; a head that is `?P`; a rule
   whose first premise has a variable at its head, which answers the warning and then the sentence
   naming that head;
-- each `position`; a location outside every theory; a state not written with `evaluate` false, and
-  with `evaluate` true;
-- printing: at the level of a theory `center_comm: group G ⟹ comm_group (center G)` prints so; in a
-  concept's block a rule declared in a block prints with `𝒮'`, and that statement, put into a `lemma`
-  node there with `𝒮'` in `for_any`, is read as the rule;
 - names: a user's rule prints with its name and a rule the package made without one; in a concept
-  with two items its own rule states, each prints with its index (`C.item_rules(1)`), and both,
-  shown before, are two different names in the line `shown earlier:`.
+  with two items its own rule states, each prints with its index (`C.item_rules(1)`).
+
+Through the tool (`std_conversation`, `test_the_tool_answers_at_a_location`), on nodes and lemmas
+marked `concept_rule`: a location the call evaluates up to; a rule shown before abridged and a fault
+in its section; in a concept's block a rule declared there prints with `𝒮'`, and that statement, put
+into a `lemma` node there with `𝒮'` in `for_any`, is refused as covered by the rule, so it is read as
+the rule.
 
 ### 3.7 Documents
 
@@ -518,81 +491,26 @@ the `concept_rule` mark:
 
 ### 3.8 Order of work
 
-The owner's order is the design, its review, the code, the code's review (D14). Of the four
-requirements below, only the framework's part remains.
+The owner's order is the design, its review, the code, the code's review (D14). The code had four
+requirements:
 
 | What | Whose | State |
 | --- | --- | --- |
 | TAT's ML on Isabelle2026: no evaluation and no Isabelle-backed test runs before it | the session "TAT 2026", ISABELLE2026_PORT_PLAN.md | committed (TAT 7db4dea) |
 | The `Concept` class's base: `TAT_Std` imports `Concept.Concept` | the session "TAT concept" | committed (TAT 7db4dea) |
-| The framework's part (§5) | the session "TAT framework" | waiting for plugin tool registration and reading at a location |
+| The framework's part (§5) | the session "TAT framework" | committed (TAT dcfcb26, c9ba0b2) |
 | The package's functions (§6) | the session concept B1 | committed in `contrib/concept` f8d89b2, with the names of D16 in 4be24ce |
-
-Written before the framework (D18 and the status above): the specification, the schema, the layout,
-the callback, and their tests. The body and the tests through the tool wait for the framework.
 
 ## 4. The notation table (another session's, D2)
 
-What was settled before it left this session, all of it the owner's in the session concept D
-(`MLML/ai-artifacts/CONCEPT_D_NOTATION_PLAN.md` 6.4 "打印符号列表", 6.8 P2):
+It is `concept_syntax`: `ai-artifacts/CONCEPT_SYNTAX_PLAN.md`, `docs/CONCEPT_SYNTAX.md`.
 
-- It prints what the command `print_concept_notations` prints, in the context of the location: for
-  each symbol in force, a line for each type it can have there and the term it then stands for, the
-  type's own operation last. The command lists symbols; with `!` the names of components,
-  definitions and instances too.
-- The text comes from one ML function of concept D's, shared with AoA; it was not in
-  `contrib/concept` on 2026-12-12 (F8).
-- It takes the `location` of D5 and D6 and the framework's part of §5.
+## 5. The framework's part (the session "TAT framework", D13)
 
-What this session saw and did not settle: its name; whether it lists names; its answer where nothing
-is in force, concept D's approved line naming a command an agent cannot run; and that the state at a
-location has the block's structure and no mark a statement makes for itself, so the table of a
-lemma's own statement is not answered by a location.
-
-## 5. What the framework needs (the session "TAT framework", D13)
-
-That session designs it in `ai-artifacts/QUERY_FRAMEWORK_PLAN.md`; `query` waits for the same. §3.5
-assumes this much, under whatever names that design gives:
-
-1. **A tool that a plugin registers**: a name, a description, a schema, a body, not read-only.
-   `mcp.tools` builds a fixed list of nine, and a plugin registers node classes, compile hooks, imports
-   and guidance, no tool (PLUGIN_SYSTEM.md §1). The framework imports nothing of the semantic engine or
-   of AoA today.
-2. **Reading at a location**, one piece for the three tools, which gives a body a state slot or
-   refuses: resolve `location` (`mcp._location`, with its refusals); refuse a location outside every
-   theory; take the state (`_state_at`), written or not (`_predecessor_wrote`); where it is not
-   written, refuse, or with `evaluate` true evaluate up to the location, the calling agent the starter
-   (F1).
-   - It holds the forest's lock while it resolves the location, evaluates where asked and copies the
-     location's state into a slot of the call's own; then it releases the lock and the body runs on
-     that slot. So a body holds the lock for no round trip of its own, one call reads one state
-     throughout, and no edit of another agent takes the state away under it (the second review of
-     the search plan, 2026-12-13; that plan's §8.2).
-   - The slot is deleted when the body returns or raises a `TAT_Error`. On any other exit the
-     conversation is ending, the deletion being a round trip, which TAT forbids on a cancellation
-     path (MODULE_STRUCTURE.md §4.3); the slot then goes with the conversation's table (the fourth
-     review of the search plan, 2026-12-13).
-   - An `Evaluation`'s destination is a node with its subtree; none is "up to a position". For
-     `before N` the node `N` is not evaluated; before a block's first child, or into an empty block,
-     the block's beginning alone runs.
-   - What a call prints when it evaluated, with the trailer CONSTRUCT_INTERACTION.md §5 requires of a
-     call that ran an evaluation, and when the walk stopped before the location, where it gives no
-     answer.
-   - `before` and `after` the root are refused as a location outside every theory, before
-     `_location`, whose own refusal there speaks of editing.
-   - A tool with the flag is not advertised read-only: `read_only` is one value for a tool (F2).
-   - The two forms of the `location` object, `move`'s and the reading tools' with `evaluate`, their
-     shared keys and sentences written once.
-3. **The seen set for what is no node.** A key is a node's identity with a string; the keys under the
-   root's identity are the framework's, and only a compaction clears them (PRINT.md §4). A rule and an
-   entity of a library have no node.
-
-With them: TOOL_SCHEMAS.md §4 says "a failed call renders the cause alone", and a tool whose items
-are separate questions prints an item's fault in its section (§3.4); a body needs a `TAT_Error`'s
-sentence as text for that. And the documents: MCP_SPECIFICATION.md §1, §1.1 and §5 and RECALL.md's
-opening describe `query` as a search of material TAT did not write and say that a read never
-evaluates and takes no lock (MCP_SPECIFICATION.md §5, MODULE_STRUCTURE.md §4.2); MODULE_STRUCTURE.md
-§4.6 counts nine tools.
+Designed in `ai-artifacts/QUERY_FRAMEWORK_PLAN.md`. `concept_rules` uses the registration of a plugin's
+tool and the record of what an agent was shown (PLUGIN_SYSTEM.md §1), and reading at a location
+(TOOL_SCHEMAS.md §2; the answer when the evaluation stops before it, §4; the lock,
+MCP_SPECIFICATION.md §5).
 
 ## 6. What is asked of other sessions
 
@@ -658,10 +576,7 @@ evaluates and takes no lock (MCP_SPECIFICATION.md §5, MODULE_STRUCTURE.md §4.2
   the section `#### Inference` of the Concept guide (ATTRIBUTE_PLAN.md D13) names no way to see the
   rules. The name says what the tool is for, and a sentence in the guide is paid in every agent's
   context; one is put to the owner if agents in real runs do not find the tool.
-- **O4. The framework's part** (§5) is designed in QUERY_FRAMEWORK_PLAN.md (rev 2, reviewed), two
-  questions of which are before the owner. This design follows it in three places, which change
-  if it does: `location` last among the properties (§3.1); the object's description given at the
-  registration; the names of `Tool_Call` in the body (§3.5).
+
 ## 8. Facts the design rests on
 
 - **F1. A location in the code** (read 2026-12-12, c2acc54). `mcp._location(forest, position,
@@ -732,14 +647,13 @@ evaluates and takes no lock (MCP_SPECIFICATION.md §5, MODULE_STRUCTURE.md §4.2
 - **F7. Isabelle's own lookup of rules** (Pure/Tools/find_theorems.ML): `find_theorems intro` matches a
   theorem's conclusion against the goal's conclusion; `dest` matches its first premise against the
   goal's premises.
-- **F8. The notation list's function.** No `print_concept_notations` and no function printing the list
-  was in `contrib/concept` on 2026-12-12 (e1d84eb, searched).
 - **F9. How AoA abridges what it showed** (`contrib/Isa-Mini/IsaMini/AoA/retrieval.py`): it takes the
   first `number` results, prints those not shown, names the others in one line, and forgets at a
   compaction (`_reset_view_state`).
-- **F10. What runs today** (ATTRIBUTE_PLAN.md, "What the code waits for"): TAT's ML does not load on
-  the Isabelle installed, so no evaluation and no Isabelle-backed test runs until the port of
-  ISABELLE2026_PORT_PLAN.md; `TAT_Std.thy` imports `Minilang_AoA` alone.
+- **F10. Test environments.** TAT uses the concept feature's Isabelle2026 tree and the `TAT_Std`
+  heap, which includes `Concept.Concept` (§3.8). For local Python tests use MLML's `.venv`:
+  `../../.venv/bin/python -m pytest` from the TAT root. Set `ISABELLE_HOME` to the concept tree
+  for the symbol table if `isabelle` is not on `PATH`. For builds see D20.
 - **F11. How the plugin's halves are written** (read 2026-12-13, c2acc54). An ML half registers a
   callback with `TAT_Framework.register_callback {python_packages = …} (fn env => {name, arg_schema,
   ret_schema, function, on_interrupt, timeout})`, its state slots read by `#slot_unpacker env`

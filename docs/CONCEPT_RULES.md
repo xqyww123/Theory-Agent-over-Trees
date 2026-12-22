@@ -1,10 +1,5 @@
 # The concept rules that apply to a proposition: `concept_rules`
 
-Status: decided (2026-12-12 to 2026-12-17). In code: what the tool is
-registered with, the layout and the callback (§5). Not built: the body,
-which waits for the framework's registration of a plugin's tool and its
-reading at a location (ai-artifacts/QUERY_FRAMEWORK_PLAN.md).
-
 `concept_rules` lists, for each proposition of a call, the concept rules
 that Isabelle would use on it at a place in a theory: the backward rules
 that apply to it as a goal, and the forward rules that act on it as a
@@ -277,10 +272,10 @@ before it runs — resolves, refuses or evaluates — and gives it a state
 slot that is the call's own, so the body holds the forest's lock for no
 round trip. The body then:
 
-1. makes one round trip for all the propositions,
-   `isabelle_driver.call(call.conversation, "TAT.Concept_Rules.lookup",
-   (call.slot, propositions, 40))`, each proposition in its `ascii`, as a
-   node class sends a term;
+1. calls `concept_rules.lookup` once for all the propositions. It sends
+   the slot's name, the propositions in `ascii` and the limit 40 to
+   `TAT.Concept_Rules.lookup` through `isabelle_driver.call` and decodes
+   each answer with `answer_from_wire`;
 2. lays the answer out (§3), reading and writing the seen set through
    the call, and returns the text.
 

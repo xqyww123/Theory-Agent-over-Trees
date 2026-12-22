@@ -1,18 +1,19 @@
 """`concept_rules`, the tool of the plugin `Isabelle_Std` that lists the
 concept rules that apply to a proposition (CONCEPT_RULES.md): what the
-tool is registered with (§2), the callback's answer as the layout takes
-it (§5), and the layout (§3).  The plugin does not import this module
-yet: the body that registers the tool waits for the framework's tool
-registration and for the callback (§5)."""
+tool is registered with (§2), the round trip to Isabelle (§5), and the
+layout (§3)."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from Isabelle_RPC_Host.unicode import IsaTerm
 
-from ..model import INDENT, JSON_Schema
+from .. import isabelle_driver
+from ..model import INDENT, Isar_State_Slot, JSON_Schema
+from ..plugin import TAT_tool, Tool_Call
 from .common import normalised
 
 NAME = "concept_rules"
@@ -49,6 +50,12 @@ class Group:
     rules: tuple[Rule, ...]
     count: int
 
+    @classmethod
+    def of_wire(cls, wire: Any) -> Group:
+        rules, count = wire
+        return cls(tuple(Rule(IsaTerm.from_isabelle(name), IsaTerm.from_isabelle(statement))
+                         for name, statement in rules), count)
+
 
 @dataclass(frozen=True)
 class Rules:
@@ -79,6 +86,26 @@ def propositions_of(texts: Sequence[str]) -> tuple[IsaTerm, ...]:
     """The call's propositions as TAT keeps an authored term (§3): the
     body sends their `ascii`, the layout writes their `unicode`."""
     return tuple(IsaTerm.from_agent(normalised(text)) for text in texts)
+
+
+def answer_from_wire(wire: Any) -> Answer:
+    """`TAT_Concept_Rules.pack_answer` and `pack_reading` each encode a
+    choice as `[x, nil]` or `[nil, y]`."""
+    lines, read = wire
+    if lines is not None:
+        return Unreadable(tuple(IsaTerm.from_isabelle(line) for line in lines))
+    has_premise, (head, groups) = read
+    if head is not None:
+        return Read(has_premise, No_Constant(IsaTerm.from_isabelle(head)))
+    backward, forward = groups
+    return Read(has_premise, Rules(Group.of_wire(backward), Group.of_wire(forward)))
+
+
+async def lookup(slot: Isar_State_Slot, propositions: Sequence[IsaTerm]) -> list[Answer]:
+    """One round trip for all propositions at the call's location (§5)."""
+    answers = await isabelle_driver.call(slot.conversation, "TAT.Concept_Rules.lookup",
+                                         (slot.to_msgpack(), [p.ascii for p in propositions], AT_MOST))
+    return [answer_from_wire(answer) for answer in answers]
 
 
 def layout(propositions: Sequence[IsaTerm], answers: Sequence[Answer],
@@ -133,3 +160,9 @@ def _group(direction: str, group: Group, seen: Callable[[str], bool], mark_seen:
             *(INDENT + line for line in full),
             *([f"{INDENT}shown earlier: {', '.join(shown)}"] if shown else []),
             *([f"{INDENT}and {more} more"] if more else [])]
+
+
+@TAT_tool(name=NAME, description=DESCRIPTION, schema=SCHEMA, location=LOCATION_DESCRIPTION)
+async def run(call: Tool_Call) -> str:
+    propositions = propositions_of(call.arguments["propositions"])
+    return layout(propositions, await lookup(call.slot, propositions), call.seen, call.mark_seen)

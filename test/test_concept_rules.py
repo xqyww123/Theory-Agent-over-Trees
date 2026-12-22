@@ -1,21 +1,27 @@
 """`concept_rules` (CONCEPT_RULES.md): what the tool is registered with
-against the document's description and schema (§2), and the layout (§3,
-§4) — the sections, the headers in their number, the warning, the seen
-set, a proposition's fault in its section —, with no Isabelle; and the
-callback alone on the base heap (§5).  The body is not built.
+against the document's description and schema (§2), the layout (§3, §4)
+and the body on a fake connection (§5), with no Isabelle; the callback
+alone on the base heap (§5); and the tool through the std harness.
 Run: python -m pytest test/test_concept_rules.py
 """
 
+import asyncio
 import json
+from unittest.mock import AsyncMock
 
 import jsoncomment
 import pytest
 
+import stand_ins
+import test_session_theory as ts
 from baselines import DOCS, fenced_blocks, stated
+from harness import text_of
 from Isabelle_RPC_Host.unicode import IsaTerm
-from isabelle_theory_agent import mcp
+from isabelle_theory_agent import mcp, plugin
 from isabelle_theory_agent.exceptions import InvalidField
-from isabelle_theory_agent.plugin import check_call, validate_call_schema
+from isabelle_theory_agent.mcp_server import Claude_Code_Server
+from isabelle_theory_agent.model import Isar_State_Slot
+from isabelle_theory_agent.plugin import Tool_Call, check_call
 from isabelle_theory_agent.std import concept_rules
 from isabelle_theory_agent.std.concept_rules import (
     Group, No_Constant, Read, Rule, Rules, Unreadable, layout, propositions_of)
@@ -73,39 +79,22 @@ def numbered(n: int) -> list[Rule]:
 
 # --- what the tool is registered with (§2) -----------------------------------
 
-def test_the_description_and_the_schema_are_the_document_s():
-    """§2: the document shows the schema as it is advertised, `location`
-    added last by the framework; without it, it is what the tool
-    registers, and `location` is `move`'s with a required `evaluate` under
-    the tool's own description."""
-    schema, _ = fenced_blocks(CR, "2.")
-    advertised = jsoncomment.JsonComment().loads("\n".join(schema))
-    assert stated(CR, "Tool description") == [concept_rules.DESCRIPTION]
-    assert concept_rules.NAME == "concept_rules" and concept_rules.AT_MOST == 40
-    assert list(advertised["properties"])[-1] == "location" == advertised["required"][-1]
-    location = advertised["properties"].pop("location")
-    advertised["required"].remove("location")
-    assert advertised == concept_rules.SCHEMA
-    assert location.pop("description") == concept_rules.LOCATION_DESCRIPTION
-    assert location["properties"].popitem() == ("evaluate", {
-        "type": "boolean", "description": "Whether to evaluate up to the location if it is not evaluated yet"})
-    assert location.pop("required") == ["position", "node_id", "evaluate"]
-    move = mcp._schema("move")["properties"]["location"]
-    assert location == {key: value for key, value in move.items() if key not in ("description", "required")}
-
-
-def test_the_schema_passes_the_framework_s_checks_and_an_empty_list_is_refused():
-    """§2, §4: the advertised schema is of the tools' closed grammar, the
-    document's call is well-formed, and an empty `propositions` is refused
-    by the sentence every tool shares (TOOL_SCHEMAS.md §4)."""
+def test_the_tool_is_advertised_as_the_document_states_it():
+    """§2, §4: a conversation that loads the plugin offers the tool under
+    the document's description and schema, `location` last; the document's
+    call is well-formed, and an empty `propositions` is refused by the
+    sentence every tool shares (TOOL_SCHEMAS.md §4)."""
     schema, call = fenced_blocks(CR, "2.")
     advertised = jsoncomment.JsonComment().loads("\n".join(schema))
     arguments = json.loads("\n".join(call))
-    validate_call_schema(advertised, concept_rules.NAME)
-    validate_call_schema(concept_rules.SCHEMA, concept_rules.NAME)
-    check_call(advertised, concept_rules.NAME, arguments)
+    loaded = plugin.load(["isabelle_theory_agent.std"])
+    forest = ts.Forest_Under_Test(conn=AsyncMock(), kinds=loaded.kinds)
+    [tool] = [t for t in asyncio.run(mcp.tools(forest, loaded, Claude_Code_Server)) if t.name == "concept_rules"]
+    assert stated(CR, "Tool description") == [tool.description] and concept_rules.AT_MOST == 40
+    assert tool.input_schema == advertised and list(tool.input_schema["properties"])[-1] == "location"
+    check_call(tool.input_schema, tool.name, arguments)
     with pytest.raises(InvalidField) as e:
-        check_call(advertised, concept_rules.NAME, {**arguments, "propositions": []})
+        check_call(tool.input_schema, tool.name, {**arguments, "propositions": []})
     assert str(e.value) == "The argument `propositions` must not be empty."
 
 
@@ -249,6 +238,39 @@ def test_a_proposition_s_fault_is_its_section():
     assert laid_out(["comm_grp G", "comm_group (center G)"], [Read(False, COMM_GRP), read(group(CENTER))]) == BESIDE
 
 
+# --- the body (§5) -----------------------------------------------------------
+
+def test_one_round_trip_for_all_propositions():
+    conn = AsyncMock()
+    conversation = stand_ins.conversation(conn)
+    slot = Isar_State_Slot.assign(conversation)
+    seen: set[str] = set()
+    call = Tool_Call({"propositions": ["group (G :: φ)", "φ G ⟹ group G", "subgroup H G\n  ⟹ group H", "p"]},
+                     conversation, slot, seen.__contains__, seen.add, {}, conversation.configuration, 500)
+    backward = [[[r"group.view\<^sub>1", r"comm_group G \<Longrightarrow> group G"]], 1]
+    forward = [[["", CARRIER.statement.ascii]], 1]
+    empty = [[], 0]
+    conn.raw_callback.return_value = [
+        [[r"Undefined type name: \<phi>", "Failed to parse prop"], None],
+        [None, [True, [r"\<phi>", None]]],
+        [None, [True, [None, [backward, forward]]]],
+        [None, [False, [None, [empty, empty]]]],
+    ]
+    answer = asyncio.run(concept_rules.run(call))
+    conn.raw_callback.assert_awaited_once_with("TAT.Concept_Rules.lookup", (slot.name, [
+        r"group (G :: \<phi>)", r"\<phi> G \<Longrightarrow> group G",
+        r"subgroup H G \<Longrightarrow> group H", "p"], 40))
+    assert answer.splitlines() == [
+        "proposition: group (G :: φ)", UNREADABLE[0], "Undefined type name: φ", "Failed to parse prop", "",
+        "proposition: φ G ⟹ group G", concept_rules.RULE_GIVEN,
+        "The proposition's head `φ` is not a constant here.", "",
+        "proposition: subgroup H G ⟹ group H", concept_rules.RULE_GIVEN,
+        "Backward rule:", "  group.view₁: comm_group G ⟹ group G",
+        "Forward rule:", "  subgroup H G ⟹ carrier H ⊆ carrier G", "",
+        "proposition: p", NO_RULE]
+    assert seen == {"group.view₁: comm_group G ⟹ group G"}
+
+
 # --- the callback, with Isabelle (§5) ------------------------------------------
 
 RULES_ML = [str(ROOT / "ML" / f) for f in ("TAT_Framework.ML", "TAT_Common_Nodes.ML")] + [
@@ -376,3 +398,51 @@ in the block, its own fact: backward [] of 0; forward [cm: cgrp 𝒮' ⟹ cmon �
 in the block, an earlier rule: backward [center_comm: grp G ⟹ cgrp (center G), center_in: cgrp 𝒮' ⟹ cgrp (center 𝒮')] of 2; forward [cm: cgrp 𝒮' ⟹ cmon 𝒮', cgrp_agrp: cgrp S ⟹ agrp S] of 2
 in mixed's block, a notation without a subscript: backward [item_rules(1): mixed 𝒮' ⟹ cgrp b⇘𝒮'⇙] of 1; forward [cgrp.cm: cgrp 𝒮' ⟹ cmon 𝒮', cgrp_agrp: cgrp S ⟹ agrp S] of 2
 """.strip().splitlines()
+
+
+# --- the tool, with Isabelle ---------------------------------------------------
+
+@pytest.mark.isabelle(deadline=600)
+async def test_the_tool_answers_at_a_location(std_conversation):
+    """The tool called as an agent calls it, the rules those of lemmas
+    marked `concept_rule`: after a lemma, evaluated up to by the call (§2);
+    a rule shown before abridged, a fault in its section (§3, §4); and in a
+    concept's block, where a rule's `𝒮'` (§3) is the rule's own variable:
+    the statement as printed, given back as a lemma, is refused as covered
+    by that rule (node_classes/THEOREM.md §6)."""
+    from test_concept import CCOMM_GROUP, CGROUP, CMONOID
+    from test_define import definition, eq
+    from test_theorem import marked
+    safe = {"concept_rule": {"safe": True}}
+    G = (("G", "'a cgroup"),)
+    async with std_conversation.client() as session:
+        async def call(tool, **arguments):
+            result = await session.call_tool(tool, arguments)
+            return result.is_error, text_of(result)
+
+        async def rules(position, node_id, *propositions, evaluate=False):
+            return await call("concept_rules", propositions=list(propositions), location={
+                "position": position, "node_id": node_id, "evaluate": evaluate})
+
+        failed, text = await call("edit", action="append", target_id="Sessions", evaluate=False, constructs=[
+            ts.session("TAT_Suite", ts.theory("TAT_Std_Rules", children=[
+                CMONOID, CGROUP,
+                definition("cen", (eq("cen G = G", G="'a cgroup"),), "The group itself", type="'a cgroup ⇒ 'a cgroup"),
+                marked("cen_group", "cgroup (cen G)", safe, G, ("cgroup G",)),
+                {**CCOMM_GROUP, "children": [marked("cen_comm", "ccomm_group (cen 𝒮)", safe)]}]))])
+        assert not failed, text
+        assert await rules("after", "lemma_cen_group", "cgroup (cen G)") == (True, "The location is not evaluated yet.")
+        assert await rules("after", "lemma_cen_group", "cgroup (cen G)", evaluate=True) == (False, "\n".join([
+            "Backward rule:", "  cen_group: cgroup G ⟹ cgroup (cen G)",
+            "Forward rule:", "  cgroup.cmonoid: cgroup 𝒮 ⟹ cmonoid 𝒮"]))
+        assert await rules("after", "lemma_cen_group", "cgroup (cen G)", "cgrp G") == (False, "\n".join([
+            "proposition: cgroup (cen G)",
+            "Backward rule:", "  shown earlier: cen_group", "Forward rule:", "  shown earlier: cgroup.cmonoid", "",
+            "proposition: cgrp G", "The proposition's head `cgrp` is not a constant here."]))
+        in_block = "cen_comm: ccomm_group 𝒮' ⟹ ccomm_group (cen 𝒮')"
+        assert await rules("into", "concept_ccomm_group", "ccomm_group (cen 𝒮)", evaluate=True) == (False, "\n".join([
+            "Backward rule:", f"  {in_block}", "Forward rule:", "  ccomm_group 𝒮' ⟹ cmonoid 𝒮'"]))
+        premise, conclusion = in_block.removeprefix("cen_comm: ").split(" ⟹ ")
+        failed, text = await call("edit", action="append", target_id="concept_ccomm_group", evaluate=True, constructs=[
+            marked("again", conclusion, safe, (("𝒮'", "'a cgroup"),), (premise,))])
+        assert not failed and f"The lemma as a concept rule is covered by the rule `{in_block}`." in text, text
