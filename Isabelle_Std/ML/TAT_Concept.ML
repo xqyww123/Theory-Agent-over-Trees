@@ -89,7 +89,7 @@ fun component_messages ctxt0 ((_, args, _, parent, components, _, _) : declarati
 
 (*the package's header: a `where` path read by the package's own parser, each
   axiom an `assumes` clause of its own, `simp` in its binding where it carries the
-  mark, its `for_any` variables the clause's `for`*)
+  mark, its `for_any` variables the clause's `for`, no term bindings*)
 fun header ctxt ((no_type_reuse, args, name, parent, components, axioms, _) : declaration)
     : Concept_Package.header =
   let
@@ -101,10 +101,10 @@ fun header ctxt ((no_type_reuse, args, name, parent, components, axioms, _) : de
       {name = Binding.name x, typ = typ, mixfix = TAT_Mixfix.read ctxt mixfix, where_ = where_entries entries}
     fun clause (a, declared, for_any, _, (simp, _)) =
       ([((Binding.name a, if simp then TAT_Mixfix.read_attribs ctxt "[simp]" else []), [(declared, [])])],
-        map (fn (v, T) => (Binding.name v, T, NoSyn)) for_any)
+        map (fn (v, T) => (Binding.name v, T, NoSyn)) for_any, [])
   in
     {no_type_reuse = no_type_reuse, args = args, name = Binding.name name, major = parent,
-     items = map item components, assumes = map clause axioms}
+     items = map item components, elements = map (Concept_Package.Assumes o clause) axioms}
   end
 
 (*the attributes TAT adds to an axiom (§6): for one marked `cong_rule`, the text of
