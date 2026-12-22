@@ -1,7 +1,8 @@
 # Attributes on nodes: plan
 
-Status: the `lemma` node's three marks are committed in TAT as 64c726b (2026-12-18, the owner's
-「1,2. 批准」 at 10:05:52; not pushed): TAT_Theorem.ML, TAT_Proof_Obligation.ML's `decide`,
+Status: implemented for the `lemma` node and a concept's axiom, both on TAT's origin/main.
+The `lemma` node's three marks are TAT 64c726b (2026-12-18, the owner's
+「1,2. 批准」 at 10:05:52): TAT_Theorem.ML, TAT_Proof_Obligation.ML's `decide`,
 theorem.py, statement.py, the documents and their tests. The ML half was first run on the local
 Concept heap with stand-ins for TAT's framework (ai-artifacts/probes/theorem_marks/, never
 committed). Code review of that part, 2026-12-18 (ai-artifacts/review/attribute_code_2026-12-18/,
@@ -10,10 +11,9 @@ concerns, none the owner's, are fixed, no re-review. Tested on cslh19 (/var/tmp/
 from the port's copy, concept tree; the owner, 2026-12-18 06:22:04: 「授权你在 cslh19 上进行任意的
 构建与测试」): 51d511b with 3c67d7a's fix and exactly 64c726b's content, the builds pass, 1035
 tests without Isabelle and 88 Isabelle-backed pass, 1 skipped (no LaTeX there).
-An axiom's marks remain, with the session "TAT concept", told on 2026-12-18. The documents'
-references from a concept's axiom to `Attributes` were taken out by the review and come back then:
-THEOREM.md §2 and §6, COMMON.md §4's row, statement.py's docstring.
-To clean at this session's end: cslh19 /var/tmp/tat_attr.
+An axiom's marks and the guide's two sections of D13 are TAT 23a422a, by the session "TAT
+concept" (its code review 2026-12-18; tested on cslh19, 91 Isabelle-backed pass, 1 skipped);
+checked against D11 and B8 by this session on 2026-12-20, no departure found.
 Designed and reviewed, 2026-12-15. Reviewed twice on 2026-12-11
 (ai-artifacts/review/attribute_plan_2026-12-11/, never committed): the design of the `lemma` node
 stood; what the two reviews found is answered in D8, §4, O2 and F15. The rulings after them were
@@ -36,9 +36,8 @@ Where to read first: §1 for what the design is; D20 for how a relation is regis
 packages do with a relation today.
 
 What comes next, by the owner's word of 2026-12-11 06:59:44 (「你是否应该先聚焦于 attribute 那边，走方案
-评审，然后开始实现。查询工具这边我会交给你的 fork」): an axiom's marks, by the session "TAT concept"
-on HEAD (its `concept` node calls `TAT_Theorem.cong_rule_text` in `declare'`'s callback and
-spreads `ATTRIBUTES_DEFS`), then their code review. The lookup of D14 is
+评审，然后开始实现。查询工具这边我会交给你的 fork」): nothing until the `concept_instance` node is
+designed (O8). The lookup of D14 is
 designed in ai-artifacts/QUERY_TOOLS_PLAN.md by the session "TAT query", a fork of this session, and
 was no part of the reviews; the printer of a rule it shares with the check is
 `TAT_Theorem.rule_texts`.
@@ -635,9 +634,8 @@ premise of a `lemma`: it acts in that lemma's proof alone. `concept_instance`: n
 
 ## 5. Open
 
-What waits for the owner: nothing. What waits for other sessions: nothing beyond the port. The
-implementation waits for TAT on Isabelle2026 (the head of this plan). The
-sentences of O3 and O10 that D20 does not touch are settled. The lookup is QUERY_TOOLS_PLAN.md's
+What waits for the owner: nothing. What waits for other sessions: the `concept_instance` node's
+design (O8). The sentences of O3 and O10 that D20 does not touch are settled. The lookup is QUERY_TOOLS_PLAN.md's
 (O10).
 
 - **O17. Which relation the argument of `cong_rule` is, for a rule that concludes an equation:
