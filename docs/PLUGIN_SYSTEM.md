@@ -286,9 +286,10 @@ and `Theory`'s `imports` are read before its beginning, so their `gen`s
 judge their fields themselves (node_classes/SESSION_AND_THEORY.md).
 
 A class sets `name` in its `gen` to the name the agent supplied, or to
-one computed from its fields (a `Datatype`'s, DATATYPE.md §2); the
-framework makes the id component `<kind>_<name>` from it (MCP_SPECIFICATION
-§2). Besides its own node, a class may read `forest().conversation` — what
+one computed from its fields (a `Datatype`'s, DATATYPE.md §2), and
+refuses there a field that yields no name; the framework makes the id
+component `<kind>_<name>` from it (MCP_SPECIFICATION §2). Besides its
+own node, a class may read `forest().conversation` — what
 MODULE_STRUCTURE §4.1 lists; of its log a class writes `note` records
 alone, the named events being the framework's (LOGGING.md §3, §5) —,
 `forest().id_of` for a node's id as the agent sees it,

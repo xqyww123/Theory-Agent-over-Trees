@@ -682,6 +682,12 @@ class NodeConfig(NamedTuple):
                              # of them — the commit asks `_carries_job_from`
                              # (CONSTRUCT_INTERACTION §3.1)
 
+    def siblings(self) -> tuple[Node, ...]
+                             # the nodes this construct will stand among, as far
+                             # as they are built: `parent`'s children the call
+                             # keeps, then `batch_before`; the framework refuses
+                             # an id component one of them holds (`DuplicateName`)
+
 @classmethod
 async def gen(cls, config: NodeConfig, raw: RawAST) -> Self
 ```
@@ -689,7 +695,8 @@ async def gen(cls, config: NodeConfig, raw: RawAST) -> Self
 `gen` reads and constructs; the framework sets the node's `parent`. It
 refuses only what keeps the node from being built: the node's own name,
 and the names that name is computed from, outside the id grammar
-without hyphens (`InvalidName`, node_classes/COMMON.md §5) — `Session.gen`
+without hyphens (`InvalidName`, node_classes/COMMON.md §5), or a field
+that yields no name (a refusal of the class's own) — `Session.gen`
 and `Theory.gen` judge all their fields (PLUGIN_SYSTEM §2). Every other
 judgement the class makes of the fields is the field check's, and
 where a node may stand inside its theory the placement check's, both

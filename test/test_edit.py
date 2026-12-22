@@ -917,6 +917,35 @@ def test_gen_is_told_the_batch_before_it_and_the_batch_s_role():
     assert_invariants(f, tm.TABLE)
 
 
+class SCT(RT):                               # a leaf recording its siblings as its gen sees them
+    @classmethod
+    async def gen(cls, config, raw):
+        EVENTS.append((raw["name"], "siblings", [n.name for n in config.siblings()]))
+        return await super().gen(config, raw)
+
+
+def test_gen_is_told_its_siblings():
+    """`NodeConfig.siblings` (MODULE_STRUCTURE §4.1): the parent's children
+    the call keeps — an amend's `old` left out for every construct of its
+    batch —, then the batch's constructs built before; a new nesting node's
+    children see only their own batch."""
+    f, thy, sec, a, b, c = rbuild(KINDS | {"st": SCT})
+    run(locked(f, edit.insert(thy, 1, [{"kind": "st", "name": "p"},
+                                       {"kind": "st", "name": "q"}])))
+    assert events("siblings") == [("p", "siblings", ["Section", "c"]),
+                                  ("q", "siblings", ["Section", "c", "p"])]
+    EVENTS.clear()
+    run(locked(f, edit.amend(c, [{"kind": "st", "name": "c9"},
+                                 {"kind": "block", "name": "B",
+                                  "children": [{"kind": "st", "name": "u"},
+                                               {"kind": "st", "name": "v"}]},
+                                 {"kind": "st", "name": "r"}])))
+    assert events("siblings") == [("c9", "siblings", ["Section", "p", "q"]),
+                                  ("u", "siblings", []), ("v", "siblings", ["u"]),
+                                  ("r", "siblings", ["Section", "p", "q", "c9", "B"])]
+    assert_invariants(f, tm.TABLE)
+
+
 def test_amend_across_kinds_leaves_no_field_of_the_old_class():
     f, thy, sec, a, b, c = rbuild()
     (blk,) = run(locked(f, edit.insert(thy,2, [{"kind": "block", "name": "B"}])))

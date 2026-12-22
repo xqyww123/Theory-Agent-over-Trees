@@ -479,7 +479,8 @@ class Node(ABC):
         """Semantic construction from the agent's construct — `raw`, the
         RawAST, which the class annotates with its own `argument_schema`
         TypedDict (MODULE_STRUCTURE §4.1): judge the node's own name and
-        the names it is computed from (`InvalidName`), read the rest and
+        the names it is computed from (`InvalidName`, or the class's own
+        refusal of a field that yields no name), read the rest and
         build the node from `config` — every other judgement the class
         makes of the fields is the field check's and where it may stand
         inside its theory the placement check's, both at evaluation; the
@@ -1882,6 +1883,14 @@ class NodeConfig(NamedTuple):
         (CONSTRUCT_INTERACTION §3.1)."""
         return _leaving(self.role) if not self.batch_before else None
 
+    def siblings(self) -> tuple[Node, ...]:
+        """The nodes this construct will stand among, as far as they are
+        built: `parent`'s children that the call keeps, then
+        `batch_before`.  The framework refuses an id component one of
+        them holds (`DuplicateName`)."""
+        leaving = _leaving(self.role)
+        return (*(c for c in self.parent.sub_nodes if c is not leaving), *self.batch_before)
+
 
 class Namespace(NamedTuple):
     """A forest-wide namespace a class's names live in (PLUGIN_SYSTEM §2):
@@ -2803,8 +2812,7 @@ class Session(Unchained_Node):
         # that "must not name the session itself", below, is not hidden
         # behind "must name an existing session".
         parent_session = raw["parent_session"]
-        sessions = [s for s in (*config.parent.sub_nodes, *config.batch_before)
-                    if isinstance(s, Session) and s is not _leaving(config.role)]
+        sessions = [s for s in config.siblings() if isinstance(s, Session)]
         settled = parent_session == name or any(s.name == parent_session for s in sessions)
         match await isabelle_driver.check_session(
                 config.parent.conversation, name, None if settled else parent_session,
