@@ -177,15 +177,16 @@ external name.
 
 The id is TAT's name for a node: its ancestors' id components and its own,
 joined (§2). The qualified name is Isabelle's name for what the node declares:
-`theory_X.lemma_P` declares `X.P`, and `theory_X.concept_foo.lemma_P` declares
-`X.foo.P`.
+`theory_X.lemma_P` declares `X.P`, `theory_X.concept_foo.lemma_P` declares
+`X.foo.P`, and `theory_X.concept_context_group_sub.lemma_P` declares `X.group.sub.P`,
+the block's target being its scope to Isabelle.
 A `Section` is in the id, being an ancestor, and not in the qualified name,
 being no scope to Isabelle.
 
 The two correspond, and the flags of §2.1 echo the correspondence: a nesting
 class Isabelle sees no scope in, such as `Section`, drops first. The class
-declarations of §2.1 are the authority, though — `Session` and `Theory` are
-droppable even while they qualify Isabelle's names, the id being TAT's name
+declarations of §2.1 are the authority, though — `Session`, `Theory` and
+`ConceptContext` are droppable even while they qualify Isabelle's names, the id being TAT's name
 and not Isabelle's. Shortest-form printing of an id is the same computation
 as Isabelle's shortest-form printing of a qualified name.
 
@@ -193,8 +194,9 @@ The **id** changes on an amend that changes the node's kind or its name —
 a `Theorem`'s `kind`, a `Datatype`'s type names — and on
 any move except between positions under the same parent; a move can also
 change the printed short form alone, by creating or removing an ambiguity.
-The **qualified name** changes only on a move into or out of a `Concept` or a
-`Context`, or into another tree — the moves after which a statement written
+The **qualified name** changes only on a move into or out of a `Concept`, a
+`ConceptContext` or a `Context`, or into another tree, and on an amend of an enclosing `Concept`'s name
+or `ConceptContext`'s `target` — the changes after which a statement written
 against a context's assumptions may no longer hold, and references to the
 fact may break.
 

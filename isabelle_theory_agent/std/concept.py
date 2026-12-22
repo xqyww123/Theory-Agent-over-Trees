@@ -287,8 +287,43 @@ def notice_lines(notice: Any) -> str:
     return "\n".join(lines)
 
 
+class Concept_Block(StdBlock):
+    """The plugin's `StdBlock` of a concept or a concept instance, opened by
+    `Concept` and by `ConceptContext` (CONCEPT.md): it stands at theory
+    level, under `Section`s alone; refuses a `Typedef`, a `QuotientType`, a
+    `LiftingContext` and a `LiftDefinition` at any depth; sets the children
+    header; and ends with `end`.  `Concept_Package.block_of` answers only in
+    a concept's block, not in an instance's context."""
+
+    def cannot_stand_under(self, ancestor, depth) -> str | None:
+        """§6: the theory and a `Section` admit; any other ancestor refuses
+        with `MOVE_IT_OUT` alone."""
+        return None if isinstance(ancestor, (Theory, Section)) else MOVE_IT_OUT
+
+    def cannot_hold(self, descendant, depth) -> str | None:
+        """§6: a `Typedef`, a `QuotientType`, a `LiftingContext` and a
+        `LiftDefinition`, at any depth, with `MOVE_IT_OUT` alone."""
+        return MOVE_IT_OUT if isinstance(descendant, (Typedef, QuotientType, LiftingContext, LiftDefinition)) else None
+
+    children_header = CHILDREN_HEADER       # §8: `concept context` (PRINT.md §2)
+
+    async def _eval_ending_opr(self):
+        """`TAT.Concept.close` with the ending's two slots (§6): `end` as one
+        operation; its messages make the ending an obstacle, none is `Ready`."""
+        input_slot, resulting_slot = self.operation_slots("ending")
+        messages = await isabelle_driver.call(
+            self.forest().conversation, "TAT.Concept.close", (input_slot.to_msgpack(), resulting_slot.to_msgpack()))
+        return status_of_errors(messages)
+
+    def emit_ending(self, indent, out):
+        """§5: one empty line and `end` at the block's indent."""
+        out.write("\n")
+        emit_lines(indent, out, "end")
+        return indent
+
+
 @TAT_node
-class Concept(StdBlock):
+class Concept(Concept_Block):
     construct_schema = {
         "type": "object",
         "description": "Defines a concept. Examples:\n" + "\n".join(EXAMPLES),
@@ -328,7 +363,8 @@ class Concept(StdBlock):
                                   "required": ["name", "statement"], "additionalProperties": False},
                         "description": "the axioms of the structure"},
             "children": {"type": "array", "items": {"$ref": "#/$defs/Construct"},
-                         "description": "constructs in the concept's block, under the axioms"},
+                         "description": "declarations in the concept's context, under the axioms. Reopen it later"
+                                        " with a `concept_context` node to add more"},
         },
         "required": ["kind", "english", "name", "defining_type"],
         "additionalProperties": False,
@@ -451,18 +487,6 @@ class Concept(StdBlock):
                    tuple(parenthesised) if parenthesised is not None else None,
                    tuple(rule_attributes) if rule_attributes is not None else None)
 
-    # --- the place (§6)
-
-    def cannot_stand_under(self, ancestor, depth) -> str | None:
-        """§6: the theory and a `Section` admit; any other ancestor refuses
-        with `MOVE_IT_OUT` alone."""
-        return None if isinstance(ancestor, (Theory, Section)) else MOVE_IT_OUT
-
-    def cannot_hold(self, descendant, depth) -> str | None:
-        """§6: a `Typedef`, a `QuotientType`, a `LiftingContext` and a
-        `LiftDefinition`, at any depth, with `MOVE_IT_OUT` alone."""
-        return MOVE_IT_OUT if isinstance(descendant, (Typedef, QuotientType, LiftingContext, LiftDefinition)) else None
-
     # --- evaluation (§6)
 
     def may_reuse_type(self) -> bool:
@@ -516,18 +540,9 @@ class Concept(StdBlock):
                                      for t in rule_attributes)
         return Ready((IsaTerm.from_agent(notice_lines(notice)),))
 
-    async def _eval_ending_opr(self):
-        """`TAT.Concept.close` with the ending's two slots (§6): `end` as one
-        operation; its messages make the ending an obstacle, none is `Ready`."""
-        input_slot, resulting_slot = self.operation_slots("ending")
-        messages = await isabelle_driver.call(
-            self.forest().conversation, "TAT.Concept.close", (input_slot.to_msgpack(), resulting_slot.to_msgpack()))
-        return status_of_errors(messages)
-
     # --- what it prints (§8)
 
     shows_every_field = True                # §8: the declaration whole at a quickview's focus too
-    children_header = CHILDREN_HEADER       # §8: `concept context` (PRINT.md §2)
 
     def print_fields(self, indent, out, mode, depth):
         """At a quickview's focus and under `Recall` at depths 0 and 1 (§8):
@@ -582,10 +597,4 @@ class Concept(StdBlock):
         emit_lines(indent, out, "\n".join(lines))
         if self.sub_nodes:
             out.write("\n")
-        return indent
-
-    def emit_ending(self, indent, out):
-        """§5: one empty line and `end` at the block's indent."""
-        out.write("\n")
-        emit_lines(indent, out, "end")
         return indent

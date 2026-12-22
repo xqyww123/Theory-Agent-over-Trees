@@ -34,6 +34,7 @@ COMMON.md.
 | `Section` | `chapter`, `section`, `subsection`, `subsubsection`, `paragraph`, `subparagraph` | `StdBlock`, beginning only | none | SECTION_AND_TEXT.md |
 | `Text` | `text` | `Leaf` | none | SECTION_AND_TEXT.md |
 | `Concept` | `concept`, the command of the concept mechanism (contrib/concept), with its block | `StdBlock`, beginning and ending | none | CONCEPT.md |
+| `ConceptContext` | `context <target> begin … end`, which reopens the context of an existing concept or concept instance | `StdBlock`, beginning and ending | none | CONCEPT_CONTEXT.md |
 | `Context` | `context` | `StdBlock`, beginning and ending | none | not yet; its id properties are open (MCP_SPECIFICATION §6) |
 | `LiftingContext` | `context includes t.lifting … begin … end`, which opens the Lifting setup of one or more types again; its ending emits `lifting_update` and `lifting_forget` for each type it opened | `StdBlock`, beginning and ending | none | LIFTING_CONTEXT.md |
 | `TypeClass` | `class` | `StdBlock`, beginning and ending | none | not yet |

@@ -70,12 +70,15 @@ and every class deriving from it:
 
 | class | may stand under, inside its theory |
 | --- | --- |
-| `Theorem`, `Define`, `Inductive` | `Section`, `Typedef`, `QuotientType`, `LiftingContext`, `Concept` |
+| `Theorem`, `Define`, `Inductive` | `Section`, `Typedef`, `QuotientType`, `LiftingContext`, `Concept_Block` |
 | `LiftDefinition`, `LiftingContext` | `Section`, `Typedef`, `QuotientType`, `LiftingContext` |
-| `Datatype`, `Record` | `Section`, `Concept` |
+| `Datatype`, `Record` | `Section`, `Concept_Block` |
 | `Typedef`, `QuotientType` | `Section` |
-| `Concept` | `Section` |
+| `Concept`, `ConceptContext` | `Section` |
 | `Section`, `Text` | `StdBlock` |
+
+`Concept_Block` is the base of `Concept` and `ConceptContext`, the
+blocks of a concept or a concept instance (CONCEPT.md).
 
 Any other place is refused by the placement check, at evaluation
 (PLUGIN_SYSTEM §2): the framework asks, for the node and each ancestor
@@ -92,9 +95,9 @@ home:
 - `Lifting_Closing`'s `cannot_hold` (§6), after `Lifting_Block`'s answer,
   refuses every descendant with §6's sentence while its
   `refuses_children()` is true.
-- `Concept`'s `cannot_stand_under` (CONCEPT.md §6) refuses every
+- `Concept_Block`'s `cannot_stand_under` (CONCEPT.md §6) refuses every
   ancestor but the theory and a `Section` with `Move it out.`.
-- `Concept`'s `cannot_hold` (CONCEPT.md §6) refuses a `Typedef`, a
+- `Concept_Block`'s `cannot_hold` (CONCEPT.md §6) refuses a `Typedef`, a
   `QuotientType`, a `LiftingContext` and a `LiftDefinition` at any depth
   with `Move it out.`.
 - `Section`'s `cannot_hold` (SECTION_AND_TEXT.md §6) refuses a heading of
@@ -1010,7 +1013,11 @@ names read, under `constants[i].name`: the field check of `Define`
   ending in an underscore (MCP_SPECIFICATION §2), except
   `LiftingContext`'s, `Section`'s and `Text`'s `name`, written into no
   command, which is in the framework's name grammar and judged by the
-  framework (LIFTING_CONTEXT.md §4, SECTION_AND_TEXT.md §4); a type
+  framework (LIFTING_CONTEXT.md §4, SECTION_AND_TEXT.md §4);
+  `ConceptContext`'s `name` is derived from its `target` and lies in the
+  framework's name grammar by construction, a target from which no name
+  results being refused by `gen` with the class's own sentence
+  (CONCEPT_CONTEXT.md §4); a type
   parameter's name is a type variable,
   shown in its refusal by Isabelle's own example, `such as 'a`, since
   it has no grammar text of its own; a `LiftingContext`'s `types` entry

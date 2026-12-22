@@ -27,9 +27,15 @@ refuses a `Typedef`, a `QuotientType`, a `LiftingContext` and a
 `LiftDefinition` at any depth (§6; COMMON.md §1). A fact a child declares
 is stored in its global form, `ordered_group ?𝒮 ⟹ …`, under the name
 `ordered_group.<name>`. The class opens no proof obligation and has no
-jobs (INDEX.md). It is a `StdBlock` of the plugin `Isabelle_Std` —
-`class Concept(StdBlock)` — defining the four hooks of a block itself
-(PLUGIN_SYSTEM §5). Its Python half is
+jobs (INDEX.md). It is a `StdBlock` of the plugin `Isabelle_Std` on
+`Concept_Block` — `class Concept(Concept_Block)` — and defines its
+beginning's two hooks (PLUGIN_SYSTEM §5). `Concept_Block` is the base of
+the blocks of a concept or a concept instance, `Concept`'s and
+`ConceptContext`'s (CONCEPT_CONTEXT.md): it sets `cannot_stand_under`
+and `cannot_hold` (§6), the children header `concept context` (§8), and
+the ending's two hooks, `TAT.Concept.close` and one empty line and `end`
+(§5, §6). The concept package's `Concept_Package.block_of` answers only
+inside a concept's block, not inside an instance's context. `Concept`'s Python half is
 `isabelle_theory_agent/std/concept.py`, its ML half
 `Isabelle_Std/ML/TAT_Concept.ML`. Its agent-facing wording lives here,
 pinned by test/test_concept.py.
@@ -181,7 +187,7 @@ The class's construct schema:
                                     "required": ["name", "statement"], "additionalProperties": false },
                          "description": "the axioms of the structure" },
     "children":        { "type": "array", "items": { "$ref": "#/$defs/Construct" },
-                         "description": "constructs in the concept's block, under the axioms" }
+                         "description": "declarations in the concept's context, under the axioms. Reopen it later with a `concept_context` node to add more" }
   },
   "required": ["kind", "english", "name", "defining_type"],
   "additionalProperties": false,
@@ -314,7 +320,7 @@ the axioms of the structure
 `children`:
 
 ```
-constructs in the concept's block, under the axioms
+declarations in the concept's context, under the axioms. Reopen it later with a `concept_context` node to add more
 ```
 
 The descriptions of `TypeParameter`, `Constant`, `Mixfix` are COMMON.md

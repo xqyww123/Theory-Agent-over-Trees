@@ -39,13 +39,14 @@ class Entry_Not_Read(InvalidField):
         return f"The argument `{self.field}` cannot be read here:\n{self.reason}"
 
 
-def _lines(lines: Sequence[str]) -> str:
+def unicode_text(lines: Sequence[str]) -> str:
+    """Isabelle's lines, joined, in unicode; shared with ConceptContext's notice."""
     return "\n".join(IsaTerm.from_isabelle(line).unicode for line in lines)
 
 
 def layout(lines: Sequence[str], show_short_names: bool) -> str:
     if lines:
-        return _lines(lines)
+        return unicode_text(lines)
     if show_short_names:
         return "No concept-parameterized symbol or short name at this location."
     return "No concept-parameterized symbol at this location."
@@ -58,7 +59,7 @@ async def concept_syntax(slot: Isar_State_Slot, show_short_names: bool,
     index, lines = await isabelle_driver.call(slot.conversation, "TAT.Concept_Syntax.list",
                                               (slot.to_msgpack(), props, show_short_names))
     if index is not None:
-        raise Entry_Not_Read(index, _lines(lines))
+        raise Entry_Not_Read(index, unicode_text(lines))
     return layout(lines, show_short_names)
 
 

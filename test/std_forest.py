@@ -13,8 +13,8 @@ from invariants import assert_invariants, assert_store_mirrors
 from isabelle_theory_agent import edit
 from isabelle_theory_agent.exceptions import InvalidField, TAT_StartupError
 from isabelle_theory_agent.std import (
-    concept, datatype, define, inductive, lift_definition, lifting_context, quotient_type, record, section, text,
-    theorem, typedef)
+    concept, concept_context, datatype, define, inductive, lift_definition, lifting_context, quotient_type, record,
+    section, text, theorem, typedef)
 from isabelle_theory_agent.store import Forest_Store
 from test_model import locked, run
 from test_session_theory import Forest_Under_Test, session, theory
@@ -31,7 +31,8 @@ KINDS = {**ts.KINDS,
          **{kind: quotient_type.QuotientType for kind in quotient_type.KINDS},
          **{kind: section.Section for kind in section.KINDS},
          **{kind: text.Text for kind in text.KINDS},
-         **{kind: concept.Concept for kind in concept.KINDS}}
+         **{kind: concept.Concept for kind in concept.KINDS},
+         **{kind: concept_context.ConceptContext for kind in concept_context.KINDS}}
 
 
 def insert(f, parent, index, raws):

@@ -25,8 +25,8 @@ from baselines import DOCS, composed_refusal, fenced_blocks, fenced_lines, table
 from isabelle_theory_agent import edit, isabelle_driver, model as M, plugin
 from isabelle_theory_agent.exceptions import GRAMMARS, InvalidField, InvalidName
 from isabelle_theory_agent.std import (
-    common, concept, datatype, define, inductive, lift_definition, lifting_context, quotient_type, record, section, text,
-    theorem, typedef)
+    common, concept, concept_context, datatype, define, inductive, lift_definition, lifting_context, quotient_type,
+    record, section, text, theorem, typedef)
 from isabelle_theory_agent.std.common import (
     Binder, Infix, Lifting_Block, Lifting_Closing, Proof_Obligation, Template, Type_Definition, Type_Parameter,
     Variable_With_Syntax, english_cartouche, lifting_closing_text,
@@ -62,7 +62,8 @@ EXAMPLES = {**{kind: lemma("p", kind=kind) for kind in theorem.KINDS},
             **{kind: FSET for kind in quotient_type.KINDS},
             **{kind: {"kind": kind, "name": "H", "title": "A heading"} for kind in section.KINDS},
             **{kind: {"kind": kind, "name": "p", "text": "A passage."} for kind in text.KINDS},
-            **{kind: ORDERED_GROUP for kind in concept.KINDS}}
+            **{kind: ORDERED_GROUP for kind in concept.KINDS},
+            **{kind: {"kind": kind, "target": "group"} for kind in concept_context.KINDS}}
 
 
 def marked(text: str | IsaTerm) -> str:
@@ -101,7 +102,7 @@ def test_the_placement_check_answers_section_1_s_table():
     declared = section_1_table()
     by_name = {cls.__name__: cls for cls in registered.values()}
     assert set(by_name) <= set(declared)
-    classes = {**by_name, "StdBlock": M.StdBlock}                          # the loaded classes a cell may name
+    classes = {**by_name, "StdBlock": M.StdBlock, "Concept_Block": concept.Concept_Block}   # the classes a cell may name
     heading = classes.get("Section")
     [move_it_out] = fenced_lines(COMMON, "1.")
     [lifting_refusal] = fenced_blocks(COMMON, "6.")[0]
@@ -115,7 +116,7 @@ def test_the_placement_check_answers_section_1_s_table():
     def remedy(container_cls, cls):
         if issubclass(container_cls, Lifting_Block) and issubclass(cls, Type_Definition):
             return move_it_out
-        if issubclass(cls, concept.Concept) or issubclass(container_cls, concept.Concept):   # CONCEPT.md §6
+        if issubclass(cls, concept.Concept_Block) or issubclass(container_cls, concept.Concept_Block):   # CONCEPT.md §6
             return move_it_out
         raise AssertionError(f"no remedy known for a {cls.__name__} under a {container_cls.__name__}")
 
@@ -180,8 +181,8 @@ def test_every_registered_class_stores_its_english_as_written():
     """§2: `gen` stores an `english` as the agent wrote it, but for its
     whitespace — no antiquotation replaced, no glyph converted —, and the
     depth-0 `recall` shows it so; the file gets its translation
-    (COMPILATION.md §3).  A heading, a passage and a lifting context carry
-    none."""
+    (COMPILATION.md §3).  A heading, a passage, a lifting context and a
+    concept context carry none."""
     loaded = plugin.load(["isabelle_theory_agent.std"])
     registered = {kind: cls for kind, cls in loaded.kinds.items() if cls not in M.FRAMEWORK_NODE_CLASSES}
     f = Forest_Under_Test(kinds={**ts.KINDS, **registered})
@@ -195,7 +196,7 @@ def test_every_registered_class_stores_its_english_as_written():
         elif "english" in construct:
             construct["english"] = authored
         else:
-            assert kind in (*section.KINDS, *text.KINDS, *lifting_context.KINDS), kind
+            assert kind in (*section.KINDS, *text.KINDS, *lifting_context.KINDS, *concept_context.KINDS), kind
             continue
         (node,) = run(locked(f, edit.insert(x, 0, [construct])))
         out = io.StringIO()
