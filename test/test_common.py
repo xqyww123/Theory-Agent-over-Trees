@@ -843,48 +843,16 @@ def test_lifting_closing_s_sentences_are_section_6_s_and_a_base_whose_setup_is_n
     assert unmade.emit_ending(1, out) == 1 and out.getvalue() == ""
 
 
-# --- the structure mark in a submitted term (§4)
+# --- the predicate a concept's type names
 
-def test_check_structure_marks_renders_section_4_s_three_sentences_and_reads_what_it_can():
-    """§4: the sentence by where the term stands; the structure and the
-    concept read from the text by the rules, `...` where they cannot be;
-    either spelling of the mark; a term without it passes."""
-    [premise, statement_, elsewhere] = [b for b in fenced_blocks(COMMON, "4.")
-                                        if b[0].startswith("The field `statement.premises[0].term`")][0]
-    term = IsaTerm.from_agent
-
-    def refusal(text, field, place):
-        with pytest.raises(InvalidField) as e:
-            common.check_structure_marks(term(text), field, place)
-        return str(e.value)
-    assert refusal("comm_group (G :: 'a comm_group) ⟦structure⟧", "statement.premises[0].term", "premise") == premise
-    assert refusal("group (G :: 'a group) ⟦structure⟧ ⟶ P", "statement.conclusion", "statement") == statement_
-    assert refusal("x * y ⟦structure: group G⟧", "components[0].where[0].term", "elsewhere") == elsewhere
-    tail = 'must not use `⟦structure⟧`: '
-    for text, place, remedy in [
-            ("comm_group G ⟦structure⟧", "premise", 'give this premise as `{"structure": "G", "concept": ...}`'),
-            ("comm_group (G :: 'a group) ⟦structure⟧", "premise",
-             'give this premise as `{"structure": "G", "concept": ...}`'),
-            ("group⇩C (G :: 'a group⇩C) ⟦structure⟧", "premise",
-             'give this premise as `{"structure": "G", "concept": "\'a group⇩C"}`'),
-            ("group (quotient N) ⟦structure⟧", "premise",
-             'give this premise as `{"structure": "quotient N", "concept": ...}`'),
-            ("x ∈ carrier ∧ group G ⟦structure⟧", "premise", 'add a premise `{"structure": "G", "concept": ...}`'),
-            ("∀H. group H ⟦structure⟧ ⟶ P H", "statement", 'add a premise `{"structure": ..., "concept": ...}`'),
-            ("f group G ⟦structure⟧", "statement", 'add a premise `{"structure": ..., "concept": ...}`'),
-            ("{H. P H ∧ group H ⟦structure⟧} ≠ {}", "statement", 'add a premise `{"structure": ..., "concept": ...}`'),
-            ("case p of (H, K) ⇒ group H ⟦structure⟧", "statement",
-             'add a premise `{"structure": ..., "concept": ...}`'),
-            ("Group.group G ⟦structure⟧ ⟶ x ∈ {1..n}", "statement",
-             'add a premise `{"structure": "G", "concept": ...}`'),
-            ("carrier \\<lbrakk>structure\\<rbrakk>", "elsewhere", "write the subscript, e.g. `x *⇘...⇙ y`"),
-            ('group (G :: \'a "q") ⟦structure⟧', "premise",
-             'give this premise as `{"structure": "G", "concept": ...}`')]:
-        assert refusal(text, "f", place) == f"The field `f` {tail}{remedy}.", text
-    assert refusal('g ("a\\b" :: \'a g) ⟦structure⟧', "f", "premise").endswith(
-        '`{"structure": "\\"a\\\\b\\"", "concept": "\'a g"}`.')                    # the JSON encoder's escapes
-    for text in ("x ∈ carrier", "⟦A; B⟧ ⟹ C", "structure"):
-        common.check_structure_marks(term(text), "f", "statement")
+def test_concept_predicate_is_the_type_constructor_written_last():
+    """The name written last, dots and `⇩` included; None where no name
+    ends the text."""
+    assert common.concept_predicate("'a comm_group") == "comm_group"
+    assert common.concept_predicate("'a Group.group") == "Group.group"
+    assert common.concept_predicate("'a group⇩C") == "group⇩C"
+    assert common.concept_predicate("'a group\\<^sub>C") == "group⇩C"
+    assert common.concept_predicate("('a)") is None
 
 
 # --- `check_dotted_name` and `Variable_With_Syntax` (§4)

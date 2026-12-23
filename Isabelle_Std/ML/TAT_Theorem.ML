@@ -204,6 +204,56 @@ fun variable_messages {field, noun, for_any = path} for_anys (props, parses) =
     unused_sentence (map_index (fn (i, (names, names')) => (item i ^ "." ^ path, unused_in names names')) (frees ~~ declared))
   end
 
+(*** the symbols no structure reads (§6) ***)
+
+(*whether one of the type texts `texts`, each read as `concept_messages` reads one,
+  holds a concept's type; a text that does not read holds none*)
+fun names_a_concept ctxt texts =
+  let
+    val thy = Proof_Context.theory_of ctxt
+    fun holds text =
+      (case try (Syntax.read_typ (Type.set_mode Type.mode_abbrev ctxt)) text of
+        SOME T => Term.exists_subtype (is_some o Concept_Package.dest_written thy) T
+      | NONE => false)
+  in exists holds texts end
+
+(*the keys of the symbols a parse writes without a subscript, each once, the
+  premises' first, an outer symbol before an inner one*)
+fun unsubscripted_symbols (concl, prems) =
+  let
+    fun add t =
+      (case Concept_Notation.dest_trigger t of
+        SOME (key, Bound 0) => if Concept_Notation.is_symbol_key key then insert (op =) key else I
+      | _ => I)
+    fun walk (t as f $ u) = walk u o walk f o add t
+      | walk (t as Abs (_, _, body)) = walk body o add t
+      | walk t = add t
+  in rev (fold walk (prems @ [concl]) []) end
+
+(*the sentences after a refused reading of `statements`, each its path and its
+  parse: none unless `evidence`, the node naming a concept's type in a field; one
+  for each statement whose parse carries no structure mark, anywhere, of either
+  kind -- a premise setting `use_syntax` is sent with one -- and writes symbols
+  without a subscript that no implicit structure of `ctxt` provides*)
+fun symbol_messages ctxt evidence statements =
+  let
+    val thy = Proof_Context.theory_of ctxt
+    val provided = map #1 (Concept_Notation.notations ctxt {names = false})
+    fun text on key = quoted (Concept_Notation.key_text thy key on)
+    val mark = member (op =) [Proof_Context.implicit_structureN, Proof_Context.implicit_structure_annotationN]
+    fun message (path, parse as (concl, prems)) =
+      (case
+        if exists (Term.exists_Const (mark o #1)) (concl :: prems) then []
+        else subtract (op =) provided (unsubscripted_symbols parse) of
+        [] => NONE
+      | keys as key :: _ =>
+          SOME ("In the field " ^ quoted path ^ ", " ^ series "and" (map (text NONE) keys) ^
+            (if length keys = 1 then " is" else " are") ^
+            " not read as a structure's: the statement has no premise with `use_syntax` true. " ^
+            "If you mean a structure's, give it such a premise, or write the subscript, e.g. " ^
+            text (SOME "...") key ^ "."))
+  in if evidence then map_filter message statements else [] end
+
 (*** the fact's attributes, from the agent's marks (§6; ATTRIBUTE_PLAN.md) ***)
 
 (*`rule_format, ` where the rule form `rule` of the proposition `prop` differs
@@ -310,11 +360,13 @@ fun hint name st =
 (*** the callback ***)
 
 (*the statement's transition from the input state, the fact's attributes
-  `written`, then the checks on the open goal: refused when a variable is
-  undeclared or unused -- the undeclared-variable message first*)
-fun run (statement as (_, _, for_any, _, _, _) : statement) written st =
-  TAT_Framework.apply_transition (statement_transition (attributes_text written) statement) st
-  |> TAT_Framework.bind_answer (fn st' =>
+  `written`, its refusal's messages followed by `after_refusal ()`; then the
+  checks on the open goal: refused when a variable is undeclared or unused --
+  the undeclared-variable message first*)
+fun run after_refusal (statement as (_, _, for_any, _, _, _) : statement) written st =
+  (case TAT_Framework.apply_transition (statement_transition (attributes_text written) statement) st of
+    Refused messages => Refused (messages @ after_refusal ())
+  | Accepted st' =>
       let
         val ctxt0 = Toplevel.context_of st
         val frees = Term.add_free_names (goal_statement ctxt0 st') []
@@ -327,7 +379,14 @@ val no_attributes = {simp = false, concept_rule = NONE, cong_rule = NONE}
 
 (*the statement opened with no attribute, yielding nothing: `Inductive`'s lemmas
   (INDUCTIVE.md §6)*)
-fun open_goal statement = run statement no_attributes #> TAT_Framework.map_answer (rpair ())
+fun open_goal statement = run (K []) statement no_attributes #> TAT_Framework.map_answer (rpair ())
+
+(*the statement parsed as its transition parses it, the marks in it; none where
+  it does not parse*)
+fun statement_parse ctxt ((_, _, for_any, premises, conclusion, abbrevs) : statement) =
+  try (the_single o Specification.parse_multi_specs_abbrevs []
+    [((Binding.empty_atts, conclusion), map (fn (_, prop, m) => marked (prop, m)) premises, fixes_of for_any)]
+    [abbrevs_of abbrevs]) ctxt
 
 (*`Theorem`'s `open_goal` (COMMON.md §3; §6): `run`, the attributes decided by
   TAT_Proof_Obligation.decide (ATTRIBUTE_PLAN.md B3).  The probe runs with what is
@@ -337,11 +396,17 @@ fun open_goal statement = run statement no_attributes #> TAT_Framework.map_answe
   otherwise decided on an admitted probe without attributes.  Both read the fact
   as it is stored, so `rule_format` is written only where it changes the fact.
   Yields the attribute of each rule mark and D14's notice.  Before all, the
-  premises' `concept` fields, each its path and text, by `concept_messages`*)
-fun open_goal_with_marks (statement as (kind, name, _, _, _, _) : statement,
+  premises' `concept` fields, each its path and text, by `concept_messages`; a
+  refused transition's messages followed by `symbol_messages`, the node naming a
+  concept's type in a premise's `concept` or a `for_any` type*)
+fun open_goal_with_marks (statement as (kind, name, for_any, _, _, _) : statement,
     (simp, concept_rule, cong_rule, recorded_concept, recorded_cong) : marks, concepts) st =
   let
     val ctxt0 = Toplevel.context_of st
+    fun symbols () =
+      symbol_messages ctxt0 (not (null concepts) orelse names_a_concept ctxt0 (map_filter #2 for_any))
+        (map (pair "statement") (the_list (statement_parse ctxt0 statement)))
+    val opened = run symbols statement
     val probe =
       if is_some concept_rule andalso is_none recorded_concept then no_attributes
       else
@@ -364,7 +429,7 @@ fun open_goal_with_marks (statement as (kind, name, _, _, _, _) : statement,
           | (SOME safe, SOME text) =>
               (case TAT_Proof_Obligation.admit st' of
                 Accepted _ => Accepted (SOME text, NONE)
-              | Refused _ => run statement no_attributes st |> TAT_Framework.bind_answer (decided safe)))
+              | Refused _ => opened no_attributes st |> TAT_Framework.bind_answer (decided safe)))
       in
         concept |> TAT_Framework.map_answer (fn (concept_text, notice) =>
           ({simp = simp, concept_rule = concept_text, cong_rule = cong}, notice))
@@ -373,7 +438,7 @@ fun open_goal_with_marks (statement as (kind, name, _, _, _, _) : statement,
     (case concept_messages ctxt0 concepts of
       [] =>
         TAT_Proof_Obligation.decide
-          {probe = (probe, NONE), command = fn (written, _) => run statement written, needed = needed} st
+          {probe = (probe, NONE), command = fn (written, _) => opened written, needed = needed} st
         |> TAT_Framework.map_answer (fn (st', ({concept_rule, cong_rule, ...} : written, notice)) =>
             (st', (concept_rule, cong_rule, notice)))
     | messages => Refused messages)

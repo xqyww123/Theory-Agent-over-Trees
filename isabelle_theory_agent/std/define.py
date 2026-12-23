@@ -25,7 +25,7 @@ from ..model import (
 from ..plugin import TAT_node
 from .common import (
     CONSTANT_DEFS, MIXFIX_DEFS, TERM_DESCRIPTION, Construction_Setup, Defining_Constants, Proof_Check, Proof_Job,
-    Variable_With_Syntax, VariableWithSyntax_RawAST, check_constants, check_structure_marks, constants_of,
+    Variable_With_Syntax, VariableWithSyntax_RawAST, check_constants, constants_of,
     fixes_text, normalised, proof_wire, text_line, unverified)
 from .statement import VARIABLE_DEFS, Variable, Variable_RawAST, check_variables, if_for_lines, if_for_text, variables_of
 
@@ -319,14 +319,10 @@ class Define(Defining_Constants, Leaf):
 
     def check_fields(self):
         """§4's field check, in its order: no two constants the same; no
-        constant's type blank; each equation's `for_any`; no term writing the
-        structure mark, an equation's conditions before it."""
+        constant's type blank; each equation's `for_any`."""
         check_constants(self.constants)
         for i, e in enumerate(self.equations):
             check_variables(e.for_any, f"equations[{i}].for_any")
-            for j, c in enumerate(e.conditions):
-                check_structure_marks(c, f"equations[{i}].conditions[{j}]", "elsewhere")
-            check_structure_marks(e.equation, f"equations[{i}].equation", "elsewhere")
 
     # --- the store (§1): the authored fields in the `unicode` spelling, the construct's shape, and the recorded
     #     ones; every row read with `get`, so that a missing one is refused at start

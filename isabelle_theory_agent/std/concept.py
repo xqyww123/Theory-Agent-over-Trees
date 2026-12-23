@@ -19,7 +19,7 @@ from ..model import INDENT, JSON_Schema, Ready, StdBlock, Theory, emit_lines, pr
 from ..plugin import TAT_node
 from .common import (
     CONSTANT_DEFS, MIXFIX_DEFS, MOVE_IT_OUT, TYPE_PARAMETER_DEFS, Type_Parameter, TypeParameter_RawAST,
-    Variable_With_Syntax, VariableWithSyntax_RawAST, check_dotted_name, check_identifier, check_structure_marks,
+    Variable_With_Syntax, VariableWithSyntax_RawAST, check_dotted_name, check_identifier,
     check_type_parameters, check_type_parameters_used, english_cartouche, fixes_text, mixfix_wire, normalised,
     require_id_name, text_line, type_parameters_of, type_parameters_text, type_parameters_wire)
 from .lift_definition import LiftDefinition
@@ -481,10 +481,6 @@ class Concept(Concept_Block):
                                        " variable declared in `components` must not be declared again in `for_any`")
         if self.parent_concept is None and not self.components:
             raise Nothing_To_Extend()
-        for n, c in enumerate(self.components):
-            if isinstance(c, Structure_Spec):
-                for m, w in enumerate(c.where):
-                    check_structure_marks(w.term, f"components[{n}].where[{m}].term", "elsewhere")
         if not self.defining_type:
             introduced = [c.name.unicode for c in self.components if isinstance(c, Variable_With_Syntax)]
             if introduced:

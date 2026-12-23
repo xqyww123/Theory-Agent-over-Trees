@@ -894,45 +894,11 @@ The field `inductive_rules[0].statement.for_any` declares `x` `y`, and the field
 The field `assumes[1].statement.for_any` declares `z`, and the field `assumes[3].statement.for_any` declares `z`, but they are not used.
 ```
 
-The structure mark in a term the agent submits:
-`check_structure_marks(term, field, place)` refuses a term that writes
-the mark, on its text and in either spelling, `⟦structure` and
-`\<lbrakk>structure` — the mark on a proposition, `C K ⟦structure⟧`,
-and the annotation of a term, `t ⟦structure: C K⟧` alike —, so that
-every premise of the second form (THEOREM.md §2) is one every check of
-TAT sees. `place` says where the term stands: `premise` for a premise's
-`term`, `statement` for a statement's conclusion, `elsewhere` for a term
-where no statement is, such as a `where` entry's `term` or `Typedef`'s
-`set`. Under `premise` the first sentence is given when the term is the
-marked application and nothing else, the second otherwise; under
-`statement` the second; under `elsewhere` the third. Its three
-sentences, pinned here:
-
-```
-The field `statement.premises[0].term` must not use `⟦structure⟧`: give this premise as `{"structure": "G", "concept": "'a comm_group"}`.
-The field `statement.conclusion` must not use `⟦structure⟧`: add a premise `{"structure": "G", "concept": "'a group"}`.
-The field `components[0].where[0].term` must not use `⟦structure⟧`: write the subscript, e.g. `x *⇘G⇙ y`.
-```
-
-What the remedy holds is read from the text, and `...` stands for what
-cannot be read: `{"structure": "G", "concept": ...}`, `{"structure":
-..., "concept": ...}`, `x *⇘...⇙ y`.
-
-- The structure is read when what stands right before the mark, or
-  alone after `structure:`, is one identifier and then one identifier or
-  one parenthesised term, with nothing before it that it could be an
-  argument of. A type written on it, `(G :: T)`, is taken off: `group
-  (quotient N) ⟦structure⟧` gives `quotient N`.
-- The structure is not read when a binder stands earlier in the term,
-  since it may be bound there: `∀H. group H ⟦structure⟧ ⟶ P H`.
-- The concept is read only from a type written on the structure whose
-  type constructor is the predicate's name: `comm_group (G :: 'a
-  comm_group) ⟦structure⟧` gives `'a comm_group`; `comm_group G
-  ⟦structure⟧` and `comm_group (G :: 'a group) ⟦structure⟧` give `...`.
-  The first is what `recall` prints (THEOREM.md §8), so an agent that
-  copied a line gets the whole object.
-- The object is made by the JSON encoder, a quote or a backslash of the
-  text escaped; the operator of the third sentence is always `*`.
+No check reads the structure mark `⟦structure⟧` in a term the agent
+submits: Isabelle reads the term as written, or refuses it at
+evaluation. A premise's `term` that is the line `recall` prints for a
+premise of the second form setting `use_syntax` is read as that premise
+(THEOREM.md §2).
 
 The **subscript syntax** of a constant that a command defined in a
 concept's block and that takes the block's structure `𝒮` as its

@@ -17,7 +17,7 @@ from ..exceptions import InvalidField, InvalidName, series
 from ..model import INDENT, Leaf, Theory, emit_lines, print_name, status_of_errors
 from ..plugin import TAT_node
 from .common import (
-    MOVE_IT_OUT, REFUTE, Proof_Job, Proof_Obligation, check_dotted_name, check_structure_marks, concept_predicate,
+    MOVE_IT_OUT, REFUTE, Proof_Job, Proof_Obligation, check_dotted_name, concept_predicate,
     id_name, is_id_name, normalised, require_id_name, text_line, unverified)
 from .concept import COMPONENT_SPEC_DEFS, Component_Spec, ComponentSpec_RawAST, constants_notice
 from .lifting_context import LiftingContext
@@ -180,15 +180,13 @@ class ConceptInstance(Proof_Obligation, Leaf):
 
     def check_fields(self):
         """§4's field check, in its order: the parameters; the conditions; each
-        entry of `where`, its path, then its term, not blank and without the
-        structure mark."""
+        entry of `where`, its path, then its term, not blank."""
         check_variables(self.parameters, "parameters")
         check_premises(self.conditions, "conditions")
         for i, w in enumerate(self.where or ()):
             check_dotted_name(w.component, f"where[{i}].component", (), "component")
             if not w.term.ascii:
                 raise InvalidField(f"where[{i}].term", "must not be blank")
-            check_structure_marks(w.term, f"where[{i}].term", "elsewhere")
 
     def cannot_stand_under(self, ancestor, depth) -> str | None:
         """§6: not in a `LiftingContext`, an unnamed context to Isabelle, where

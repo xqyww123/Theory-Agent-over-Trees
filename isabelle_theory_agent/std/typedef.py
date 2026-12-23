@@ -21,7 +21,7 @@ from Isabelle_RPC_Host.unicode import IsaTerm
 from ..plugin import TAT_node
 from .common import (
     LIFTING_CHILDREN_DESCRIPTION, TYPE_MIXFIX_DEFS, TYPE_PARAMETER_DEFS, Beginning_Proof_Obligation, Lifting_Closing,
-    Type_Parameter, TypeMixfix, TypeMixfix_RawAST, TypeParameter_RawAST, check_function_names, check_structure_marks,
+    Type_Parameter, TypeMixfix, TypeMixfix_RawAST, TypeParameter_RawAST, check_function_names,
     check_type_parameters, check_type_parameters_used, function_names, function_names_of, mixfix_of, mixfix_wire, morphisms_clause,
     normalised, require_id_name, type_head_text, type_parameters_of, type_parameters_wire, unverified)
 
@@ -113,11 +113,10 @@ class Typedef(Beginning_Proof_Obligation, Lifting_Closing):
     def check_fields(self):
         """§4's field check in its order: the type parameters by the shared
         check; each used in `set`; the two function names by the shared
-        check of the pair; `set` writing the structure mark."""
+        check of the pair."""
         check_type_parameters(self.type_parameters, ".name")
         check_type_parameters_used(self.type_parameters, (self.set,))
         check_function_names(self.rep_function_name, self.abs_function_name)
-        check_structure_marks(self.set, "set", "elsewhere")
 
     # --- the store (§1): the authored fields in the `unicode` spelling and the recorded one, a field left out and a
     #     value not yet recorded a None-valued row; every row read with `get`, so that a missing one is refused at start

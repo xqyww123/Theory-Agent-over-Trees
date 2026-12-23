@@ -204,8 +204,8 @@ def test_a_premise_that_sets_no_use_syntax_is_unmarked_and_a_stored_one_without_
 
 def test_abbreviations_are_read_checked_written_sent_and_recalled():
     """§2: `abbrevs` stored, the image keeping it only where there is one;
-    §4: a name that is no schematic variable, a repeat and a structure mark
-    in a term refused; §5: the clause between `fixes` and `assumes`, the
+    §4: a name that is no schematic variable and a repeat refused, a term
+    writing the structure mark passed; §5: the clause between `fixes` and `assumes`, the
     name bare; §6: the goal structure's last part; §8: one `abbrevs` line."""
     q = lemma("q", conclusion="card ?Q = 1", for_any=({"name": "G"}, {"name": "N"}),
               premises=({"term": "group ?Q"},))
@@ -226,25 +226,42 @@ def test_abbreviations_are_read_checked_written_sent_and_recalled():
             ([{"name": "Q", "term": "t"}], "abbrevs[0].name", fenced_lines(TH, "4.")[2]),
             ([{"name": "?x.y", "term": "t"}], "abbrevs[0].name", fenced_lines(TH, "4.")[2]),
             ([{"name": "?x.٣", "term": "t"}], "abbrevs[0].name", fenced_lines(TH, "4.")[2]),
-            ([{"name": "?Q", "term": "t"}, {"name": "?Q", "term": "u"}], "abbrevs[1].name", "repeats `?Q`."),
-            ([{"name": "?Q", "term": "group G ⟦structure⟧"}], "abbrevs[0].term", "add a premise")):
+            ([{"name": "?Q", "term": "t"}, {"name": "?Q", "term": "u"}], "abbrevs[1].name", "repeats `?Q`.")):
         bad = lemma("b")
         bad["statement"]["abbrevs"] = abbrevs
         e = field_check(f, x, [bad])
         assert e.field == "statement." + field and sentence in str(e), str(e)
+    marked = lemma("m")
+    marked["statement"]["abbrevs"] = [{"name": "?Q", "term": "group G ⟦structure⟧"}]
+    assert field_check(f, x, [marked]) is None
 
 
-def test_the_field_check_refuses_the_structure_mark_in_a_statement():
-    """§4: an ordinary premise's `term`, then the conclusion, by COMMON
-    §4's check; a premise of the second form is the way to say it."""
+def test_the_line_recall_prints_for_a_marked_premise_reads_as_that_premise():
+    """§2: a premise's `term` that is the line `recall` prints for a premise
+    of the second form setting `use_syntax`, in either spelling of the
+    mark, is that premise, a written name kept, so the statement and its
+    goal are the second form's; any other text writing the mark stays the
+    agent's, which the field check passes."""
+    def with_first(premise):
+        return {**COMM, "statement": {**COMM["statement"], "premises": [premise, *COMM["statement"]["premises"][1:]]}}
+    _, x0 = forest(COMM)
+    (c0,) = x0.sub_nodes
+    _, x = forest(with_first({"term": "comm_group (G :: 'a comm_group) ⟦structure⟧"}))
+    (c,) = x.sub_nodes
+    assert c.statement == c0.statement and c.goal_structure() == c0.goal_structure()
+    _, x = forest(with_first({"name": "cg", "term": "comm_group ( G::'a comm_group ) \\<lbrakk>structure\\<rbrakk>"}))
+    (c,) = x.sub_nodes
+    assert c.statement.premises[0] == statement.Structure_Premise(
+        IsaTerm.from_agent("cg"), IsaTerm.from_agent("G"), IsaTerm.from_agent("'a comm_group"), True)
     f, x = forest()
-    e = field_check(f, x, [lemma("p", premises=({"term": "comm_group (G :: 'a comm_group) ⟦structure⟧"},))])
-    assert e.field == "statement.premises[0].term" and str(e).endswith(
-        'give this premise as `{"structure": "G", "concept": "\'a comm_group"}`.')
-    e = field_check(f, x, [lemma("p", conclusion="group G ⟦structure⟧ ⟶ True")])
-    assert e.field == "statement.conclusion" and "add a premise" in str(e)
-    assert field_check(f, x, [COMM]) is None
-    assert x.sub_nodes == []
+    for premise in ("group (G :: 'a monoid) ⟦structure⟧", "x ∈ carrier ∧ group G ⟦structure⟧",
+                    "comm_group (G :: 'a comm_group) (H :: 'a comm_group) ⟦structure⟧",
+                    "monoid (⦇carrier = UNIV :: int set, mult = (*)⦈ :: int monoid) ⟦structure⟧"):
+        p = lemma("p", premises=({"term": premise},))
+        assert field_check(f, x, [p]) is None
+        _, y = forest(p)
+        assert isinstance(y.sub_nodes[0].statement.premises[0], statement.Premise), premise
+    assert field_check(f, x, [lemma("p", conclusion="group G ⟦structure⟧ ⟶ True")]) is None
 
 
 def test_the_identifier_grammar():
@@ -891,6 +908,49 @@ async def test_an_undeclared_or_unused_variable_is_refused(std_conversation):
         assert isinstance(not_a_concept._status, M.CannotEvaluate) and not await not_a_concept.goal_state.is_initialized()
         assert [m.unicode for m in not_a_concept._status.messages] == [
             line for line in fenced_lines(TH, "6.") if line.startswith("The field `statement.premises[0].concept`")]
+
+
+async def test_a_refused_statement_names_the_symbols_no_structure_reads(std_conversation):
+    """§6: after a concept with a symbol, a refused statement that names a
+    concept's type, in a premise's `concept` or in a `for_any` type, and has
+    no premise setting `use_syntax` gets §6's sentence after Isabelle's
+    messages; with the premise setting it the statement goes through; one
+    naming no concept's type gets none."""
+    [template] = [line for line in fenced_lines(TH, "6.") if line.startswith("In the field `statement`")]
+    tmon = {"kind": "concept", "english": "A carrier with a multiplication", "name": "tmon",
+            "type_parameters": [{"name": "'a"}], "defining_type": True,
+            "components": [{"name": "carrier", "type": "'a set"},
+                           {"name": "mult", "type": "'a ⇒ 'a ⇒ 'a",
+                            "syntax": {"form": "infixl", "symbol": "*", "priority": 70}}]}
+
+    def on_g(name, use_syntax):
+        return lemma(name, for_any=({"name": "G"}, {"name": "x", "type": "'a"}), english="Squares stay",
+                     premises=({"structure": "G", "concept": "'a tmon", "use_syntax": use_syntax},
+                               {"term": "x ∈ carrier⇘G⇙"}), conclusion="x * x ∈ carrier⇘G⇙")
+    forest = std_conversation.forest
+    async with std_conversation.client() as session:
+        result = await session.call_tool("edit", {
+            "action": "append", "target_id": "Sessions", "evaluate": True,
+            "constructs": [over_the_wire(
+                tmon, on_g("unmarked", False), on_g("marked", True),
+                lemma("typed", for_any=({"name": "G", "type": "'a tmon"}, {"name": "x", "type": "'a"}),
+                      premises=({"term": "x ∈ carrier⇘G⇙"},), conclusion="x * x ∈ carrier⇘G⇙",
+                      english="Squares stay, the concept named in a type"),
+                lemma("plain", for_any=({"name": "x", "type": "'a"},), premises=(), conclusion="x * x = x",
+                      english="No concept"))]})
+        assert not result.is_error, text_of(result)
+        result = await session.call_tool("evaluate_to", {"node_id": "theory_TAT_Std_A", "ignore_error": True})
+        assert not result.is_error, text_of(result)
+    (s,) = forest.sub_nodes
+    (x,) = s.sub_nodes
+    _, unmarked, marked_, typed, plain = x.sub_nodes
+    for refused in (unmarked, typed):
+        assert isinstance(refused._status, M.CannotEvaluate)
+        messages = [m.unicode for m in refused._status.messages]
+        assert len(messages) > 1 and messages[-1] == template, messages
+    assert isinstance(marked_._status, M.Ready), marked_._status
+    assert isinstance(plain._status, M.CannotEvaluate)
+    assert not any("structure's" in m.unicode for m in plain._status.messages), plain._status.messages
 
 
 def marked(name, conclusion, attributes, for_any=(), premises=(), english="A marked fact"):

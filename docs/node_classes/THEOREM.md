@@ -6,7 +6,7 @@ node-class rounds (ai-artifacts/review/NODE_CLASS_RULINGS.md), what
 every class shares moved to COMMON.md; revised 2026-10-28 with the
 unused-variable check (COMMON.md §4); revised 2026-12-14 with the
 shared `Statement` (CONCEPT.md): a premise's second form, its optional
-name, the refusal of the structure mark; the AoA round is open. The
+name; the AoA round is open. The
 machinery this class uses — jobs, agents, messages, the tools — is
 CONSTRUCT_INTERACTION.md; this file says only what `Theorem` makes of
 it.
@@ -112,6 +112,12 @@ part alone; the name is the first of the base, the base with `1`, with
 one made before it (`Statement.premise_names`): beside the agent's own
 `{"name": "group_G", …}` it is `group_G1`. Among the implicit structures
 of one statement the one written first wins where types do not tell.
+A premise whose `term` is `C (K :: T) ⟦structure⟧`, in either spelling
+of the mark, `C` the predicate `T` names and the parentheses holding one
+`::` outside inner parentheses — the line `recall` prints for
+a premise of the second form setting `use_syntax` (§8) — is read as that
+premise, `use_syntax` true, its `name` kept (`premises_of`). Any other
+term writing the mark is read by Isabelle as written.
 
 Every variable the premises and the conclusion use is declared
 in `for_any`, unless the context the node stands in fixes it — a
@@ -246,13 +252,8 @@ operation, by the shared statement check (COMMON.md §4): every
 ending with an underscore (COMMON.md §5's clause on internal names), no
 two the same (`InvalidField`); each abbreviation's `name` a schematic
 variable, `?` and an identifier, optionally `.` and an index, no two the
-same, and its `term` not writing the structure mark; every written
-premise's `name` an Isabelle identifier, no two the same, then no
-ordinary premise's `term`, in order, writing the mark; then not the
-`conclusion`. The marks are refused with COMMON.md §4's sentences, a
-premise's under `premise`, an abbreviation's and the conclusion's under
-`statement`.
-Whether the terms parse is Isabelle's
+same; every written premise's `name` an Isabelle identifier, no two the
+same. Whether the terms parse is Isabelle's
 business at evaluation (MODULE_STRUCTURE §4.1); a term Isabelle rejects
 is an evaluation failure, not an exception. `Theorem`'s
 `goal_structure()` (COMMON.md §3) is the `for_any`, `premises`,
@@ -425,6 +426,33 @@ block (PRINT.md §3). The proof check
 and the proof construction, with their callbacks
 `TAT.Proof_Obligation.check` and `TAT.Proof_Obligation.construct`, are
 `Proof_Obligation`'s (COMMON.md §3).
+
+**The symbols no structure reads.** When Isabelle refuses to read a
+statement — `Theorem`'s `lemma` transition, `Inductive`'s rules
+(INDUCTIVE.md §6) — a sentence follows its messages for each statement
+whose parse carries no structure mark, of either kind and anywhere, and
+writes symbols without a subscript that no implicit structure of the
+input context provides. A premise that sets `use_syntax` is sent with
+the mark (§2), so a statement with one gets none. The symbols are the
+concept's symbols the parse writes (`Concept_Notation.dest_trigger`
+with no index), less those `Concept_Notation.notations` lists in the
+context, what `concept_syntax` lists (CONCEPT_SYNTAX.md); names are
+left to the undeclared-variable check. The sentence comes only when the
+node names a concept's type in a field — a premise's `concept`, a
+`for_any` variable's `type`, for `Inductive` a constant's `type` —,
+each read as the concept check reads it, so a refused statement of
+plain HOL gets none. One writer, `TAT_Theorem.symbol_messages`, with
+one template:
+
+```
+In the field `statement`, `*` is not read as a structure's: the statement has no premise with `use_syntax` true. If you mean a structure's, give it such a premise, or write the subscript, e.g. `*⇘...⇙`.
+```
+
+The symbols, each as the concept package writes it
+(`Concept_Notation.key_text`), are listed once, premises first and an
+outer symbol before an inner one, joined by `series`, with `are` for
+more than one: `*` and `𝟭` are not read …, `*`, `𝟭` and `≤` are not
+read …. The example is the first symbol, its structure written `...`.
 
 **The attributes.** The command runs with them in its binding, read
 by `TAT_Mixfix.read_attribs` as the file writes them (§5); no

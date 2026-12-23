@@ -187,9 +187,8 @@ def test_gen_refuses_only_a_constant_name_outside_the_grammar():
 
 
 def test_the_field_check_refuses_as_section_4_says():
-    """§4's sentences, THEOREM §4's for a `for_any` variable and COMMON
-    §4's for a term writing the structure mark, each under its field, in
-    §4's order."""
+    """§4's sentences, THEOREM §4's for a `for_any` variable, each under its
+    field, in §4's order."""
     f, x = forest()
     twice, blank, not_identifier, repeated = fenced_blocks(DI, "4.")[0]
     [for_any_sentence, _] = fenced_blocks(DOCS / "node_classes" / "THEOREM.md", "4.")[0]
@@ -206,10 +205,6 @@ def test_the_field_check_refuses_as_section_4_says():
         (definition(rule("refl", "star r x x", for_any=("x", "x"))),
          "The field `inductive_rules[0].statement.for_any[1].name` repeats `x`.",
          "inductive_rules[0].statement.for_any[1].name"),
-        (definition(rule("refl", "star r x x"),
-                    rule("step", "star r x z", premises=("r x y", "group (G :: 'a group) ⟦structure⟧"))),
-         "The field `inductive_rules[1].statement.premises[1].term` must not use `⟦structure⟧`: give this premise as"
-         " `{\"structure\": \"G\", \"concept\": \"'a group\"}`.", "inductive_rules[1].statement.premises[1].term"),
         # the order: the constants before the rule names, the rule names before any statement
         (definition(rule("refl", "star r x x"), rule("1st", "star r x x"), constants=({"name": "star", "type": STAR_T}, {"name": "star", "type": STAR_T})),
          twice.replace("even", "star"), "constants[1].name"),
@@ -224,6 +219,19 @@ def test_the_field_check_refuses_as_section_4_says():
     assert field_check(f, x, [definition(rule("refl_", "star r x x"))]) is None       # a fact's name may end with `_`
     assert field_check(f, x, [STAR]) is None and field_check(f, x, [EVEN_ODD]) is None and field_check(f, x, [GEN]) is None
     assert x.sub_nodes == []
+    inv(f)
+
+
+def test_a_premise_written_as_recall_prints_it_is_read_as_its_second_form():
+    """§4 (THEOREM §2): a rule's premise written as `recall` prints a
+    premise of the second form setting `use_syntax` is read as that
+    premise, marked in `goal_structure()`."""
+    f, x = forest(definition(rule("refl", "star r x x"),
+                             rule("step", "star r x z", premises=("r x y", "group (G :: 'a group) ⟦structure⟧"))))
+    (p,) = x.sub_nodes
+    (_, premise) = p.inductive_rules[1].statement.premises
+    assert isinstance(premise, statement.Structure_Premise) and premise.use_syntax
+    assert p.goal_structure()[1][1][1][1] == ("group (G :: 'a group)", True)
     inv(f)
 
 
@@ -1472,8 +1480,40 @@ CONCEPT_CASES = r"""
       SOME (st', _) => [("rel.a", "G"), ("rel.b", "H")] |> List.app (fn (name, S) =>
         same_rule st' name ("group (" ^ S ^ " :: 'a group) \<Longrightarrow> rel G H x \<Longrightarrow> rel G H y \<Longrightarrow> rel G H (x *\<^bsub>" ^ S ^ "\<^esub> y)"))
     | NONE => ());
-  val _ = case_ "a rule without a structure" st0 (definition [("rel", relT, NONE)] [group_G]
+
+  (*the symbols no structure reads (THEOREM.md §6): the sentences after a refused read*)
+  fun hinted label st d =
+    (case TAT_Inductive.run d st of
+      TAT_Framework.Accepted _ => writeln (label ^ ": Accepted")
+    | TAT_Framework.Refused (message :: sentences) =>
+        writeln (cat_lines ((label ^ ": Refused " ^ hd (split_lines message)) :: map (prefix "  sentence ") sentences))
+    | TAT_Framework.Refused [] => writeln (label ^ ": Refused nothing"))
+    handle ERROR m => writeln (label ^ ": ERROR " ^ m);
+  val _ = hinted "a rule without a structure" st0 (definition [("rel", relT, NONE)] [group_G]
     [rel_rule ("a", [group_G]), rel_rule ("b", [])] NONE);
+  val _ = hinted "its premise unmarked" st0 (definition [("rel", relT, NONE)] [] [rel_rule ("a", [group_G])] NONE);
+  val _ = hinted "no structure in any rule" st0 (definition [("gen", genT, NONE)] [] (gen [] "x * y") NONE);
+  val _ = hinted "marked, refused" st0 (definition [("rel", relT, NONE)] [group_G]
+    [("a", "rel G H (x * True)", [group_G], vars ["G", "H", "x"])] NONE);
+  val _ = hinted "an annotation, refused" st0 (definition [("rel", relT, NONE)] []
+    [("a", "rel G H ((x * True) \<lbrakk>structure: group G\<rbrakk>)", [], vars ["G", "H", "x"])] NONE);
+  val _ = hinted "a subscript, refused" st0 (definition [("rel", relT, NONE)] []
+    [("a", "rel G H (x *\<^bsub>G\<^esub> True)", [], vars ["G", "H", "x"])] NONE);
+  val _ = hinted "nat, refused" st0
+    (definition [("pn", "nat \<Rightarrow> bool", NONE)] [] [("a", "pn (x * True)", [], vars ["x"])] NONE);
+  val _ = hinted "nat, accepted" st0
+    (definition [("pn", "nat \<Rightarrow> bool", NONE)] [] [("a", "pn (x * y)", [], vars ["x", "y"])] NONE);
+  val _ = hinted "block, refused" in_block (definition [("pm", "'a monoid \<Rightarrow> 'a \<Rightarrow> bool", NONE)] []
+    [("a", "pm M (x * y) True", [], vars ["M", "x", "y"])] NONE);
+  val st_symbols = state_after (Toplevel.theory_of st0) (cat_lines [
+    "concept 'a pointed = \"'a monoid\" + one :: \"'a\" (\"\<one>\")",
+    "  + op :: \"'a \<Rightarrow> 'a \<Rightarrow> 'a\" (infixl \"\<otimes>\" 70)"]);
+  val pointedT = "'a pointed \<Rightarrow> 'a \<Rightarrow> bool";
+  val _ = hinted "two symbols" st_symbols
+    (definition [("q", pointedT, NONE)] [] [("a", "q P (x * \<one>)", [], vars ["P", "x"])] NONE);
+  val _ = hinted "three symbols" st_symbols
+    (definition [("q", pointedT, NONE)] [] [("a", "q P (x * \<one> \<otimes> y)", [], vars ["P", "x", "y"])] NONE);
+
   fun with_concepts concepts ((kind, cs, rules, monos, _) : TAT_Inductive.definition) =
     (kind, cs, rules, monos, concepts) : TAT_Inductive.definition;
   val concept_field = "inductive_rules[0].statement.premises[0].concept";
@@ -1551,7 +1591,22 @@ each rule its structure: Accepted [G, H] [] []
   syntax none
   rel.a: true
   rel.b: true
-a rule without a structure: ERROR Type unification failed: Variable 'a::type not of sort times
+a rule without a structure: Refused Type unification failed: Variable 'a::type not of sort times
+  sentence In the field `inductive_rules[1].statement`, `*` is not read as a structure's: the statement has no premise with `use_syntax` true. If you mean a structure's, give it such a premise, or write the subscript, e.g. `*\<^bsub>...\<^esub>`.
+its premise unmarked: Refused Type unification failed: Variable 'a::type not of sort times
+  sentence In the field `inductive_rules[0].statement`, `*` is not read as a structure's: the statement has no premise with `use_syntax` true. If you mean a structure's, give it such a premise, or write the subscript, e.g. `*\<^bsub>...\<^esub>`.
+no structure in any rule: Refused Type unification failed: Variable 'a::type not of sort times
+  sentence In the field `inductive_rules[1].statement`, `*` is not read as a structure's: the statement has no premise with `use_syntax` true. If you mean a structure's, give it such a premise, or write the subscript, e.g. `*\<^bsub>...\<^esub>`.
+marked, refused: Refused Type unification failed
+an annotation, refused: Refused Type unification failed
+a subscript, refused: Refused Type unification failed
+nat, refused: Refused Type unification failed: No type arity bool :: times
+nat, accepted: Accepted
+block, refused: Refused Type unification failed: Clash of types "_ \<Rightarrow> _" and "bool"
+two symbols: Refused Notation "\<one>" cannot be resolved: no structure here provides it
+  sentence In the field `inductive_rules[0].statement`, `*` and `\<one>` are not read as a structure's: the statement has no premise with `use_syntax` true. If you mean a structure's, give it such a premise, or write the subscript, e.g. `*\<^bsub>...\<^esub>`.
+three symbols: Refused Notation "\<one>" cannot be resolved: no structure here provides it
+  sentence In the field `inductive_rules[0].statement`, `\<otimes>`, `*` and `\<one>` are not read as a structure's: the statement has no premise with `use_syntax` true. If you mean a structure's, give it such a premise, or write the subscript, e.g. `\<otimes>\<^bsub>...\<^esub>`.
 gen, its concept checked: Accepted [G, A] [] []
   syntax none
 not a concept: Refused The field `inductive_rules[0].statement.premises[0].concept` must be a concept with its type arguments, such as `'a group`: `'a list` is not one.
@@ -1612,11 +1667,20 @@ async def test_structures_and_a_concept_s_block_answer_the_table(std_harness, tm
     syntax; `𝒮` itself as an argument, no rule's variable; a misspelt
     component; a structure premise inside a block.  The context of an
     instance with a condition: a lemma cited in its local form, which bare
-    would leave `concept (capped n)` as an open premise."""
+    would leave `concept (capped n)` as an open premise.  After a refused
+    read, THEOREM.md §6's sentence on the symbols no structure reads, as
+    §6 shows it: for a rule without a structure, one whose premise is not
+    marked, a definition with no structure, two symbols and three; none
+    for a marked rule, an annotation, a subscript, a predicate over `nat`
+    or inside a block."""
     lines = await cases_output(std_harness, tmp_path, CONCEPT_CASES, "CONCEPT DONE")
     labels = {line.split(": ", 1)[0] for line in CONCEPT_TABLE}
-    rows = [line for line in lines if line.split(": ", 1)[0] in labels or line.startswith("  syntax ")]
+    rows = [line for line in lines if line.split(": ", 1)[0] in labels or line.startswith(("  syntax ", "  sentence "))]
     assert rows == CONCEPT_TABLE, rows
+    [[sentence]] = [b for b in fenced_blocks(DI, "6.") if b[0].startswith("In the field")]
+    [[template]] = [b for b in fenced_blocks(DOCS / "node_classes" / "THEOREM.md", "6.") if b[0].startswith("In the field")]
+    assert sentence == template.replace("`statement`,", "`inductive_rules[1].statement`,", 1)
+    assert "  sentence " + ascii_of_unicode(sentence) in rows
 
 
 # --- the evaluation, in the plugin's run of the harness (§5, §6, §8) --------

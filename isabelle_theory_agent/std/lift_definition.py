@@ -16,8 +16,8 @@ from Isabelle_RPC_Host.unicode import IsaTerm
 from ..model import RECALL, Leaf, Theory, emit_lines, print_name
 from ..plugin import TAT_node
 from .common import (
-    MIXFIX_DEFS, Mixfix, Mixfix_RawAST, Proof_Obligation, Variable_With_Syntax, check_structure_marks, fixes_text,
-    mixfix_of, mixfix_wire, normalised, require_id_name, text_line, unverified)
+    MIXFIX_DEFS, Mixfix, Mixfix_RawAST, Proof_Obligation, Variable_With_Syntax, fixes_text, mixfix_of, mixfix_wire,
+    normalised, require_id_name, text_line, unverified)
 
 KINDS = ("lift_definition",)
 OWING_LINE = "The definition is unverified until the term is proven to respect the representation."    # §7
@@ -91,11 +91,6 @@ class LiftDefinition(Proof_Obligation, Leaf):
         return cls(config.parent, config.state, normalised(raw["english"]), raw["name"],
                    IsaTerm.from_agent(normalised(raw["type"])), mixfix_of(raw["syntax"]) if "syntax" in raw else None,
                    IsaTerm.from_agent(normalised(raw["is"])), raw.get("code_dt", False))
-
-    def check_fields(self):
-        """§4's field check: `is` writing the structure mark.  The rest is
-        Isabelle's at evaluation."""
-        check_structure_marks(self.is_, "is", "elsewhere")
 
     # --- the store (§1): the authored fields in the `unicode` spelling and the recorded one, `syntax` left out and
     #     `with_code_dt` not yet recorded each a None-valued row; every row read with `get`, so that a missing one is

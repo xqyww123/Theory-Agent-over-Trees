@@ -13,18 +13,19 @@ premises and variables, an `Inductive`'s rule or a `Define`'s equation."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, NotRequired, TypedDict, cast
 
-from Isabelle_RPC_Host.unicode import IsaTerm, is_identifier
+from Isabelle_RPC_Host.unicode import IsaTerm, is_identifier, pretty_unicode
 
 from ..exceptions import InvalidField
 from ..model import INDENT, JSON_Schema, is_id_nat, print_name, string_token
 from ..prose import _comments_translated
 from .common import (
     TERM_DESCRIPTION, TYPE_DESCRIPTION, Variable_With_Syntax, check_identifier, check_not_bound_twice,
-    check_structure_marks, concept_predicate, fixes_text, normalised)
+    concept_predicate, fixes_text, normalised)
 
 VARIABLE_DEFS: dict[str, JSON_Schema] = {
     "Variable": {
@@ -427,12 +428,38 @@ def check_variables(variables: Sequence[Variable], path: str) -> None:
         check_identifier(v.name, f"{path}[{j}].name", [x.name for x in variables[:j]], in_term=True)
 
 
+def _recalled_structure_premise(name: IsaTerm | None, term: IsaTerm) -> Structure_Premise | None:
+    """A `term` that is the line `recall` prints for a premise of the second
+    form setting `use_syntax` (THEOREM.md §2), `C (K :: T) ⟦structure⟧` with
+    `C` the predicate `T` names and one `::` outside inner parentheses, as
+    that premise; None for any other."""
+    m = re.fullmatch(r"\s*([^\s(]+)\s*(\(.*\))\s*⟦\s*structure\s*⟧\s*", pretty_unicode(term.ascii))
+    if m is None:
+        return None
+    group, depth, split = m.group(2), 0, None
+    for k, c in enumerate(group):
+        depth += {"(": 1, ")": -1}.get(c, 0)
+        if depth == 0 and k < len(group) - 1:
+            return None                                  # not one parenthesised argument
+        if depth == 1 and group.startswith("::", k):
+            if split is not None:
+                return None                              # more than one reading
+            split = k
+    if depth != 0 or split is None or not group[1:split].strip() or not group[split + 2:-1].strip():
+        return None
+    p = Structure_Premise(name, _text(group[1:split]), _text(group[split + 2:-1]), True)
+    return p if p.predicate() == m.group(1) else None
+
+
 def premises_of(raw: Sequence[Premise_RawAST | Structure_Premise_RawAST]) -> tuple[Any_Premise, ...]:
     """A premise list as the node holds it (THEOREM.md §2): a premise told by
-    its `term`, its Isabelle texts normalised.  Judges nothing."""
+    its `term`, one whose `term` is the line `recall` prints for a premise of
+    the second form setting `use_syntax` read as that premise; its Isabelle texts normalised.
+    Judges nothing."""
     def premise(r: Premise_RawAST | Structure_Premise_RawAST) -> Any_Premise:
         if "term" in r:
-            return Premise(_text(r["name"]) if "name" in r else None, _text(cast(Premise_RawAST, r)["term"]))
+            name, term = _text(r["name"]) if "name" in r else None, _text(cast(Premise_RawAST, r)["term"])
+            return _recalled_structure_premise(name, term) or Premise(name, term)
         return Structure_Premise.of_image(r)
     return tuple(premise(r) for r in raw)
 
@@ -476,14 +503,10 @@ def concept_fields(premises: Sequence[Any_Premise], path: str, skip: str | None 
 def check_premises(premises: Sequence[Any_Premise], path: str) -> None:
     """THEOREM.md §4's check of the premise list at `path`: every written
     name an Isabelle identifier, which may end with an underscore, no two
-    the same; then no ordinary premise's `term`, in order, writing the
-    structure mark (COMMON.md §4)."""
+    the same."""
     written = [(i, p.name) for i, p in enumerate(premises) if p.name is not None]
     for k, (i, name) in enumerate(written):
         check_identifier(name, f"{path}[{i}].name", [n for _, n in written[:k]], in_term=False)
-    for i, p in enumerate(premises):
-        if isinstance(p, Premise):
-            check_structure_marks(p.term, f"{path}[{i}].term", "premise")
 
 
 def statement_of(raw: Statement_RawAST) -> Statement:
@@ -495,17 +518,13 @@ def statement_of(raw: Statement_RawAST) -> Statement:
 def check_statement(statement: Statement, path: str) -> None:
     """THEOREM.md §4's check of a statement under the field's `path`: its
     `for_any` by `check_variables`; each abbreviation's name a schematic
-    variable, no two the same, and its term not writing the structure mark
-    (COMMON.md §4); the premises by `check_premises`; then not the conclusion
-    writing the mark."""
+    variable, no two the same; the premises by `check_premises`."""
     check_variables(statement.for_any, f"{path}.for_any")
     for j, a in enumerate(statement.abbrevs):
         if not is_schematic_variable(a.name.ascii):
             raise InvalidField(f"{path}.abbrevs[{j}].name", "must be a schematic variable, such as `?X`")
         check_not_bound_twice(a.name, f"{path}.abbrevs[{j}].name", [b.name for b in statement.abbrevs[:j]])
-        check_structure_marks(a.term, f"{path}.abbrevs[{j}].term", "statement")
     check_premises(statement.premises, f"{path}.premises")
-    check_structure_marks(statement.conclusion, f"{path}.conclusion", "statement")
 
 
 def is_schematic_variable(text: str) -> bool:

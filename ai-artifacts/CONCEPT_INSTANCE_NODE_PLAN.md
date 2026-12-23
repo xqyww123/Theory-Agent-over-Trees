@@ -204,11 +204,13 @@ rest normalised. The field check refuses, in order:
 
 1. `parameters`: the shared check of a variable list (COMMON.md §4), under `parameters[i].name` (§12).
 2. `conditions`: the shared check of a premise list under `conditions[i]` (§12) — names that are identifiers and
-   not repeated, the structure mark in a term. A blank text goes to Isabelle, as in a lemma.
+   not repeated. A blank text goes to Isabelle, as in a lemma.
 3. `where`, of each entry: `component` by `check_dotted_name` with the noun `component`, as `Concept`
-   (CONCEPT.md §4); `term` not blank and without the structure mark (`elsewhere`).
+   (CONCEPT.md §4); `term` not blank.
 
-The checks of the structure mark in items 2 and 3 stand as long as TAT refuses the mark in terms (O6).
+The structure mark `⟦structure⟧` in a term is not refused (Owner, 2026-12-23, relayed by "TAT concept"). A
+condition whose term is exactly `C (K :: T) ⟦structure⟧`, with `C` the predicate `T` names, is read as the second
+form with `use_syntax` true, by `premises_of`; every other text goes to Isabelle as written.
 
 Not checked, unlike `Concept`: a component given twice. The command compares the values, and the same value
 twice is no error (F4).
@@ -484,7 +486,7 @@ By others:
   - `TAT_Theorem.concept_messages`, the check that a premise's `concept` names a concept, for the pairs of a field
     path and the `concept` text that `concept_fields(premises, path)` makes;
   - `"default": false` on `use_syntax`;
-  - `"use_syntax": true` in the object that the remedies of `check_structure_marks` give, if they stay (O6).
+  - the structure mark read by `premises_of` and `check_structure_marks` removed, its uses here included (§6).
 - "TAT inductive's structure": `use_syntax` in `Inductive`.
 - Zone D and "TAT concept": the notice for a symbol or a name not read as a structure's, for every class (O5).
 - "TAT framework", all done on 2026-12-23:
@@ -501,8 +503,6 @@ By others:
   gives it for `conditions[i].term` and `where[i].term` with the approved sentences, also beside the messages of
   §7, step 5. Only a premise with `use_syntax` true takes its structure out of the notice, and a place read as
   another structure's, as `carrier` in §3's example is `𝒮`'s, gives none; "TAT concept" is told.
-- **O6.** Whether TAT goes on refusing `⟦structure⟧` in a term. "TAT concept" asks the owner; if not, the mark's
-  checks in §6 fall away.
 
 ## 14. Tests
 

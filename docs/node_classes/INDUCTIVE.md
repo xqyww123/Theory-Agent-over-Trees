@@ -209,9 +209,8 @@ identifier, or two rules the same name, by `check_identifier` with
 `in_term` false over the rule names — a fact's name, which may end with
 an underscore —; each rule's statement, by statement.py's
 `check_statement` under `inductive_rules[i].statement` — a `for_any`
-variable's name or a repeat, an abbreviation's name not a schematic
-variable or a repeat, and a term writing the structure mark (COMMON.md
-§4), the premises having no names to check. A rule's name is
+variable's name or a repeat, and an abbreviation's name not a schematic
+variable or a repeat, the premises having no names to check. A rule's name is
 a binding the evaluation passes unparsed, so the check is the class's,
 never left to Isabelle. Whether the rules parse and type, whether each conclusion
 applies a predicate, and whether the rules are monotone are Isabelle's
@@ -228,11 +227,7 @@ The field `inductive_rules[1].name` repeats `refl`.
 
 THEOREM.md §4's for a `for_any` variable, under
 `inductive_rules[i].statement.for_any[j].name`, and for an abbreviation's
-name, under `inductive_rules[i].statement.abbrevs[j].name`; and COMMON.md
-§4's for a term writing the structure mark, under
-`inductive_rules[i].statement.premises[k].term`,
-`inductive_rules[i].statement.abbrevs[j].term` and
-`inductive_rules[i].statement.conclusion`.
+name, under `inductive_rules[i].statement.abbrevs[j].name`.
 
 `Inductive`'s `goal_structure()` is `constants` — names, types and
 syntaxes, each as `Variable_With_Syntax`'s wire — and each rule's
@@ -396,6 +391,15 @@ own reading (`inductive.ML`,
 every rule, each closed over its own variables (`specification.ML`,
 `close_form`). A read that fails is the definition's failure, with
 Isabelle's messages; it fails exactly where the file's command fails.
+THEOREM.md §6's sentence on the symbols no structure reads follows them,
+for each rule it concerns, in the rules' order, the path
+`inductive_rules[i].statement`, the node naming a concept's type in a
+premise's `concept`, a constant's `type` or a `for_any` variable's
+`type`:
+
+```
+In the field `inductive_rules[1].statement`, `*` is not read as a structure's: the statement has no premise with `use_syntax` true. If you mean a structure's, give it such a premise, or write the subscript, e.g. `*⇘...⇙`.
+```
 
 **The variable checks**, before the detection, refuse the definition
 with the messages of both, the undeclared variables' first.

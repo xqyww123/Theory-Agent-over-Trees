@@ -350,10 +350,8 @@ each `where` path identifiers joined by dots (`check_dotted_name` under
 the noun `component`), no two the same in one component, each term not
 blank; each axiom's `name` an Isabelle identifier, no two the same, and
 its statement by the shared check under `assumes[i].statement`
-(THEOREM.md §4), the structure mark included; a `for_any` name that is a
-component's name; neither `parent` nor a component; a `where` term
-writing the structure mark (COMMON.md §4, as `elsewhere`); then
-`defining_type` false where it is certainly wrong, a `Constant` among
+(THEOREM.md §4); a `for_any` name that is a component's name; neither
+`parent` nor a component; then `defining_type` false where it is certainly wrong, a `Constant` among
 the components or no parent. A sibling already bearing the node's id
 component is the framework's `DuplicateName`. Whether the parent and a
 component's concept are concepts' types, whether the terms and types
@@ -386,7 +384,7 @@ The field `components[1].where[0].component` must be a component's name: an Isab
 
 The sentences of the identifier and the repeat checks are COMMON.md
 §4's and §5's under this class's paths, those of the statement check
-THEOREM.md §4's, those of the structure mark COMMON.md §4's.
+THEOREM.md §4's.
 
 ## 5. Emission
 

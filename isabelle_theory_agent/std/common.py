@@ -18,7 +18,6 @@ and the theory the plugin declares the forest's theories import
 
 from __future__ import annotations
 
-import json
 import re
 from abc import abstractmethod
 from collections.abc import Callable, Iterable, Sequence
@@ -146,12 +145,8 @@ def check_dotted_name(name: IsaTerm, field: str, earlier: Iterable[IsaTerm], nou
     check_not_bound_twice(name, field, earlier)
 
 
-# --- the structure mark in a term the agent submits (§4)
+# --- the predicate a concept's type names (THEOREM.md §2)
 
-_MARK = re.compile(r"⟦\s*structure\s*(⟧|:)")
-# A binder: one of these symbols or words, or what every dotted binder shares, a name or `)` and then a `.`
-# that no name continues (`∀x. `, `{x. `, `εx. `, `λ(a, b). `; not `Group.group`, `{1..n}`, `1.5`)
-_BINDER = re.compile(r"[∀∃∄λ⋀∑∏⋃⋂%]|\b(?:ALL|EX|THE|SOME|LEAST|GREATEST|case|let)\b|[\w')]\.(?![\w'.])")
 _NAME = re.compile(r"[\w'.⇩]+")         # `⇩`: a subscript that Unicode has no character for, `group⇩C`
 
 
@@ -161,109 +156,6 @@ def concept_predicate(type_text: str) -> str | None:
     the text ends with no name."""
     m = re.search(_NAME.pattern + "$", pretty_unicode(type_text))
     return m.group() if m is not None else None
-
-
-def _name_ending_at(text: str, end: int) -> int | None:
-    """Where the name that ends at `end`, whitespace before `end` skipped,
-    starts; None where none ends there."""
-    i = end
-    while i > 0 and text[i - 1].isspace():
-        i -= 1
-    j = i
-    while j > 0 and _NAME.fullmatch(text[j - 1]):
-        j -= 1
-    return j if j < i and text[j].isalpha() else None
-
-
-def _argument_ending_at(text: str, end: int) -> tuple[str, int] | None:
-    """The argument that ends at `end`, whitespace skipped: a name, or a
-    parenthesised term given with the parentheses; and where it starts."""
-    i = end
-    while i > 0 and text[i - 1].isspace():
-        i -= 1
-    if i > 0 and text[i - 1] == ")":
-        depth = 0
-        for j in range(i - 1, -1, -1):
-            depth += {")": 1, "(": -1}.get(text[j], 0)
-            if depth == 0:
-                return text[j:i], j
-        return None
-    j = _name_ending_at(text, i)
-    return (text[j:i], j) if j is not None else None
-
-
-def _structure_and_type(argument: str) -> tuple[str, str | None]:
-    """A marked application's argument as the structure, a type written on
-    it taken off: `(G :: T)` gives `G` and `T`, `(quotient N)` gives
-    `quotient N`."""
-    if not argument.startswith("("):
-        return argument, None
-    inner, depth = argument[1:-1], 0
-    for k, c in enumerate(inner):
-        depth += {"(": 1, ")": -1}.get(c, 0)
-        if depth == 0 and inner.startswith("::", k):
-            return inner[:k].strip(), inner[k + 2:].strip()
-    return inner.strip(), None
-
-
-def _marked_application(text: str, mark: re.Match[str]) -> tuple[str, str | None, int] | None:
-    """The structure and the concept a mark gives (§4), and where its
-    application starts: the predicate and its one argument right before
-    `⟦structure⟧`, or alone after `structure:`, with nothing before the
-    predicate that it could be an argument of; the concept only from a type
-    written on the structure whose constructor is the predicate's name.
-    None where it cannot be read, a binder standing earlier included."""
-    if _BINDER.search(text[:mark.start()]):
-        return None
-    if mark.group(1) == "⟧":
-        argument = _argument_ending_at(text, mark.start())
-        if argument is None:
-            return None
-        start = _name_ending_at(text, argument[1])
-        if start is None:
-            return None
-        k = start
-        while k > 0 and text[k - 1].isspace():
-            k -= 1
-        if k > 0 and (_NAME.fullmatch(text[k - 1]) or text[k - 1] in ")]}"):
-            return None
-        predicate, written = text[start:argument[1]].strip(), argument[0]
-    else:
-        close = text.find("⟧", mark.end())
-        m = re.fullmatch(rf"\s*({_NAME.pattern})\s+(\([^⟧]*\)|{_NAME.pattern})\s*",
-                         text[mark.end():close if close >= 0 else None])
-        if m is None or not m.group(1)[0].isalpha():
-            return None
-        predicate, written, start = m.group(1), m.group(2), mark.start()
-    structure, type_ = _structure_and_type(written)
-    concept = type_ if type_ is not None and concept_predicate(type_) == predicate else None
-    return structure, concept, start
-
-
-def check_structure_marks(term: IsaTerm, field: str, place: Literal["premise", "statement", "elsewhere"]) -> None:
-    """§4's refusal of a term that writes the structure mark, in either
-    spelling, with the remedy for where it stands: a premise's `term` that
-    is the marked application alone, a statement's other terms, a term
-    where no statement is.  What the remedy holds is read from the text,
-    `...` for what cannot be."""
-    text = pretty_unicode(term.ascii)          # either spelling of the mark, `\<lbrakk>structure` too
-    mark = _MARK.search(text)
-    if mark is None:
-        return
-    read = _marked_application(text, mark)
-    structure, concept = (read[0], read[1]) if read is not None else (None, None)
-
-    def value(v: str | None) -> str:
-        return json.dumps(v, ensure_ascii=False) if v is not None else "..."
-    premise = '{"structure": ' + value(structure) + ', "concept": ' + value(concept) + "}"
-    if place == "elsewhere":
-        remedy = f"write the subscript, e.g. `x *⇘{structure if structure is not None else '...'}⇙ y`"
-    elif place == "premise" and read is not None and mark.group(1) == "⟧" and \
-            text[:read[2]].strip() == "" and text[mark.end():].strip() == "":
-        remedy = f"give this premise as `{premise}`"
-    else:
-        remedy = f"add a premise `{premise}`"
-    raise InvalidField(field, f"must not use `⟦structure⟧`: {remedy}")
 
 
 # --- the shared `$defs` (§4)

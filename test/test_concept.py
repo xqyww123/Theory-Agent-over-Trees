@@ -108,9 +108,8 @@ def test_the_field_check_refuses_as_section_4_says():
     e = field_check(f, x, [with_(components=[{"name": "ord", "concept": "'a order", "where": [
         {"component": "add.", "term": "t"}]}])])
     assert str(e) == path.replace("components[1]", "components[0]")
-    e = field_check(f, x, [with_(components=[{"name": "ord", "concept": "'a order", "where": [
-        {"component": "carrier", "term": "carrier ⟦structure: group G⟧"}]}])])
-    assert e.field == "components[0].where[0].term" and str(e).endswith("write the subscript, e.g. `x *⇘G⇙ y`.")
+    assert field_check(f, x, [with_(components=[{"name": "ord", "concept": "'a order", "where": [
+        {"component": "carrier", "term": "carrier ⟦structure: group G⟧"}]}])]) is None   # Isabelle's to read
     e = field_check(f, x, [with_(type_parameters=[{"name": "'a"}, {"name": "'b"}])])
     assert e.field == "type_parameters[1]"
     assert field_check(f, x, [ORDERED_GROUP]) is None

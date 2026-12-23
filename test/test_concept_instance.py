@@ -159,13 +159,17 @@ def test_the_field_check_s_order_and_fields():
         e = field_check(f, x, [instance(**fields)])
         return e and e.field
     bad_parameter = [{"name": "p"}, {"name": "p"}]
-    bad_condition = [{"name": "c", "term": "G ⟦structure⟧"}]
-    bad_where = [("carrier.", "UNIV"), ("one", " "), ("mult", "G ⟦structure⟧")]
+    bad_condition = [{"name": "c-d", "term": "0 < p"}]
+    bad_where = [("carrier.", "UNIV"), ("one", " ")]
     assert field(parameters=bad_parameter, conditions=bad_condition, where=bad_where) == "parameters[1].name"
-    assert field(conditions=bad_condition, where=bad_where) == "conditions[0].term"
+    assert field(conditions=bad_condition, where=bad_where) == "conditions[0].name"
     assert field(where=bad_where) == "where[0].component"
     assert field(where=bad_where[1:]) == "where[0].term"
-    assert field(where=[("one", "0"), bad_where[2]]) == "where[1].term"
+    # the structure mark is Isabelle's to read; the line `recall` prints is the second form
+    assert field(conditions=[{"name": "c", "term": "G ⟦structure⟧"}], where=[("mult", "G ⟦structure⟧")]) is None
+    _, y = forest(instance(conditions=[{"name": "c", "term": "group (K :: 'a group) ⟦structure⟧"}]))
+    assert y.sub_nodes[0].conditions[0] == statement.Structure_Premise(
+        IsaTerm.from_agent("c"), IsaTerm.from_agent("K"), IsaTerm.from_agent("'a group"), True)
     assert field(where=[("others", "x"), ("add.mult", "(+)"), ("one", "0"), ("one", "0")]) is None
     assert field(where="inherit from family") is None and field_check(f, x, [NORMAL]) is None
     inv(f)

@@ -257,9 +257,7 @@ check (PLUGIN_SYSTEM §2) refuses, before the node's first own operation,
 two constants the same, then a constant whose `type` is blank, both by
 `check_constants` (COMMON.md §4; `InvalidField` with the plugin's
 sentences, §5 there), then, equation by equation, a name of its
-`for_any` by `check_variables` (THEOREM.md §4), and a term writing the
-structure mark (COMMON.md §4), its conditions before the equation.
-`constants` and `equations` non-empty
+`for_any` by `check_variables` (THEOREM.md §4). `constants` and `equations` non-empty
 is the schema's `minItems`, refused before `gen` (MODULE_STRUCTURE
 §4.4). A sibling already bearing the node's id component is the
 framework's `DuplicateName` (MCP_SPECIFICATION §2); any other clash of a
@@ -282,13 +280,12 @@ amend, a changed constant, equation, condition or variable discards the stored p
 changed `english` or `auto_reduction` keeps them. `message()` carries
 `goal_structure()` as its goal part and `auto_reduction` beside it (§6).
 
-The `InvalidField` sentences, for a constant listed twice, for a
-blank type and for a structure mark:
+The `InvalidField` sentences, for a constant listed twice and for a
+blank type:
 
 ```
 The field `constants[1].name` repeats `even`.
 The field `constants[0].type` must not be blank.
-The field `equations[0].conditions[0]` must not use `⟦structure⟧`: write the subscript, e.g. `x *⇘G⇙ y`.
 ```
 
 ## 5. Emission

@@ -186,21 +186,17 @@ def test_gen_refuses_as_section_4_says():
 
 def test_the_field_check_refuses_as_section_4_says():
     """§4's field check: a constant twice, the plugin's one sentence, a
-    blank type, a name of an equation's `for_any`, a term writing the
-    structure mark, the conditions before the equation (§4's block), told
-    alone, no path before it."""
+    blank type (§4's block), a name of an equation's `for_any`, told alone,
+    no path before it; a term writing the structure mark passed."""
     f, x = forest()
-    [twice, blank, mark] = fenced_blocks(DD, "4.")[0]
+    [twice, blank] = fenced_blocks(DD, "4.")[0]
     e = field_check(f, x, [EVEN_ODD | {"constants": [{"name": "even", "type": "nat ⇒ bool"},
                                                      {"name": "even", "type": "nat ⇒ bool"}]}])
     assert str(e) == twice and e.field == "constants[1].name"
     e = field_check(f, x, [EVEN_ODD | {"constants": [{"name": "even", "type": " "}, {"name": "odd", "type": "nat ⇒ bool"}]}])
     assert str(e) == blank and e.field == "constants[0].type"
     marked = eq("f G x = x", "group G ⟦structure⟧", G="'a group", x="'a")
-    e = field_check(f, x, [definition("f", (marked,), type="'a group ⇒ 'a ⇒ 'a")])
-    assert str(e) == mark and e.field == "equations[0].conditions[0]"
-    e = field_check(f, x, [definition("f", (eq("f 0 = 0"), eq("f G = G ⟦structure⟧", G="'a group")))])
-    assert e.field == "equations[1].equation" and "must not use `⟦structure⟧`" in str(e)
+    assert field_check(f, x, [definition("f", (marked,), type="'a group ⇒ 'a ⇒ 'a")]) is None
     e = field_check(f, x, [definition("f", (eq("f n = n", n="nat", n_="nat"),))])
     assert e.field == "equations[0].for_any[1].name"
     e = field_check(f, x, [definition("f", ({"for_any": [{"name": "n"}, {"name": "n"}], "equation": "f n = n"},))])

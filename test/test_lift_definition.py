@@ -129,13 +129,11 @@ def test_gen_refuses_as_section_4_says():
     inv(f)
 
 
-def test_the_field_check_refuses_is_writing_the_structure_mark():
-    """§4's field check: `is` writing the structure mark, COMMON §4's
-    sentence under `elsewhere`."""
+def test_the_field_check_passes_is_writing_the_structure_mark():
+    """§4: no field check; `is` writing the structure mark is Isabelle's to
+    read."""
     f, x = forest()
-    assert str(field_check(f, x, [definition(is_="mult ⟦structure: group G⟧")])) == \
-        "The field `is` must not use `⟦structure⟧`: write the subscript, e.g. `x *⇘G⇙ y`."
-    assert field_check(f, x, [definition()]) is None
+    assert field_check(f, x, [definition(is_="mult ⟦structure: group G⟧")]) is None
     assert x.sub_nodes == []
     inv(f)
 

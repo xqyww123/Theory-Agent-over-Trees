@@ -396,12 +396,22 @@ fun decide define ctxt reading st =
         else (case with_record define record st of Accepted r => Accepted r | Refused _ => Refused messages)
       end)
 
+(*THEOREM.md §6's sentences on the symbols no structure reads, after a refused
+  step 1: each rule's under `inductive_rules[i].statement`, the node naming a
+  concept's type in a premise's `concept`, a constant's type or a `for_any` type*)
+fun symbol_messages ctxt ((_, constants, rules, _, concepts) : definition) parses =
+  TAT_Theorem.symbol_messages ctxt
+    (not (null concepts) orelse
+      TAT_Theorem.names_a_concept ctxt (map_filter #2 constants @ maps (map_filter #2 o #4) rules))
+    (map_index (fn (i, parse) => ("inductive_rules[" ^ string_of_int i ^ "].statement", parse)) parses)
+
 (*from the input state to the state after the definition, with the parameters
   run, the notice's variables, the `monos` record and the constants' subscript
   syntaxes: the premises' `concept` fields checked first (THEOREM.md §6), whose
   messages refuse the definition; the rules parsed and read, step 1, for no
-  parameters; the two variable checks, whose messages refuse the definition; the
-  detection, whose run is the parameters; the definition under the
+  parameters, a refused read followed by `symbol_messages`; the two variable
+  checks, whose messages refuse the definition; the detection, whose run is the
+  parameters; the definition under the
   recorded `monos` while it works, decided otherwise -- under NONE, or a record
   that no longer works, its run refused; an empty record is step 2 itself*)
 fun run (definition as (kind, constants, rules, monos, concepts) : definition) st =
@@ -411,26 +421,31 @@ fun run (definition as (kind, constants, rules, monos, concepts) : definition) s
       let
         val unfixed = args ctxt definition []
         val parses = parsed ctxt unfixed
-        val reading = read ctxt unfixed
+        fun judged reading =
+          (case TAT_Theorem.variable_messages {field = "inductive_rules", noun = "rule", for_any = "statement.for_any"}
+              (map #4 rules) (#2 reading, parses) of
+            [] =>
+              let
+                val (params, notice) = detect reading parses
+                fun define facts = TAT_Framework.apply_transition
+                  (definition_transition (kind = "coinductive") (args ctxt definition params) facts)
+                fun decided () = decide define ctxt reading st
+              in
+                (case monos of
+                  SOME record =>
+                    if no_facts record then decided ()
+                    else (case with_record define record st of Accepted r => Accepted r | Refused _ => decided ())
+                | NONE => decided ())
+                |> TAT_Framework.map_answer (fn (st', record) =>
+                    (st', (params, notice, record, TAT_Subscript_Syntax.of_state (map #1 constants) st')))
+              end
+          | messages => Refused messages)
       in
-        (case TAT_Theorem.variable_messages {field = "inductive_rules", noun = "rule", for_any = "statement.for_any"}
-            (map #4 rules) (#2 reading, parses) of
-          [] =>
-            let
-              val (params, notice) = detect reading parses
-              fun define facts = TAT_Framework.apply_transition
-                (definition_transition (kind = "coinductive") (args ctxt definition params) facts)
-              fun decided () = decide define ctxt reading st
-            in
-              (case monos of
-                SOME record =>
-                  if no_facts record then decided ()
-                  else (case with_record define record st of Accepted r => Accepted r | Refused _ => decided ())
-              | NONE => decided ())
-              |> TAT_Framework.map_answer (fn (st', record) =>
-                  (st', (params, notice, record, TAT_Subscript_Syntax.of_state (map #1 constants) st')))
-            end
-        | messages => Refused messages)
+        (case Exn.result (read ctxt) unfixed of
+          Exn.Res reading => judged reading
+        | Exn.Exn (exn as ERROR _) =>
+            Refused (TAT_Framework.messages_of_errors (Runtime.exn_messages exn) @ symbol_messages ctxt definition parses)
+        | Exn.Exn exn => Exn.reraise exn)
       end
   in (case TAT_Theorem.concept_messages ctxt concepts of [] => checked () | messages => Refused messages) end
 
