@@ -1,17 +1,15 @@
 """`Inductive`, the node class of the plugin `Isabelle_Std` for predicates
 defined by rules (node_classes/INDUCTIVE.md): `inductive`, the least
 predicates satisfying the rules, or `coinductive`, the greatest consistent
-with them; each rule a name and a `Statement`, the premises of the form
-`{structure, concept}` that begin every rule making the command's bracket;
-the `for` clause decided by the evaluation and recorded as
-`fixed_parameters`; the monotonicity facts a rule needs beyond Isabelle's
-own set supplied by the evaluation and recorded as `monos` — a function's
-definition equation, or a lemma, a proof obligation proved by one AoA call
-under the task of this module and replayed by the proof check."""
+with them; each rule a name and a `Statement`; the `for` clause decided by
+the evaluation and recorded as `fixed_parameters`; the monotonicity facts a
+rule needs beyond Isabelle's own set supplied by the evaluation and recorded
+as `monos` — a function's definition equation, or a lemma, a proof
+obligation proved by one AoA call under the task of this module and replayed
+by the proof check."""
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Annotated, Any, Literal, TypedDict
@@ -21,7 +19,7 @@ from IsaMini.AoA.model import Role_Major
 from IsaMini.AoA.task import StdTask, aoa_task
 
 from .. import isabelle_driver
-from ..exceptions import InvalidField, ordinal, series
+from ..exceptions import ordinal, series
 from ..jobs import Failed, Succeeded
 from ..model import INDENT, NON_EMPTY, READY_CLEAN, RECALL, Leaf, Ready, Theory, emit_lines, status_of_errors
 from ..plugin import TAT_node
@@ -32,7 +30,7 @@ from .common import (
 from .concept import Concept
 from .statement import (
     STATEMENT_DEFS, Statement, Statement_RawAST, Structure_Premise, Variable, check_statement,
-    if_for_text, statement_of, variables_of, variables_text)
+    if_for_text, premise_text, statement_of, variables_of, variables_text)
 from .theorem import long_form
 
 KINDS = ("inductive", "coinductive")
@@ -73,22 +71,6 @@ def rule_of(raw: InductiveRule_RawAST) -> Inductive_Rule:
     statement = statement_of(raw["statement"])
     return Inductive_Rule(IsaTerm.from_agent(normalised(raw["name"])),
                           replace(statement, premises=tuple(replace(p, name=None) for p in statement.premises)))
-
-
-class Rules_Begin_Differently(InvalidField):
-    """§4's refusal of the rules, by their indices, whose `premises` do not
-    begin with `first`, the node's structure premises: one sentence for
-    them all."""
-
-    def __init__(self, rules: Sequence[int], first: Sequence[Structure_Premise]):
-        self.fields = [f"inductive_rules[{i}].statement.premises" for i in rules]
-        written = " ".join(f"`{json.dumps(p.image(), ensure_ascii=False)}`" for p in first)
-        super().__init__(self.fields[0], f"must begin with {written}: every rule must begin its premises with the same"
-                                         " `{structure, concept}` premises in the same order")
-
-    def _cause(self) -> str:
-        return (f"The field{'' if len(self.fields) == 1 else 's'} {series([f'`{f}`' for f in self.fields], 'and')}"
-                f" {self.reason}.")
 
 
 def notice(variables: Sequence[IsaTerm], constants: Sequence[IsaTerm]) -> str:
@@ -292,11 +274,10 @@ class Inductive(Defining_Constants, Leaf):
                                                        "description": "the rule's name. Example: step"},
                                               "statement": {"$ref": "#/$defs/Statement"}},
                                           "required": ["name", "statement"], "additionalProperties": False},
-                                "description": "Example: the above \"step\". If a rule has `{structure, concept}`"
-                                               " premises, every rule must begin its premises with the same ones in the"
-                                               " same order. An optimization: when an argument of the predicates is"
-                                               " unchanged throughout the rules, such as the `r` in `star r x y`, make"
-                                               " it the first argument under the same name in every rule."},
+                                "description": "Example: the above \"step\". An optimization: when an argument of the"
+                                               " predicates is unchanged throughout the rules, such as the `r` in"
+                                               " `star r x y`, make it the first argument under the same name in every"
+                                               " rule."},
         },
         "required": ["kind", "english", "constants", "inductive_rules"],
         "additionalProperties": False,
@@ -350,25 +331,13 @@ class Inductive(Defining_Constants, Leaf):
     def check_fields(self):
         """§4's field check, in its order: no two constants the same; no
         constant's type blank; each rule's name an identifier, no two the
-        same; each rule's statement; every rule's premises beginning with
-        the node's structure premises."""
+        same; each rule's statement."""
         check_constants(self.constants)
         for i, r in enumerate(self.inductive_rules):
             check_identifier(r.name, f"inductive_rules[{i}].name", [x.name for x in self.inductive_rules[:i]],
                              in_term=False)
         for i, r in enumerate(self.inductive_rules):
             check_statement(r.statement, f"inductive_rules[{i}].statement")
-        first = self.structure_premises()
-        others = [i for i, r in enumerate(self.inductive_rules) if r.statement.premises[:len(first)] != first]
-        if others:
-            raise Rules_Begin_Differently(others, first)
-
-    def structure_premises(self) -> tuple[Structure_Premise, ...]:
-        """The premises of the form `{structure, concept}` every rule begins
-        with (§4), the structures of the command's bracket: the longest of
-        the rules' own lists, the first rule's among equals — a rule's list
-        its premises of the form, each once, in order."""
-        return max((tuple(dict.fromkeys(r.statement.structure_premises())) for r in self.inductive_rules), key=len)
 
     # --- the store (§1): the authored fields in the `unicode` spelling, and the recorded ones; every row read with
     #     `get`, so that a missing one is refused at start
@@ -429,14 +398,14 @@ class Inductive(Defining_Constants, Leaf):
     # --- the evaluation (§6)
 
     def goal_structure(self) -> Any:
-        """§4: the constants as `Variable_With_Syntax`'s wire; the structure
-        premises, each its structure and its concept; each rule's
-        conclusion, its premises' propositions and its `for_any` — each
-        `IsaTerm` as its `ascii`: what decides the lemmas; not the rules'
-        names, which no proof of a lemma can cite."""
+        """§4: the constants as `Variable_With_Syntax`'s wire; each rule's
+        conclusion, its premises, each its proposition and whether it is of
+        the form `{structure, concept}`, and its `for_any` — each `IsaTerm`
+        as its `ascii`: what decides the lemmas; not the rules' names, which
+        no proof of a lemma can cite."""
         return ([c.wire() for c in self.constants],
-                [(p.structure.ascii, p.concept.ascii) for p in self.structure_premises()],
-                [(r.statement.conclusion.ascii, [p.proposition().ascii for p in r.statement.premises],
+                [(r.statement.conclusion.ascii,
+                  [(p.proposition().ascii, isinstance(p, Structure_Premise)) for p in r.statement.premises],
                   [v.wire() for v in r.statement.for_any])
                  for r in self.inductive_rules])
 
@@ -486,8 +455,8 @@ class Inductive(Defining_Constants, Leaf):
     def emit(self, indent, out):
         """§5: the `text` line; each lemma in `Theorem`'s long form with
         `proof_text()`; the command, the fixed parameters after `for` each
-        with its first type, the bracket on its own line when there are
-        structure premises, each rule, its `for_any` less the fixed
+        with its first type, each rule, a premise of the form `{structure,
+        concept}` with `(structure)` after it, its `for_any` less the fixed
         parameters, with its `english` as a formal comment under it, then
         the `monos` line when there are facts, inside a `Concept` a lemma in
         its local form; every piece of Isabelle text through the theory's
@@ -503,12 +472,9 @@ class Inductive(Defining_Constants, Leaf):
         parameters = [Variable(p, self._first_type(p)) for p in self.fixed_parameters]
         lines = [" ".join([self.kind, fixes_text(self.constants, write),
                            *(["for " + variables_text(parameters, write)] if parameters else []), "where"])]
-        if structures := self.structure_premises():
-            lines.append("  (structure " + " and ".join(f"{write(p.structure)} :: {write(p.concept)}"
-                                                        for p in structures) + ")")
         for i, r in enumerate(self.inductive_rules):
             remaining = [v for v in r.statement.for_any if v.name not in self.fixed_parameters]
-            premises = [write(p.proposition()) for p in r.statement.premises]
+            premises = [premise_text(None, p, write, "(structure)") for p in r.statement.premises]
             lines.append(("  " if i == 0 else "| ") + f"{write(r.name)}: "
                          + if_for_text(write(r.statement.conclusion), premises, remaining, write))
             lines.append(f"    ―{english_cartouche(r.statement.english)}")

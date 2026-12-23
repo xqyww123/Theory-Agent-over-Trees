@@ -47,12 +47,15 @@ type written = {simp : bool, concept_rule : string option, cong_rule : string op
 fun attributes_text ({simp, concept_rule, cong_rule} : written) =
   commas ((if simp then ["simp"] else []) @ the_list concept_rule @ the_list cong_rule)
 
-(*a premise as `assumes` takes it: a premise of the second form carries the
-  structure mark in its input, as `(structure)` after it does (Parse.propp)*)
+(*a premise's proposition as a command takes it: one of the second form carries
+  the structure mark in its input, as `(structure)` after it does
+  (Parse.marked_prop)*)
+fun marked (prop, is_structure) =
+  if is_structure then Syntax.add_structure_mark Position.none (Syntax.implode_input (Input.string prop)) else prop
+
+(*a premise as `assumes` takes it*)
 fun premise (name, prop, is_structure) =
-  ((the_default Binding.empty (Option.map Binding.name name), []),
-   [(if is_structure then Syntax.add_structure_mark Position.none (Syntax.implode_input (Input.string prop))
-     else prop, [])])
+  ((the_default Binding.empty (Option.map Binding.name name), []), [(marked (prop, is_structure), [])])
 
 (*a `for_any` list as a command's fixes*)
 fun fixes_of for_any = map (fn (v, T) => (Binding.name v, T, NoSyn)) for_any
@@ -144,17 +147,12 @@ fun parsed ctxt vars (specs : Specification.multi_specs_cmd) =
       in (Syntax.parse_prop spec_ctxt concl, map (Syntax.parse_prop spec_ctxt) prems) end)
   end
 
-(*a parsed term as it was written, outside the bracket's constant, which the parse
-  puts around it once per mark (syntax_phases.ML, parse_term)*)
-fun unbracketed (t as Const (c, _) $ u $ _) = if c = Proof_Context.implicit_structure_scopeN then unbracketed u else t
-  | unbracketed t = t
-
 (*how many of the leading binders of a specification, as read_multi_specs reads
   it, its closing added (specification.ML, close_form): all but those its
   proposition binds itself, counted on its parse*)
 fun closed_count prop (concl_parse, _) =
   length (Logic.strip_params prop) -
-  length (Logic.strip_params (unbracketed (Type.strip_constraints concl_parse)))
+  length (Logic.strip_params (Type.strip_constraints concl_parse))
 
 (*the messages on the variables of the specifications in `field`: one for each that
   uses variables its `for_any` does not declare, `noun` its name in the sentence,

@@ -166,7 +166,6 @@ def test_a_premise_of_the_second_form_is_read_stored_named_and_sent_as_section_2
     assert Statement.of_image(s.image()) == s and s.image()["premises"][2] == {"term": "y ∈ carrier"}
     assert c.goal_structure()[1] == [("comm_group_G", "comm_group (G :: 'a comm_group)", True),
                                      ("hx", "x \\<in> carrier", False), (None, "y \\<in> carrier", False)]
-    assert s.structure_premises() == (g,)
 
     def names(*premises):
         st = statement.statement_of({"english": "e", "premises": list(premises), "conclusion": "True"})

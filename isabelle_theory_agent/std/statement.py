@@ -214,10 +214,6 @@ class Statement:
     premises: tuple[Any_Premise, ...]
     conclusion: IsaTerm
 
-    def structure_premises(self) -> tuple[Structure_Premise, ...]:
-        """The premises of the second form, in their order."""
-        return tuple(p for p in self.premises if isinstance(p, Structure_Premise))
-
     def premise_names(self) -> tuple[IsaTerm | None, ...]:
         """The name each premise is written with in a lemma (THEOREM.md §5):
         the written one; for a premise of the second form without one, the

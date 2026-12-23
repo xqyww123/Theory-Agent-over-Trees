@@ -2,11 +2,11 @@
 
 The ML half of the plugin's `Inductive` (isabelle_theory_agent/std/inductive.py;
 docs/node_classes/INDUCTIVE.md §6): the rules parsed as the `inductive` command
-parses them, then read as it reads them, both under the command's bracket; the
-definition refused when a rule uses a variable its `for_any` does not declare, or
-declares one it does not use; the fixed parameters found on that reading -- or
-the recorded ones taken -- with the notice's variables; and the definition made by
-the command's own call, `Inductive.add_inductive_cmd`.
+parses them, then read as it reads them; the definition refused when a rule uses
+a variable its `for_any` does not declare, or declares one it does not use; the
+fixed parameters found on that reading -- or the recorded ones taken -- with the
+notice's variables; and the definition made by the command's own call,
+`Inductive.add_inductive_cmd`.
 *)
 
 structure TAT_Inductive =
@@ -16,10 +16,10 @@ datatype answer = datatype TAT_Framework.answer
 
 local open MessagePackBinIO.Pack MessagePackBinIO.Unpack in
 
-(*a rule as the Python class sends it: its name, its conclusion, its premises'
-  propositions, its `for_any` variables each with its type or none -- every piece
-  of Isabelle text in its ascii*)
-type rule = string * string * string list * (string * string option) list
+(*a rule as the Python class sends it: its name, its conclusion, its premises,
+  each its proposition and whether it is a structure's, its `for_any` variables
+  each with its type or none -- every piece of Isabelle text in its ascii*)
+type rule = string * string * (string * bool) list * (string * string option) list
 
 (*a monotonicity lemma as recorded (§6): its name; its statement and its
   variables, each with its type, as the evaluation printed them; what the texts
@@ -60,25 +60,22 @@ fun facts ctxt ((equations, lemmas) : monos) =
 fun no_facts ((equations, lemmas) : monos) = null equations andalso null lemmas
 
 (*the definition: the kind, the constants as `Variable_With_Syntax`'s wire, the
-  structures of the command's bracket, each with its concept's type, the rules, the
-  recorded fixed parameters and the recorded `monos`, each NONE to be decided
-  (COMMON.md §5)*)
+  rules, the recorded fixed parameters and the recorded `monos`, each NONE to be
+  decided (COMMON.md §5)*)
 type definition =
-  string * (string * string option * string option) list * (string * string) list * rule list *
-  string list option * monos option
+  string * (string * string option * string option) list * rule list * string list option * monos option
 
-(*as `message()` sends it: the kind, the rules' names, the constants, the
-  structures, each rule's conclusion, premises and `for_any`, the two records*)
+(*as `message()` sends it: the kind, the rules' names, the constants, each rule's
+  conclusion, premises and `for_any`, the two records*)
 val unpack_definition =
-  unpackTuple7 (unpackString, unpackList unpackString,
+  unpackTuple6 (unpackString, unpackList unpackString,
     unpackList (unpackTuple3 (unpackString, unpackOption unpackString, unpackOption unpackString)),
-    unpackList (unpackPair (unpackString, unpackString)),
-    unpackList (unpackTuple3 (unpackString, unpackList unpackString,
+    unpackList (unpackTuple3 (unpackString, unpackList (unpackPair (unpackString, unpackBool)),
       unpackList (unpackPair (unpackString, unpackOption unpackString)))),
     unpackOption (unpackList unpackString),
     unpackOption unpack_monos)
-  >> (fn (kind, names, constants, structures, rules, recorded, monos) =>
-       (kind, constants, structures, map2 (fn name => fn (concl, prems, for_any) => (name, concl, prems, for_any)) names rules,
+  >> (fn (kind, names, constants, rules, recorded, monos) =>
+       (kind, constants, map2 (fn name => fn (concl, prems, for_any) => (name, concl, prems, for_any)) names rules,
         recorded, monos) : definition)
 
 (*** the command's arguments (§6) ***)
@@ -93,16 +90,13 @@ fun first_type (rules : rule list) p =
 
 (*`cnames_syn`, `pnames_syn` and `specs` for the parameters `params`: each rule's
   `for_any` less the parameters*)
-fun args ctxt ((_, constants, _, rules, _, _) : definition) params : args =
+fun args ctxt ((_, constants, rules, _, _) : definition) params : args =
   (TAT_Mixfix.fixes ctxt constants,
    map (fn p => (Binding.name p, first_type rules p, NoSyn)) params,
    map (fn (name, concl, prems, for_any) =>
-     (((Binding.name name, []), concl), prems,
+     (((Binding.name name, []), concl), map TAT_Theorem.marked prems,
       TAT_Theorem.fixes_of (filter_out (member (op =) params o #1) for_any)))
      rules)
-
-(*the marks the command's bracket holds: each structure with its concept's type*)
-fun marks ((_, _, structures, _, _, _) : definition) = map (apsnd SOME) structures
 
 (*** the parse (§6) ***)
 
@@ -351,10 +345,9 @@ fun facts_to_add ctxt ((cs, _, rules) : reading) : monos =
 (*** the evaluation (§6) ***)
 
 (*steps 2 and 6: the call the command's parser makes (inductive.ML,
-  gen_ind_decl), the marks of its bracket, the monotonicity facts `monos`*)
-fun definition_transition coind marks ((cnames_syn, pnames_syn, specs) : args) monos =
+  gen_ind_decl), with the monotonicity facts `monos`*)
+fun definition_transition coind ((cnames_syn, pnames_syn, specs) : args) monos =
   TAT_Framework.transition "inductive"
-  |> Toplevel.bracket (SOME (marks, Position.none))
   |> Toplevel.local_theory NONE NONE
       (snd o Inductive.add_inductive_cmd true coind cnames_syn pnames_syn specs monos)
 
@@ -399,13 +392,12 @@ fun decide define ctxt reading st =
   parameters the recorded ones, or the run under NONE; the definition under the
   recorded `monos` while it works, decided otherwise -- under NONE, or a record
   that no longer works, its run refused; an empty record is step 2 itself*)
-fun run (definition as (kind, constants, _, rules, recorded, monos) : definition) st =
+fun run (definition as (kind, constants, rules, recorded, monos) : definition) st =
   let
     val ctxt = Toplevel.context_of st
-    val marked_ctxt = Proof_Context.read_bracket (marks definition) ctxt
     val recorded_args = args ctxt definition (these recorded)
-    val parses = parsed marked_ctxt recorded_args
-    val reading = read marked_ctxt recorded_args
+    val parses = parsed ctxt recorded_args
+    val reading = read ctxt recorded_args
   in
     (case TAT_Theorem.variable_messages {field = "inductive_rules", noun = "rule", for_any = "statement.for_any"}
         (map #4 rules) (#3 reading, parses) of
@@ -414,7 +406,7 @@ fun run (definition as (kind, constants, _, rules, recorded, monos) : definition
           val (found, notice) = detect reading parses
           val params = the_default found recorded
           fun define facts = TAT_Framework.apply_transition
-            (definition_transition (kind = "coinductive") (marks definition) (args ctxt definition params) facts)
+            (definition_transition (kind = "coinductive") (args ctxt definition params) facts)
           fun decided () = decide define ctxt reading st
         in
           (case monos of
