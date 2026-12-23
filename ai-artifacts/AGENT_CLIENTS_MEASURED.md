@@ -1511,7 +1511,9 @@ other than systemd-resolved; a background subagent with isolation;
 
 On cslh19: Claude Code 2.1.316 and Codex 0.163.0, with fake model APIs,
 against an `mcp` 2.3.0 server shaped like TAT's, with TAT's hook scripts
-and client files; 53 runs, in TAT's `ai-artifacts/probes/mcp_era_live/`.
+and client files; 53 runs, made by the scripts in TAT's
+`ai-artifacts/probes/mcp_era_live/`, their logs in
+`~/archive/claude-scratchpad/tat-mcp_era_live-records-20261223.tar.zst`.
 2026-07-28 has no handshake and no session: every request carries an
 envelope in its `_meta`.
 

@@ -539,7 +539,7 @@ directories (the owner: the driver's matter, not the framework's). A
 driver whose machines guarantee it by construction (one machine; a
 shared file system) checks nothing. One that cannot checks by its own
 means, in `check`, before any machine exists: the SSH driver's
-`ssh <host> test -x <isabelle>`, Slurm's `sbatch --test-only`, a cloud's
+`ssh <host> test -x <isabelle>`, Slurm's `srun --test-only`, a cloud's
 template and permission dry run (§10.3).
 
 **No heap is compared** (the owner, 2026-10-29). A servant reports no
@@ -1456,7 +1456,7 @@ Settled key names: `cluster`, `module`, `nodes` with `host` (the owner);
 `cores_per_node` and `workers_per_node` in every driver (the owner,
 2026-10-29, in place of `cores` and `workers`); the keys of
 `Cluster_Settings` (above); Slurm's `groups` with `count`, `partition`,
-`time_limit`, `sbatch_arguments` (§10.3, item 24); the clouds' keys and
+`time_limit`, `srun_arguments` (§10.3, item 24); the clouds' keys and
 the settings tree (§10.3, item 25).
 
 **The built-in drivers.** Their designs are settled and recorded in
@@ -1531,10 +1531,16 @@ start-up latency) are not listed.
 
 ### 10.0 Still open, and the decisions after 2026-10-29
 
-Open on 2026-12-23: items 4 and 5, the plans to write; the two points at
-the end of item 7, for the owner; and the measurement of an AoA
-construction's CPU and memory (item 6, A10). Where this section and an
-earlier one differ, this one holds.
+Open on 2026-12-23: items 4 and 5, the plans to write; and the
+measurement of an AoA construction's CPU and memory (item 6, A10). Where
+this section and an earlier one differ, this one holds; where
+TAT_STARTUP_PLAN.md §13 names a departure from it, that plan holds.
+
+*Decided 2026-12-23 (the owner):* the first version asks Slurm for its
+nodes by one `srun`, run as the driver's child, in place of `sbatch` with
+a script (TAT_STARTUP_PLAN.md §10). Wherever this file says `sbatch`,
+read `srun`; the key is `srun_arguments`. Clusters that forbid or shorten
+jobs without a batch script are not served.
 
 1. *Texts approved 2026-10-29* (§10.1, items 1–9; the Slurm time-limit
    T2′, item 24), saying "construction jobs" and "evaluation jobs"
@@ -2034,14 +2040,15 @@ earlier one differ, this one holds.
 4. Plans to write, each for the owner: the Isabelle_RPC plan
    (`RPC_Listen`; a second listener opened from inside the host; §8;
    the attached host letting its connections unwind within about 30 s
-   when its lifeline drops, §3 step 13), still to write. The
+   when its lifeline drops, §3 step 13, for which it leaves the process
+   group Isabelle kills: TAT_STARTUP_PLAN.md §11), still to write. The
    proof-replay refactoring
    (contrib/auto_sledgehammer/ai-artifacts/PROOF_REPLAY_PLAN.md) and
    PROOF_TEXT's implementation plan
    (ai-artifacts/PROOF_TEXT_IMPLEMENTATION_PLAN.md) are written, revised
    2026-12-23 by the session "TAT framework", which carries them.
-5. The rewrite of TAT_STARTUP_PLAN.md with item 7's decisions and its
-   review's fixes, with a focused re-review; then the rewrite of
+5. TAT_STARTUP_PLAN.md is rewritten and re-reviewed (revision 3,
+   2026-12-23), nothing in it open. Then the rewrite of
    CLUSTER_PLAN.md from this file and the review's A1–A20 (A8 needs a
    probe in the REPL), with a focused review.
 6. The second review (Workflow `wf_32640cc1-add`; the judge's report
@@ -2541,10 +2548,10 @@ earlier one differ, this one holds.
    again presents its place, `TAT_WORKER_PLACE`, and the master gives it a
    new worker id (§5.3; the owner, 2026-10-31).
 
-   *Open, for the owner with TAT_STARTUP_PLAN.md's rewrite:* the tool's
-   usage text, once its arguments are fixed; whether a cloud driver's
-   `major` entry takes `workers_per_node`, so that servants may run on
-   the major's machine there too.
+   *Settled 2026-12-23:* the tool's usage text (approved by the owner;
+   TAT_STARTUP_PLAN.md §12); a cloud driver's `major` entry takes
+   `workers_per_node`, so that servants may run on the major's machine
+   there too (a Fable agent, on the owner's order).
 
 ### 10.1 Texts (each the owner's, line by line)
 
@@ -2953,7 +2960,7 @@ may be much smaller.
     `cores_per_node` and `workers_per_node`, the watchdog's keys) →
     `Fixed_Cluster_Settings` (→ `Local_Settings`, `SSH_Settings` with
     `ssh_options` and `nodes`, `Slurm_Settings` with `partition`,
-    `count`, `time_limit`, `sbatch_arguments` and
+    `count`, `time_limit`, `srun_arguments` and
     `request_replacement_nodes`) | `On_Demand_Cluster_Settings`
     (`min_machines`, `max_machines`, `max_starts`, the scaling keys of
     §7.1) → `Cloud_Settings` (`machine_type`, `region`, `template`,

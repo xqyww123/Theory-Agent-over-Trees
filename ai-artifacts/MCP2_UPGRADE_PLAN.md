@@ -816,7 +816,10 @@ Claude Code's default against mcp 2.3.0.
   owner, 2026-11-02).
 - The scratch environments are removed (2026-12-23). The records of
   cslh19's `~/tmp/tat_mcp_era_measure/` are in
-  `~/archive/claude-scratchpad/cslh19-tat_mcp_era_measure-records-20261223.tar.zst`.
+  `~/archive/claude-scratchpad/cslh19-tat_mcp_era_measure-records-20261223.tar.zst`;
+  those of `probes/mcp_era_live/logs/` in
+  `~/archive/claude-scratchpad/tat-mcp_era_live-records-20261223.tar.zst`
+  (its scripts stay in place).
 
 ## 9. Where the work stands (2026-11-02)
 
