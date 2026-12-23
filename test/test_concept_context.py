@@ -3,9 +3,10 @@ schema and the descriptions (§2, §3), the name `gen` derives and its
 refusal (§4), the store (§1), the place (§6), the beginning's call, the
 recorded kind and the notice (§6), what it prints (§8), the emitted text
 (§5) and the id properties (§9); through the std harness, a concept's
-context reopened with its notice, an unknown target, and the file read
-back (§5, §6); on a raw ML process, the beginning's ML half on every kind
-of target, in the declaring theory and in one importing it (§6).
+context and an instance's reopened with their notices, an unknown target,
+and the file read back (§5, §6); on a raw ML process, the beginning's ML
+half on every kind of target, in the declaring theory and in one
+importing it (§6).
 Run: python -m pytest test/test_concept_context.py
 """
 
@@ -29,7 +30,7 @@ from isabelle_theory_agent.std.concept_context import ConceptContext
 from std_forest import KINDS, assert_a_missing_row_is_refused_at_start, forest, insert, inv, refused, reloaded
 from ml_process import AFTER, ROOT, ml_process, ml_string, read_back
 from test_concept import CGROUP, CMONOID, IN_CARRIER, ORDERED_GROUP
-from test_concept_instance import instance
+from test_concept_instance import C_NORMAL, instance
 from test_descriptions import descriptions
 from test_model import locked, run
 from test_session_theory import Forest_Under_Test, session, theory
@@ -319,6 +320,12 @@ AGAIN = block("cgroup", children=[lemma(
     for_any=({"name": "x"}, {"name": "y"}, {"name": "z"}),
     premises=tuple({"term": p} for p in (*IN_CARRIER, "z ∈ carrier")))])
 UNKNOWN_TARGET = block("foo", children=[lemma("t", "True", "Trivially true", for_any=(), premises=())])
+# An instance target: test_concept_instance.py's nested instance on a normal set, declared in a third context of the
+# group, and its own context reopened with a lemma inside
+NORMAL_DECLARED = block("cgroup", children=[C_NORMAL])
+IN_NORMAL = block("cgroup.normal", children=[lemma(
+    "normal_mult_closed", "x ⊙ y ∈ carrier", "Multiplying stays in the normal subgroup",
+    for_any=({"name": "x"}, {"name": "y"}), premises=tuple({"term": p} for p in IN_CARRIER))])
 
 
 @pytest.mark.isabelle(deadline=900)
@@ -327,36 +334,48 @@ async def test_a_concept_s_context_is_reopened_with_its_notice_and_the_file_is_r
     """§6 through `TAT.ConceptContext.open` and `TAT.Concept.close`: a
     concept's context reopened twice, each `Ready` at both ends with the
     kind recorded, the notice's three messages, the lemmas inside valid
-    statements, `carrier` and `⊙` read as the concept's; an unknown target an obstacle with §6's sentence,
-    its child not evaluated; the file written as §5 has it and read back
-    whole by Isabelle."""
+    statements, `carrier` and `⊙` read as the concept's; a third holding a
+    nested instance, and the instance's own context reopened, the kind
+    recorded as an instance, the notice with the instance's header and its
+    two structures, the lemma inside a valid statement; an unknown target an
+    obstacle with §6's sentence, its child not evaluated; the file written
+    as §5 has it and read back whole by Isabelle."""
     forest = std_conversation.forest
     async with std_conversation.client() as session:
         result = await session.call_tool("edit", {
             "action": "append", "target_id": "Sessions", "evaluate": True,
             "constructs": [ts.session("TAT_Suite", ts.theory("TAT_Std_CC") | {"children": [
-                CMONOID, CGROUP, REOPENED, AGAIN]}, ts.theory("TAT_Std_CU") | {"children": [UNKNOWN_TARGET]})]})
+                CMONOID, CGROUP, REOPENED, AGAIN, NORMAL_DECLARED, IN_NORMAL]},
+                ts.theory("TAT_Std_CU") | {"children": [UNKNOWN_TARGET]})]})
         text = text_of(result)
         assert not result.is_error and text.count("Error:") == 1, text
     (s,) = forest.sub_nodes
     (t, u) = s.sub_nodes
-    _, _, first, second = t.sub_nodes
-    assert (first.name, second.name) == ("cgroup", "cgroup_2")
-    for node in (first, second):
+    _, _, first, second, declared, in_normal = t.sub_nodes
+    assert (first.name, second.name, declared.name, in_normal.name) == ("cgroup", "cgroup_2", "cgroup_3", "cgroup_normal")
+    for node in (first, second, declared, in_normal):
         assert isinstance(node.evaluation_status_beginning, M.Ready), node.evaluation_status_beginning
-        assert node.evaluation_status_ending == M.READY_CLEAN and node.target_is_instance is False
+        assert node.evaluation_status_ending == M.READY_CLEAN
+        assert node.target_is_instance is (node is in_normal)
+    for node in (first, second, in_normal):
         assert all(c._status == M.READY_CLEAN for c in node.sub_nodes), [c._status for c in node.sub_nodes]
+    (normal,) = declared.sub_nodes
+    assert isinstance(normal._status, M.Ready), normal._status
     header, structures, syntax = (m.text.unicode for m in first.evaluation_status_beginning.messages)
     assert header.split("\n")[:2] == ["concept cgroup", "  fixes 𝒮 :: \"'a cgroup\""], header
     assert header.split("\n")[2].startswith("  assumes \"cgroup_axiom\": "), header
     assert structures == "activating the following structure:\n  𝒮"
     assert syntax == "infixl ‹⊙› 70    'a ⇒ 'a ⇒ 'a  ↝  cmonoid.mult 𝒮", syntax       # one reading: one line
+    header, structures, syntax = (m.text.unicode for m in in_normal.evaluation_status_beginning.messages)
+    assert header.startswith("instance cgroup.normal :: 'a cgroup\n"), header
+    assert structures == "activating the following structures in order:\n  normal⇘𝒮⇙ N\n  𝒮", structures
+    assert syntax.startswith("infixl ‹⊙› 70"), syntax
     (unknown,) = u.sub_nodes
     assert isinstance(unknown.evaluation_status_beginning, M.CannotEvaluate)
     assert [m.unicode for m in unknown.evaluation_status_beginning.messages] == [UNKNOWN]
     assert unknown.target_is_instance is None and unknown.sub_nodes[0]._status is M.NOT_EVALUATED
     file = C.render(forest).files[C.Path("TAT_Suite/TAT_Std_CC.thy")]
-    assert "\ncontext cgroup begin\n" in file
+    assert "\ncontext cgroup begin\n" in file and "\ncontext cgroup.normal begin\n" in file
     await read_back(std_harness, file, tmp_path)
 
 
