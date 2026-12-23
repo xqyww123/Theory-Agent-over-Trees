@@ -24,7 +24,7 @@ from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
 from isabelle_theory_agent import compile as C, edit, isabelle_driver, model as M
 from isabelle_theory_agent.exceptions import InvalidField
 from isabelle_theory_agent.jobs import PASSED
-from isabelle_theory_agent.std import common, concept_context
+from isabelle_theory_agent.std import common, concept_context, concept_syntax
 from isabelle_theory_agent.std.concept import Concept, Concept_Block
 from isabelle_theory_agent.std.concept_context import ConceptContext
 from std_forest import KINDS, assert_a_missing_row_is_refused_at_start, forest, insert, inv, refused, reloaded
@@ -163,16 +163,17 @@ def wire_notice(notice: list[str]) -> tuple[str, list[str], list[str]]:
 
 
 def test_the_notice_is_section_6_s():
-    """§6: three messages whose `header` is None, the header and the syntax
-    keyed by their text under the class's name, the structures unkeyed; no
-    syntax message for an empty list."""
+    """§6: three messages whose `header` is None, the header keyed by its
+    text under the class's name and the syntax under the tool
+    `concept_syntax`'s, the structures unkeyed; no syntax message for an
+    empty list."""
     for notice in NOTICES[:2]:
         messages = concept_context.notice(*wire_notice(notice))
         assert "\n\n".join(m.text.unicode for m in messages).split("\n") == notice
         assert all(m.header is None for m in messages)
         header, structures, syntax = messages
         assert header.key == M.Forest.item_key("ConceptContext", header.text.unicode)
-        assert syntax.key == M.Forest.item_key("ConceptContext", syntax.text.unicode) and structures.key is None
+        assert syntax.key == M.Forest.item_key(concept_syntax.NAME, syntax.text.unicode) and structures.key is None
     header, structures, syntax = wire_notice(NOTICES[0])
     assert concept_context.notice(header, structures, []) == concept_context.notice(header, structures, syntax)[:2]
 

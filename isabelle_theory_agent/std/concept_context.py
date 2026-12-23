@@ -15,10 +15,10 @@ from .. import isabelle_driver
 from ..exceptions import InvalidField
 from ..model import INDENT, Forest, Ready, Status_Message, Theory, emit_lines, print_name, status_of_errors
 from ..plugin import TAT_node
+from . import concept_syntax
 from .common import id_name, normalised
 from .concept import Concept_Block
 from .concept_instance import ConceptInstance
-from .concept_syntax import unicode_text
 
 KINDS = ("concept_context",)
 
@@ -63,17 +63,18 @@ def notice(header: str, structures: Sequence[str], syntax: Sequence[str]) -> tup
     """§6's notice from what `TAT.ConceptContext.open` answers, in Isabelle's
     spelling: the header; the structures under their line; the syntax lines
     when there are any — each a `Status_Message` whose `header` is None.
-    The header and the syntax are keyed by their text under the class's
-    name, so that each is shown once (§8)."""
-    def once(text: str) -> Status_Message:
-        return Status_Message(IsaTerm.from_agent(text), None, Forest.item_key("ConceptContext", text))
+    The header is keyed by its text under the class's name, the syntax under
+    the tool `concept_syntax`'s, which marks the same listing, so that each
+    is shown once (§8)."""
+    def keyed(text: str, name: str) -> Status_Message:
+        return Status_Message(IsaTerm.from_agent(text), None, Forest.item_key(name, text))
     shown = [IsaTerm.from_isabelle(s).unicode for s in structures]
     head = ("activating the following structure:" if len(shown) == 1 else
             "activating the following structures in order:")
-    messages = [once(IsaTerm.from_isabelle(header).unicode),
+    messages = [keyed(IsaTerm.from_isabelle(header).unicode, "ConceptContext"),
                 Status_Message(IsaTerm.from_agent("\n".join([head, *(INDENT + s for s in shown)])), None)]
     if syntax:
-        messages.append(once(unicode_text(syntax)))
+        messages.append(keyed(concept_syntax.unicode_text(syntax), concept_syntax.NAME))
     return tuple(messages)
 
 

@@ -248,9 +248,11 @@ notice's three parts; the status is `Ready` with the notice.
   with `show_short_names` false (CONCEPT_SYNTAX.md §3), from the
   function the tool calls; none where the list is empty.
 
-The header and the syntax lines are each keyed by their text under the
-class's name, `Forest.item_key("ConceptContext", text)`; the structures
-have no key (§8).
+The header is keyed by its text under the class's name,
+`Forest.item_key("ConceptContext", text)`; the syntax lines under the
+tool's, `Forest.item_key("concept_syntax", text)`, the key under which
+the tool marks the same listing as shown (CONCEPT_SYNTAX.md); the
+structures have no key (§8).
 
 The axiom and the structures are printed in the context the header is
 printed in, the theory's, so that the notice writes a term one way,
@@ -349,7 +351,8 @@ children header (PRINT.md §2). Under `recall` where the node is
 detailed, all three messages are written; elsewhere, like any
 operation's messages, only while the agent has not seen the beginning's
 (PRINT.md §3), and the header and the syntax lines only while it has not
-seen their text under the class's name either (PRINT.md §4). So the
+seen that text either (PRINT.md §4): the header from this class, the
+syntax lines from this class or from the tool `concept_syntax`. So the
 first rendering of a second context of the same target, with the same
 syntax, shows its structures alone. A node under `recall`, with one
 child:
