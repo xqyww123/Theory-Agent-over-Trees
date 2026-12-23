@@ -251,7 +251,7 @@ notice's three parts; the status is `Ready` with the notice.
 The header is keyed by its text under the class's name,
 `Forest.item_key("ConceptContext", text)`; the syntax lines under the
 tool's, `Forest.item_key("concept_syntax", text)`, the key under which
-the tool marks the same listing as shown (CONCEPT_SYNTAX.md); the
+the tool marks the same listing as shown (CONCEPT_SYNTAX.md §3); the
 structures have no key (§8).
 
 The axiom and the structures are printed in the context the header is
