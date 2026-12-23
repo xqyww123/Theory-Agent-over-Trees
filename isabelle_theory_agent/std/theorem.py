@@ -123,9 +123,11 @@ class Theorem(Proof_Obligation, Leaf):
     shows_every_field = True                # §8: at a quickview's focus too
 
     def print_fields(self, indent, out, mode, depth):
-        """§8: the statement (`Statement.lines`) and `english`, under
-        `Recall` at depths 0 and 1 and at a quickview's focus."""
-        emit_lines(indent, out, "\n".join([*self.statement.lines(), self.statement.english]))
+        """§8: the statement (`Statement.lines`), every premise after the
+        name the lemma writes it with, and `english`, under `Recall` at
+        depths 0 and 1 and at a quickview's focus."""
+        emit_lines(indent, out, "\n".join([*self.statement.lines(self.statement.premise_names()),
+                                           self.statement.english]))
         return False
 
     def caption(self, mode, depth):

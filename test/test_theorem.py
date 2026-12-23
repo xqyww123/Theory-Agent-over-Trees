@@ -176,6 +176,7 @@ def test_a_premise_of_the_second_form_is_read_stored_named_and_sent_as_section_2
     assert names({"structure": "quotient N", "concept": "'a group"}) == ["group"]           # no identifier: the base
     assert names({"structure": "H", "concept": "('a, 'b) Hom.group_hom"}) == ["group_hom_H"]  # the last part
     assert names({"name": "g", **group_g}) == ["g"]
+    assert names({"structure": "Γ", "concept": "'a group"}) == ["group_Γ"]                # the unicode spelling
     # with a base, an ordinary premise without a name is given one too, from the same free indices
     ps = statement.premises_of([{"term": "P"}, {"name": "cond", "term": "Q"}, group_g, {"term": "R"}])
     assert [n.unicode for n in statement.premise_names(ps, "cond")] == ["cond1", "cond", "group_G", "cond2"]
@@ -196,7 +197,7 @@ def test_a_premise_that_sets_no_use_syntax_is_unmarked_and_a_stored_one_without_
     out = io.StringIO()
     c.emit(0, out)
     assert '  assumes comm_group_G: "comm_group (G :: \'a comm_group)" and hx:' in out.getvalue().splitlines()[3]
-    assert s.lines()[1] == 'if "comm_group (G :: \'a comm_group)"'
+    assert s.lines(s.premise_names())[1] == 'if comm_group_G: "comm_group (G :: \'a comm_group)"'
     old = {**s.image(), "premises": [{k: v for k, v in s.image()["premises"][0].items() if k != "use_syntax"},
                                      *s.image()["premises"][1:]]}
     assert Statement.of_image(old).premises[0].use_syntax is True
@@ -413,11 +414,13 @@ def test_the_line_shows_the_marks_where_the_statement_is_printed():
 # --- what it prints (§7, §8) --------------------------------------------------
 
 def test_print_fields_writes_the_statement_and_english_at_depths_0_and_1_and_at_a_focus():
-    """§8's table and its first two blocks: the statement and `english`
-    under `Recall` at depths 0 and 1 and at a focus, every field there."""
+    """§8's table and its first three blocks: the statement and `english`
+    under `Recall` at depths 0 and 1 and at a focus, every field there,
+    every premise after the name the lemma writes it with; the line of a
+    premise without the mark read back in either form keeps the goal."""
     f, x = forest(lemma("rev_length"))
     (p,) = x.sub_nodes
-    [rev, comm] = fenced_blocks(TH, "8.")[:2]
+    [rev, comm, unmarked] = fenced_blocks(TH, "8.")[:3]
     at_focus = M.Relative_Focus(frozenset({p}), 0)
 
     def fields(node, mode, depth):
@@ -430,6 +433,17 @@ def test_print_fields_writes_the_statement_and_english_at_depths_0_and_1_and_at_
     g, y = forest(COMM)
     (c,) = y.sub_nodes
     assert fields(c, M.RECALL, 0) == comm
+    plain = {**COMM, "statement": {**COMM["statement"], "conclusion": "x *⇘G⇙ y = y *⇘G⇙ x", "premises": [
+        {"structure": "G", "concept": "'a comm_group", "use_syntax": False},
+        {"name": "hx", "term": "x ∈ carrier⇘G⇙"}, {"term": "y ∈ carrier⇘G⇙"}]}}
+    g, y = forest(plain)
+    (c,) = y.sub_nodes
+    assert fields(c, M.RECALL, 0) == unmarked
+    for first in ({"name": "comm_group_G", "term": "comm_group (G :: 'a comm_group)"},
+                  {"name": "comm_group_G", "structure": "G", "concept": "'a comm_group", "use_syntax": False}):
+        _, z = forest({**plain, "statement": {**plain["statement"], "premises": [
+            first, *plain["statement"]["premises"][1:]]}})
+        assert z.sub_nodes[0].goal_structure() == c.goal_structure(), first
     # no `if` without premises, no `for` without variables; a term quoted unless one token
     two = Statement("e", (statement.Variable(IsaTerm.from_agent("x"), None),
                           statement.Variable(IsaTerm.from_agent("y"), IsaTerm.from_agent("nat"))),
@@ -618,7 +632,7 @@ def test_what_it_prints_with_a_job_is_section_8_s_five_examples():
     the header alone with a period; the failed construction's focus for an
     agent whose context lacks the fields, the statement over the block —
     the document's blocks verbatim."""
-    [_, _, asking, failed, refuted, bad, unread] = fenced_blocks(TH, "8.")
+    [_, _, _, asking, failed, refuted, bad, unread] = fenced_blocks(TH, "8.")
     f, x = forest(lemma("rev_length"))
     (p,) = x.sub_nodes
     me = stand_ins.agent(f.conversation)

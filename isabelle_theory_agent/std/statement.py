@@ -296,16 +296,18 @@ class Statement:
                 self.conclusion.ascii,
                 [a.wire() for a in self.abbrevs])
 
-    def lines(self) -> list[str]:
+    def lines(self, names: Sequence[IsaTerm | None] | None = None) -> list[str]:
         """The statement as the agent reads it (THEOREM.md §8): the
         conclusion alone, as written; `if` and the premises, one a line,
-        aligned, each after its written name, a premise of the second form
-        its proposition, then `⟦structure⟧` where it sets `use_syntax`; one
+        aligned, each after its name in `names`, the written ones by default,
+        a premise of the second form its proposition, then `⟦structure⟧`
+        where it sets `use_syntax`; one
         `for` line, the variables joined by `and`; one `abbrevs` line as
         `abbrevs_text` writes it; every premise, name, type and term but an
         abbreviation's name through `print_name`; no `if` without premises,
         no `for` without variables, no `abbrevs` without abbreviations."""
-        premises = [premise_text(p.name, p, print_name, "⟦structure⟧") for p in self.premises]
+        names = [p.name for p in self.premises] if names is None else names
+        premises = [premise_text(n, p, print_name, "⟦structure⟧") for n, p in zip(names, self.premises)]
         return [*if_for_lines(self.conclusion.unicode, premises, self.for_any, print_name),
                 *(["abbrevs " + abbrevs_text(self.abbrevs, print_name)] if self.abbrevs else [])]
 
@@ -488,7 +490,7 @@ def premise_names(premises: Sequence[Any_Premise], base: str | None = None) -> t
             index += 1
             name = f"{stem}{index}"
         taken.add(name)
-        names.append(IsaTerm.from_agent(name))
+        names.append(IsaTerm.from_isabelle(name))
     return tuple(names)
 
 

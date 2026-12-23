@@ -110,7 +110,10 @@ structure is one identifier, `comm_group_G`, else the predicate's last
 part alone; the name is the first of the base, the base with `1`, with
 `2`, … that no other premise of the statement holds, a written name or
 one made before it (`Statement.premise_names`): beside the agent's own
-`{"name": "group_G", …}` it is `group_G1`. Among the implicit structures
+`{"name": "group_G", …}` it is `group_G1`. With `use_syntax` false a
+premise of the second form is, to Isabelle, the ordinary premise of its
+name and its proposition; only the check of `concept` (§6) is the second
+form's own. Among the implicit structures
 of one statement the one written first wins where types do not tell.
 A premise whose `term` is `C (K :: T) ⟦structure⟧`, in either spelling
 of the mark, `C` the predicate `T` names and the parentheses holding one
@@ -579,7 +582,8 @@ brackets. What `concept_rule` became is not printed.
 
 The statement is written from the stored text, without a round trip to
 Isabelle: the conclusion alone on the first line, as written; `if` and
-the premises, one a line, aligned, each after its written name and a
+the premises, one a line, aligned, each after the name the lemma writes
+it with (§2, `Statement.premise_names`), a generated one included, and a
 colon, a premise of the second form as its proposition, then
 `⟦structure⟧` where it sets `use_syntax`; one `for` line, the variables
 joined by `and`, each with `:: <type>` where it has one; one `abbrevs`
@@ -587,9 +591,14 @@ line, written as the file writes the clause (§5). Every premise, name,
 type and term but an abbreviation's name is written through `print_name`
 (SESSION_AND_THEORY §2).
 No `if` without premises, no `for` without variables, no `abbrevs`
-without abbreviations. `english` follows; no line carries a key. An amend is written from what `recall`
-shows, and from a premise of the second form its fields are read back,
-`use_syntax` from the mark.
+without abbreviations. `english` follows; no line carries a key.
+
+An amend is written from what `recall` shows. A premise with the mark is
+of the second form with `use_syntax` true, and its fields are read back
+from the line. One without the mark reads back as the ordinary premise of
+that name and term, or as the second form with `use_syntax` false: the
+lemma writes both alike and the goal structure (§4) is the same, so the
+stored proof stands.
 
 ```
 length (rev xs) = length xs
@@ -600,9 +609,18 @@ The length of a reversed list
 
 ```
 x * y = y * x
-if "comm_group (G :: 'a comm_group)" ⟦structure⟧
+if comm_group_G: "comm_group (G :: 'a comm_group)" ⟦structure⟧
    hx: "x ∈ carrier"
    "y ∈ carrier"
+for G and x and y
+Multiplication in a commutative group commutes
+```
+
+```
+x *⇘G⇙ y = y *⇘G⇙ x
+if comm_group_G: "comm_group (G :: 'a comm_group)"
+   hx: "x ∈ carrier⇘G⇙"
+   "y ∈ carrier⇘G⇙"
 for G and x and y
 Multiplication in a commutative group commutes
 ```

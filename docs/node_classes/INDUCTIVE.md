@@ -733,8 +733,9 @@ A focus leaves out the rules, so its `shows_every_field` is false: only
 The constants are one line, as COMMON.md §4 writes them with their
 subscript syntaxes. Each rule is its name, `: ` and its statement as
 `Statement.lines` writes a lemma's (THEOREM.md §8): the conclusion on the
-rule's line; under it `if` and the premises, one a line, a premise of the
-second form its proposition, then the mark where it sets `use_syntax`; then
+rule's line; under it `if` and the premises, one a line and with no
+name, a premise of the second form its proposition, then the mark where
+it sets `use_syntax`; then
 one `for` line, the rule's whole `for_any` joined by `and`; then one
 `abbrevs` line where the rule has abbreviations, as THEOREM.md §8 writes
 it; every premise, type and term but an abbreviation's name through
@@ -746,8 +747,11 @@ and the rules stand one level deeper than `english`, a rule's `if`,
 rule; all in the `unicode` spelling, assembled from the stored text
 without a round trip to Isabelle. An amend is written from what `recall`
 shows, and from a premise of the second form its fields are read back,
-`use_syntax` from the mark. The lemmas `monos` records are never
-printed, in any mode.
+`use_syntax` from the mark. A premise printed without the mark reads
+back as the ordinary premise of that term, which the rule sends and
+writes as it does the second form with `use_syntax` false, so the goal
+structure is the same. The lemmas `monos` records are never printed, in
+any mode.
 
 ```
 - inductive_star (valid definition)

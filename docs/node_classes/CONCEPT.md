@@ -656,9 +656,13 @@ one level deeper again —; a field holding nothing has no line. An amend replac
 printed holds every field an amend must resend: `defining_type` where it
 has no line can only be `true`, the field check refusing `false` (§4).
 Its `shows_every_field` is therefore true. Every piece is assembled from
-the stored text as `print_name` writes it against no keyword. An axiom's premises are printed as written, their
-names with them, a premise of the second form on `𝒮` too, which the file
-leaves out or writes unmarked (§5). A `concept_rule` on an axiom is
+the stored text as `print_name` writes it against no keyword. An axiom's
+premises are printed as written, their written names with them and no
+generated one, a premise of the second form on `𝒮` too, which the file
+leaves out or writes unmarked (§5). A premise printed without the mark
+reads back as the ordinary premise of that term or as the second form
+with `use_syntax` false, which the file writes alike but on `𝒮`. A
+`concept_rule` on an axiom is
 printed though it is ignored, so that an amend written from what is
 shown keeps it. Neither recorded field is printed.
 
