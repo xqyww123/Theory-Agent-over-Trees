@@ -47,7 +47,7 @@ fun notice lthy place =
     (*the header without markup, its indents as spaces: in the PIDE print mode the process runs in,
       Pretty.string_of leaves the indents to the markup*)
     (Pretty.pure_string_of header,
-     map (TAT_Theorem.term_text ctxt o #2) (Concept_Type_Notation.block_structures lthy),
+     map (TAT_Theorem.term_text ctxt o #2) (Concept_Notation.block_structures lthy),
      TAT_Concept_Syntax.lines lthy {names = false})
   end
 

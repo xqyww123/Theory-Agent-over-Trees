@@ -242,7 +242,7 @@ notice's three parts; the status is `Ready` with the notice.
   without markup (`Pretty.pure_string_of`);
 - `activating the following structures in order:`, or `activating the
   following structure:` over one, and the block's structures, one per
-  line (`Concept_Type_Notation.block_structures`): an instance's
+  line (`Concept_Notation.block_structures`): an instance's
   structure term first, then, for an instance in a concept, `𝒮`;
 - the lines of concept syntax, as the tool `concept_syntax` lists them
   with `show_short_names` false (CONCEPT_SYNTAX.md §3), from the
