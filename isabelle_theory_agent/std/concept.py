@@ -451,10 +451,9 @@ class Concept(Concept_Block):
     def check_fields(self):
         """§4's field check in its order."""
         check_type_parameters(self.type_parameters, ".name")
-        check_type_parameters_used(self.type_parameters, [
-            *([self.parent_concept] if self.parent_concept is not None else []),
-            *(c.type if isinstance(c, Variable_With_Syntax) else c.concept for c in self.components
-              if not (isinstance(c, Variable_With_Syntax) and c.type is None))])
+        types = [self.parent_concept,
+                 *(c.type if isinstance(c, Variable_With_Syntax) else c.concept for c in self.components)]
+        check_type_parameters_used(self.type_parameters, [t for t in types if t is not None])
         for n, c in enumerate(self.components):
             check_identifier(c.name, f"components[{n}].name", [x.name for x in self.components[:n]], in_term=True)
         for n, c in enumerate(self.components):

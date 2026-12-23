@@ -123,10 +123,13 @@ class Premise_RawAST(TypedDict):
     term: str
 
 
-class Structure_Premise_RawAST(TypedDict):
-    name: NotRequired[str]
+class Structure_RawAST(TypedDict):
     structure: str
     concept: str
+
+
+class Structure_Premise_RawAST(Structure_RawAST):
+    name: NotRequired[str]
     use_syntax: bool
 
 
@@ -199,7 +202,7 @@ class Structure_Premise:
     use_syntax: bool = True
 
     @classmethod
-    def of_image(cls, raw: Structure_Premise_RawAST) -> Structure_Premise:
+    def of_image(cls, raw: Structure_RawAST) -> Structure_Premise:
         """A statement's premise or an additional structure of `concept_syntax`;
         without `use_syntax` — a premise stored before the field, every one of
         which was marked, or an additional structure — marked."""
@@ -476,15 +479,15 @@ def premise_names(premises: Sequence[Any_Premise], base: str | None = None) -> t
     taken = {p.name.ascii for p in premises if p.name is not None}
     names: list[IsaTerm | None] = []
     for p in premises:
-        if p.name is not None or (isinstance(p, Premise) and base is None):
-            names.append(p.name)
-            continue
         if isinstance(p, Premise):
             stem = base
         else:
             stem = IsaTerm.from_agent(p.predicate().rsplit(".", 1)[-1]).ascii
             if is_identifier(p.structure.ascii):
                 stem += "_" + p.structure.ascii
+        if p.name is not None or stem is None:
+            names.append(p.name)
+            continue
         name, index = stem, 0
         while name in taken:
             index += 1
