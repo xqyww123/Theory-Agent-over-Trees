@@ -260,8 +260,9 @@ told the node was amended (CONSTRUCT_INTERACTION §3.2). Every agent's
 record of having seen the node's fields is dropped with it, the
 caller's set again (PRINT.md §4). An agent must have the node's current
 fields in its context to amend it: an `amend` whose caller has not
-seen them — since its context was last replaced, or since another
-agent's amend of the node — is refused before anything is built,
+seen them — since its context was last replaced, since another
+agent's amend of the node, or since an evaluation corrected its fields
+(ARCHITECTURE §6.1) — is refused before anything is built,
 `FieldsNotSeen`, and the agent calls `recall` first. Which of the
 node's recorded fields survive is its class's judgement, made in `gen`
 through `config.replaces()` (MODULE_STRUCTURE §4.1). The construction

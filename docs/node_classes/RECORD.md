@@ -3,7 +3,8 @@
 Status: proposed 2026-10-13; committed b34cf79; revised and its Python
 half implemented, 689a2c2; revised 2026-10-19 after an adversarial
 review and the owner's rulings (ai-artifacts/RECORD_HANDOFF.md names
-the review's run); the ML half waiting for the localized record port.
+the review's run); revised 2026-12-23 on the owner's rulings on a bare
+`parent`; the ML half waiting for the localized record port.
 
 A `Record` defines a record type — a type whose values are tuples of
 named fields — by its name, its type parameters, its fields and, when
@@ -28,7 +29,7 @@ One kind, `record`, which heads the id component: `record_point`.
 | `english` | what is defined, `str` | authored |
 | `type_parameters` | `list[TypeParameter]` (COMMON.md §4), empty when there are none | authored |
 | `type_name` | `str`, the node's name, in the id grammar without hyphens — a letter, then letters, digits, underscores and primes, not ending in an underscore (MCP_SPECIFICATION §2); one outside it is refused with the grammar's own sentence, as a `Datatype`'s is | authored |
-| `parent` | `IsaTerm`, the record this one extends, an Isabelle type; optional (§2) | authored |
+| `parent` | `IsaTerm`, the record this one extends, an Isabelle type; optional (§2); an evaluation corrects one held bare to the applied form it ran (§6) | authored |
 | `fields` | the fields added, at least one (§2), each its `name` and its `type`, `IsaTerm`s | authored |
 
 `parent` left out is stored as a None-valued row, so that every row of
@@ -63,11 +64,13 @@ when it extends one, its parent record, an Isabelle type:
 ```
 
 A record extending it names it as `parent` — `"parent": "'a point"` —,
-its `fields` the ones added. A bare type constructor name as `parent`
-— `point` — is read as the parent applied to the record's type
-parameters in their order, `('a, 'b) point`, `point` itself when there
-are none: the node keeps the text as authored, and printing, emission
-and evaluation use the applied form; the schema says nothing of it.
+its `fields` the ones added. A bare name as `parent` — a type
+constructor's name without arguments, `point` or `l.point` — is read by
+what the parent record takes: as written when it takes no type
+parameters; applied to the record's type parameters in their order,
+`('a, 'b) point`, when it takes as many; refused otherwise. The
+evaluation finds which, and one that goes through with the applied form
+corrects `parent` to it (§6); the schema says nothing of it.
 `kind`, `english`, `type_name` and
 `fields` are required, and in a field `name` and `type`;
 `type_parameters` is optional and empty when left out, `parent` and a
@@ -169,8 +172,8 @@ each `name` a type variable, no two the same; every field's `name` an
 Isabelle identifier (COMMON.md §5) not ending with an underscore
 (COMMON.md §5's clause on internal names), and no two fields the same
 name (`InvalidField`); then each type parameter used, in a field's
-`type` or in `parent` in its applied form (§2), the plugin's shared
-check (COMMON.md §4). A sibling already bearing the node's id component
+`type` or in `parent`, the plugin's shared check (COMMON.md §4) — while
+`parent` is bare, the evaluation's to judge (§6). A sibling already bearing the node's id component
 is the framework's `DuplicateName` (MCP_SPECIFICATION §2); any other
 clash of the name in the theory is Isabelle's at evaluation. Whether the
 types parse, whether `parent` is a record type, whether every type
@@ -221,9 +224,9 @@ record 'a cpoint = "'a point" +
   =`, otherwise parenthesised and comma-separated, a sort after `::` as
   `print_name` writes it (below): `record ('a :: linorder, 'b) entry
   =`.
-- `parent`, when given, in its applied form (§2) after `=` as
-  `print_name` writes it (below), then `+`: `record 'a cpoint = "'a
-  point" +`.
+- `parent`, when given, as the node holds it — the text the definition
+  ran, a bare one corrected (§6) — after `=` as `print_name` writes it
+  (below), then `+`: `record 'a cpoint = "'a point" +`.
 - Each field on its own line indented two spaces, its type after `::`
   as `print_name` writes it: `xcoord :: "'a"`, `colour :: colour`.
 - Every piece of Isabelle text — the type's name, a field's name, a
@@ -240,48 +243,65 @@ The evaluator runs the definition and never the `text` command. It goes
 through the ML interfaces. `Record._eval_opr` sends the class's
 callback `TAT.Record.evaluate` the input slot, the resulting slot, and
 the definition as structure — the type parameters with their sorts,
-the type's name, `parent` in its applied form with whether it was
-authored bare (§2), and the fields with their types — each `IsaTerm` as
-its `ascii`. The ML side runs, under `TAT_Common_Nodes.operation`
-(MODULE_STRUCTURE §2.5), one transition on the input slot's state — the
-shape of `begin_theory`, through `apply_transition` (MODULE_STRUCTURE
-§2.4):
+the type's name, `parent` as the node holds it and, when it is bare
+(§2), its applied form with COMMON.md §4's sentence for the first type
+parameter no field's type uses, if any, and the fields with their
+types — each piece of Isabelle text in its `ascii`. The ML side runs,
+under `TAT_Common_Nodes.operation'` (MODULE_STRUCTURE §2.5), one
+transition on the input slot's state — the shape of `begin_theory`,
+through `apply_transition` (MODULE_STRUCTURE §2.4):
 
 ```
 Toplevel.local_theory NONE NONE
-  (Record.add_record_cmd {overloaded = false} (parameters, name) parent fields)
+  (Local_Theory.global_form
+    (Record.add_record_cmd {overloaded = false} (parameters, name) parent fields))
 ```
 
 `Record.add_record_cmd` is the function the command's parser hands its
 result to in the localized record port (contrib/localized_record), the
-Isabelle TAT runs on, where `record` is a local theory command;
+Isabelle TAT runs on, where `record` is a local theory command, and
+`Local_Theory.global_form` the wrapper the command puts around it;
 `parameters` the type parameters as that parser hands them,
 each `(name, sort option)`; `name` the type's name as a binding;
-`parent` the parent type's text or `NONE`; `fields` each field as
-`(binding, type, NoSyn)`; the option off, as in the file (§2).
+`parent` the parent type's text the command reads, or `NONE`; `fields`
+each field as `(binding, type, NoSyn)`; the option off, as in the file
+(§2).
 
-A `parent` authored bare took the record's type parameters as its
-arguments (§2), which fits the parent record only when it takes as
-many. Before the command runs, the ML side parses the applied type in
-the local theory (`Syntax.parse_typ`, arities unchecked), reads the
-record under its head (`Record.get_info`) and, when the number of its
-parameters differs from the record's, refuses the run with one
-message, the definition's failure — the parent's name in it as the
-context prints it:
+A `parent` held bare is read before the command runs, by the plugin's
+shared reading (`TAT_Parent.reading`, COMMON.md §4). The ML side
+parses the name in the local theory (`Syntax.parse_typ`, arities
+unchecked) and reads the record under its head (`Record.get_info`):
+- when that record takes no type parameters, or the name reads as no
+  record, the command takes the name as written — refused first with
+  the sentence the definition carries, if any, as the field check
+  refuses a parameter left unused (§4);
+- when it takes as many as the record declares, the command takes the
+  applied form;
+- otherwise the run is refused with one message, the definition's
+  failure — the parent's name in it as the context prints it:
 
 ```
 The parent record `point` takes 1 type argument; `cpoint` declares 2: you must specify `parent` with its type arguments.
 ```
 
 A `parent` that names no record is Isabelle's to refuse (`Unknown
-parent record`), as is a `parent` authored with its arguments.
+parent record`), as is a `parent` held with its arguments.
 
 The result is written into the resulting slot: at theory level the
 same steps as a hand-written definition, and inside a `Context` or a
 concept's block the definition is made in that context. An error is the
 definition's: no state is written, the callback answers the messages,
 and `_eval_opr` returns `CannotEvaluate` with them — the node is an
-obstacle. Otherwise `_eval_opr` returns `Ready` with no messages.
+obstacle. Otherwise the callback answers whether the command took the
+applied form, and `_eval_opr` returns `Ready` with no messages. When it
+took the applied form, `_eval_opr` first corrects `parent` to it and
+removes every key of the node from every agent's seen set
+(`Conversation.forget_node`; ARCHITECTURE §6.1, PRINT.md §4): the node
+is stored with the corrected text, and its fields are shown again to
+every agent — in the result of the call that evaluated it, where the
+node is a focus, and by every `recall`. A failure corrects nothing. A
+corrected `parent` is held with its arguments, and later evaluations
+take it as written.
 
 ## 7. The mark
 
@@ -309,7 +329,8 @@ Wherever it writes, the node's line and what it writes hold every
 authored field: its `shows_every_field` is true.
 
 The definition is one line: the type with its parameters as emitted
-(§5), `=`, `parent` and `+` when given, the fields as emitted, joined
+(§5), `=`, `parent` as the node holds it — as authored, or as an
+evaluation corrected it (§6) — and `+` when given, the fields as emitted, joined
 by one space — assembled from the stored text in the `unicode`
 spelling, every piece as the module-level `print_name` writes it
 (SESSION_AND_THEORY §2), every name bare, without a round trip to

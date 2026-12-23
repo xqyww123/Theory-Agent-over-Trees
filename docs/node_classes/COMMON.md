@@ -57,8 +57,8 @@ sentences follow (§5), and `Lifting_Block`, the base of the blocks
 inside which a Lifting setup is open, with `Lifting_Closing` on it, the
 block whose ending closes the setup, its hook and its sentences (§6). Its Python half is
 `isabelle_theory_agent/std/common.py`, its ML halves
-`Isabelle_Std/ML/TAT_Proof_Obligation.ML` (§3), `TAT_Mixfix.ML` and
-`TAT_Subscript_Syntax.ML` (§4), and `TAT_Lifting_Closing.ML` (§6). What
+`Isabelle_Std/ML/TAT_Proof_Obligation.ML` (§3), `TAT_Mixfix.ML`,
+`TAT_Subscript_Syntax.ML` and `TAT_Parent.ML` (§4), and `TAT_Lifting_Closing.ML` (§6). What
 a class makes of it is that class's own document's.
 
 ## 1. Where a class stands
@@ -850,11 +850,17 @@ given. And `type_head_text(parameters, name, syntax, write)`, a type's
 head as the commands write it: `type_parameters_text` over the
 parameters, the name through `write`, and `mixfix_text`'s
 annotation in parentheses when a syntax is given — `'a fset`, `('a, 'b)
-t (infixr "+" 10)`. And the check that every declared type parameter is
+t (infixr "+" 10)`. And, for a `parent` written bare (RECORD.md §2),
+`is_bare_parent(parent)`, a name without arguments, `point` or
+`l.point`, and `applied_parent(parent, parameters)`, that name applied
+to the parameters in their order, `('a, 'b) point`; their ML half,
+`TAT_Parent.reading` (`Isabelle_Std/ML/TAT_Parent.ML`), reads such a
+parent at evaluation (RECORD.md §6). And the check that every declared type parameter is
 used, for every class that declares type parameters (`Datatype`,
 `Record`, `Typedef`, `QuotientType`): a lexical scan of the class's
 Isabelle text in `ascii` — a datatype's constructor argument types, a
-record's field types and its `parent`, a typedef's set, a quotient type's
+record's field types and its `parent` (the whole check, while `parent`
+is bare, the evaluation's: RECORD.md §6), a typedef's set, a quotient type's
 `representation_type` — for type-variable tokens, the first parameter
 not found refused on its path with the one `InvalidField` sentence,
 pinned here:

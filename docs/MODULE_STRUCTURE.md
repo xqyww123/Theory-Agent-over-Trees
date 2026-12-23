@@ -18,7 +18,7 @@ lib/tat.jar                   the launcher compiled by `isabelle scala_build`; c
 etc/build.props               what `isabelle scala_build` builds into lib/tat.jar against Isabelle_RPC's jar, and the classes that register the tools and the Scala functions
 ROOT                          declares the Isabelle session `Theory_Agent_over_Trees`, by which the launcher loads TAT's theory (§5), and `directories "test"`; its heap is a compile check nothing runs on
 etc/settings                  the Isabelle component: TAT_HOME="$COMPONENT", lib/tat.jar on the classpath
-Isabelle_Std/                 the plugin of Isabelle's standard commands (§4.5): TAT_Isabelle_Std.thy and ML/ with the plugin's shared ML — TAT_Proof_Obligation.ML, TAT_Mixfix.ML, TAT_Lifting_Closing.ML, TAT_Subscript_Syntax.ML — and one file per node class whose evaluation runs a command, LiftDefinition's with TAT_Lift_Definition_Command.ML beside it, the `lift_definition` command with its refusals rendered, the search for the Lifting setups a refused definition needs and the verdict on `(code_dt)`; TAT_Concept_Rules.ML, TAT_Concept_Syntax.ML and TAT_Write_Experience.ML, the callbacks of the plugin's tools `concept_rules` (CONCEPT_RULES.md §5), `concept_syntax` (CONCEPT_SYNTAX.md §5) and `write_experience` (WRITE_EXPERIENCE.md §6); TAT_Std/TAT_Std.thy, the theory every forest theory imports (PLUGIN_SYSTEM §1); TAT's own ROOT declares its sessions `TAT_Std in "Isabelle_Std/TAT_Std"` and `TAT_Isabelle_Std in Isabelle_Std`
+Isabelle_Std/                 the plugin of Isabelle's standard commands (§4.5): TAT_Isabelle_Std.thy and ML/ with the plugin's shared ML — TAT_Proof_Obligation.ML, TAT_Mixfix.ML, TAT_Lifting_Closing.ML, TAT_Subscript_Syntax.ML, TAT_Parent.ML — and one file per node class whose evaluation runs a command, LiftDefinition's with TAT_Lift_Definition_Command.ML beside it, the `lift_definition` command with its refusals rendered, the search for the Lifting setups a refused definition needs and the verdict on `(code_dt)`; TAT_Concept_Rules.ML, TAT_Concept_Syntax.ML and TAT_Write_Experience.ML, the callbacks of the plugin's tools `concept_rules` (CONCEPT_RULES.md §5), `concept_syntax` (CONCEPT_SYNTAX.md §5) and `write_experience` (WRITE_EXPERIENCE.md §6); TAT_Std/TAT_Std.thy, the theory every forest theory imports (PLUGIN_SYSTEM §1); TAT's own ROOT declares its sessions `TAT_Std in "Isabelle_Std/TAT_Std"` and `TAT_Isabelle_Std in Isabelle_Std`
 isabelle_theory_agent/        the Python package (§4); the pip and conda packages carry the same name
 isabelle_theory_agent/tools/  the tools' hand-written JSON schemas (TOOL_SCHEMAS.md)
 test/                         test_*.py for the Python side, Test_*.thy for the ML side,
@@ -628,7 +628,7 @@ status message shows (PRINT.md §4);
 `Conversation.forget(key)` removes a key from every agent's set, which is
 how the status setter discards an operation's message key when a run
 left messages to show again, and `Conversation.forget_node(identity)`
-every key of a node, which is an amend's (PRINT.md §4); a compaction clears the compacted agent's set alone (CONSTRUCT_INTERACTION
+every key of a node, which is an amend's and a correcting evaluation's (PRINT.md §4); a compaction clears the compacted agent's set alone (CONSTRUCT_INTERACTION
 §6). `Conversation.remember(agent, key)` adds a key to one agent's set
 outside a rendering — the edit's commit, the background line — and
 `Conversation.seen_added(keys)` records keys just added, `remember`'s
@@ -1546,7 +1546,7 @@ theory `TAT_Isabelle_Std` imports
 `Theory_Agent_over_Trees.Theory_Agent_over_Trees` and `TAT_Std.TAT_Std`
 and loads from `Isabelle_Std/ML/` the plugin's shared ML —
 `TAT_Proof_Obligation.ML`, `TAT_Mixfix.ML`, `TAT_Lifting_Closing.ML`,
-`TAT_Subscript_Syntax.ML` —
+`TAT_Subscript_Syntax.ML`, `TAT_Parent.ML` —
 then one ML file per node class whose evaluation runs a command,
 `TAT_Lift_Definition.ML` after `TAT_Lift_Definition_Command.ML`, which
 runs the `lift_definition` command with its refusals rendered

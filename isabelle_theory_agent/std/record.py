@@ -10,15 +10,16 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal, NotRequired, TypedDict
 
-from Isabelle_RPC_Host.unicode import IsaTerm, is_identifier
+from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
 
 from .. import isabelle_driver
+from ..exceptions import InvalidField
 from ..model import NON_EMPTY, Leaf, Theory, emit_lines, print_name, status_of_errors
 from ..plugin import TAT_node
 from .common import (
-    TYPE_PARAMETER_DEFS, Type_Definition, Type_Parameter, TypeParameter_RawAST, check_identifier,
-    check_type_parameters, check_type_parameters_used, normalised, require_id_name, text_line, type_head_text,
-    type_parameters_of, type_parameters_wire)
+    TYPE_PARAMETER_DEFS, Type_Definition, Type_Parameter, TypeParameter_RawAST, applied_parent, check_identifier,
+    check_type_parameters, check_type_parameters_used, is_bare_parent, normalised, require_id_name, text_line,
+    type_head_text, type_parameters_of, type_parameters_wire)
 
 KINDS = ("record",)
 
@@ -100,16 +101,15 @@ class Record(Leaf, Type_Definition):
     def check_fields(self):
         """§4's field check in its order: the type parameters by the shared
         check; each field's name, no two the same; then every type
-        parameter used, in a field's type or `parent`."""
+        parameter used, in a field's type or `parent` — the evaluation's
+        to judge while `parent` is bare (§6)."""
         check_type_parameters(self.type_parameters, ".name")
         for i, f in enumerate(self.fields):
             check_identifier(f.name, f"fields[{i}].name", [x.name for x in self.fields[:i]], in_term=True)
-        parent = self.parent_type()
-        check_type_parameters_used(self.type_parameters, [f.type for f in self.fields] + ([parent] if parent is not None else []))
-
-    def parent_type(self) -> IsaTerm | None:
-        """`parent` in its applied form (§2); None when there is none."""
-        return _applied(self.parent_record, self.type_parameters) if self.parent_record is not None else None
+        parent = self.parent_record
+        if parent is None or not is_bare_parent(parent):
+            check_type_parameters_used(self.type_parameters,
+                                       [f.type for f in self.fields] + ([parent] if parent is not None else []))
 
     # --- the store (§1): the authored fields in the `unicode` spelling, the construct's shape, `parent` a
     # None-valued row when there is none; every row read with `rows.get`, so that a missing one is refused at start
@@ -132,38 +132,54 @@ class Record(Leaf, Type_Definition):
     # --- evaluation (§6)
 
     def message(self) -> Any:
-        """The definition as `TAT.Record.evaluate` unpacks it: the type
-        parameters with their sorts, the type's name, `parent` in its
-        applied form with whether it was authored bare (§2, §6), and the
-        fields with their types — each `IsaTerm` as its `ascii`."""
+        """The definition as `TAT.Record.evaluate` unpacks it (§6): the type
+        parameters with their sorts, the type's name, `parent` as the node
+        holds it and, when it is bare, its applied form with the sentence
+        refusing a type parameter the fields leave unused, if any, and the
+        fields with their types — each piece of Isabelle text in its
+        `ascii`."""
         parent = self.parent_record
         return (type_parameters_wire(self.type_parameters),
                 self.name,
-                (_applied(parent, self.type_parameters).ascii, is_identifier(parent.ascii)) if parent is not None
-                else None,
+                None if parent is None
+                else (parent.ascii, (applied_parent(parent, self.type_parameters).ascii, self._unused_by_fields())
+                                    if is_bare_parent(parent) else None),
                 [(f.name.ascii, f.type.ascii) for f in self.fields])
+
+    def _unused_by_fields(self) -> str | None:
+        """COMMON.md §4's sentence for the first type parameter no field's
+        type uses, in `ascii`; None when every one is used."""
+        try:
+            check_type_parameters_used(self.type_parameters, [f.type for f in self.fields])
+        except InvalidField as e:
+            return ascii_of_unicode(str(e))
+        return None
 
     async def _eval_opr(self):
         """One transition, the command on the input slot's state into the
-        resulting slot (§6): the messages make the node an obstacle, none
-        is `Ready`."""
-        messages = await isabelle_driver.call(
+        resulting slot (§6): the messages make the node an obstacle; none
+        is `Ready`, and a bare `parent` the command took applied is
+        corrected to that form, every agent shown the node anew
+        (ARCHITECTURE §6.1)."""
+        messages, applied = await isabelle_driver.call(
             self.forest().conversation, "TAT.Record.evaluate",
             (self.state.to_msgpack(), self.resulting_state().to_msgpack(), self.message()))
+        if not messages and applied:
+            self.parent_record = applied_parent(self.parent_record, self.type_parameters)
+            self.forest().conversation.forget_node(self.identity)
         return status_of_errors(messages)
 
     # --- what it prints (§8) and emission (§5)
 
     def _definition(self, write: Callable[[str | IsaTerm], str]) -> tuple[str, list[str]]:
-        """The head — the type's head by `type_head_text`, `=`, `parent` in
-        its applied form and `+` when given — and the fields' texts, every
+        """The head — the type's head by `type_head_text`, `=`, `parent` as
+        the node holds it and `+` when given — and the fields' texts, every
         piece through `write`: the theory's `print_name` for the file, the
         module-level one for the agent, where every name, an identifier,
         comes out bare."""
         head = type_head_text(self.type_parameters, self.name, None, write) + " ="
-        parent_type = self.parent_type()
-        if parent_type is not None:
-            head += f" {write(parent_type)} +"
+        if self.parent_record is not None:
+            head += f" {write(self.parent_record)} +"
         return head, [f"{write(f.name)} :: {write(f.type)}" for f in self.fields]
 
     shows_every_field = True                # §8: at a quickview's focus too
@@ -180,14 +196,3 @@ class Record(Leaf, Type_Definition):
         head, fields = self._definition(self.enclosing(Theory).print_name)
         emit_lines(indent, out, "\n".join([f"{self.kind} {head}", *(f"  {f}" for f in fields)]))
         return indent
-
-
-def _applied(parent: IsaTerm, parameters: tuple[Type_Parameter, ...]) -> IsaTerm:
-    """`parent` in its applied form (§2): as authored, unless authored bare
-    — an identifier —, then applied to the type parameters in their order,
-    `('a, 'b) point`, `point` itself when there are none."""
-    if not is_identifier(parent.ascii):
-        return parent
-    names = [p.name.unicode for p in parameters]
-    arguments = "" if not names else names[0] + " " if len(names) == 1 else "(" + ", ".join(names) + ") "
-    return IsaTerm.from_agent(arguments + parent.unicode)

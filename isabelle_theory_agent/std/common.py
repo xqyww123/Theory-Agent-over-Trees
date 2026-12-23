@@ -320,6 +320,20 @@ def check_type_parameters_used(parameters: Sequence[Type_Parameter], texts: Iter
             raise InvalidField(f"type_parameters[{i}]", f"declares `{p.name.unicode}`, but it is not used")
 
 
+def is_bare_parent(parent: IsaTerm) -> bool:
+    """§4: a `parent` written bare, a name without arguments, `point` or
+    `l.point` (RECORD.md §2)."""
+    return all(map(is_identifier, parent.ascii.split(".")))
+
+
+def applied_parent(parent: IsaTerm, parameters: Sequence[Type_Parameter]) -> IsaTerm:
+    """§4: a bare `parent` applied to the declared type parameters in
+    their order, `('a, 'b) point`, `point` itself when there are none."""
+    names = [p.name.unicode for p in parameters]
+    arguments = "" if not names else names[0] + " " if len(names) == 1 else "(" + ", ".join(names) + ") "
+    return IsaTerm.from_agent(arguments + parent.unicode)
+
+
 def _type_variables(ascii: str) -> set[str]:
     """The type-variable tokens of a piece of Isabelle text in `ascii`: each
     maximal run of identifier symbols — a letter or letter symbol, a

@@ -714,11 +714,22 @@ hangs on the Python node (§3.6).
 ### 6.1 Two kinds of field
 
 A node's fields are either **authored** — supplied by the agent, part of the
-node's identity, untouched by evaluation — or **recorded** — produced by
+node's identity — or **recorded** — produced by
 evaluation. `Define`'s equations are authored; the `form` chosen for them is
 recorded. A recorded field is only as current as the evaluation that produced it,
 and `can_emit`, reading the stored statuses (§4), is what keeps a stale one
 out of a file.
+
+An evaluation leaves the authored fields as they are, save where a class's
+document says that one that goes through corrects a field: it replaces the
+field's text by the text it ran in its place, as `Record`'s `parent`
+written `point` becomes `'a point` (node_classes/RECORD.md). The corrected
+text is the authored field from then on, stored with the status that
+evaluation wrote and treated everywhere as what the agent wrote. A
+correction is no edit (§1) and invalidates nothing, for the state the
+evaluation wrote is the corrected text's. The hook that corrects calls
+`Conversation.forget_node`, so that every agent is shown the node's fields
+again (PRINT.md §4).
 
 ### 6.2 The wire
 
@@ -734,7 +745,8 @@ what it returns are between it and its own Python half. On the Python
 side the class's evaluation hook (MODULE_STRUCTURE §4.1) runs that callback
 itself, records on the node whatever
 it wants recorded — which commands it ran and how each of them fared included
-— and answers the framework with the operation's status: a `Ready`,
+—, corrects an authored field where its class's document says so (§6.1),
+and answers the framework with the operation's status: a `Ready`,
 carrying the run's messages, or a `CannotEvaluate`, carrying the reason it
 failed (§3.2). On a `CannotEvaluate`, the framework copies the operation's
 input state into its resulting state, so that `ignore_error` has something

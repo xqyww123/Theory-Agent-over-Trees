@@ -5,6 +5,7 @@ begin
 ML_file "ML/TAT_Proof_Obligation.ML"
 ML_file "ML/TAT_Mixfix.ML"
 ML_file "ML/TAT_Subscript_Syntax.ML"
+ML_file "ML/TAT_Parent.ML"
 ML_file "ML/TAT_Lifting_Closing.ML"
 ML_file "ML/TAT_Theorem.ML"
 ML_file "ML/TAT_Concept_Rules.ML"

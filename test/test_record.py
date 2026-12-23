@@ -85,21 +85,24 @@ def test_gen_keeps_the_definition_normalised_as_isaterms_and_names_the_node():
     assert f.id_of(p) == "record_point"
     (q,) = insert(f, x, 1, [CPOINT | {"parent": " 'a\tpoint "}])
     assert q.name == "cpoint" and q.parent_record == IsaTerm.from_agent("'a point") and f.id_of(q) == "record_cpoint"
-    assert q.parent_type() == q.parent_record                  # authored with its arguments: as authored
     (r,) = insert(f, x, 2, [definition("pt", type_parameters=None, fields=({"name": "px", "type": "nat"},))])
-    assert r.type_parameters == () and r.parent_record is None and r.parent_type() is None   # `type_parameters` left out: none (§2)
+    assert r.type_parameters == () and r.parent_record is None             # `type_parameters` left out: none (§2)
     for empty in ("", " \n "):                                     # an empty `parent` is no parent (§2)
         (w,) = insert(f, x, 3, [definition("e", parent=empty)])
-        assert w.parent_record is None and w.parent_type() is None and w.message()[2] is None
+        assert w.parent_record is None and w.message()[2] is None
         run(locked(f, edit.delete(w)))
-    # a bare parent takes the record's type parameters in their order (§2): kept as authored, applied in use
+    # a bare parent is kept as authored (§2); its applied form takes the record's type parameters in their order
     (s,) = insert(f, x, 3, [definition("cp", type_parameters=({"name": "'a"}, {"name": "'b"}), parent=" point ",
                                        fields=({"name": "z", "type": "nat"},))])
-    assert s.parent_record == IsaTerm.from_agent("point") and s.parent_type() == IsaTerm.from_agent("('a, 'b) point")
+    assert s.parent_record == IsaTerm.from_agent("point")
+    assert common.applied_parent(s.parent_record, s.type_parameters) == IsaTerm.from_agent("('a, 'b) point")
     (u,) = insert(f, x, 4, [definition("cp1", parent="point", fields=({"name": "z", "type": "'a"},))])
-    assert u.parent_type() == IsaTerm.from_agent("'a point")
+    assert common.applied_parent(u.parent_record, u.type_parameters) == IsaTerm.from_agent("'a point")
     (v,) = insert(f, x, 5, [definition("cp0", type_parameters=(), parent="point", fields=({"name": "z", "type": "nat"},))])
-    assert v.parent_type() == IsaTerm.from_agent("point")
+    assert common.applied_parent(v.parent_record, v.type_parameters) == IsaTerm.from_agent("point")
+    # bare: a name, long or not, without arguments
+    assert [common.is_bare_parent(IsaTerm.from_agent(t)) for t in ("point", "l.point", "ε", "'a point", "(point)", "'a", "point.")] \
+        == [True, True, True, False, False, False, False]
     inv(f)
 
 
@@ -149,8 +152,11 @@ def test_the_field_check_refuses_as_section_4_says():
     e = field_check(f, x, [definition(type_parameters=({"name": "'a"}, {"name": "'b"}))])
     assert str(e) == unused and e.field == "type_parameters[1]"
     assert field_check(f, x, [definition(fields=({"name": "x", "type": "'ab"},))]).field == "type_parameters[0]"
-    # what §4 admits: a parameter used in `parent` alone, in its applied form or bare (§2); `parent`, a field's type and
-    # the reserved field name `more`, which are Isabelle's to judge
+    e = field_check(f, x, [definition("cp", type_parameters=({"name": "'a"}, {"name": "'b"}), parent="'a point",
+                                      fields=({"name": "extra", "type": "nat"},))])
+    assert str(e) == unused and e.field == "type_parameters[1]"            # `parent` with its arguments: judged here
+    # what §4 admits: a parameter used in `parent` alone; any use while `parent` is bare, the evaluation's to judge (§6);
+    # `parent`, a field's type and the reserved field name `more`, which are Isabelle's to judge
     assert field_check(f, x, [definition("cp", type_parameters=({"name": "'a"}, {"name": "'b"}), parent="'a point",
                                          fields=({"name": "extra", "type": "'b"},))]) is None
     assert field_check(f, x, [definition("cp", type_parameters=({"name": "'a"}, {"name": "'b"}), parent="point",
@@ -223,22 +229,64 @@ def test_eval_opr_sends_the_definition_and_reads_the_messages(monkeypatch):
 
     async def call(conversation, name, args):
         calls.append((name, args))
-        return [refusal] if args[2][1] == "pair" else []
+        return ([refusal], None) if args[2][1] == "pair" else ([], False)
     monkeypatch.setattr(isabelle_driver, "call", call)
     run(x.evaluate_to(None, False))
     assert [name for name, _ in calls] == ["TAT.Record.evaluate"] * 3
     assert [args[:2] for _, args in calls] == [(n.state.to_msgpack(), n.resulting_state().to_msgpack()) for n in (p, q, r)]
     assert calls[0][1][2] == p.message() == ([("'a", None)], "point", None, [("xcoord", "'a"), ("ycoord", "'a")])
-    assert q.message() == ([("'a", None)], "cpoint", ("'a point", False), [("colour", "colour")])
+    assert q.message() == ([("'a", None)], "cpoint", ("'a point", None), [("colour", "colour")])
     for n in (p, q):
         assert isinstance(n._status, M.Ready) and n._status.messages == () and n.mark(M.BRIEFING, 0) == "complete"
     assert isinstance(r._status, M.CannotEvaluate) and [m.unicode for m in r._status.messages] == [refusal]
     assert r.mark(M.BRIEFING, 0) == "failed" and p.is_finished() and q.is_finished() and not r.is_finished()
+    # a bare parent (§6): as authored, its applied form, and COMMON §4's sentence for a parameter no field uses
     (t,) = insert(f, x, 3, [definition("entry", type_parameters=({"name": "'a", "sort": "linorder"}, {"name": "'b"}),
                                        fields=({"name": "key", "type": "'a ⇒ 'b"},), english="Entries", parent="point")])
-    assert t.message() == ([("'a", "linorder"), ("'b", None)], "entry", ("('a, 'b) point", True),
-                           [("key", "'a \\<Rightarrow> 'b")])          # a bare parent: applied, and flagged bare (§6)
+    assert t.message() == ([("'a", "linorder"), ("'b", None)], "entry", ("point", ("('a, 'b) point", None)),
+                           [("key", "'a \\<Rightarrow> 'b")])
     assert t.mark(M.BRIEFING, 0) == "not evaluated"
+    [unused] = [line for line in fenced_lines(COMMON, "4.") if line.startswith("The field `type_parameters[1]` declares")]
+    (u,) = insert(f, x, 4, [definition("cp", type_parameters=({"name": "'a"}, {"name": "'b"}), parent="l.point",
+                                       fields=({"name": "z", "type": "'a"},))])
+    assert u.message()[2] == ("l.point", ("('a, 'b) l.point", unused))
+
+
+def test_an_evaluation_that_applies_a_bare_parent_corrects_it(monkeypatch, tmp_path):
+    """§6: an evaluation that went through and took a bare `parent` applied
+    corrects it to that form, stored with the status and loaded back, every
+    key of the node gone from every agent's seen set (PRINT.md §4); one
+    that took it as authored, or failed, leaves it and the keys; the
+    corrected node judged by the field check as authored with arguments."""
+    path = tmp_path / "TAT.sqlite"
+    f = Forest_Under_Test(store=Forest_Store(path, ts.stand_ins.log()), kinds=KINDS)
+    (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [
+        definition("cp", type_parameters=({"name": "'a"}, {"name": "'b"}), parent="point",
+                   fields=({"name": "z", "type": "'a"},)),
+        definition("lb", parent="label", fields=({"name": "w", "type": "'a"},)),
+        definition("bad", parent="point", fields=({"name": "v", "type": "'a"},))]})])
+    (x,) = s.sub_nodes
+    p, q, r = x.sub_nodes
+    me, other = stand_ins.agent(f.conversation), stand_ins.agent(f.conversation, "helper", False)
+    for agent in (me, other):
+        agent.seen.update({(n.identity, key) for n in (p, q, r) for key in ("fields", "quickview")})
+    answers = {"cp": ([], True), "lb": ([], False), "bad": (["Isabelle's refusal"], None)}
+
+    async def call(conversation, name, args):
+        return answers[args[2][1]]
+    monkeypatch.setattr(isabelle_driver, "call", call)
+    run(x.evaluate_to(None, False))
+    assert isinstance(p._status, M.Ready) and isinstance(q._status, M.Ready) and isinstance(r._status, M.CannotEvaluate)
+    assert [n.parent_record for n in (p, q, r)] == [IsaTerm.from_agent(t) for t in ("('a, 'b) point", "label", "point")]
+    for agent in (me, other):
+        assert not any(k[0] == p.identity for k in agent.seen)
+        assert all((n.identity, key) in agent.seen for n in (q, r) for key in ("fields", "quickview"))
+    assert p.message()[2] == ("('a, 'b) point", None) and p.check_fields() is None
+    f.store.close()
+    f2 = Forest_Under_Test(store=Forest_Store(path, ts.stand_ins.log()), kinds=KINDS)
+    loaded = f2.sub_nodes[0].sub_nodes[0].sub_nodes
+    assert [n.parent_record for n in loaded] == [n.parent_record for n in (p, q, r)]
+    f2.store.close()
 
 
 # --- what it prints (§8) -----------------------------------------------------
@@ -266,10 +314,14 @@ def test_print_fields_writes_the_definition_and_english_by_depth():
     (t,) = insert(f, x, 3, [definition("entry", type_parameters=({"name": "'a", "sort": "linorder"}, {"name": "'b"}),
                                        fields=({"name": "key", "type": "'a"}, {"name": "value", "type": "'b list"}),
                                        english="Entries", parent="nat")])
-    line = ["('a :: linorder, 'b) entry = \"('a, 'b) nat\" + key :: 'a value :: \"'b list\""]   # a bare parent, applied (§2)
+    line = ["('a :: linorder, 'b) entry = nat + key :: 'a value :: \"'b list\""]           # a bare parent, as authored (§8)
+    corrected = ["('a :: linorder, 'b) entry = \"('a, 'b) nat\" + key :: 'a value :: \"'b list\""]   # as an evaluation corrects it (§6)
     for keywords in (None, frozenset(), frozenset({"point", "xcoord", "nat", "linorder", "entry", "key"})):
         x.keywords = keywords
+        t.parent_record = IsaTerm.from_agent("nat")
         assert fields(t, M.RECALL, 1)[:1] == line and fields(p, M.RECALL, 1) == one, keywords
+        t.parent_record = common.applied_parent(t.parent_record, t.type_parameters)
+        assert fields(t, M.RECALL, 1)[:1] == corrected, keywords
 
 
 # --- emission (§5) ------------------------------------------------------------
@@ -303,7 +355,9 @@ def test_the_emitted_text_is_section_5_s():
     assert emitted(u)[1:] == expected('record pt = "unit" +', "  px :: nat", "  py :: int")   # the parent, a keyword: quoted
     (v,) = insert(f, x, 4, [definition("cp", type_parameters=({"name": "'a"}, {"name": "'b"}), parent="point",
                                        fields=({"name": "z", "type": "nat"},), english="Extended")])
-    assert emitted(v)[1:] == expected("record ('a, 'b) cp = \"('a, 'b) point\" +", "  z :: nat")   # a bare parent, applied (§2)
+    assert emitted(v)[1:] == expected("record ('a, 'b) cp = \"point\" +", "  z :: nat")  # `parent` as the node holds it (§5):
+    v.parent_record = common.applied_parent(v.parent_record, v.type_parameters)                # bare, or as an evaluation corrected it
+    assert emitted(v)[1:] == expected("record ('a, 'b) cp = \"('a, 'b) point\" +", "  z :: nat")
     v.english = "Sums of n²"                                      # prose through `latex_of` (COMPILATION.md §3)
     assert emitted(v)[0] == "  text ‹Sums of ‹n²›.›"
 
@@ -315,11 +369,14 @@ def test_the_two_spellings_are_kept_apart():
     f, x = forest(GREEK)
     (p,) = x.sub_nodes
     x.keywords = frozenset()
-    assert p.message() == ([("'\\<alpha>", "linorder")], "t", ("'\\<alpha> \\<epsilon>", True), [("x\\<^sub>1", "'\\<alpha>")])
+    assert p.message() == ([("'\\<alpha>", "linorder")], "t", ("\\<epsilon>", ("'\\<alpha> \\<epsilon>", None)),
+                           [("x\\<^sub>1", "'\\<alpha>")])
     rows = {}
     p.to_store(type("Rows", (), {"put": lambda self, k, v: rows.__setitem__(k, v)})())
     assert rows["type_parameters"] == [{"name": "'α", "sort": "linorder"}]
     assert rows["parent"] == "ε" and rows["fields"] == [{"name": "x⇩1", "type": "'α"}]      # as authored: bare
+    p.parent_record = common.applied_parent(p.parent_record, p.type_parameters)                   # as an evaluation corrects it
+    assert p.message()[2] == ("'\\<alpha> \\<epsilon>", None)
     out = io.StringIO()
     p.print_fields(0, out, M.RECALL, 1)
     assert out.getvalue() == "('α :: linorder) t = \"'α ε\" + x⇩1 :: 'α\nGreek\n"

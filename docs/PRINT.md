@@ -358,8 +358,13 @@ sets the quickview's key instead, `(identity, "quickview")`. A focus with
 either key writes no fields, so a part of them is shown once as the
 whole is; the fields' key alone says that the agent has read the node.
 An amend's commit removes the node's keys first, as the identity passes
-to the replacement. No evaluation or job touches the fields' key or the
-quickview's: they never change a node's authored fields. An `amend` of a node whose key the caller lacks
+to the replacement. No job touches the fields' key or the quickview's,
+and no evaluation but one that corrects an authored field (ARCHITECTURE
+§6.1): its hook removes every key of the node from every agent's set
+(`Conversation.forget_node`), and the node counts as new, as an amended
+one does. Its fields are then written at its next print as a quickview's
+focus — in the result of the call that evaluated it, where it is one —
+and by every `recall`. An `amend` of a node whose key the caller lacks
 is refused before anything is built, `FieldsNotSeen` (EXCEPTIONS.md §3):
 the agent calls `recall` on the node, or on its parent, and amends
 again. The check sees what the agent had received when the
@@ -408,7 +413,8 @@ included. The agent then reads the briefing itself, `recall` with no id
   | `construct`, `cancel_construct` | the nodes the call names | `0` |
 
   Every node a call added is shown, to the bottom, without the fields its
-  caller wrote (§4); the rest of the forest is the path and the lines
+  caller wrote (§4) — with them where the call's evaluation corrected
+  one; the rest of the forest is the path and the lines
   beside it.
 - The **briefing** is `recall` with no id (RECALL.md): `Forest.render`
   of the forest root in `Briefing`, for the calling agent — every node

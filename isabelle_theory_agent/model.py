@@ -2011,7 +2011,8 @@ class Conversation:
 
     def forget_node(self, identity: int) -> None:
         """Remove every key of a node from every agent's seen set: an
-        amend's, whose replacement counts as new (PRINT.md §4)."""
+        amend's, whose replacement counts as new, and a correcting
+        evaluation's (PRINT.md §4)."""
         for agent in self.agents.values():
             agent.seen.difference_update([key for key in agent.seen if key[0] == identity])
 
