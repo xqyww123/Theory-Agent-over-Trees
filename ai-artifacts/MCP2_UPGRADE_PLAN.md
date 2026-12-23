@@ -1,9 +1,11 @@
 # Moving to the MCP SDK 2: plan
 
-Status: revision 3, 2026-11-02. Phase A's ports are committed, its live
-checks deferred; phase B is done: the shared environment runs mcp 2.3.0;
-phase C's code is done, its commits and releases wait for the owner (§9). The owner's decisions and
-the studies behind them are recorded in CLUSTER_PLAN_2.md §10.0, item 2
+Status: revision 3, 2026-11-02; checked 2026-12-23. Phases A, B and C
+are done, committed and pushed (§9). The port ships in Isabelle-MCP
+0.7.1, IsaMini 0.7.1 and Semantic_Embedding 0.6.0 and later. A1's live
+check ran on 2026-12-17, in TAT's port to Isabelle2026
+(ISABELLE2026_PORT_PLAN.md §4, step 6); D18's on 2026-12-23 (§8). Both
+passed. The owner's decisions and the studies behind them are recorded in CLUSTER_PLAN_2.md §10.0, item 2
 (2026-10-29 to 2026-11-02); this plan turns them into work. A decision
 cited as (D*n*) is item *n* of that record's list "To discuss with the
 owner"; (R1-*n*), (R2-*n*) and (R3-*n*) are the owner's answers after
@@ -743,8 +745,8 @@ where said:
   on the Isabelle2026 in `contrib/` (`library/function/proof_local_inductive.ML:513`
   uses `addsimps`, gone from Isabelle2026), and on Isabelle2025-2 the
   REPL server does not start (Semantic_Embedding's jar is compiled for
-  Isabelle2026's Java). A2 is committed on the rest; D18's check runs
-  once Isa-Mini runs on Isabelle2026.
+  Isabelle2026's Java). A2 is committed on the rest; D18's check ran on
+  2026-12-23, once Isa-Mini ran on Isabelle2026 (§8).
 
 **Phase B — the shared environment moves.** Precondition: no Python
 process of the shared environment runs but the `isabelle-mcp` servers and
@@ -789,15 +791,32 @@ Claude Code's default against mcp 2.3.0.
 
 ## 8. Open items
 
-- Pushing Isabelle-MCP's commit e33a4d1 (the owner's).
-- The releases of IsaMini and Semantic_Embedding in phase C (the owner's).
-- Once this work is done: discussing a raise of Semantic_Embedding's
-  Codex pin, 0.144.4 (the owner, 2026-11-02).
-- Removing the scratch environments (`oa3-env`, `imcp-env`, phase A's,
-  the probes' `probes/mcp_2026_07_28_plan/venv` and
-  `probes/mcp2_cancel_reached/venv041`, the comparison's
-  `/var/tmp/mcp1-cmp-venv` and `/var/tmp/mcp1-cmp-se`) and cslh19's
-  `~/tmp/tat_mcp_era_measure/` (1.2 GB): later, together (the owner).
+- D18's live AoA proof (§6, end of A2): **passed**, 2026-12-23, on
+  Isabelle2026.
+  - The engine now proves the theory's lemma before the agent starts, so
+    the five runs called `run_AoA` directly on the same lemma. They ran
+    on Isa-Mini's working tree, another session's uncommitted changes
+    to the driver and the MCP server included.
+  - All five proofs were found and replayed. All 41 requests were on
+    2026-07-28 and answered 200.
+  - Each of the six forks read the resumed conversation from the cache
+    in its first request: 35,868 to 35,871 tokens read, 758 to 1,681
+    written. No rerun with `legacy` is needed (R2-2).
+  - None of the five started a worker; the owner then ordered up to three
+    runs on a harder lemma, three independent inductions, of which the
+    first started two. Both workers' calls were answered on 2026-07-28,
+    the two `subagent` calls after 170 s and 74 s; all 50 requests were
+    answered 200; the proof was found and replayed; each of the eleven
+    forks again read the resumed conversation from the cache.
+  - AoA's log records a worker's start and end, not its endpoint's
+    unregistering, which its cleanup makes unconditionally
+    (`driver_claude_code.py` ≈361): read, not observed.
+  - Records: `/var/tmp/aoa_d18_20261223/`.
+- Discussing a raise of Semantic_Embedding's Codex pin, 0.144.4 (the
+  owner, 2026-11-02).
+- The scratch environments are removed (2026-12-23). The records of
+  cslh19's `~/tmp/tat_mcp_era_measure/` are in
+  `~/archive/claude-scratchpad/cslh19-tat_mcp_era_measure-records-20261223.tar.zst`.
 
 ## 9. Where the work stands (2026-11-02)
 

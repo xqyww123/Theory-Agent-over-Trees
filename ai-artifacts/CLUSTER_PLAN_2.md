@@ -1,6 +1,6 @@
-# Jobs on a cluster, revision 2: the decisions of 2026-10-27 to 2026-10-29
+# Jobs on a cluster, revision 2: the decisions since 2026-10-27
 
-Status: the owner's decisions of 2026-10-27 to 2026-10-29, taken while
+Status: the owner's decisions of 2026-10-27 to 2026-12-23, taken while
 answering the adversarial review of ai-artifacts/CLUSTER_PLAN.md
 (Workflow run `wf_c72361c5-73d`; the judge's report is
 ai-artifacts/CLUSTER_REVIEW_JUDGEMENT_2026-10-26.md) and going through
@@ -289,9 +289,13 @@ task talks to.
   this routing and reach the major. `isabelle_driver.call` keeps its
   name — the approved rename to `_call` would clash with the
   connection-level `_call` — and a test (test code, not run in
-  production) fails when a module under `isabelle_theory_agent/std/`
-  imports `isabelle_driver`. A convention, as the "Trust" section says:
-  nothing stops a plugin at run time.
+  production) fails when a node class or a job class under
+  `isabelle_theory_agent/std/` calls it. A convention, as the "Trust"
+  section says: nothing stops a plugin at run time. *Relaxed for a
+  plugin's tools* (*author's*, the owner told, 2026-12-23): a tool that
+  reads at a location (`concept_rules`, `concept_syntax`) runs for the
+  agent, not for a job, so it calls `isabelle_driver.call` itself, always
+  on the major.
 
 ## 2. The servant's command line (review Q3, option (a))
 
@@ -379,20 +383,26 @@ worker is left as it is.
 
 ```
 Job_Driver(ABC)                     the barest base: the framework's services, abstract hooks
-└── Queued_Driver(ABC)              a preset: a waiting queue, fitting by load, raising shortages
-    ├── Single_Host_Driver  @final  the major alone; cluster = "single_host"
-    └── Cluster_Driver(ABC)         what both cluster presets share, matching Cluster_Settings (§4.5)
-        ├── Fixed_Cluster_Driver(ABC)   a preset: a fixed set of servants
-        │   ├── Local_Driver            servants on the master's machine; cluster = "local", built in (the owner)
-        │   ├── SSH_Driver
-        │   └── Slurm_Driver
-        └── On_Demand_Cluster_Driver(ABC)  a preset: servants started on demand
-            └── Cloud_Driver(ABC)       cloud VMs: stopped ones reused, tags, servants started over SSH (the owner)
-                ├── EC2_Driver          AWS
-                └── Azure_Driver        Azure, in the first version (the owner)
+└── Cluster_Driver(ABC)             the waiting queue and fitting by load (§7.1–§7.3, §7.5); the start
+    │                               and restart of workers (§4.5); matching Cluster_Settings
+    ├── Fixed_Cluster_Driver(ABC)   a preset: a fixed set of servants
+    │   ├── Local_Driver            the default: the major alone unless configured; cluster = "local"
+    │   ├── SSH_Driver
+    │   └── Slurm_Driver
+    └── On_Demand_Cluster_Driver(ABC)  a preset: servants started on demand; the scaling rule (§7.4, §7.4a)
+        └── Cloud_Driver(ABC)       cloud VMs: stopped ones reused, tags, servants started over SSH (the owner)
+            ├── EC2_Driver          AWS
+            └── Azure_Driver        Azure, in the first version (the owner)
 ```
 
-The owner named and approved the three presets and their contents (the
+`Cluster_Driver` holds both the queue with its fitting and the start of
+workers (the owner, 2026-12-23): every driver starts at least the major,
+and the two depend on each other, `fit` reading `major.jobs`, a machine's
+key, and T2′ and the check for a job that could never run reading the
+queue and the starts together. A user who wants another placement
+overrides `fit`, `priority_of` or `capacity`.
+
+The owner named and approved the two presets and their contents (the
 fixed one: a servant per target started at provisioning, jobs placed by
 `fit`, a lost servant restarted under a backoff and an hourly cap; the
 on-demand one: a servant started for a shortage, an idle one released).
@@ -545,12 +555,14 @@ base heap is built and up to date (the review's A17; §10.1 item 4).
 ### 4.5 `Cluster_Driver` (the second review's A6, the owner, 2026-10-30)
 
 The class matching `Cluster_Settings` (§8): what the fixed and the
-on-demand presets share, owning the keys that have no other home.
+on-demand presets share, owning the keys that have no other home. This
+section is its half that starts workers; the queue and the fitting are
+§7's.
 
 ```python
 CS = TypeVar("CS", bound=Cluster_Settings)
 
-class Cluster_Driver(Queued_Driver[CS]):
+class Cluster_Driver(Job_Driver[CS]):
     @abstractmethod
     async def start_servants(self, machine: Machine, workers: Sequence[Worker]) -> None:
         """Start these workers' servants on `machine` — an `ssh` each, one Slurm job,
@@ -938,15 +950,28 @@ second remote procedure beside `job_finished`.
 - **`Job.started_at: float | None`**, read-only and public like
   `Job.worker` (§6.3): when an Isabelle thread started the job's work, by
   the master's monotonic clock; `None` before; for a construction job,
-  its current run's. `Queued_Driver` reads it for a running job's expected
-  end (§7.4), the major's expected wait (§7.2) and the time a job ran
-  (§7.4a).
+  its current run's. `Cluster_Driver` reads it for the major's expected
+  wait (§7.2), `On_Demand_Cluster_Driver` for a running job's expected end
+  (§7.4) and the time a job ran (§7.4a).
 - **Logging:** nothing new; the ML side's `job_ended` already records the
   duration from the start.
 
-## 7. `Queued_Driver`
+## 7. The queue, the fitting and the scaling
 
 ### 7.1 Interface
+
+The class below is split at the rewrite, its name and
+`Queued_Driver_Settings` going (§4.2; §10.0 item 6, R1):
+
+- `Cluster_Driver` takes `queue`, `capacity`, `fit`, `priority_of`,
+  `on_resource_arrived` and the implemented hooks; `Cluster_Settings`
+  takes `prefer`, `overload`, `short_overload` and `long_seconds`.
+- `On_Demand_Cluster_Driver` takes `shape_of_new_machine` (abstract, no
+  `None` case), `startup_latency` and `on_insufficient_resources`; its
+  settings take `window`, `theta`, `max_wait_short`, `max_wait_long` and
+  `startup_latency`.
+- `major_cores` and `major_short_only` are `major.cores` and `major.jobs`
+  (§10.0 item 7).
 
 ```python
 class Queued_Driver_Settings(Job_Driver_Settings):
@@ -1107,7 +1132,7 @@ background work whatever the ratios.
 The owner's constraints: a machine started needlessly is money lost, so the
 start must be just right, never more; the driver always knows how big a
 machine it starts; and how many machines to start, and which, is the concrete
-driver's strategy, not `Queued_Driver`'s. Within them the owner delegated
+driver's strategy, not the rule's. Within them the owner delegated
 the rest to the author "in the owner's spirit"; what follows is the
 *author's*.
 
@@ -1304,8 +1329,12 @@ Approved by the owner, 2026-10-27 to 29 (the later bullets dated):
 - The configuration is YAML. Resolution as decision 12, the default file
   renamed: the Isabelle environment variable `TAT_CLUSTER` names the
   file; unset or empty, `$ISABELLE_HOME_USER/etc/TAT_cluster.yaml` when
-  it exists; `TAT_CLUSTER=none`, or no file, means `Single_Host_Driver`
-  with its settings' defaults.
+  it exists; `TAT_CLUSTER=none`, or no file, means the local cluster
+  with its defaults, the major alone (§10.0 item 7). `TAT_CLUSTER` is a
+  field of TAT's `configuration.Configuration` and a row of
+  docs/CONFIGURATION.md; `TAT_LAUNCH` and `TAT_WORKER_PLACE`, which TAT
+  sets for its own processes, are in its `PASSED_OVER`
+  (CONFIGURATION_PLAN.md §2.2).
 - The whole file is the configuration: its top-level `cluster:` selects
   the driver, the class whose `cluster` is that name; an optional
   `module:` names a module imported first, whose drivers then register.
@@ -1342,7 +1371,7 @@ Approved by the owner, 2026-10-27 to 29 (the later bullets dated):
   may be much smaller. Being the
   same is `EC2_Driver`'s assumption, not the on-demand preset's.
 - **The settings of the two cluster presets** (the owner, 2026-10-28).
-  `Cluster_Settings(Queued_Driver_Settings)` is the top level of every
+  `Cluster_Settings(Job_Driver_Settings)` is the top level of every
   cluster driver's file, one for the whole driver, the base of
   `Fixed_Cluster_Settings` and `On_Demand_Cluster_Settings`:
   `isabelle` (the `isabelle` executable on a servant's machine),
@@ -1352,9 +1381,11 @@ Approved by the owner, 2026-10-27 to 29 (the later bullets dated):
   `rpc_host` (the master's RPC host as servants dial it, `host:port`),
   `start_timeout` (a servant not connected by then: its start failed),
   `restart_backoff` and `restarts_per_hour` (restarting a lost servant,
-  or replacing a lost `min_machines` one), `startup_latency` (L before
-  the first start is measured), `cores_per_node` and `workers_per_node`
-  (§5.1). Defaults are the author's.
+  or replacing a lost `min_machines` one), `cores_per_node` and
+  `workers_per_node` (§5.1); and the placement keys of §7.1.
+  `startup_latency` (L before the first start is measured) is
+  `On_Demand_Cluster_Settings`' (§10.0 item 6, R1). Defaults are the
+  author's.
   - `isabelle` has no default for any cluster driver but `Local_Driver`
     (SSH, Slurm, EC2, Azure): written at the top level or on every
     machine, else `check` refuses; `Local_Driver` alone defaults it to
@@ -1498,14 +1529,21 @@ went, or that it is still open. Items the owner delegated (defaults,
 documents, tests, decision wording, implementation details, the learned
 start-up latency) are not listed.
 
-### 10.0 Still open (2026-10-29)
+### 10.0 Still open, and the decisions after 2026-10-29
+
+Open on 2026-12-23: items 4 and 5, the plans to write; the two points at
+the end of item 7, for the owner; and the measurement of an AoA
+construction's CPU and memory (item 6, A10). Where this section and an
+earlier one differ, this one holds.
 
 1. *Texts approved 2026-10-29* (§10.1, items 1–9; the Slurm time-limit
    T2′, item 24), saying "construction jobs" and "evaluation jobs"
    throughout (the owner).
-2. `mcp` (item 28) — handed by the owner to a fork of this session
-   (2026-10-29), not pursued here: stay on 1.x with `<2` in every declaration, or move
-   TAT, AoA and Semantic_Embedding to 2.x now. Found 2026-10-29: the
+2. `mcp` (item 28) — **done**: everything runs on mcp 2
+   (ai-artifacts/MCP2_UPGRADE_PLAN.md, its §8 for what is left). The
+   record of 2026-10-29 to 2026-11-02, to which that plan refers: the
+   question was to stay on 1.x with `<2` in every declaration, or to move
+   TAT, AoA and Semantic_Embedding to 2.x. Found 2026-10-29: the
    newest `claude-agent-sdk` (0.2.174) takes `mcp>=1.23,<3` and the
    installed 0.2.97 (`mcp<2`) is yanked from PyPI; the newest
    `openai-agents` (0.24.0) takes `mcp>=1.19,<3`; `fastmcp` 4.1.4
@@ -1996,11 +2034,16 @@ start-up latency) are not listed.
 4. Plans to write, each for the owner: the Isabelle_RPC plan
    (`RPC_Listen`; a second listener opened from inside the host; §8;
    the attached host letting its connections unwind within about 30 s
-   when its lifeline drops, §3 step 13);
-   the proof-replay refactoring across auto_sledgehammer and Isa-Mini
-   (PROOF_TEXT_PLAN.md §5); then PROOF_TEXT's implementation plan.
-5. The rewrite of CLUSTER_PLAN.md from this file and the review's
-   A1–A20 (A8 needs a probe in the REPL), with a focused review.
+   when its lifeline drops, §3 step 13), still to write. The
+   proof-replay refactoring
+   (contrib/auto_sledgehammer/ai-artifacts/PROOF_REPLAY_PLAN.md) and
+   PROOF_TEXT's implementation plan
+   (ai-artifacts/PROOF_TEXT_IMPLEMENTATION_PLAN.md) are written, revised
+   2026-12-23 by the session "TAT framework", which carries them.
+5. The rewrite of TAT_STARTUP_PLAN.md with item 7's decisions and its
+   review's fixes, with a focused re-review; then the rewrite of
+   CLUSTER_PLAN.md from this file and the review's A1–A20 (A8 needs a
+   probe in the REPL), with a focused review.
 6. The second review (Workflow `wf_32640cc1-add`; the judge's report
    ai-artifacts/CLUSTER_REVIEW2_JUDGEMENT_2026-10-29.md), gone through
    with the owner item by item; then a focused re-review of what
@@ -2082,9 +2125,8 @@ start-up latency) are not listed.
    `max_wait_long`, `startup_latency`, `shape_of_new_machine` abstract
    with no `None` case — moves to `On_Demand_Cluster_Driver` and its
    settings, a fixed preset refusing those keys as unknown;
-   `Queued_Driver` keeps the queue and `fit` (merging it into
-   `Cluster_Driver`, its one child once `Single_Host_Driver` goes, is
-   for the rewrite). R2 (the owner, 2026-11-01): the configuration is
+   the queue and `fit` are `Cluster_Driver`'s, `Queued_Driver` merged
+   into it (§4.2; the owner, 2026-12-23). R2 (the owner, 2026-11-01): the configuration is
    read with a `yaml.SafeLoader` subclass, `Core_Schema_Loader`, YAML
    1.2's core schema — `true`/`false` the only booleans, decimal
    integers (`010` is 10) and floats, no sexagesimals, no timestamps —
@@ -2362,8 +2404,8 @@ start-up latency) are not listed.
    with its Isabelles would die with that JVM). Each Isabelle is
    still started by `isabelle TAT_servant`, one JVM per Isabelle as
    today (the owner: "不需要创新"), the watchdog its parent; that tool
-   passes its Isabelle's protocol messages (the prover time limit
-   below, a boot's failure) to the watchdog as JSON lines on its
+   passes its Isabelle's `timeout_scale` (for the prover time limit
+   below) and a boot's failure to the watchdog as JSON lines on its
    standard output. The watchdog watches memory and, when it nears its
    limit, kills and restarts a servant, the restarted servant
    reconnecting; the major is never restarted. It also watches external
@@ -2381,20 +2423,77 @@ start-up latency) are not listed.
    largest first) and `memory_restart_at` (0.95: the servant using most
    with its children killed and restarted), each crossed at the lower
    of its fraction and the limit less 2 GiB; read every 0.5 s; emergency
-   kills by SIGKILL; on the major's machine provers alone are killed,
-   then a warning. As the last guard, the watchdog raises
-   `oom_score_adj` (an unprivileged user may raise it): provers 1000,
-   servants 500, the major left at 0, so that a kernel kill taking us
+   kills by SIGKILL.
+
+   *The major's machine* (decided by Fable on the owner's word, agreed
+   by the owner, 2026-12-23). Servants share it under
+   `local`, and under `ssh` and `slurm` with `workers_per_node` ≥ 2. The
+   watchdog acts there as on every machine, the major alone exempt:
+   - at `memory_prover_kill_at`, the listed provers of its places, the
+     major's included, largest first;
+   - at `memory_restart_at`, the servant using most, one at each reading
+     while the use stays at or above it;
+   - never the major, nor anything the watchdog did not start (the RPC
+     host, the launcher's Isabelle, the client);
+   - when the use there is at or above `memory_restart_at` and neither a
+     listed prover nor a servant is left, it reports a warning (§10.1
+     item 12), once as this begins, and again only after the use has been
+     below `memory_prover_kill_at`.
+
+   *The last guard:* the watchdog raises `oom_score_adj` (an unprivileged
+   user may raise it): provers 1000, servants 900 (the owner, 2026-12-23),
+   the major left at 0, so that a kernel kill taking us
    by surprise falls on a prover, then a servant, never first on the
-   major. Restarts (the owner, 2026-10-31): the watchdog waits by the
-   slot's `restart_backoff` and never gives up; the master accepts every
+   major. The value counts as that many thousandths of the memory
+   allowed, added to a process's use: at 500 a major using more than a
+   servant by half the memory would go first. The price of 900: a large
+   servant may go before a small prover.
+
+   *What an Isabelle leaves behind* (the owner, 2026-12-22;
+   contrib/isabelle-base-features/ai-artifacts/BASH_PROCESS_LEAK_PLAN.md
+   §7, D2): at every end of an Isabelle it started, one it killed
+   included, the watchdog kills by SIGKILL every process of this user
+   whose environment holds that Isabelle's whole `TAT_WORKER_PLACE`,
+   rescanning until none is left, and only then starts it again.
+
+   *Restarts* (the owner, 2026-10-31): the watchdog waits by the
+   place's `restart_backoff` and, on every machine, until the use is
+   below `memory_prover_kill_at` (the owner, 2026-12-23: a servant
+   started on a full machine would be killed at the next reading), and
+   never gives up, so T5's `restarting in <n> seconds` is the earliest
+   time; the master accepts every
    servant that connects again, dismissing none, and writes T5 with the
-   approved tail `; restarting in <n> seconds`, counting the slot's
-   losses as the watchdog does; past `restarts_per_hour`, a slot
+   approved tail `; restarting in <n> seconds`, counting the place's
+   losses as the watchdog does; past `restarts_per_hour`, a place
    restarted by its watchdog still connects but counts for T2′ as one
-   that cannot be started until it stays up, so that every slot looping
-   still stops TAT with its reason; the master's own starts (`ssh`, a VM,
-   a further `sbatch`) keep the cap as before. The prover watch kills
+   that cannot be started until it stays up, so that every place looping
+   still stops TAT with its reason (one held back for memory is not at
+   its cap); the master's own starts (`ssh`, a VM,
+   a further `sbatch`) keep the cap as before.
+
+   *Reports to the user* (decided by Fable on the owner's word, agreed by
+   the owner, 2026-12-23): the RPC host sees only a connection close, so
+   the watchdog tells it why, after it has acted; no kill waits for the
+   network.
+   - One remote procedure of the RPC host's, called at the address the
+     watchdog's Isabelles dial (`RPC_Host`): connect, one request, the
+     answer, close. Its argument is data — the place, what was done, the
+     figures —; the RPC host finds the conversation by the place (§5.3)
+     and writes the sentence.
+   - T5 stays as it is, `connection closed` included; the report is a
+     warning of its own in the conversation's log, echoed as T5 is,
+     normally right after it.
+   - Two reports: a servant killed for memory (§10.1 item 11), and the
+     warning above (item 12). An Isabelle that ended by itself goes
+     through the same call into the log alone, with no warning; a
+     prover's kill is not reported.
+   - A servant killed before it connected has no worker id when its
+     watchdog had restarted it: that report goes to the log alone
+     (*author's*).
+   - A report whose place no conversation awaits is ignored; one not
+     delivered within a few seconds stays in the watchdog's own log.
+
+   *Provers.* The prover watch kills
    only processes of a list (the owner, 2026-10-31), matched by the
    executable's base name (`/proc/<pid>/exe`; zombies skipped): by
    default the provers Isabelle2025-2 started on cslh19 on 2026-10-31
@@ -2407,45 +2506,45 @@ start-up latency) are not listed.
    for that Isabelle's whole life; it is not on the list. The list is a
    setting, `prover_executables`, with these defaults (the owner,
    2026-10-31). A listed process using more than `prover_memory_limit`,
-   8 GiB by default (the owner, 2026-10-31), is killed; one running
-   longer than its time limit is killed (the owner, 2026-10-31):
-   auto_sledgehammer, through which AoA and TAT reach every prover,
-   reports the wall-clock limit it gives a prover — Sledgehammer's
-   effective timeout at each start, a stored record's replay limit at
-   each replay — to its Isabelle's watchdog, which kills that
-   Isabelle's provers past 3 × the largest limit reported, at least 5
-   minutes and at most 10; a setting, `prover_time_limit`, overrides
-   it. A prover started outside auto_sledgehammer has the 5-minute
-   floor alone. The signatures (approved by the owner, 2026-10-31):
-   - auto_sledgehammer, `Phi_Sledgehammer_Solver`:
-     `set_prover_time_limit_hook : (Time.time option -> unit) -> unit`,
-     the one listener of the wall-clock limit under which a prover
-     started now may run (NONE: no limit), called at every Sledgehammer
-     start with its effective timeout and at every replay with the
-     record's wall limit; process-wide, replaced by each call, nothing
-     by default; it knows nothing of TAT;
-   - TAT's framework, a field of `env`: `report_prover_time_limit :
-     Time.time option -> unit`, sending the protocol message
-     `TAT.prover_time_limit` to the process's parent (`TAT_servant`,
-     which passes it to the watchdog) only when the limit
-     exceeds every one reported so far (NONE exceeds all), so that a
-     conversation sends one or two;
-   - the std plugin connects them where it makes its callbacks
-     (`register_callback`'s function, run once per start, in TAT's own
-     processes alone), so a plain build of the emitted theories sends
-     nothing;
-   - the watchdog keeps each Isabelle's largest limit.
-   The watchdog is an Isabelle script tool of TAT's component, invoked
-   as `isabelle TAT_watchdog …` (the owner, 2026-10-31): the same call
-   on every machine, Isabelle's settings set (`ISABELLE_TOOL` starts
-   `TAT_servant`), no JVM of its own. Written in Python, standard
-   library alone (*author's*, the owner leaving it to the author): it
+   8 GiB by default (the owner, 2026-10-31), is killed. The names are the
+   same in Isabelle2026's components (checked 2026-12-23).
+
+   *A prover's time* (the owner, 2026-12-23, settled with the session
+   "process killer"): a listed process older than `prover_time_limit` ×
+   its Isabelle's `timeout_scale` is killed, the setting 600 s by
+   default; its age is read from `/proc/<pid>/stat`.
+   - It is a second line (the owner, 2026-12-22: 「多重保护不好吗」). The
+     first is outside TAT: an SMT solver auto_sledgehammer starts under a
+     limit carries its own, 10 s longer, and Isabelle's bash-process
+     server ends a process whose caller gave it up
+     (BASH_PROCESS_LEAK_PLAN.md §3, §4).
+   - 600 s is above every prover's own limit under TAT's defaults, at
+     every scale: the longest is the replay of a stored proof, 2 × its
+     recorded time + 3 s, that time at most the 180 s of the search's
+     last verification, and the solver's own 10 s more: 373 s ×
+     `timeout_scale`. A configuration that gives provers more raises
+     `prover_time_limit` with it.
+   - The price: a `by smt` with no limit of its own, in a theory a
+     servant loads, is killed past it, and that load fails.
+   - Nothing reports a limit: the hook `set_prover_time_limit_hook`, the
+     protocol message `TAT.prover_time_limit` and `env`'s
+     `report_prover_time_limit`, approved on 2026-10-31, are not built.
+
+   *The tool.* The watchdog is an Isabelle script tool of TAT's
+   component, invoked as `isabelle TAT_watchdog …` (the owner,
+   2026-10-31): the same call on every machine, Isabelle's settings set
+   (`ISABELLE_TOOL` starts `TAT_servant`), no JVM of its own. Written in
+   Python, standard library alone (*author's*, the owner leaving it to the author): it
    multiplexes its servants' JSON lines, exits and timers, parses
    `/proc` and cgroups v1 and v2, and is tested with pytest against
-   fabricated `/proc` and cgroup trees. Its usage text is the owner's
-   to approve. A servant the watchdog started again presents its place,
-   `TAT_WORKER_PLACE`, and the master gives it a new worker id (§5.3;
-   the owner, 2026-10-31).
+   fabricated `/proc` and cgroup trees. A servant the watchdog started
+   again presents its place, `TAT_WORKER_PLACE`, and the master gives it a
+   new worker id (§5.3; the owner, 2026-10-31).
+
+   *Open, for the owner with TAT_STARTUP_PLAN.md's rewrite:* the tool's
+   usage text, once its arguments are fixed; whether a cloud driver's
+   `major` entry takes `workers_per_node`, so that servants may run on
+   the major's machine there too.
 
 ### 10.1 Texts (each the owner's, line by line)
 
@@ -2578,6 +2677,17 @@ start-up latency) are not listed.
     provisioning waits for its servants, printed whenever the count
     changes: `Waiting for the cluster: <k> of <n> servants connected
     [machines up: <labels>; starting: <labels>]`, the bracket as T5's.
+11. *Approved 2026-12-23:* a servant the watchdog killed for memory, a
+    warning as T5 is (§10.0 item 7): `Servant <worker id> on machine
+    <machine> was killed by TAT's watchdog because memory ran low: <used>
+    of <limit> GiB in use, <its use> GiB by this servant. It restarts when
+    memory allows. If this recurs, lower workers_per_node for this
+    machine.` The figures have one decimal.
+12. *Approved 2026-12-23:* nothing left to kill on the major's machine, a
+    warning alike: `Memory is running out on machine <machine>: <used> of
+    <limit> GiB in use, <the major's use> GiB by TAT's major Isabelle
+    process, and no prover or servant is left to kill. If it runs out, the
+    system may kill the major, which ends the conversation.`
 
 ### 10.2 The framework's design (all decided, 2026-10-28 and 29)
 
@@ -2836,17 +2946,20 @@ may be much smaller.
     terminated.
     *The owner, 2026-10-29:* Spot instances are not considered for now;
     the quota a deallocated Azure VM holds is no concern, stopped VMs
-    being resumed first; the settings tree (below) is approved:
-    `Settings` → `Job_Driver_Settings` → `Queued_Driver_Settings` →
-    `Single_Host_Settings` | `Cluster_Settings` (the servant keys, with
-    `cores_per_node` and `workers_per_node`) → `Fixed_Cluster_Settings`
-    (→ `Local_Settings`, `SSH_Settings` with `ssh_options` and `nodes`,
-    `Slurm_Settings` with `groups`) | `On_Demand_Cluster_Settings`
-    (`min_machines`, `max_machines`, `max_starts`) → `Cloud_Settings`
-    (`machine_type`, `region`, `template`, `keep_stopped`) →
-    `EC2_Settings` (`template_version`, optional) | `Azure_Settings`
-    (`subscription_id`, `resource_group`); entries `SSH_Node` and
-    `Slurm_Group`; the keys an entry may override declared once (the
+    being resumed first; the settings tree is approved, as the decisions
+    of 2026-11-01 and 2026-12-23 leave it (§4.2, §10.0 items 6 and 7):
+    `Settings` → `Job_Driver_Settings` → `Cluster_Settings` (the
+    placement keys of §7.1, `major`, `rpc_listen`, the servant keys with
+    `cores_per_node` and `workers_per_node`, the watchdog's keys) →
+    `Fixed_Cluster_Settings` (→ `Local_Settings`, `SSH_Settings` with
+    `ssh_options` and `nodes`, `Slurm_Settings` with `partition`,
+    `count`, `time_limit`, `sbatch_arguments` and
+    `request_replacement_nodes`) | `On_Demand_Cluster_Settings`
+    (`min_machines`, `max_machines`, `max_starts`, the scaling keys of
+    §7.1) → `Cloud_Settings` (`machine_type`, `region`, `template`,
+    `keep_stopped`) → `EC2_Settings` (`template_version`, optional) |
+    `Azure_Settings` (`subscription_id`, `resource_group`); the entry
+    `SSH_Node`; the keys an entry may override declared once (the
     author's). The SSH user, key and port of cloud VMs are the user's
     `~/.ssh/config`'s, as for `SSH_Driver`, a `Host` pattern covering the
     servants' subnet (no `ssh_user` key; the owner, 2026-10-29). Azure's
