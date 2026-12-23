@@ -36,8 +36,7 @@ Where to read first: §1 for what the design is; D20 for how a relation is regis
 packages do with a relation today.
 
 What comes next, by the owner's word of 2026-12-11 06:59:44 (「你是否应该先聚焦于 attribute 那边，走方案
-评审，然后开始实现。查询工具这边我会交给你的 fork」): nothing until the `concept_instance` node is
-designed (O8). The lookup of D14 is
+评审，然后开始实现。查询工具这边我会交给你的 fork」): nothing; O8 is settled with no marks. The lookup of D14 is
 designed in ai-artifacts/QUERY_TOOLS_PLAN.md by the session "TAT query", a fork of this session, and
 was no part of the reviews; the printer of a rule it shares with the check is
 `TAT_Theorem.rule_texts`.
@@ -630,13 +629,14 @@ Nodes without attributes, and why. `Define` keeps `auto_reduction`: it declares 
 not a fact the agent named, by a different command for `definition` and for `fun` (DEFINE.md §5).
 `Inductive`'s rules: what people write there is `intro` and `elim`, outside D2. `Datatype`, `Record`,
 `Typedef`, `QuotientType`, `LiftDefinition`: their facts are Isabelle's, declared by its packages. A
-premise of a `lemma`: it acts in that lemma's proof alone. `concept_instance`: not designed.
+premise of a `lemma`: it acts in that lemma's proof alone. `concept_instance`: the command takes no
+attribute on a condition, and the concept package gives the instance's facts theirs
+(CONCEPT_INSTANCE_NODE_PLAN.md §3, reviewed 2026-12-23).
 
 ## 5. Open
 
-What waits for the owner: nothing. What waits for other sessions: the `concept_instance` node's
-design (O8). The sentences of O3 and O10 that D20 does not touch are settled. The lookup is QUERY_TOOLS_PLAN.md's
-(O10).
+What waits for the owner: nothing. What waits for other sessions: nothing. The sentences of O3 and
+O10 that D20 does not touch are settled. The lookup is QUERY_TOOLS_PLAN.md's (O10).
 
 - **O17. Which relation the argument of `cong_rule` is, for a rule that concludes an equation:
   settled, the guide says nothing of it.** A rule for a predicate that respects the relation
@@ -817,7 +817,10 @@ design (O8). The sentences of O3 and O10 that D20 does not touch are settled. Th
       - refused, no rule (approved on 2026-12-10 13:39:38): ``The lemma as a concept rule is
         redundant: Isabelle derives its conclusion from its premises without any rule. Remove the
         attribute `concept_rule`.``
-- **O8. Attributes on a `concept_instance` node**, when that node is designed (CONCEPT_NODE_PLAN.md O24).
+- **O8. Attributes on a `concept_instance` node: settled, none.** The node's construct has no
+  `attributes` (CONCEPT_INSTANCE_NODE_PLAN.md §3, by the session "TAT ConceptInstance", reviewed
+  2026-12-23): the command takes none on a condition, and the concept package gives the instance's
+  facts theirs. Nothing is asked of this session.
 - **O9. What is asked of other sessions, and when.**
   - Of the session concept B1, two exported functions of the concept package (the owner,
     2026-12-10 11:02:41: 「可以请 concept B1 在 contrib/concept 里写第 1 件的那个导出函数，但最好等我们的
