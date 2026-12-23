@@ -403,7 +403,9 @@ fun symbol_messages ctxt ((_, constants, rules, _, concepts) : definition) parse
   TAT_Theorem.symbol_messages ctxt
     (not (null concepts) orelse
       TAT_Theorem.names_a_concept ctxt (map_filter #2 constants @ maps (map_filter #2 o #4) rules))
-    (map_index (fn (i, parse) => ("inductive_rules[" ^ string_of_int i ^ "].statement", parse)) parses)
+    {whole = "statement", part = "premise"}
+    (map_index (fn (i, (concl, prems)) =>
+      [("inductive_rules[" ^ string_of_int i ^ "].statement", prems @ [concl])]) parses)
 
 (*from the input state to the state after the definition, with the parameters
   run, the notice's variables, the `monos` record and the constants' subscript

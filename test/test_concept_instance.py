@@ -43,6 +43,7 @@ NORMAL = json.loads("\n".join(fenced_blocks(CI, "2.")[0]))        # §2's constr
 [UNDECLARED] = [b for b in fenced_blocks(CI, "6.") if b[0].startswith("Undeclared")]
 [PLACE] = [b for b in fenced_blocks(CI, "6.") if "is not a family" in b[0]]
 [A_TYPE] = [b for b in fenced_blocks(CI, "6.") if b[0].startswith("The field")]
+[SYMBOLS] = [b for b in fenced_blocks(CI, "6.") if b[0].startswith("In the field")]
 OWN, SHARED, CLOSED = [b for b in fenced_blocks(CI, "6.") if b[0].startswith(("Defined", "No parameter"))]
 FAMILY = {"kind": "concept_family", "english": "The structures on the integers", "name": "int"}
 
@@ -327,6 +328,23 @@ def test_the_node_prints_as_section_8_has_it():
 
 # --- emission (§5, §9) ------------------------------------------------------------------
 
+def test_a_condition_resent_as_it_is_printed_keeps_the_goal():
+    """§8 prints each condition after the name it has, a generated one
+    included, so conditions copied from it into ordinary ones, the marked
+    line as it stands, make the same goal and the outcome stands (§1)."""
+    conditions = [{"structure": "K", "concept": "'a group", "use_syntax": False}, {"term": "0 < p"},
+                  {"structure": "H", "concept": "'a group", "use_syntax": True}]
+    _, x = forest(instance(conditions=conditions))
+    (p,) = x.sub_nodes
+    lines = printed(p)
+    lines = lines[lines.index("conditions:") + 1:][:3]
+    named = [line.strip().split(": ", 1) for line in lines]
+    assert [name for name, _ in named] == ["group_K", "cond", "group_H"]
+    _, y = forest(instance(conditions=[
+        {"name": name, "term": text.replace('"', "")} for name, text in named]))
+    assert y.sub_nodes[0].goal_structure() == p.goal_structure()
+
+
 def test_the_emitted_text_is_section_5_s_and_section_9_s():
     [text] = fenced_blocks(CI, "5.")
     *_, family_text = fenced_blocks(CI, "9.")
@@ -486,13 +504,19 @@ async def test_instances_of_every_kind_are_defined_with_their_notices_and_the_fi
 async def test_what_an_instance_is_refused_for_is_section_6_s(std_conversation):
     """§6's refusals by TAT, each an obstacle with the document's sentences
     and nothing else, several conditions' in one; the ones left to Isabelle
-    with Isabelle's text, a part of it pinned."""
+    with Isabelle's text, a part of it pinned, followed by the sentence on the
+    symbols no structure reads where the node names a concept's type in a
+    condition or a parameter and no condition sets `use_syntax`."""
     one = [("carrier", "UNIV"), ("mult", "(+)"), ("one", "0::int")]
 
     def bad(name, concept="int cmonoid", where=one, **fields):
         return instance(name, concept, where, **fields)
     not_family, in_a_context, not_member, bad_name = (s.replace("int.group", "int.cgroup") for s in PLACE)
     positive = {"name": "pos", "term": "(0::int) < p"}
+    on_k = {"structure": "K", "concept": "'a cmonoid", "use_syntax": False}
+    swapped = [("carrier", "cmonoid.carrier K"), ("mult", "λx y. y ⊙ x"), ("one", "cmonoid.one K")]
+    both = SYMBOLS[0].replace("where[0]", "where[1]").replace("*", "⊙")
+    unresolved = 'Notation "⊙" cannot be resolved'
     cases = [
         (bad("zmod", where="inherit from family"), [not_family]),
         (bad("int.cgroup", "int cgroup"), [not_member]),
@@ -521,13 +545,27 @@ async def test_what_an_instance_is_refused_for_is_section_6_s(std_conversation):
         (bad("l", where=[*one[:2], ("one", "z")]), 'The assignment of the component "one" uses undefined constant "z"'),
         (bad("g", conditions=[{"name": "c", "term": "0 <"}]), "Failed to parse prop"),
         (bad("h", "nat list"), 'Unknown concept "nat list"'),
-        (FAMILY | {"name": "cgroup"}, 'You cannot name a family as "cgroup"')]
+        (FAMILY | {"name": "cgroup"}, 'You cannot name a family as "cgroup"'),
+        # with the symbols no structure reads
+        (bad("m", "'a cmonoid", swapped, parameters=[{"name": "K"}, {"name": "a", "type": "'a"}],
+             conditions=[on_k, {"term": "a ⊙ a = a"}]), (unresolved, both)),
+        (bad("n", "'a cmonoid", swapped, parameters=[{"name": "K", "type": "'a cmonoid"}]),
+         (unresolved, both.replace("fields `conditions[1]` and", "field"))),
+        (bad("o", "'a cmonoid", swapped[:1], parameters=[{"name": "K"}, {"name": "a", "type": "'a"}],
+             conditions=[on_k | {"use_syntax": True}, {"term": "a ⊙ a = a"}]), 'These components of "o" are not specified'),
+        (bad("q", where=[*one[:1], ("mult", "λx y. x ⊙ y")]), unresolved),
+        (bad("r", "'a cmonoid", [*swapped[:2], ("one", "0 +")], parameters=[{"name": "K"}, {"name": "a", "type": "'a"}],
+             conditions=[on_k, {"term": "a ⊙ a = a"}]), "Failed to parse term")]
     _, _, *nodes = await evaluated(std_conversation, "TAT_Std_CR", [CMONOID, CGROUP, *(raw for raw, _ in cases)])
     for node, (raw, sentences) in zip(nodes, cases):
         node = node.sub_nodes[0] if "children" in raw else node
         assert isinstance(node._status, M.CannotEvaluate), (node.name, node._status)
         messages = [m.unicode for m in node._status.messages]
+        if isinstance(sentences, tuple):
+            sentences, last = sentences
+            assert messages.pop() == last, (node.name, messages)
         assert (sentences in "\n".join(messages)) if isinstance(sentences, str) else messages == sentences, (
             node.name, messages)
+        assert not any("structure's" in m for m in messages), (node.name, messages)
         if isinstance(node, ConceptInstance):
             assert node.full_name is None

@@ -217,9 +217,9 @@ fun names_a_concept ctxt texts =
       | NONE => false)
   in exists holds texts end
 
-(*the keys of the symbols a parse writes without a subscript, each once, the
-  premises' first, an outer symbol before an inner one*)
-fun unsubscripted_symbols (concl, prems) =
+(*the keys of the symbols the parses `terms` write without a subscript, each once,
+  an outer symbol before an inner one*)
+fun unsubscripted_symbols terms =
   let
     fun add t =
       (case Concept_Notation.dest_trigger t of
@@ -228,30 +228,36 @@ fun unsubscripted_symbols (concl, prems) =
     fun walk (t as f $ u) = walk u o walk f o add t
       | walk (t as Abs (_, _, body)) = walk body o add t
       | walk t = add t
-  in rev (fold walk (prems @ [concl]) []) end
+  in rev (fold walk terms []) end
 
-(*the sentences after a refused reading of `statements`, each its path and its
-  parse: none unless `evidence`, the node naming a concept's type in a field; one
-  for each statement whose parse carries no structure mark, anywhere, of either
-  kind -- a premise setting `use_syntax` is sent with one -- and writes symbols
-  without a subscript that no implicit structure of `ctxt` provides*)
-fun symbol_messages ctxt evidence statements =
+(*the sentences after a refused reading of `statements`, each the list of its
+  fields, a field its path and its parses, the premises' first: none unless
+  `evidence`, the node naming a concept's type in a field; one for each statement
+  whose parses carry no structure mark, anywhere, of either kind -- a premise
+  setting `use_syntax` is sent with one -- and write symbols without a subscript
+  that no implicit structure of `ctxt` provides, naming the fields that write
+  them.  `whole` and `part` are the nouns for a statement and for its premise*)
+fun symbol_messages ctxt evidence {whole, part} statements =
   let
     val thy = Proof_Context.theory_of ctxt
     val provided = map #1 (Concept_Notation.notations ctxt {names = false})
     fun text on key = quoted (Concept_Notation.key_text thy key on)
     val mark = member (op =) [Proof_Context.implicit_structureN, Proof_Context.implicit_structure_annotationN]
-    fun message (path, parse as (concl, prems)) =
+    val unprovided = subtract (op =) provided o unsubscripted_symbols
+    fun message fields =
       (case
-        if exists (Term.exists_Const (mark o #1)) (concl :: prems) then []
-        else subtract (op =) provided (unsubscripted_symbols parse) of
+        if exists (exists (Term.exists_Const (mark o #1)) o #2) fields then []
+        else filter_out (null o unprovided o #2) fields of
         [] => NONE
-      | keys as key :: _ =>
-          SOME ("In the field " ^ quoted path ^ ", " ^ series "and" (map (text NONE) keys) ^
-            (if length keys = 1 then " is" else " are") ^
-            " not read as a structure's: the statement has no premise with `use_syntax` true. " ^
-            "If you mean a structure's, give it such a premise, or write the subscript, e.g. " ^
-            text (SOME "...") key ^ "."))
+      | named =>
+          let val keys = unprovided (maps #2 named) in
+            SOME ((if length named = 1 then "In the field " else "In the fields ") ^
+              series "and" (map (quoted o #1) named) ^ ", " ^ series "and" (map (text NONE) keys) ^
+              (if length keys = 1 then " is" else " are") ^
+              " not read as a structure's: the " ^ whole ^ " has no " ^ part ^ " with `use_syntax` true. " ^
+              "If you mean a structure's, give it such a " ^ part ^ ", or write the subscript, e.g. " ^
+              text (SOME "...") (hd keys) ^ ".")
+          end)
   in if evidence then map_filter message statements else [] end
 
 (*** the fact's attributes, from the agent's marks (§6; ATTRIBUTE_PLAN.md) ***)
@@ -405,7 +411,8 @@ fun open_goal_with_marks (statement as (kind, name, for_any, _, _, _) : statemen
     val ctxt0 = Toplevel.context_of st
     fun symbols () =
       symbol_messages ctxt0 (not (null concepts) orelse names_a_concept ctxt0 (map_filter #2 for_any))
-        (map (pair "statement") (the_list (statement_parse ctxt0 statement)))
+        {whole = "statement", part = "premise"}
+        (map (fn (concl, prems) => [("statement", prems @ [concl])]) (the_list (statement_parse ctxt0 statement)))
     val opened = run symbols statement
     val probe =
       if is_some concept_rule andalso is_none recorded_concept then no_attributes

@@ -303,7 +303,17 @@ declared name is a family, the command's own test
    Every other refusal is Isabelle's text: a concept that is none, a path
    that names no component, components not specified or given different
    values, a reserved name of a condition, and all that concerns the
-   earlier members of the family.
+   earlier members of the family. The sentence on the symbols no
+   structure reads (THEOREM.md §6) follows it where the node names a
+   concept's type in a condition's `concept` or a parameter's `type`. The
+   conditions and the terms of `where` count as one statement, since a
+   structure mark on one condition is read in all of them; where one of
+   them does not parse, there is no sentence.
+
+   ```
+   In the fields `conditions[1]` and `where[0]`, `*` is not read as a structure's: the instance has no condition with `use_syntax` true. If you mean a structure's, give it such a condition, or write the subscript, e.g. `*⇘...⇙`.
+   ```
+
 4. On the open goal, whose context assumes the conditions first, in the
    order written, a parameter that occurs in no condition and in no term
    of `where` is refused with the shared sentence (COMMON.md §4) under

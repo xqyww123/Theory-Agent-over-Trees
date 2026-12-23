@@ -114,6 +114,26 @@ fun undeclared ((_, _, parameters, conditions, _) : goal) st =
     | Refused _ => [])
   end
 
+(*THEOREM.md §6's sentence on the symbols no structure reads, after the command's refusal.  The
+  conditions and the terms of `where` are the fields of one statement, for a structure mark on one
+  condition is read in all of them; the node names a concept's type in a condition's `concept` or a
+  parameter's type.  None where one of the fields does not parse*)
+fun symbol_messages lthy (((_, _, parameters, conditions, entries), _, concepts) : message) =
+  let
+    fun fields name parse =
+      map_index (fn (i, field) => (name ^ "[" ^ string_of_int i ^ "]", [parse field]))
+    fun statement () =
+      let val (_, ctxt) = Proof_Context.add_fixes_cmd (TAT_Theorem.fixes_of parameters) lthy in
+        fields "conditions" (fn (_, prop, mark) => Syntax.parse_prop ctxt (TAT_Theorem.marked (prop, mark)))
+          conditions @
+        fields "where" (Syntax.parse_term ctxt o #2) (these entries)
+      end
+  in
+    TAT_Theorem.symbol_messages lthy
+      (not (null concepts) orelse TAT_Theorem.names_a_concept lthy (map_filter #2 parameters))
+      {whole = "instance", part = "condition"} (the_list (try statement ()))
+  end
+
 (*on the open goal, whose context assumes the conditions first, in the order written: refused
   where a parameter occurs in no condition and in no term of `where`, but for a member of a
   family, whose parameters are those of the member it continues; yields the names of the
@@ -134,7 +154,8 @@ fun checked member ((_, _, parameters, conditions, entries) : goal) ctxt0 st =
   end
 
 (*`open_goal` (COMMON.md §3).  The undeclared variables of the conditions are told in place of
-  the command's own messages, which name internal constants*)
+  the command's own messages, which name internal constants; with none undeclared, those messages
+  are followed by `symbol_messages`*)
 fun open_goal (message as (goal as (name, _, _, _, _), _, _) : message) st =
   let val lthy = Toplevel.context_of st in
     refused_if (family_messages lthy message)
@@ -143,7 +164,7 @@ fun open_goal (message as (goal as (name, _, _, _, _), _, _) : message) st =
         (case TAT_Framework.apply_transition (transition goal) st of
           Refused messages =>
             (case undeclared goal st of
-              [] => Refused messages
+              [] => Refused (messages @ symbol_messages lthy message)
             | names => Refused (TAT_Theorem.undeclared_sentence "parameters" names))
         | accepted => accepted))
     |> TAT_Framework.bind_answer (checked (is_member lthy name) goal lthy)

@@ -432,20 +432,22 @@ and the proof construction, with their callbacks
 
 **The symbols no structure reads.** When Isabelle refuses to read a
 statement — `Theorem`'s `lemma` transition, `Inductive`'s rules
-(INDUCTIVE.md §6) — a sentence follows its messages for each statement
-whose parse carries no structure mark, of either kind and anywhere, and
-writes symbols without a subscript that no implicit structure of the
-input context provides. A premise that sets `use_syntax` is sent with
-the mark (§2), so a statement with one gets none. The symbols are the
-concept's symbols the parse writes (`Concept_Notation.dest_trigger`
-with no index), less those `Concept_Notation.notations` lists in the
-context, what `concept_syntax` lists (CONCEPT_SYNTAX.md); names are
-left to the undeclared-variable check. The sentence comes only when the
+(INDUCTIVE.md §6) —, or refuses the command of a `ConceptInstance` for
+any reason, a sentence follows its messages for each statement whose
+parse carries no structure mark, of either kind and anywhere, and writes
+symbols without a subscript that no implicit structure of the input
+context provides. A premise that sets `use_syntax` is sent with the mark
+(§2), so a statement with one gets none. The symbols are the concept's
+symbols the parse writes (`Concept_Notation.dest_trigger` with no
+index), less those `Concept_Notation.notations` lists in the context,
+what `concept_syntax` lists (CONCEPT_SYNTAX.md); names are left to the
+undeclared-variable check. The sentence comes only when the
 node names a concept's type in a field — a premise's `concept`, a
-`for_any` variable's `type`, for `Inductive` a constant's `type` —,
-each read as the concept check reads it, so a refused statement of
-plain HOL gets none. One writer, `TAT_Theorem.symbol_messages`, with
-one template:
+`for_any` variable's `type`, for `Inductive` a constant's `type`, for a
+`ConceptInstance` a condition's `concept` or a parameter's `type`, its
+own `concept` not counting —, each read as the concept check reads it,
+so a refused statement of plain HOL gets none. One writer,
+`TAT_Theorem.symbol_messages`, with one template:
 
 ```
 In the field `statement`, `*` is not read as a structure's: the statement has no premise with `use_syntax` true. If you mean a structure's, give it such a premise, or write the subscript, e.g. `*⇘...⇙`.
@@ -456,6 +458,11 @@ The symbols, each as the concept package writes it
 outer symbol before an inner one, joined by `series`, with `are` for
 more than one: `*` and `𝟭` are not read …, `*`, `𝟭` and `≤` are not
 read …. The example is the first symbol, its structure written `...`.
+The conditions of a `ConceptInstance` and the terms of its `where` are
+several fields of one statement (CONCEPT_INSTANCE.md §6): a mark on one
+condition is read in all of them. One sentence names the fields that
+write such symbols, with `instance` and `condition` for `statement` and
+`premise`.
 
 **The attributes.** The command runs with them in its binding, read
 by `TAT_Mixfix.read_attribs` as the file writes them (§5); no
