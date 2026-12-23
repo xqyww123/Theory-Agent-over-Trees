@@ -10,8 +10,10 @@ from . import (
     concept_rules as concept_rules, concept_syntax as concept_syntax,
     datatype as datatype, define as define, inductive as inductive,
     lift_definition as lift_definition, lifting_context as lifting_context, quotient_type as quotient_type,
-    record as record, section as section, text as text, theorem as theorem, typedef as typedef)
+    record as record, section as section, text as text, theorem as theorem, typedef as typedef,
+    write_experience as write_experience)
 
 # every agent's context, beside the term fields' description, which says it too (`common.TERM_DESCRIPTION`)
 TAT_instructions("In every Isabelle/HOL term, annotate each literal number with its type, e.g. `n + (1::nat)`.")
 TAT_instructions(concept.GUIDE)            # the concept guide (node_classes/CONCEPT.md §10)
+TAT_instructions(write_experience.GUIDE, when=write_experience.offered)    # WRITE_EXPERIENCE.md §5

@@ -13,7 +13,7 @@ commented-out line, to copy into your settings.
 | --- | --- | --- | --- | --- |
 | `TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS` | a positive integer | no bound | how many construction jobs run at once (CONSTRUCT_INTERACTION §3.2) | the framework: `Forest`'s bound |
 | `TAT_READ_EXPERIENCE` | `true`, `false` | `true` | whether the AoA runs of construction jobs read stored formalization experiences (AoA's `AoA_enable_read_memory`) | `Isabelle_Std`'s construction jobs (node_classes/COMMON.md §3) |
-| `TAT_WRITE_EXPERIENCE` | `true`, `false` | `true` | whether those runs save experiences (AoA's `AoA_enable_write_memory`) | the same |
+| `TAT_WRITE_EXPERIENCE` | `true`, `false` | `true` | whether those runs save experiences (AoA's `AoA_enable_write_memory`), and whether the agents have the tool `write_experience` (WRITE_EXPERIENCE.md) | the same, and `Isabelle_Std`'s tool |
 
 An empty value is taken as unset. A switch set to `false` turns its AoA
 option off for those runs; `true` leaves the option as the goal's theory

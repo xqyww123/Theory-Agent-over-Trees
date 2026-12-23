@@ -1356,12 +1356,14 @@ def test_a_definition_a_text_names_carries_its_name_in_its_description():
 
 
 def test_isabelle_std_tells_every_agent_to_annotate_literal_numbers_and_gives_the_concept_guide():
-    """MODULE_STRUCTURE §4.5: the plugin's two instructions (PLUGIN_SYSTEM
-    §1), the general one and the concept guide (node_classes/CONCEPT.md
-    §10)."""
-    from isabelle_theory_agent.std import concept
+    """MODULE_STRUCTURE §4.5: the plugin's instructions (PLUGIN_SYSTEM §1),
+    the general one, the concept guide (node_classes/CONCEPT.md §10) and,
+    as `TAT_WRITE_EXPERIENCE` is unset, the guidance of `write_experience`
+    (WRITE_EXPERIENCE.md §5)."""
+    from isabelle_theory_agent.std import concept, write_experience
     assert STD_LOADED.guidance.instructions == (
-        "In every Isabelle/HOL term, annotate each literal number with its type, e.g. `n + (1::nat)`.", concept.GUIDE)
+        "In every Isabelle/HOL term, annotate each literal number with its type, e.g. `n + (1::nat)`.", concept.GUIDE,
+        write_experience.GUIDE)
 
 
 def a_leaf_module(name, kind):
