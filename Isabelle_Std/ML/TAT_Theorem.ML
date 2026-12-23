@@ -175,28 +175,32 @@ fun closed_count prop (concl_parse, _) =
   length (Logic.strip_params prop) -
   length (Logic.strip_params (Type.strip_constraints concl_parse))
 
+(*the names of the binders its closing added that are free in its parse, which
+  leaves out the variable of a `_`*)
+fun closed_variables prop (parse as (concl, prems)) =
+  take (closed_count prop parse) (map fst (Logic.strip_params prop))
+  |> inter (op =) (fold Term.add_free_names (concl :: prems) [])
+
 (*the messages on the variables of the specifications in `field`: one for each that
   uses variables its `for_any` does not declare, `noun` its name in the sentence,
   then the one on the declared ones that nothing uses, `for_any` the list's path
-  in an item.  Undeclared are, of the binders the closing added, those free in the
-  parse, which leaves out the variable of a `_`; a name that a concept's block
-  gives a meaning is free in the parse and no binder.  `props` the specifications as
-  read, `parses` as Specification.parse_multi_specs_abbrevs parses them*)
+  in an item.  Undeclared are the `closed_variables` not declared; a name that a
+  concept's block gives a meaning is free in the parse and no binder.  `props` the
+  specifications as read, `parses` as Specification.parse_multi_specs_abbrevs
+  parses them*)
 fun variable_messages {field, noun, for_any = path} for_anys (props, parses) =
   let
     fun item i = field ^ "[" ^ string_of_int i ^ "]"
     val declared = map (map fst) for_anys
     val frees = map (fn (concl, prems) => fold Term.add_free_names (concl :: prems) []) parses
-    fun undeclared (((prop, parse), names), names') =
-      take (closed_count prop parse) (map fst (Logic.strip_params prop))
-      |> inter (op =) names |> subtract (op =) names' |> sort_strings
+    fun undeclared ((prop, parse), names') = closed_variables prop parse |> subtract (op =) names' |> sort_strings
     fun message (_, []) = []
       | message (i, names) =
           [undeclared_head names [] ^ " in " ^ quoted (item i) ^
             (if length names = 1 then ": if it is a variable, declare it in that " ^ noun ^ "'s `for_any`."
              else ": declare each one that is a variable in that " ^ noun ^ "'s `for_any`.")]
   in
-    maps message (map_index I (map undeclared (props ~~ parses ~~ frees ~~ declared))) @
+    maps message (map_index I (map undeclared (props ~~ parses ~~ declared))) @
     unused_sentence (map_index (fn (i, (names, names')) => (item i ^ "." ^ path, unused_in names names')) (frees ~~ declared))
   end
 

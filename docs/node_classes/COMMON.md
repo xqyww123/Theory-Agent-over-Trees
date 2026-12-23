@@ -1128,7 +1128,7 @@ it.
   inside its Isabelle text, which the file carries translated
   (COMPILATION.md §3) and Isabelle's term reader skips; `monos` and
   `Theorem`'s `concept_rule` attribute aside, a
-  re-evaluation under a changed context never changes it, and a decision
+  re-evaluation under a changed context never changes a recorded choice, and a decision
   that costs failed trials or a probe costs them once. A proof attempt whose success depends on the context —
   `Define`'s `pat_completeness auto` and `lexicographic_order` — is no
   such choice: it runs at every evaluation.

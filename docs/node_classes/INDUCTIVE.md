@@ -209,8 +209,9 @@ identifier, or two rules the same name, by `check_identifier` with
 `in_term` false over the rule names — a fact's name, which may end with
 an underscore —; each rule's statement, by statement.py's
 `check_statement` under `inductive_rules[i].statement` — a `for_any`
-variable's name or a repeat, and a term writing the structure mark
-(COMMON.md §4), the premises having no names to check. A rule's name is
+variable's name or a repeat, an abbreviation's name not a schematic
+variable or a repeat, and a term writing the structure mark (COMMON.md
+§4), the premises having no names to check. A rule's name is
 a binding the evaluation passes unparsed, so the check is the class's,
 never left to Isabelle. Whether the rules parse and type, whether each conclusion
 applies a predicate, and whether the rules are monotone are Isabelle's
@@ -226,22 +227,25 @@ The field `inductive_rules[1].name` repeats `refl`.
 ```
 
 THEOREM.md §4's for a `for_any` variable, under
-`inductive_rules[i].statement.for_any[j].name`; and COMMON.md §4's for a
-term writing the structure mark, under
-`inductive_rules[i].statement.premises[k].term` and
+`inductive_rules[i].statement.for_any[j].name`, and for an abbreviation's
+name, under `inductive_rules[i].statement.abbrevs[j].name`; and COMMON.md
+§4's for a term writing the structure mark, under
+`inductive_rules[i].statement.premises[k].term`,
+`inductive_rules[i].statement.abbrevs[j].term` and
 `inductive_rules[i].statement.conclusion`.
 
 `Inductive`'s `goal_structure()` is `constants` — names, types and
 syntaxes, each as `Variable_With_Syntax`'s wire — and each rule's
 conclusion, its premises, each its proposition and whether it is marked
-(THEOREM.md §2), and its `for_any`, by `Statement.structure()`, each
+(THEOREM.md §2), its `for_any`, and its abbreviations, each its name
+and its term, by `Statement.structure()`, each
 `IsaTerm` as its `ascii`: what Isabelle receives, and so
 what decides the lemmas of §6. Not the rules' names: the lemmas stand before
 the command, so no proof of one can cite a rule. `_carries_job_from(old)`
 is `With_Proof_Obligations`'s, `old.goal_structure() ==
 self.goal_structure()` (COMMON.md §3): on an amend, a changed constant
-or a rule's changed `for_any`, premises or conclusion discards the
-stored proofs and starts the node with `monos` `None`; a renamed rule,
+or a rule's changed `for_any`, premises, conclusion or abbreviations
+discards the stored proofs and starts the node with `monos` `None`; a renamed rule,
 a changed `kind` or a changed `english`, the node's or a rule's, keeps
 the proofs, `monos` and `failed_obligation`. `fixed_parameters` and
 `subscript_syntaxes` are `None` on every amend's node.
@@ -410,8 +414,8 @@ Undeclared variables `x` and `y` in `inductive_rules[1]`: declare each one that 
 It is judged on step 1's reading, since the parse still shows a name the
 structure provides as a free variable: undeclared in a rule are the
 names of the binders its closing added that are free in its parse — a
-`_` is not —, less its `for_any`. The detection below finds the same
-binders by the same function. The sentences' head and list are
+`_` is not —, less its `for_any`, by `TAT_Theorem.closed_variables`. The
+detection below finds a rule's variables by the same function. The sentences' head and list are
 TAT_Theorem.ML's (THEOREM.md §6).
 
 A variable of a rule's `for_any` that is not a free variable of that
@@ -431,9 +435,9 @@ compared with `=`; a position has none when some predicate has no
 occurrence, some occurrence has fewer arguments, or two occurrences
 differ there. The *run* is the longest
 run of leading positions whose common variables are all different,
-each a rule's variable — one the rule's closing binds, not one its
-conclusion's own `⋀` binds (counted on the rule's parse) nor one the
-context fixes, such as a concept's structure `𝒮` in its block. The
+each a rule's variable — one the rule's closing binds that is free in
+its parse: not one its conclusion's own `⋀` binds, nor a `_`'s, nor one
+the context fixes, such as a concept's structure `𝒮` in its block. The
 run's variables are the parameters: the criterion Isabelle's own check
 applies to them (`inductive.ML`, `dest_predicate`), so Isabelle accepts
 them: they are the same variables at the same positions. They are found
@@ -727,12 +731,14 @@ subscript syntaxes. Each rule is its name, `: ` and its statement as
 `Statement.lines` writes a lemma's (THEOREM.md §8): the conclusion on the
 rule's line; under it `if` and the premises, one a line, a premise of the
 second form its proposition, then the mark where it sets `use_syntax`; then
-one `for` line, the rule's whole `for_any` joined by `and`; every premise
-and type through `print_name` (SESSION_AND_THEORY §2). A fixed parameter
+one `for` line, the rule's whole `for_any` joined by `and`; then one
+`abbrevs` line where the rule has abbreviations, as THEOREM.md §8 writes
+it; every premise, type and term but an abbreviation's name through
+`print_name` (SESSION_AND_THEORY §2). A fixed parameter
 stands in a rule's `for` like every variable, since an amend must resend
 it; which parameters the evaluation fixed is not shown. The constants
-and the rules stand one level deeper than `english`, a rule's `if` and
-`for` lines and its statement's `english` one level deeper than its
+and the rules stand one level deeper than `english`, a rule's `if`,
+`for` and `abbrevs` lines and its statement's `english` one level deeper than its
 rule; all in the `unicode` spelling, assembled from the stored text
 without a round trip to Isabelle. An amend is written from what `recall`
 shows, and from a premise of the second form its fields are read back,

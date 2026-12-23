@@ -1073,8 +1073,8 @@ when a construction job starts on the node — which stores the node,
 below — or another evaluation job is attached in its place, or the
 node's class clears it in its evaluation hook, the hook having recorded
 other obligations (node_classes/COMMON.md §3); a rerun
-that confirms a `Ready` over a `Ready` does not clear it, whatever its
-messages, nor does the conversation's ending, nor a write of an
+that confirms a `Ready` over a `Ready` does not clear it by itself,
+whatever its messages, nor does the conversation's ending, nor a write of an
 operation the jobs do not depend on *(decided)*. The clearing
 on a status leaving `Ready` sits in the setter, so no status write can
 skip it, a construction start and an attach clearing it themselves
@@ -1087,7 +1087,8 @@ equals the stored one — and every reader goes through it.
 `_unfinished()` answers `None` on `PASSED`, an `Unfinished_Check`
 carrying the outcome and the class's evaluation job class on `RUNNING`
 or `FAILED`, and `Unchecked` on none, so that after a restart a node
-with a stored `PASSED` is complete once rerun and the default `checks`
+with a stored `PASSED` is complete once rerun, unless its class clears
+the check (node_classes/COMMON.md §3), and the default `checks`
 replays only a proof whose stored `PASSED` was cleared, while one with a
 stored `FAILED` can be constructed again (CONSTRUCT_INTERACTION §3.1,
 §3.3) *(decided)*. The

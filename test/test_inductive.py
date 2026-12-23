@@ -902,8 +902,9 @@ def test_an_amend_with_the_same_goal_structure_carries_the_record_and_the_proofs
     """§4: a renamed rule, a changed `kind` or `english` keeps
     `goal_structure()` and carries the outcome, `monos` and
     `failed_obligation` — on the carried node, not yet evaluated, the
-    failure block names the same lemma —; a changed premise, conclusion or
-    constant carries none; `fixed_parameters` is never carried."""
+    failure block names the same lemma —; a changed premise, `for_any`,
+    abbreviation, conclusion or constant carries none; `fixed_parameters`
+    is never carried."""
     f, x = forest(EV)
     (p,) = x.sub_nodes
     evaluated(p, Monos((), (MYORF_LEMMA, CHOOSE)))
@@ -921,7 +922,12 @@ def test_an_amend_with_the_same_goal_structure_carries_the_record_and_the_proofs
             " `inductive_ev` requires:")
         assert f.store.get(p2.identity, "failed_obligation") == CHOOSE.goal()
     inv(f)
-    for changed in (EV | {"inductive_rules": [EV["inductive_rules"][0], rule("suc", "ev (Suc n)", premises=("ev n",))]},
+    suc = {"english": "The successor of an even number is even", "conclusion": "ev (Suc n)",     # EV's
+           "premises": ("myorf (ev n) (ev n)",), "for_any": ("n",)}
+    for changed in (EV | {"inductive_rules": [EV["inductive_rules"][0], rule("suc", **suc | {"premises": ("ev n",)})]},
+                    EV | {"inductive_rules": [EV["inductive_rules"][0],
+                                              rule("suc", **suc | {"for_any": ({"name": "n", "type": "nat"},)})]},
+                    EV | {"inductive_rules": [EV["inductive_rules"][0], rule("suc", **suc, abbrevs=(("?m", "n"),))]},
                     EV | {"inductive_rules": [rule("zero", "ev (0::nat)"), EV["inductive_rules"][1]]},
                     EV | {"constants": [{"name": "ev", "type": "int ⇒ bool"}]},
                     EV | {"constants": [{"name": "ev", "type": "nat ⇒ bool", "syntax": {"form": "infixl", "symbol": "⊕", "priority": 65}}]}):
@@ -1058,13 +1064,14 @@ DETECT_CASES = r"""
   val _ = case_ "s" two_F [("p", "bool \<Rightarrow> bool")] [("a", "p (F x)", [], [("x", SOME "nat")])];
   val _ = detected "t" top [("star", starT)]
     (abbreviated [[], [("?q", "star r y z")]] (marked_rules [] [hd star, ("step", "star r x z", ["r x y \<and> ?q"], [])]));
+  val _ = case_ "u" top [("p", "nat \<Rightarrow> bool")] [("a", "p _", [], [])];
   val _ = writeln "DETECT DONE";
 """
 
 
 DETECTED = ["a: [r] []", "b: [] []", "c: [] []", "d: [] []", "e: [] []", "f: [x] []", "g: [] []", "h: [] [r]",
             "i: [r] []", "j: [] []", "l: [] [r]", "m: [] []", "o: [] []", "p: [] []",
-            "q: [] []", "r: [size] []", "s: [] []", "t: [r] []"]
+            "q: [] []", "r: [size] []", "s: [] []", "t: [r] []", "u: [] []"]
 
 
 @pytest.mark.isabelle(deadline=300)
@@ -1081,9 +1088,10 @@ async def test_the_detection_answers_the_table(std_harness, tmp_path):
     the context fixes `r`; (q) a dummy pattern in a conclusion and (r) a
     `for_any` variable named like a constant, each read as the command
     reads it; (s) ambiguous notation that a `for_any` type resolves; (t)
-    an occurrence inside an abbreviation."""
+    an occurrence inside an abbreviation; (u) a dummy pattern, the one
+    occurrence's first argument, no rule's variable."""
     lines = await cases_output(std_harness, tmp_path, DETECT_CASES, "DETECT DONE")
-    assert [line for line in lines if line[:1] in "abcdefghijklmnopqrst" and line[1:3] == ": "] == DETECTED, lines
+    assert [line for line in lines if line[:1] in "abcdefghijklmnopqrstu" and line[1:3] == ": "] == DETECTED, lines
 
 
 # --- the variable checks (§6; COMMON.md §4), on a raw ML process
@@ -1132,6 +1140,7 @@ RUN_CASES = r"""
     [("star", starT)] same_star;
   val _ = case_ "Y" (state_after thy0 ("definition same :: \"" ^ starT ^ "\" where \"same r = r\""))
     [("star", starT)] same_star;
+  val _ = case_ "Z" top p [("a", "p _", [], [])];
   val _ = writeln "RUN DONE";
 """
 
@@ -1155,7 +1164,8 @@ async def test_the_variable_checks_answer_the_table(std_harness, tmp_path):
     and (V) undeclared there, refused; (W) one only an unused abbreviation
     uses is not.  The parameters follow the reading: `star`'s `r` in a
     premise `star (same r) y z`, (X) a parameter where `same` is an input
-    abbreviation, (Y) none where it is a definition."""
+    abbreviation, (Y) none where it is a definition; (Z) a dummy pattern as
+    the one occurrence's argument is none."""
     [two_rules] = [line for line in fenced_lines(DOCS / "node_classes" / "COMMON.md", "4.")
                    if line.startswith("The field `inductive_rules")]
     [[one_undeclared, two_undeclared]] = [b for b in fenced_blocks(DI, "6.") if b[0].startswith("Undeclared")]
@@ -1166,7 +1176,7 @@ async def test_the_variable_checks_answer_the_table(std_harness, tmp_path):
 
     def undeclared(rule, name):
         return one_undeclared.replace("is_evn", name).replace("[1]", f"[{rule}]")
-    assert [line for line in lines if line[:1] in "ABCDEFGHIJKLMNOPQRSTUVWXY" and line[1:3] == ": "] == [
+    assert [line for line in lines if line[:1] in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" and line[1:3] == ": "] == [
         "A: Refused " + unused(0, "x"), "B: Accepted [] []", "C: Accepted [] []", "D: Accepted [] []",
         "E: Refused " + unused(0, "y"), "F: Refused " + unused(1, "w"), "G: Accepted [] []", "H: Refused " + unused(0, "r"),
         "I: Accepted [] []", "J: Refused " + two_rules,
@@ -1178,7 +1188,7 @@ async def test_the_variable_checks_answer_the_table(std_harness, tmp_path):
         "Q: Refused " + " | ".join((undeclared(0, "m"), undeclared(1, "k"), unused(0, "n"))),
         "R: Refused " + undeclared(0, "x"), "S: Accepted [] []", "T: Accepted [] []", "U: Accepted [] []",
         "V: Refused " + undeclared(0, "m"), "W: Refused " + unused(0, "n"), "X: Accepted [r] []",
-        "Y: Accepted [] []"], lines
+        "Y: Accepted [] []", "Z: Accepted [] []"], lines
 
 
 # --- the monotonicity facts (§6), on a raw ML process

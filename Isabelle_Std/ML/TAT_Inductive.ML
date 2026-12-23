@@ -143,9 +143,9 @@ fun occurrences cs t =
   names, a binder repeating a name free in the rule or an earlier binder's
   renamed apart (Term.variant_bounds): a `\<And>` written inside a conclusion stays
   apart from the rule's variable of the same name, as check_rule keeps it.  A
-  rule's variable is one of the Frees of the binders the closing added -- the
-  leading ones (`TAT_Theorem.closed_count`, on its parse in `parses`) --, never one the
-  context fixes.  A position's common variable is the Free every occurrence of
+  rule's variable is the Free of a binder the closing added that is free in the
+  rule's parse in `parses` (`TAT_Theorem.closed_variables`): never one the context
+  fixes, nor the variable of a `_`.  A position's common variable is the Free every occurrence of
   every predicate carries there, equal by name and typ; none at any position
   when some predicate has no occurrence.  The run: the leading positions whose common
   variables are all different, each a rule's variable.  The notice, while some
@@ -155,11 +155,16 @@ fun detect ((cs, intrs) : reading) parses =
   let
     fun taken_apart (rule, parse) =
       let
-        val params = Term.variant_bounds rule (Logic.strip_params rule)
+        val binders = Logic.strip_params rule
+        val params = Term.variant_bounds rule binders
         val frees = rev (map Free params)
         val concl = subst_bounds (frees, Logic.strip_assums_concl rule)
         val prems = map (curry subst_bounds frees) (Logic.strip_assums_hyp rule)
-      in (map Free (take (TAT_Theorem.closed_count rule parse) params), occurrences cs concl, maps (occurrences cs) prems) end
+        val variables =
+          take (TAT_Theorem.closed_count rule parse) (binders ~~ params)
+          |> filter (member (op =) (TAT_Theorem.closed_variables rule parse) o fst o fst)
+          |> map (Free o snd)
+      in (variables, occurrences cs concl, maps (occurrences cs) prems) end
     val rules = map taken_apart (intrs ~~ parses)   (*each its variables, its conclusion's occurrences, its premises'*)
     val occs = maps (fn (_, concl_occs, prem_occs) => concl_occs @ prem_occs) rules
     fun common i =
