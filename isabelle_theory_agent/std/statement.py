@@ -55,7 +55,8 @@ PREMISE_DEFS: dict[str, JSON_Schema] = {
                         "use_syntax": {"type": "boolean",
                                        "description": "set it as an implicit structure in parsing subscript-free"
                                                       " notations, with priority over later premises and outer"
-                                                      " contexts"}},
+                                                      " contexts",
+                                       "default": False}},
          "required": [*STRUCTURE_FIELDS, "use_syntax"], "additionalProperties": False},
     ]},
 }
