@@ -962,8 +962,9 @@ def test_the_jobs_blocks_and_the_owing_line_print_as_section_8_shows():
 def test_the_emitted_lemmas_and_monos_line_are_section_5_s():
     """§5's second block: the lemma in `Theorem`'s long form, `sorry` until
     the proof stands, `by aoa` for every lemma then; the `monos` line, the
-    equations first, inside a `Concept` each lemma in its local form; under
-    the empty set no `monos` line."""
+    equations first, inside a `Concept_Block`, a concept's block or a
+    `ConceptContext`, each lemma in its local form; under the empty set no
+    `monos` line."""
     [_, block, _, _] = fenced_blocks(DI, "5.")
     f, x = forest(EV5)
     (p,) = x.sub_nodes
@@ -977,10 +978,11 @@ def test_the_emitted_lemmas_and_monos_line_are_section_5_s():
     assert lines[5:9] == ["lemma ev_mono_2_:", "  fixes c1 :: bool and P :: bool and Q :: bool and c3 :: bool",
                           '  shows "P ≤ Q ⟹ choose c1 P c3 ≤ choose c1 Q c3"', "  by aoa"]
     assert lines[-1] == "monos ev_mono_ ev_mono_2_"
-    (block_of_monoid,) = insert(f, x, 1, [CONCEPT_BLOCK | {"children": [EV5]}])
-    (q,) = block_of_monoid.sub_nodes
-    evaluated(q, Monos((term("myor_def"),), (MYORF_LEMMA, CHOOSE)))
-    assert emitted(q)[-1] == "monos myor_def ev_mono_[of_concept] ev_mono_2_[of_concept]"
+    for concept_block in insert(f, x, 1, [CONCEPT_BLOCK | {"children": [EV5]},
+                                          {"kind": "concept_context", "target": "monoid", "children": [EV5]}]):
+        (q,) = concept_block.sub_nodes
+        evaluated(q, Monos((term("myor_def"),), (MYORF_LEMMA, CHOOSE)))
+        assert emitted(q)[-1] == "monos myor_def ev_mono_[of_concept] ev_mono_2_[of_concept]"
     evaluated(p, Monos((), ()))
     assert emitted(p)[1].startswith("inductive ev") and not any(line.startswith("monos") for line in emitted(p))
 
@@ -1363,7 +1365,7 @@ async def test_the_monotonicity_facts_answer_the_table(std_harness, tmp_path):
     assert rows == MONOS_TABLE, rows
 
 
-# --- structures and a concept's block (§5, §6; COMMON.md §4), on a raw ML process
+# --- structures, a concept's block and an instance's context (§5, §6; COMMON.md §4), on a raw ML process
 
 CONCEPT_CASES = r"""
   val st0 = state_after thy0 (cat_lines [
@@ -1377,6 +1379,10 @@ CONCEPT_CASES = r"""
     "definition both :: \"bool \<Rightarrow> 'a \<Rightarrow> bool\" where \"both P x = (P \<and> x \<in> carrier)\"",
     "fun inside :: \"bool \<Rightarrow> 'a \<Rightarrow> bool\" where \"inside True x = (x \<in> carrier)\" | \"inside False x = False\""]);
   val in_group = state_after (Toplevel.theory_of in_block) "context group begin";
+  val in_instance = state_after (Toplevel.theory_of st0) (cat_lines [
+    "concept_instance capped: monoid where carrier = \"{0..n}\" (transparent) mult = \"max\" (transparent)",
+    "  if nonneg: \"0 \<le> n\" for n :: int sorry",
+    "context capped begin"]);
   fun definition constants structures rules monos =
     ("inductive", map (fn (n, T, mx) => (n, SOME T, mx)) constants, marked_rules structures rules, monos, [])
     : TAT_Inductive.definition;
@@ -1499,6 +1505,10 @@ CONCEPT_CASES = r"""
   val _ = case_ "block, a structure" in_block (definition [("gen", genT, NONE)] [group_G]
     [("base", "gen G A x", [group_G, "x \<in> A"], vars ["G", "A", "x"]),
      ("mult", "gen G A (x *\<^bsub>G\<^esub> y)", [group_G, "gen G A x", "gen G A y"], vars ["G", "A", "x", "y"])] NONE);
+
+  (*an instance's context*)
+  val _ = case_ "instance, a lemma" in_instance
+    (definition [("p", "int \<Rightarrow> bool", NONE)] [] (p_rules "x * x" "myorf (p x) False") NONE);
   val _ = writeln "CONCEPT DONE";
 """
 
@@ -1563,6 +1573,9 @@ block, S is not a rule's variable: Accepted [] [x] []
 block, undeclared: Refused Undeclared variable `carier` in `inductive_rules[0]`: if it is a variable, declare it in that rule's `for_any`.
 block, a structure: Accepted [G, A] [] []
   syntax none
+instance, a lemma: Accepted [] [] []
+  p_mono_: P \<le> Q \<Longrightarrow> myorf P c2 \<le> myorf Q c2 | myorf at 0
+  syntax none
 """.strip().splitlines()
 
 
@@ -1579,14 +1592,17 @@ async def test_structures_and_a_concept_s_block_answer_the_table(std_harness, tm
     compound structure; a conclusion's own `⋀` apart from the rule's
     variables; an unused variable; each rule's operator its own structure's;
     the operator of a rule without one Isabelle's own; a premise's `concept`
-    checked, and one that is no concept refused (THEOREM.md §4).  A block: a
-    lemma cited in its local form,
+    checked, and one that is no concept refused (THEOREM.md §4).  A block,
+    opened as a `ConceptContext` reopens a concept's context: a lemma cited
+    in its local form,
     run again as recorded; a definition's equation found; a lemma about a
     function that uses `𝒮`, in its own concept's block and in a derived
     one's; a symbol, with `𝒮` and without; a predicate
     without `𝒮`; two predicates, one of them using it, both with the
     syntax; `𝒮` itself as an argument, no rule's variable; a misspelt
-    component; a structure premise inside a block."""
+    component; a structure premise inside a block.  The context of an
+    instance with a condition: a lemma cited in its local form, which bare
+    would leave `concept (capped n)` as an open premise."""
     lines = await cases_output(std_harness, tmp_path, CONCEPT_CASES, "CONCEPT DONE")
     labels = {line.split(": ", 1)[0] for line in CONCEPT_TABLE}
     rows = [line for line in lines if line.split(": ", 1)[0] in labels or line.startswith("  syntax ")]

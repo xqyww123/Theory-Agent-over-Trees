@@ -329,8 +329,10 @@ inductive path :: "('a × 'a) set ⇒ 'a list ⇒ bool" for E where
   comment stands between `|` and a rule's name.
 - After the rules, `monos` and `Monos`'s fact names, the equations'
   first, when there are any; under the empty set no `monos` line, which
-  Isabelle would refuse bare. Inside a `Concept` each lemma is cited in
-  its local form, `ev_mono_[of_concept]` (§6, step 2).
+  Isabelle would refuse bare. Inside a `Concept_Block` — a concept's
+  block, a concept's or an instance's context reopened by a
+  `ConceptContext` — each lemma is cited in its local form,
+  `ev_mono_[of_concept]` (§6, step 2).
 - Every piece of Isabelle text — a name, a rule's name, a type, a
   conclusion, a premise — is written through the theory's `print_name`
   (SESSION_AND_THEORY §2), `fixes_text`'s `write` included: bare when
@@ -474,8 +476,11 @@ true under `coinductive`; `monos` is the recorded facts, by name, under
 a record, and none under `None`. In a concept's block a fact is bound in
 its global form, `ev_mono_` as `monoid ?𝒮 ⟹ P ≤ Q ⟹ …`
 (CONCEPT_DESIGN_A_DECLARATION.md 7.3), whose concept premise Isabelle's
-monotonicity proof leaves open, so that the definition is refused; there
-a lemma is cited in its local
+monotonicity proof leaves open; in an instance's context likewise, with
+the proposition the instance's header assumes as a premise where it
+assumes one (CONCEPT_CONTEXT.md §6), `concept (capped ?n) ⟹ P ≤ Q ⟹ …`,
+left open too. Either way the definition is refused. In either place
+(`Concept_Package.place_of` is not `Outside`) a lemma is cited in its local
 form, by the attribute `of_concept` beside its name,
 `ev_mono_[of_concept]`, in the file too (§5). The record holds the plain
 name. An equation needs no attribute. The transition refused — a conclusion

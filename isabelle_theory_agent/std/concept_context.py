@@ -6,7 +6,6 @@ nothing itself.  No proof obligation, no jobs, no `english`."""
 
 from __future__ import annotations
 
-import re
 from collections.abc import Sequence
 from typing import Literal, TypedDict
 
@@ -14,10 +13,11 @@ from Isabelle_RPC_Host.unicode import IsaTerm
 
 from .. import isabelle_driver
 from ..exceptions import InvalidField
-from ..model import INDENT, Ready, Theory, emit_lines, print_name, status_of_errors
+from ..model import INDENT, Forest, Ready, Status_Message, Theory, emit_lines, print_name, status_of_errors
 from ..plugin import TAT_node
-from .common import normalised
+from .common import id_name, normalised
 from .concept import Concept_Block
+from .concept_instance import ConceptInstance
 from .concept_syntax import unicode_text
 
 KINDS = ("concept_context",)
@@ -34,6 +34,11 @@ def unknown_target(target: IsaTerm) -> str:
     return f"The target `{target.unicode}` is neither a concept nor a concept instance."
 
 
+def instance_in_instance(target: IsaTerm) -> str:
+    """§6's remedy for a `ConceptInstance` in an instance's context."""
+    return f"`{target.unicode}` is a concept instance. Move it to theory level or into the context of a concept."
+
+
 class Unknown_Target(InvalidField):
     """`gen`'s refusal of a target from which no name can be derived (§4)."""
 
@@ -45,15 +50,6 @@ class Unknown_Target(InvalidField):
         return unknown_target(self.target_text)
 
 
-def base_name(target: IsaTerm) -> str | None:
-    """§4: the maximal runs of `[A-Za-z0-9']` of the target's `ascii`
-    spelling joined by `_`, from the first ASCII letter; None when there is
-    no letter."""
-    joined = "_".join(re.findall(r"[A-Za-z0-9']+", target.ascii))
-    letter = re.search(r"[A-Za-z]", joined)
-    return joined[letter.start():] if letter else None
-
-
 def free_name(base: str, taken: set[str]) -> str:
     """§4: `base`, or where its component is taken the first `<base>_<n>`,
     n ≥ 2, whose component is free."""
@@ -63,17 +59,22 @@ def free_name(base: str, taken: set[str]) -> str:
     return name
 
 
-def notice_text(header: str, structures: Sequence[str], syntax: Sequence[str]) -> str:
+def notice(header: str, structures: Sequence[str], syntax: Sequence[str]) -> tuple[Status_Message, ...]:
     """§6's notice from what `TAT.ConceptContext.open` answers, in Isabelle's
     spelling: the header; the structures under their line; the syntax lines
-    when there are any; a blank line between two parts."""
+    when there are any — each a `Status_Message` whose `header` is None.
+    The header and the syntax are keyed by their text under the class's
+    name, so that each is shown once (§8)."""
+    def once(text: str) -> Status_Message:
+        return Status_Message(IsaTerm.from_agent(text), None, Forest.item_key("ConceptContext", text))
     shown = [IsaTerm.from_isabelle(s).unicode for s in structures]
     head = ("activating the following structure:" if len(shown) == 1 else
             "activating the following structures in order:")
-    parts = [IsaTerm.from_isabelle(header).unicode, "\n".join([head, *(INDENT + s for s in shown)])]
+    messages = [once(IsaTerm.from_isabelle(header).unicode),
+                Status_Message(IsaTerm.from_agent("\n".join([head, *(INDENT + s for s in shown)])), None)]
     if syntax:
-        parts.append(unicode_text(syntax))
-    return "\n\n".join(parts)
+        messages.append(once(unicode_text(syntax)))
+    return tuple(messages)
 
 
 @TAT_node
@@ -115,7 +116,7 @@ class ConceptContext(Concept_Block):
         old = config.replaces()
         if isinstance(old, ConceptContext) and old.target == target:
             return cls(config.parent, config.state, target, old.name)
-        base = base_name(target)
+        base = id_name(target)
         if base is None:
             raise Unknown_Target(target)
         taken = {s.id_component() for s in config.siblings()}
@@ -134,6 +135,15 @@ class ConceptContext(Concept_Block):
 
     # --- evaluation (§6)
 
+    def cannot_hold(self, descendant, depth) -> str | None:
+        """§6: `Concept_Block`'s refusals, then a `ConceptInstance` in an
+        instance's context; admitted while no beginning has recorded the
+        target's kind."""
+        remedy = super().cannot_hold(descendant, depth)
+        if remedy is None and self.target_is_instance and isinstance(descendant, ConceptInstance):
+            return instance_in_instance(self.target)
+        return remedy
+
     async def _eval_beginning_opr(self):
         """`TAT.ConceptContext.open` with the beginning's two slots and
         `target` in `ascii`: its messages make the beginning an obstacle;
@@ -146,7 +156,7 @@ class ConceptContext(Concept_Block):
         if messages:
             return status_of_errors(messages)
         self.target_is_instance, (header, structures, syntax) = answer
-        return Ready((IsaTerm.from_agent(notice_text(header, structures, syntax)),))
+        return Ready(notice(header, structures, syntax))
 
     # --- what it prints (§8)
 

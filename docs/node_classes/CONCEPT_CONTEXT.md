@@ -19,8 +19,9 @@ The class opens no proof obligation and has no jobs (INDEX.md). It is a
 `StdBlock` of the plugin `Isabelle_Std` on `Concept_Block`, the base of
 the blocks of a concept or an instance (CONCEPT.md) — `class
 ConceptContext(Concept_Block)` —, from which it takes its place rules,
-its children header and its ending, and it defines its beginning's two
-hooks (PLUGIN_SYSTEM §5). Its Python half is
+its children header and its ending; it adds one refusal to the place
+rules (§6) and defines its beginning's two hooks (PLUGIN_SYSTEM §5).
+Its Python half is
 `isabelle_theory_agent/std/concept_context.py`, its ML half
 `Isabelle_Std/ML/TAT_Concept_Context.ML`. Its agent-facing wording lives
 here, pinned by test/test_concept_context.py.
@@ -188,15 +189,20 @@ line (§1).
 admits the theory and a `Section` and answers `Move it out.` for any
 other ancestor: the node stands at theory level, under any number of
 `Section`s, never inside an open concept or instance context. The
-node's `cannot_hold`, `Concept_Block`'s, answers `Move it out.` for a
-`Typedef`, a `QuotientType`, a `LiftingContext` or a `LiftDefinition`
-at any depth (COMMON.md §1). A `Concept` refuses to stand under it by
+node's `cannot_hold` asks `Concept_Block`'s first, which answers `Move
+it out.` for a `Typedef`, a `QuotientType`, a `LiftingContext` or a
+`LiftDefinition` at any depth (COMMON.md §1); then, in an instance's
+context, it refuses a `ConceptInstance` at any depth, once a beginning
+has recorded that the target is an instance (§1). With nothing recorded
+it admits; the `ConceptInstance`'s own `cannot_stand_under` admits the
+node (CONCEPT_INSTANCE.md §6). A `Concept` refuses to stand under it by
 its own `cannot_stand_under` (CONCEPT.md §6). The agent reads the
-framework's sentence with that remedy:
+framework's sentence with these remedies:
 
 ```
 A `typedef` cannot stand under `session_S.theory_T.concept_context_group_sub`. Move it out.
 A `concept_context` cannot stand under `session_S.theory_T.concept_group`. Move it out.
+A `concept_instance` cannot stand under `session_S.theory_T.concept_context_group_sub`. `group.sub` is a concept instance. Move it to theory level or into the context of a concept.
 ```
 
 **The beginning.** `_eval_beginning_opr` sends the callback
@@ -225,7 +231,8 @@ its messages. Otherwise the callback answers whether the target is an
 instance, which the class records as `target_is_instance`, and the
 notice's three parts; the status is `Ready` with the notice.
 
-**The notice.** One message of three parts, a blank line between two:
+**The notice.** Three `Status_Message`s whose `header` is None (PRINT.md
+§3):
 
 - the header: the target's own printing, which `print_context` shows
   (`Local_Theory.pretty`), less the lines of concept syntax it adds
@@ -241,6 +248,10 @@ notice's three parts; the status is `Ready` with the notice.
   with `show_short_names` false (CONCEPT_SYNTAX.md §3), from the
   function the tool calls; none where the list is empty.
 
+The header and the syntax lines are each keyed by their text under the
+class's name, `Forest.item_key("ConceptContext", text)`; the structures
+have no key (§8).
+
 The axiom and the structures are printed in the context the header is
 printed in, the theory's, so that the notice writes a term one way,
 `sub⇘𝒮⇙ H`. A predicate whose short name another constant shares —
@@ -248,7 +259,8 @@ HOL's locale `group` — is printed with its theory's name. The syntax
 lines print their terms in the stock form, `monoid.mult (group.sub 𝒮 H)`,
 since a folded term would print back as the symbol it explains.
 
-The notice of `context group.sub`:
+The notice of `context group.sub`, an empty line between two messages
+as §8 writes them:
 
 ```
 instance group.sub :: 'a group
@@ -307,7 +319,8 @@ instance capped :: int monoid
 **Inside the block.** The children run in order from the beginning's
 resulting slot (ARCHITECTURE §3.5). A fact a child states is stored in
 its global form under the target's name, `group.sub.closed`, with the
-instance's condition as a premise where it has one.
+proposition the header assumes as a premise where it assumes one,
+`concept (sub⇘𝒮⇙ H)`.
 
 **The ending.** `Concept_Block`'s: `TAT.Concept.close` with the ending's
 two slots, the `end` transition (CONCEPT.md §6); its messages make the
@@ -329,28 +342,35 @@ The node's line is its id and its mark, with no caption.
 depths 0 and 1, and at a quickview's focus the agent has not read
 (PRINT.md §4) — and answers that it wrote a keyed line. The id does not
 give the target back, and an amend must resend it: `shows_every_field`
-is true. The framework writes the operations' messages after it, then
-the children, under `concept context:`, `Concept_Block`'s children
-header (PRINT.md §2). A node under `recall`, with one child:
+is true. The framework writes the operations' messages after it — the
+notice's at the fields' indent, an empty line between two (PRINT.md
+§3) —, then the children, under `concept context:`, `Concept_Block`'s
+children header (PRINT.md §2). Under `recall` where the node is
+detailed, all three messages are written; elsewhere, like any
+operation's messages, only while the agent has not seen the beginning's
+(PRINT.md §3), and the header and the syntax lines only while it has not
+seen their text under the class's name either (PRINT.md §4). So the
+first rendering of a second context of the same target, with the same
+syntax, shows its structures alone. A node under `recall`, with one
+child:
 
 ```
 - concept_context_group_sub (complete)
   target: group.sub
-  Notice:
-    instance group.sub :: 'a group
-      fixes 𝒮 :: "'a group"
-        and H :: "'a set"
-      assumes "concept (sub⇘𝒮⇙ H)"
-      sub_axiom: "X.group (sub⇘𝒮⇙ H)"
+  instance group.sub :: 'a group
+    fixes 𝒮 :: "'a group"
+      and H :: "'a set"
+    assumes "concept (sub⇘𝒮⇙ H)"
+    sub_axiom: "X.group (sub⇘𝒮⇙ H)"
 
-    activating the following structures in order:
-      sub⇘𝒮⇙ H
-      𝒮
+  activating the following structures in order:
+    sub⇘𝒮⇙ H
+    𝒮
 
-    infixl ‹*› 70
-      'a ⇒ 'a ⇒ 'a     ↝  monoid.mult (group.sub 𝒮 H)
-      ?'a ⇒ ?'a ⇒ ?'a  ↝  times
-    ‹𝟭›    'a  ↝  monoid.one (group.sub 𝒮 H)
+  infixl ‹*› 70
+    'a ⇒ 'a ⇒ 'a     ↝  monoid.mult (group.sub 𝒮 H)
+    ?'a ⇒ ?'a ⇒ ?'a  ↝  times
+  ‹𝟭›    'a  ↝  monoid.one (group.sub 𝒮 H)
   concept context:
     - lemma_closed (valid statement, proven)
       x * y ∈ H

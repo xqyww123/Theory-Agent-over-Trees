@@ -104,6 +104,9 @@ home:
 - `Concept_Block`'s `cannot_hold` (CONCEPT.md §6) refuses a `Typedef`, a
   `QuotientType`, a `LiftingContext` and a `LiftDefinition` at any depth
   with `Move it out.`.
+- `ConceptContext`'s `cannot_hold` (CONCEPT_CONTEXT.md §6), after
+  `Concept_Block`'s answer, refuses a `ConceptInstance` at any depth in
+  an instance's context, with CONCEPT_CONTEXT.md §6's remedy.
 - `Section`'s `cannot_hold` (SECTION_AND_TEXT.md §6) refuses a heading of
   the same or a higher level than its own at any depth, with
   SECTION_AND_TEXT.md §6's remedy.

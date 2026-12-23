@@ -50,12 +50,14 @@ val unpack_monos =
             typ = typ})))
 
 (*the facts as the command's `monos` clause cites them, in record order, the
-  equations first; in a concept's block, where a fact is bound in its global form,
-  a lemma in its local one*)
+  equations first; in a concept's block or an instance's context, where a fact is
+  bound in its global form, a lemma in its local one*)
 fun facts ctxt ((equations, lemmas) : monos) =
   let
     val local_form =
-      if is_some (Concept_Package.block_of ctxt) then [Token.make_src ("of_concept", Position.none) []] else []
+      if Concept_Package.place_of ctxt <> Concept_Package.Outside then
+        [Token.make_src ("of_concept", Position.none) []]
+      else []
   in map (fn n => (Facts.named n, [])) equations @ map (fn {name, ...} => (Facts.named name, local_form)) lemmas end
 
 fun no_facts ((equations, lemmas) : monos) = null equations andalso null lemmas

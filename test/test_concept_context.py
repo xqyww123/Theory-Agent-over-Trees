@@ -29,6 +29,7 @@ from isabelle_theory_agent.std.concept_context import ConceptContext
 from std_forest import KINDS, assert_a_missing_row_is_refused_at_start, forest, insert, inv, refused, reloaded
 from ml_process import AFTER, ROOT, ml_process, ml_string, read_back
 from test_concept import CGROUP, CMONOID, IN_CARRIER, ORDERED_GROUP
+from test_concept_instance import instance
 from test_descriptions import descriptions
 from test_model import locked, run
 from test_session_theory import Forest_Under_Test, session, theory
@@ -76,7 +77,7 @@ def test_the_name_is_derived_from_the_target_as_section_4_s_table_says():
     for (target, name), node in zip(rows, x.sub_nodes):
         assert node.name == name
         assert f.id_of(node) == f"concept_context_{name}"
-    assert concept_context.base_name(IsaTerm.from_agent("α.sub")) == "alpha_sub"
+    assert common.id_name(IsaTerm.from_agent("α.sub")) == "alpha_sub"
     inv(f)
 
 
@@ -130,7 +131,7 @@ def test_the_place_is_section_6_s():
     (t,) = p.sub_nodes
     assert p._refusal() is None
     assert p.cannot_stand_under(x, 2) is None and p.cannot_stand_under(s, 1) is None
-    under_typedef, under_concept = (full_ids(line) for line in fenced_blocks(CC, "6.")[0])
+    under_typedef, under_concept, under_instance = (full_ids(line) for line in fenced_blocks(CC, "6.")[0])
     assert t._refusal() == under_typedef.replace("concept_context_group_sub", "section_s.concept_context_group_sub")
     (q,) = insert(f, c, 0, [block("group")])
     assert q._refusal() == under_concept.replace("concept_group", "concept_ordered_group")
@@ -138,6 +139,13 @@ def test_the_place_is_section_6_s():
     assert inner._refusal().endswith(common.MOVE_IT_OUT)
     (lemma, nested) = insert(f, p, 0, [CLOSED | {"name": "c2"}, block("group")])
     assert lemma._refusal() is None and nested._refusal().endswith(common.MOVE_IT_OUT)
+    # a `ConceptInstance`, under a `Section` inside the block: refused once the target is recorded an instance
+    (inside,) = insert(f, p, 0, [{"kind": "section", "name": "i", "title": "I", "children": [instance()]}])
+    (ci,) = inside.sub_nodes
+    for recorded, refusal in ((None, None), (False, None),
+                              (True, under_instance.replace("concept_context_group_sub", "section_s.concept_context_group_sub"))):
+        p.target_is_instance = recorded
+        assert ci._refusal() == refusal
 
 
 # --- the beginning and the notice (§6) --------------------------------------
@@ -154,10 +162,18 @@ def wire_notice(notice: list[str]) -> tuple[str, list[str], list[str]]:
 
 
 def test_the_notice_is_section_6_s():
+    """§6: three messages whose `header` is None, the header and the syntax
+    keyed by their text under the class's name, the structures unkeyed; no
+    syntax message for an empty list."""
     for notice in NOTICES[:2]:
-        assert concept_context.notice_text(*wire_notice(notice)).split("\n") == notice
-    header, structures, _ = wire_notice(NOTICES[0])
-    assert concept_context.notice_text(header, structures, []).split("\n") == NOTICES[0][:NOTICES[0].index("") + 4]
+        messages = concept_context.notice(*wire_notice(notice))
+        assert "\n\n".join(m.text.unicode for m in messages).split("\n") == notice
+        assert all(m.header is None for m in messages)
+        header, structures, syntax = messages
+        assert header.key == M.Forest.item_key("ConceptContext", header.text.unicode)
+        assert syntax.key == M.Forest.item_key("ConceptContext", syntax.text.unicode) and structures.key is None
+    header, structures, syntax = wire_notice(NOTICES[0])
+    assert concept_context.notice(header, structures, []) == concept_context.notice(header, structures, syntax)[:2]
 
 
 def fake_wire(monkeypatch, answer):
@@ -180,11 +196,12 @@ def fake_wire(monkeypatch, answer):
 def test_the_beginning_sends_the_target_in_ascii_and_records_the_kind(monkeypatch):
     """§6: `TAT.ConceptContext.open` with the beginning's two slots and the
     target in `ascii`; an answer with messages an obstacle, the kind
-    unrecorded; else the kind recorded and the notice the status's one
-    message."""
+    unrecorded; else the kind recorded and the notice the status's
+    messages; a `ConceptInstance` in an instance's context refused with
+    §6's sentence, its callback never sent."""
     f = Forest_Under_Test(kinds=KINDS)
     (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [
-        GROUP_SUB, block("group"), block("foo", children=[CLOSED]), block("α.sub")]})])
+        GROUP_SUB, block("group"), block("foo", children=[CLOSED]), block("α.sub", children=[instance()])]})])
     (x,) = s.sub_nodes
     p, g, foo, greek = x.sub_nodes
     notices = {"group.sub": [True, wire_notice(NOTICES[0])], "group": [False, wire_notice(NOTICES[1])],
@@ -196,9 +213,15 @@ def test_the_beginning_sends_the_target_in_ascii_and_records_the_kind(monkeypatc
     assert mine == [(p.state.to_msgpack(), p.sub_nodes[0].state.to_msgpack(), "group.sub"),
                     (g.state.to_msgpack(), g._state_before_ending.to_msgpack(), "group"),
                     (foo.state.to_msgpack(), foo.sub_nodes[0].state.to_msgpack(), "foo"),
-                    (greek.state.to_msgpack(), greek._state_before_ending.to_msgpack(), "\\<alpha>.sub")]
+                    (greek.state.to_msgpack(), greek.sub_nodes[0].state.to_msgpack(), "\\<alpha>.sub")]
     assert (p.target_is_instance, g.target_is_instance, foo.target_is_instance) == (True, False, None)
-    assert [m.unicode.split("\n") for m in p.evaluation_status_beginning.messages] == [NOTICES[0]]
+    assert p.evaluation_status_beginning.messages == concept_context.notice(*wire_notice(NOTICES[0]))
+    (ci,) = greek.sub_nodes
+    under_instance = fenced_blocks(CC, "6.")[0][2]
+    assert isinstance(ci._status, M.CannotEvaluate) and [m.unicode for m in ci._status.messages] == [
+        under_instance.replace("session_S.theory_T.concept_context_group_sub", f.full_id(greek))
+                      .replace("`group.sub`", "`α.sub`")]
+    assert "TAT.ConceptInstance.evaluate" not in {name for name, _ in calls}
     assert isinstance(foo.evaluation_status_beginning, M.CannotEvaluate)
     assert [m.unicode for m in foo.evaluation_status_beginning.messages] == [UNKNOWN]
     assert all(c._status is M.NOT_EVALUATED for c in foo.sub_nodes) and foo.evaluation_status_ending == M.READY_CLEAN
@@ -209,20 +232,33 @@ def test_the_beginning_sends_the_target_in_ascii_and_records_the_kind(monkeypatc
 # --- what it prints (§8) -----------------------------------------------------
 
 def test_the_node_prints_as_section_8_has_it():
+    """§8: `target` where the node is detailed; under `recall` the
+    notice's three messages; then a second context of the same target at a
+    quickview's focus shows its structures alone, and under `recall` all
+    three."""
     [recalled] = fenced_blocks(CC, "8.")
-    f, x = forest(GROUP_SUB)
-    (p,) = x.sub_nodes
+    f, x = forest(GROUP_SUB, block("group.sub"))
+    p, again = x.sub_nodes
     for mode, depth in ((M.RECALL, 0), (M.RECALL, 1), (M.Relative_Focus(frozenset({p}), 0), 0)):
         out = io.StringIO()
         assert p.print_fields(0, out, mode, depth) is True and out.getvalue() == "target: group.sub\n"
     assert p.shows_every_field and p.caption(M.RECALL, 0) is None
-    p.evaluation_status_beginning = M.Ready((IsaTerm.from_agent("\n".join(NOTICES[0])),))
-    p.evaluation_status_ending = M.READY_CLEAN
+    for node in (p, again):
+        node.evaluation_status_beginning = M.Ready(concept_context.notice(*wire_notice(NOTICES[0])))
+        node.evaluation_status_ending = M.READY_CLEAN
     (closed,) = p.sub_nodes
     with_proof(closed, M.READY_CLEAN, PROVED, PASSED)
     me = stand_ins.agent(f.conversation)
-    rendered = f.render(p, M.RECALL, me).splitlines()
-    assert [line.rstrip() for line in rendered] == recalled         # the blank lines keep the message's indent
+    assert f.render(p, M.RECALL, me).splitlines() == recalled
+    first = recalled.index("")
+    structures = recalled[first + 1:recalled.index("", first + 1)]
+
+    def above_children(mode) -> list[str]:
+        lines = f.render(again, mode, me).splitlines()
+        return lines[:lines.index("  concept context:")]
+    assert above_children(M.Relative_Focus(frozenset({again}), 0)) == [
+        "- concept_context_group_sub_2 (complete)", "  target: group.sub", *structures]
+    assert above_children(M.RECALL)[2:] == recalled[2:recalled.index("  concept context:")]
 
 
 # --- emission (§5) -----------------------------------------------------------
@@ -290,7 +326,7 @@ async def test_a_concept_s_context_is_reopened_with_its_notice_and_the_file_is_r
                                                                                          std_harness, tmp_path):
     """§6 through `TAT.ConceptContext.open` and `TAT.Concept.close`: a
     concept's context reopened twice, each `Ready` at both ends with the
-    kind recorded, the notice's three parts, the lemmas inside valid
+    kind recorded, the notice's three messages, the lemmas inside valid
     statements, `carrier` and `⊙` read as the concept's; an unknown target an obstacle with §6's sentence,
     its child not evaluated; the file written as §5 has it and read back
     whole by Isabelle."""
@@ -310,8 +346,7 @@ async def test_a_concept_s_context_is_reopened_with_its_notice_and_the_file_is_r
         assert isinstance(node.evaluation_status_beginning, M.Ready), node.evaluation_status_beginning
         assert node.evaluation_status_ending == M.READY_CLEAN and node.target_is_instance is False
         assert all(c._status == M.READY_CLEAN for c in node.sub_nodes), [c._status for c in node.sub_nodes]
-    (notice,) = first.evaluation_status_beginning.messages
-    header, structures, syntax = notice.unicode.split("\n\n")
+    header, structures, syntax = (m.text.unicode for m in first.evaluation_status_beginning.messages)
     assert header.split("\n")[:2] == ["concept cgroup", "  fixes 𝒮 :: \"'a cgroup\""], header
     assert header.split("\n")[2].startswith("  assumes \"cgroup_axiom\": "), header
     assert structures == "activating the following structure:\n  𝒮"

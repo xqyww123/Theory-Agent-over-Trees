@@ -254,7 +254,9 @@ the context of a concept, and in the block of a `Typedef` or a
 `QuotientType`, whose Lifting setup lets the proof of an instance on the
 new type use `transfer`. A `LiftingContext` is an unnamed context, where
 the command is refused: `cannot_stand_under` answers `Move it out.` for
-one at any depth (COMMON.md §1).
+one at any depth (COMMON.md §1). In the context of an instance, opened by
+`ConceptContext`, the command is refused too; that class's `cannot_hold`
+answers (CONCEPT_CONTEXT.md §6).
 
 **The message** of `TAT.ConceptInstance.evaluate`: the goal structure
 (§4); the name as written where it is a member's full name; and the

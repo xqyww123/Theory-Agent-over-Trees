@@ -27,7 +27,7 @@ from .common import (
     CONSTANT_DEFS, MIXFIX_DEFS, Defining_Constants, Proof_Check, Proof_Job, Variable_With_Syntax,
     VariableWithSyntax_RawAST, check_constants, check_identifier, constants_of, constructions_from_wire,
     english_cartouche, fixes_text, normalised, proof_wire, text_line, unverified)
-from .concept import Concept
+from .concept import Concept_Block
 from .statement import (
     STATEMENT_DEFS, Statement, Statement_RawAST, Variable, abbrevs_text, check_statement, concept_fields,
     if_for_text, premise_text, statement_of, variables_of, variables_text)
@@ -136,11 +136,12 @@ class Monos:
     equations: tuple[IsaTerm, ...]
     lemmas: tuple[Mono_Lemma, ...]
 
-    def facts(self, write: Callable[[str | IsaTerm], str], in_concept: bool) -> list[str]:
+    def facts(self, write: Callable[[str | IsaTerm], str], in_concept_block: bool) -> list[str]:
         """The facts as the command's `monos` clause cites them (§5), each
         name through `write`, in record order, the equations first; inside a
-        `Concept` a lemma in its local form, by the attribute `of_concept`."""
-        local = "[of_concept]" if in_concept else ""
+        `Concept_Block` a lemma in its local form, by the attribute
+        `of_concept`."""
+        local = "[of_concept]" if in_concept_block else ""
         return [*map(write, self.equations), *(write(lemma.name) + local for lemma in self.lemmas)]
 
     def lemma_stating(self, goal: str) -> Mono_Lemma | None:
@@ -464,9 +465,9 @@ class Inductive(Defining_Constants, Leaf):
         with its first type, each rule, a marked premise with `(structure)`
         after it, its `for_any` less the fixed parameters, then its
         abbreviations, with its `english` as a formal comment under it, then
-        the `monos` line when there are facts, inside a `Concept` a lemma in
-        its local form; every piece of Isabelle text through the theory's
-        `print_name`."""
+        the `monos` line when there are facts, inside a `Concept_Block` a
+        lemma in its local form; every piece of Isabelle text through the
+        theory's `print_name`."""
         assert self.fixed_parameters is not None     # a node written is one an evaluation recorded (`can_emit`)
         assert self.monos is not None
         names = [c.name.unicode for c in self.constants]     # in the id grammar: one spelling
@@ -485,7 +486,7 @@ class Inductive(Defining_Constants, Leaf):
             lines.append(" ".join([("  " if i == 0 else "| ") + f"{write(r.name)}: "
                                    + if_for_text(write(r.statement.conclusion), premises, remaining, write), *abbrevs]))
             lines.append(f"    ―{english_cartouche(r.statement.english)}")
-        if facts := self.monos.facts(write, self.nearest(Concept) is not None):
+        if facts := self.monos.facts(write, self.nearest(Concept_Block) is not None):
             lines.append("monos " + " ".join(facts))
         emit_lines(indent, out, "\n".join(lines))
         return indent
