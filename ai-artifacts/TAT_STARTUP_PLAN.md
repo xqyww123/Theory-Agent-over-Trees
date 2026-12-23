@@ -554,10 +554,18 @@ servant the start waits for.
 6. The host exits, with 0 when the steps above completed.
 
 An end in §4's steps 1 to 3 is told by `ending`, whose code is the tool's
-2; the host itself then exits 0. The lock is held through step 4, so that no next conversation cleans what this
-one is still ending. In the other order the attached host leaves its
-Isabelle's process group, the watchdog and the `ssh` it starts with it,
-and lets these steps run when that Isabelle goes (§11, Isabelle_RPC).
+2; the host itself then exits 0. The lock is held through step 4, so that
+no next conversation cleans what this one is still ending.
+
+In the other order the attached host leaves its Isabelle's process group,
+with the `ssh` and `srun` it starts, and lets these steps run for up to
+30 s when that Isabelle goes; then it ends its own process group and exits
+(§11, Isabelle_RPC).
+
+The watchdog of the RPC host's own machine is started in a session of its
+own (`start_new_session=True`), so that no signal to the host's group
+reaches it: it always sees its connection close, and cleans its machine
+(§7.6).
 
 ## 10. Slurm
 
@@ -618,21 +626,14 @@ does what it does today.
 **C. Servants**, with CLUSTER_PLAN.md: local ones, §8's wait, SSH, Slurm,
 the clouds.
 
-**Isabelle_RPC** (a plan of its own, for the owner):
-- for A: `Server` telling when it listens and on which port, as it does
-  for an attached host alone today;
-- for C: `RPC_Listen`, and a further listener opened from inside the host;
-- the attached host outlives its Isabelle by up to 30 s, so that its
-  connections unwind when its lifeline drops, in place of `os._exit(0)` at
-  once.
-  - For that it leaves the process group that Isabelle kills within about
-    a second when the prover or the JVM ends: the launch script runs
-    Python without `exec`, so that bash stays the group's leader, and the
-    host calls `os.setsid()` when the lifeline is claimed.
-  - Cost: a host whose event loop is blocked for good no longer ends with
-    its Isabelle.
-  - Tests: the prover ended, and the JVM ended by SIGTERM, with a handler
-    that needs a few seconds.
+**Isabelle_RPC**
+(contrib/Isabelle_RPC/ai-artifacts/HOST_LISTEN_AND_UNWIND_PLAN.md):
+- for A: `Server.start()`, which tells when the server listens and on
+  which port;
+- for C: `RPC_Listen`, and `Server.listen(address)`, a further listener
+  opened from inside the host; the conversation that opened one closes it;
+- the attached host outlives its Isabelle by up to 30 s and answers what
+  is in progress.
 
 **The tests** (the author's):
 - The harness brings its base heap up to date with `isabelle build -b
