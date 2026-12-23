@@ -190,18 +190,25 @@ TAT_Error                     framework-written fields: raw_ast_path (§5), opr 
 │                             (TOOL_SCHEMAS §2)                   [framework]
 ├─ RawASTError                a submitted RawAST, or a tool call's own
 │  │                          arguments, is malformed.  The group carries
-│  │                          of_tool, written after the raise only when
-│  │                          `check_call` read a tool's schema
-│  │                          (§4's shape): the holder is a tool,
+│  │                          of_tool, written after the raise where the
+│  │                          error is of a tool call's own arguments:
+│  │                          by `check_call` when it read a tool's schema
+│  │                          (§4's shape), and on what a plugin's tool's
+│  │                          function raises (PLUGIN_SYSTEM §1); the
+│  │                          holder is then a tool,
 │  │                          the fields its arguments, and the sentences
 │  │                          of MissingField, UnexpectedField and
 │  │                          InvalidField say so (TOOL_SCHEMAS §4)
 │  ├─ MalformedRawAST         missing_kind — an object with no `kind`, or
-│  │                          not an object at all                [framework]
+│  │                          a null one, or not an object at all;
+│  │                          a string holding an object is read as
+│  │                          that object (MODULE_STRUCTURE §4.4) [framework]
 │  ├─ UnknownKind             kind, available_kinds               [framework]
 │  ├─ MissingField            holder, field, alternatives — derived from
 │  │                          the class's construct schema or the tool's
-│  │                          schema, before a gen; alternatives are
+│  │                          schema, before a gen: a required field left
+│  │                          out or written null, with no default;
+│  │                          alternatives are
 │  │                          further fields any one of which would do as
 │  │                          well, where several of a union's arms, told
 │  │                          apart by their fields, declare every field
@@ -224,10 +231,13 @@ TAT_Error                     framework-written fields: raw_ast_path (§5), opr 
 │                             `check_fields`'s, the field check at
 │                             evaluation, which `_placed` makes the
 │                             operation's cannot_evaluate message rather
-│                             than a tool result (PLUGIN_SYSTEM §2); a
-│                             node class's author derives further
+│                             than a tool result (PLUGIN_SYSTEM §2), and
+│                             a plugin's tool's function's, for an
+│                             argument it refuses (PLUGIN_SYSTEM §1); a
+│                             plugin's author derives further
 │                             subclasses freely.  reason is a predicate
-│                             completing "The field `X` …"
+│                             completing "The field `X` …" or "The
+│                             argument `X` …"
 ├─ BadEdit                    the request is well formed, but the change
 │  │                          would break a standing rule; "edit" in the
 │  │                          broad sense of the glossary (ARCHITECTURE §1)
@@ -359,7 +369,10 @@ class's `gen` or field check supplies to a framework exception — `InvalidField
 `<reason>`, whose shape alone is RENDER_BASELINES §2's — is approved in
 that class's document under docs/node_classes/ and pinned by that class's
 test, as `Session`'s and `Theory`'s reasons are in SESSION_AND_THEORY
-§3 and test_session_theory.py; a plugin's own exception class keeps its
+§3 and test_session_theory.py; a reason a plugin's tool's function
+supplies is approved in the tool's document and pinned by the tool's
+test, as `write_experience`'s is in WRITE_EXPERIENCE.md §4 and
+test_write_experience.py; a plugin's own exception class keeps its
 render baseline in the plugin's document, pinned by the plugin's tests.
 Every other
 test that meets a rendering

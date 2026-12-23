@@ -12,9 +12,10 @@ Two fields on `TAT_Error` are written by the framework after the raise,
 never by the raise site: `opr` with `target` at the tool entry
 (EXCEPTIONS.md §4), and `raw_ast_path` by the per-element loops as the
 exception unwinds (EXCEPTIONS.md §5).  `RawASTError` carries a third
-framework-written field, `of_tool`: written by `plugin.check_call` as the
-exception leaves it — the one place that knows it read a tool's schema
-(TOOL_SCHEMAS.md §4).
+framework-written field, `of_tool`: written where the error is known to
+be of a tool call's own arguments — by `plugin.check_call` as it leaves
+the check of a tool's schema (TOOL_SCHEMAS.md §4), and by
+`mcp._plugin_tool` as it leaves a plugin tool's function.
 """
 
 from __future__ import annotations
@@ -216,13 +217,14 @@ class RawASTError(TAT_Error, ABC):
     # The holder is a tool and its fields the call's arguments, not a kind
     # and a construct's (TOOL_SCHEMAS.md §4); the sentences of `MissingField`,
     # `UnexpectedField` and `InvalidField` say so.  Written by
-    # `plugin.check_call` as the exception leaves it, so
-    # no raise site knows whose shape it reads.  Inert on `MalformedRawAST`,
-    # `UnknownKind` and `IncompatibleFields`.
+    # `plugin.check_call` and `mcp._plugin_tool` as the exception leaves
+    # them, so no raise site knows whose shape it reads.  Inert on
+    # `MalformedRawAST`, `UnknownKind`, `IncompatibleFields` and a subclass
+    # with a sentence of its own.
     of_tool: bool = False
 
     def _mark_of_tool(self) -> None:
-        """Framework-only, at `plugin.check_call`."""
+        """Framework-only, at `plugin.check_call` and `mcp._plugin_tool`."""
         self.of_tool = True
 
 
@@ -270,14 +272,15 @@ class MissingField(RawASTError):
 class InvalidField(RawASTError):
     """Schema-derived like `MissingField`; also `Session.gen`'s,
     `Theory.gen`'s and the field check's (`check_fields`, PLUGIN_SYSTEM
-    §2).  A node class's author derives further subclasses freely."""
+    §2), and a plugin tool's function's, of an argument (PLUGIN_SYSTEM
+    §1).  A plugin's author derives further subclasses freely."""
 
     def __init__(self, field: str, reason: str):
         super().__init__()
         self.field = field
-        # A predicate completing "The field `X` ..." — e.g. "must be a
-        # string", "is not a well-formed term".  The rendering supplies the
-        # trailing period.
+        # A predicate completing "The field `X` ..." or "The argument `X`
+        # ..." — e.g. "must be a string", "is not a well-formed term".  The
+        # rendering supplies the trailing period.
         self.reason = reason
 
     def _cause(self) -> str:

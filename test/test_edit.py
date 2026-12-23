@@ -4,6 +4,7 @@ paths, amend inheritance, move.  Run: python -m pytest test/test_edit.py
 """
 
 import itertools
+import json
 import random
 from typing import Annotated, NotRequired, Required, TypedDict
 
@@ -546,7 +547,7 @@ def test_the_arm_chosen_by_fields_is_the_one_whose_fields_the_objects_are_over_e
                 for fields in itertools.permutations((*names, "zz"), n):
                     theirs = [arm for arm in arms if are(fields, arm)]
                     try:
-                        arm = plugin._Check({}, True).arm(dict.fromkeys(fields, "s"), arms, "k", "v")
+                        arm = plugin._Check({}, True, plugin.NESTING_LEVELS, {}).arm(dict.fromkeys(fields, "s"), arms, "k", "v")
                     except UnexpectedField as e:
                         seen["unexpected"] += 1
                         assert not theirs and e.field in fields and not declared_together([e.field], arms)
@@ -743,7 +744,7 @@ def test_schema_grammar_is_closed_at_registration():
 
 def test_children_field_must_be_a_list():
     f, thy, sec, a, b, c = rbuild()
-    for bad in (None, 5, {}, "xy"):
+    for bad in (5, {}, "xy", "{}"):
         with pytest.raises(InvalidField) as e:
             run(locked(f, edit.insert(thy,
                 2, [{"kind": "block", "name": "S2", "children": bad}])))
@@ -771,6 +772,54 @@ def test_given_later_stands_for_children_given_in_later_calls():
     with pytest.raises(UnexpectedField) as e:
         run(locked(f, edit.insert(thy, 0, [{"kind": "bare", "name": "U", "children": plugin.GIVEN_LATER}])))
     assert e.value.field == "children"
+    inv(f)
+
+
+class Raw_T(RT):                             # a leaf recording the construct its gen is given
+    @classmethod
+    async def gen(cls, config, raw):
+        EVENTS.append((raw["name"], "raw", dict(raw)))
+        return await super().gen(config, raw)
+
+
+def test_a_construct_is_read_as_the_check_reads_a_value():
+    """MODULE_STRUCTURE §4.2, §4.4: a construct, or a `children`, written as
+    a JSON string is what it holds; a null `children` where the class
+    declares it is none, an amend's replacement included, and refused on
+    a leaf; a null `kind` is a missing one; `gen` is given the construct
+    as read; a refusal inside a construct read from a string has its usual
+    path; each construct's recoveries are logged under their paths."""
+    f, thy, sec, a, b, c = rbuild({**KINDS, "raw": Raw_T})
+    EVENTS.clear()
+    (s2, s3) = run(locked(f, edit.insert(thy, 2, [
+        json.dumps({"kind": "block", "name": "S2", "children": None}),
+        {"kind": "block", "name": "S3", "children": json.dumps([
+            json.dumps({"kind": "raw", "name": "r", "fail": "false"})])}])))
+    assert s2.sub_nodes == [] and [n.name for n in s3.sub_nodes] == ["r"]
+    assert events("raw") == [("r", "raw", {"kind": "raw", "name": "r", "fail": False})]
+    assert [r["data"]["fields"] for r in stand_ins.records("tool") if r["event"] == "recovered"] == [
+        {"constructs[0]": "string", "constructs[0].children": "null"},
+        {"constructs[1].children": "string"},                 # a construct's own check, before its children
+        {"constructs[1].children[0]": "string", "constructs[1].children[0].fail": "string"}]
+    (s9,) = run(locked(f, edit.amend(sec, [{"kind": "block", "name": "S9", "children": None}])))
+    assert [n.name for n in s9.sub_nodes] == ["a", "b"]       # inherited
+    with pytest.raises(UnexpectedChildren):
+        run(locked(f, edit.insert(thy, 0, [{"kind": "t", "name": "L", "children": None}])))
+    with pytest.raises(MalformedRawAST) as e:
+        run(locked(f, edit.insert(thy, 0, [{"kind": None, "name": "K"}])))
+    assert e.value.missing_kind
+    with pytest.raises(MalformedRawAST) as e:
+        run(locked(f, edit.insert(thy, 0, ["[1]"])))
+    assert not e.value.missing_kind
+    with pytest.raises(InvalidField) as e:
+        run(locked(f, edit.insert(thy, 0, [{"kind": "block", "name": "S5", "children": [
+            json.dumps({"kind": "t", "name": 5})]}])))
+    assert (e.value.raw_ast_path, e.value.field) == ("constructs[0].children[0]", "name")
+    deep = {"kind": "t", "name": "deep"}
+    for _ in range(60):
+        deep = {"kind": "block", "name": "D", "children": [deep]}
+    with pytest.raises(MalformedRawAST):                     # past 100 levels in all: no string is read
+        run(locked(f, edit.insert(thy, 0, [json.dumps(deep)])))
     inv(f)
 
 

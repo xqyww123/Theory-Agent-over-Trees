@@ -80,9 +80,11 @@ The `edit` tool needs the argument `evaluate`.
 A `concept` needs the field `components[0].type` or `components[0].concept`.
 ```
 
-`InvalidField` — `<reason>` is a schema check's or the class's, from its
-`gen` or its field check (PLUGIN_SYSTEM §2), a predicate completing the
-sentence; `argument` replaces `field` for a tool call's own arguments; a
+`InvalidField` — `<reason>` is a schema check's, the class's, from its
+`gen` or its field check (PLUGIN_SYSTEM §2), or a plugin's tool's, from
+its function (PLUGIN_SYSTEM §1), a predicate completing the sentence;
+`argument` replaces `field` for a tool call's own arguments, a refusal
+by a plugin's tool's function among them; a
 line the field check raises is told alone, as its node's first own
 operation's message, with no path before it and no opening line:
 

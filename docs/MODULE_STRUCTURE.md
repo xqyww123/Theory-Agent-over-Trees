@@ -1149,9 +1149,11 @@ An `edit` takes the trees' record first — per tree, its qualified name
 and its resolved imports, the `Theory` nodes themselves
 (`Forest._record`) — and builds everything before it touches the forest:
 
-1. **Construct, detached.** Every construct, in submission order: a
-   `children` of `GivenLater` dropped where the class declares
-   `children` (MCP_SPECIFICATION §3.1); the
+1. **Construct, detached.** Every construct, in submission order: one
+   written as a JSON string read as the object it holds, within the
+   levels the call has left, a null `kind` taken as a missing one
+   (§4.4); a `children` of `GivenLater`, or null, dropped where the class
+   declares `children` (MCP_SPECIFICATION §3.1); the
    `children`-legality checks (`UnexpectedChildren`,
    `ChildrenNotInheritable` — decidable from the RawAST and the `kind`
    table alone, so they run before any `gen`), the class lookup, the
@@ -1161,7 +1163,8 @@ and its resolved imports, the `Theory` nodes themselves
    for a class other than `Session` and `Theory` under the root or a
    `Session`, where no evaluation reaches the node, raised as
    `BadNodeParent` (EXCEPTIONS.md §3); a session's and a theory's `gen`
-   check their own parent —, `gen`, then — for a nesting class — its `children`, built
+   check their own parent —, `gen` on the construct as the check read it,
+   then — for a nesting class — its `children`, built
    by the framework onto the fresh, still-detached node the same way. The
    framework assigns each new node a fresh state slot and reads the name
    off the finished node: a name outside the grammar of
@@ -1369,8 +1372,8 @@ the table (§4.1). What the loader
 checks at registration and at assembly, and how it completes the `edit`
 schema, is PLUGIN_SYSTEM.md. `check_call` — given a schema, the holder,
 and whether it checks a construct — is the one checker: of a tool
-call's own arguments against the schema the tool advertises, the one
-object the agent is told and held to; and, handed one by one by
+call's own arguments against the tool's schema, the one object the
+agent is told, less its defaults, and held to; and, handed one by one by
 `edit.py`, of each submitted construct against its class's construct
 schema, the holder the kind, `kind` passed over unread — the kind table
 chose the class from it, and it may be a bare `const`. Shared by both:
@@ -1410,10 +1413,37 @@ argument nested deeper than 100 levels, each object or array a level,
 `must not be nested deeper than 100 levels`, and marks every refusal as
 the call's on its way out (`RawASTError.of_tool`), which `MissingField`,
 `UnexpectedField` and `InvalidField` render as tool and argument
-(RENDER_BASELINES §2); a construct's
+(RENDER_BASELINES §2); `_plugin_tool` marks the same way what a plugin's
+tool's function raises (§4.6); a construct's
 refusal is never so marked, renders with the word `field`, and its `it
 takes` lists the top-level fields less `kind` and `children`. The
 vocabulary is one, the JSON types' phrases, held once.
+The check answers the arguments as read, each object and array it
+checked a new one, its input unchanged; a value it accepts as written is read as written, and only
+what it would refuse is recovered (MCP_SPECIFICATION §1). An object is
+read in this order: a name the schema does not declare refused,
+whatever its value; a field written `null` whose property admits no
+null taken as not written — absent if optional, its default if required
+and declaring one, `MissingField` otherwise; a required field not
+written given a fresh copy of its `default`, else `MissingField`; each
+value read against its property, the fields in the order written, the
+defaulted ones after. In a union of objects the fields written `null`
+that some arm declares and none admits as null are set aside before the
+arm is chosen, and a required field with a default is never one an arm
+lacks. A string that no arm takes as a string — an arm of type
+`string` without an `enum`, or whose `enum` holds it — is read as JSON
+text (`decoded`): JSON's own spellings alone, no `NaN` or `Infinity`;
+where the value is a boolean, a number, an array or an object and an
+arm is of that type, the value replaces the string, its strings
+repaired by `agent_string` and read on as if written there, so that
+every recovery applies inside it; otherwise the string stays and is
+refused. A string is read only if what it holds nests no deeper than
+the levels left where it stands — 100 for a tool's argument, 99 for a
+construct, 98 for its fields, 97 for an element of its `children` — so
+that no tree of constructs passes 100 levels however it is written.
+An element of an array is never "not written". Each recovery is
+recorded by its path and how it was read, `default`, `null` or `string`;
+the callers log it (LOGGING.md §4).
 Before the check, the input layer repairs every string of a tool call
 (MCP_SPECIFICATION §1): `agent_arguments(arguments)` hands back the
 arguments in new containers, every string through `agent_string`, an
@@ -1443,6 +1473,9 @@ optionally `minItems: 1`, the only count its sentence can say;
 declared as a bare `object`, `answer`'s `answer`, which the check reads
 as "an object" until the pending question's own schema — itself within
 this grammar — takes its place at call time (CONSTRUCT_INTERACTION §5).
+A required property may carry a `default` in its entry, a value the
+property accepts as written (PLUGIN_SYSTEM §5); `as_shown(schema)` is
+the schema less every `default`, which is what the agent is shown.
 
 The argument schema grammar lives here too. A declaration's annotations
 come from a closed grammar — `str`, `bool`, `int`, `float`,
@@ -1569,16 +1602,20 @@ builds all nine of TAT's own — `edit`, `move`, `delete` (TOOL_SCHEMAS.md), `re
 `check_construct` and `answer` (CONSTRUCT_INTERACTION §5), the last four
 only when a loaded class names the job class each needs
 (CONSTRUCT_INTERACTION §3.1) — through one
-builder, `_tool(name, description, schema, run, read_only)`, which
-validates the schema as the tool is built (`plugin.validate_call_schema`)
-and, inside the tool's body and so after the tool log's `call` record,
-repairs every string of a call (`plugin.agent_arguments`, the input
-layer, §4.4), then checks the call against the schema before the entry
-runs (`plugin.check_call`, §4.4), enums and `minItems` included — so no entry
-can skip the check, and none retypes anything off the schema; `edit`'s
-dispatches on an `action` the check let through; `answer`'s entry checks
-the call once more, against the schema with the pending question's in
-the bare `answer` property's place (CONSTRUCT_INTERACTION §5);
+builder, `_tool(name, description, schema, run, read_only, log)`, which
+validates the schema as the tool is built (`plugin.validate_call_schema`),
+shows it less every `default` (`plugin.as_shown`) and, inside the tool's
+body and so after the tool log's `call` record, repairs every string of
+a call (`plugin.agent_arguments`, the input layer, §4.4), then checks
+the call against the schema before the entry runs (`plugin.check_call`,
+§4.4), enums and `minItems` included, and hands the entry the arguments
+as the check read them, writing the `recovered` record when it recovered
+something (LOGGING.md §4) — so no entry can skip the check, and none
+retypes anything off the schema; `edit`'s dispatches on an `action` the
+check let through; `answer`'s entry checks the call once more, against
+the schema with the pending question's in the bare `answer` property's
+place, and hands `receive` the answer as that check read it
+(CONSTRUCT_INTERACTION §5);
 `read_only` is MCP's `readOnlyHint`, true for `recall` and
 `check_construct`, which change no node and no job; the schemas
 come from `tools/*.jsonc`, `edit`'s `shown(Loaded.edit_schema)`, `shown`
@@ -1622,7 +1659,8 @@ theory; when the state there (`_source_before`) is not written, it refuses
 the call or, with `evaluate`, runs a walk up to the location, its starter
 the caller and its `checks` `quick`; and it copies the state into a
 slot of the call's own. The tool's function then runs on the copy, the lock
-released. The slot is deleted when the function returns or raises a
+released; a `RawASTError` it raises is marked the call's as it leaves
+the function, with `location` or without (§4.4). The slot is deleted when the function returns or raises a
 `TAT_Error`, and on no other path, where the conversation is ending and no
 round trip may start (§4.3). A call that ran a walk has `evaluate_to`'s
 trailer: with the function's text, with the stop line when the walk did

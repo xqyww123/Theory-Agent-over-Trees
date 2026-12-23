@@ -23,6 +23,7 @@ import copy
 import importlib
 import inspect
 import itertools
+import json
 import os
 import re
 import sys
@@ -802,9 +803,12 @@ def _typed_arm(td: Any) -> _Arm:
 
 
 def _schema_arm(arm: JSON_Schema) -> _Arm:
-    """An object schema's arm: a property's `enum` as written, a `$ref` not
-    followed."""
-    return arm.get("required", ()), {f: p.get("enum") for f, p in arm["properties"].items()}
+    """An object schema's arm: its required fields less those with a
+    `default`, which an object completes without writing them; a
+    property's `enum` as written, a `$ref` not followed."""
+    properties = arm["properties"]
+    return ([f for f in arm.get("required", ()) if "default" not in properties[f]],
+            {f: p.get("enum") for f, p in properties.items()})
 
 
 def _told_apart(tds: list[Any], where: str) -> str | None:
@@ -879,8 +883,8 @@ def _validate_construct_schema(cls: type[Node]) -> None:
     outside the top-level `children` of the form `#/$defs/<Name>` naming
     an own entry; no `anyOf` arm, its `$ref` followed, an `anyOf`;
     `{"type": "null"}`, JSON null, an arm of an `anyOf` and nothing else;
-    no keyword besides the grammar's, `description`, and `$defs` at the
-    top alone; every entry reached by a `$ref` outside the top-level
+    no keyword besides the grammar's, `description`, a required
+    property's `default`, and `$defs` at the top alone; every entry reached by a `$ref` outside the top-level
     `children`, and none reaching itself — recursion happens only at
     `children`.  `kind` and `children` have rules of their own
     (`_kinds_of`, `_check_class`)."""
@@ -931,11 +935,15 @@ def _validate_construct_schema(cls: type[Node]) -> None:
                 if "anyOf" in _resolved(arm, defs):
                     raise _refuse(cls, f"{where}: an `anyOf` arm is itself an `anyOf`")
             return
-        json_type = _validate_node(s, top, "construct schema", lambda what: _refuse(cls, f"{where}: {what}"))
+        def refuse(what: str) -> CannotLoadPlugin:
+            return _refuse(cls, f"{where}: {what}")
+        json_type = _validate_node(s, top, "construct schema", refuse)
         if json_type == "object":
+            required = s.get("required", ())
             for field, property in s["properties"].items():
                 if not (top and field in CONSTRUCT_FRAMEWORK_FIELDS):
-                    walk(property, f"{where}.{field}")
+                    walk(_without_default(property, field in required, refuse), f"{where}.{field}")
+                    _check_default(_Check(defs, True, NESTING_LEVELS, {}), property, field, refuse)
         elif json_type == "array":
             walk(s.get("items"), f"{where}[]")
 
@@ -1036,6 +1044,16 @@ class _Agreement:
         sets of fields they declare."""
         field = _told_apart(typed_arms, where)
         resolved = [_resolved(arm, self.defs) for arm in arms]
+        if field and any("default" in r["properties"].get(field, {}) for r in resolved):
+            raise self.disagree(where, f"`{field}` tells the arms apart and carries a `default`")
+        if not field:
+            def told(needs_a: Collection[str], a: JSON_Schema, needs_b: Collection[str], b: JSON_Schema) -> bool:
+                return bool(set(needs_a) - b["properties"].keys() or set(needs_b) - a["properties"].keys())
+            for a, b in itertools.combinations(resolved, 2):
+                if (told(a.get("required", ()), a, b.get("required", ()), b)
+                        and not told(_schema_arm(a)[0], a, _schema_arm(b)[0], b)):
+                    raise self.disagree(where, "arms told apart by their fields only through a field with a"
+                                               " `default`")
         choosing = _could_choose([_schema_arm(r) for r in resolved])
         if choosing != ([field] if field else []):
             raise self.disagree(where, f"the `anyOf`'s objects are told apart by {choosing},"
@@ -1188,10 +1206,11 @@ def _holds_markup(value: Any) -> bool:
 
 
 # --- the check (MODULE_STRUCTURE §4.4) ------------------------------------------
-# One checker: of a tool call's own arguments against the very schema the
-# tool advertises (TOOL_SCHEMAS.md §4), and of each submitted construct
-# against its class's construct schema, so that what the agent is told and
-# what it is held to are one object.  Its sentences stay within
+# One checker: of a tool call's own arguments against the tool's schema
+# (TOOL_SCHEMAS.md §4), the one it advertises less its defaults, and of each
+# submitted construct against its class's construct schema, so that what the
+# agent is told and what it is held to are one object, but for the defaults
+# the check fills in.  Its sentences stay within
 # RENDER_BASELINES §2's vocabulary — the JSON types' phrases, `must be one
 # of`, `must not be empty`, `must be a 64-bit integer`, `cannot hold
 # Isabelle's internal markup (U+0005 or U+0006)`, the nesting bound — each
@@ -1203,26 +1222,33 @@ INTEGER_RANGE = (-2**63, 2**63 - 1)   # a JSON integer lies within it: the signe
 
 
 def check_call(schema: JSON_Schema, holder: str, arguments: Mapping[str, Any], *,
-               construct: bool = False) -> None:
-    """A tool call's own arguments against the schema the tool advertises
-    — one `validate_call_schema` has passed, whose keywords the check
-    therefore reads unguarded —, the holder the tool's name: an argument
+               construct: bool = False, levels: int = NESTING_LEVELS,
+               recovered: dict[str, str] | None = None) -> dict[str, Any]:
+    """A tool call's own arguments against the tool's schema — the one it
+    advertises, with the defaults it does not show; one
+    `validate_call_schema` has passed, whose keywords the check therefore
+    reads unguarded —, the holder the tool's name: an argument
     nested deeper than `NESTING_LEVELS` refused before anything else, and
     every refusal marked the call's on its way out, so that its sentence
     says tool and argument (EXCEPTIONS.md §3).  Or, with `construct`, a
     submitted construct against its class's construct schema, handed by
     `edit.py` (§4.2), the holder the kind: `kind` passed over unread — the
     kind table chose the class from it —, `kind` and `children` left out
-    of what the kind "takes", nothing marked."""
-    check = _Check(schema.get("$defs", {}) if construct else {}, construct)
+    of what the kind "takes", nothing marked.  Answers the arguments as
+    read, each object and array it checked a new one, what the schema
+    refuses as written recovered
+    where it can be (MODULE_STRUCTURE §4.4); `levels`, how deep a value
+    read from a string may nest; `recovered` gains each recovered value's
+    path and how it was read."""
+    check = _Check(schema.get("$defs", {}) if construct else {}, construct, levels,
+                   recovered if recovered is not None else {})
     if construct:
-        check.object(schema, holder, arguments, prefix="")
-        return
+        return check.object(schema, holder, arguments, prefix="")
     try:
         for argument, value in arguments.items():
             if _nested_deeper_than(value, NESTING_LEVELS):
                 raise InvalidField(argument, f"must not be nested deeper than {NESTING_LEVELS} levels")
-        check.object(schema, holder, arguments, prefix="")
+        return check.object(schema, holder, arguments, prefix="")
     except RawASTError as e:
         e._mark_of_tool()
         raise
@@ -1240,14 +1266,37 @@ def _nested_deeper_than(value: Any, levels: int) -> bool:
     return any(_nested_deeper_than(m, levels - 1) for m in members)
 
 
+def decoded(value: Any, levels: int) -> Any:
+    """A string holding the JSON text of a boolean, a number, an array or an
+    object nesting no deeper than `levels`, as that value, its strings
+    repaired (`agent_string`); anything else as it is.  JSON's own
+    spellings alone: no `NaN` or `Infinity`."""
+    if not isinstance(value, str) or levels < 0:
+        return value
+    try:
+        read = json.loads(value, parse_constant=_no_constant)
+    except (ValueError, RecursionError):
+        return value
+    if read is None or isinstance(read, str) or _nested_deeper_than(read, levels):
+        return value
+    return _repaired(read)
+
+
+def _no_constant(name: str) -> Any:
+    raise ValueError(name)
+
+
 @dataclass(frozen=True)
 class _Check:
     """One check's standing knowledge: the `$defs` its `$ref`s are followed
     into — a construct schema's own; a tool's none, since a tool's one
-    `$ref` names the constructs, which are edit.py's — and whether the
-    top-level object is a construct."""
+    `$ref` names the constructs, which are edit.py's —, whether the
+    top-level object is a construct, how deep a value read from a string
+    may nest, and the record of what was recovered."""
     defs: Mapping[str, Any]
     construct: bool
+    levels: int
+    recovered: dict[str, str]
 
     def holds_constructs(self, items: JSON_Schema) -> bool:
         """Whether an `items` names `Construct` or a node class: a `$ref`,
@@ -1256,30 +1305,50 @@ class _Check:
         arms = items["anyOf"] if "anyOf" in items else [items]
         return all("$ref" in arm and _def_name(arm["$ref"]) not in self.defs for arm in arms)
 
-    def object(self, schema: JSON_Schema, holder: str, mapping: Mapping[str, Any], prefix: str) -> None:
-        """An object's fields against its `properties`: the names, then each
-        value; at a construct's top, `kind` passed over."""
+    def admits_null(self, schema: JSON_Schema) -> bool:
+        schema = _resolved(schema, self.defs)
+        return "anyOf" in schema and any(_resolved(arm, self.defs)["type"] == "null" for arm in schema["anyOf"])
+
+    def object(self, schema: JSON_Schema, holder: str, mapping: Mapping[str, Any], prefix: str) -> dict[str, Any]:
+        """An object's fields against its `properties`, read in order: a
+        name the schema does not declare refused; a field written null
+        whose property admits no null taken as not written; a required
+        field not written given its `default`, else refused; each value
+        read.  At a construct's top, `kind` passed over."""
         properties = schema["properties"]
         top = self.construct and not prefix
-        _check_names(properties, schema.get("required", ()), holder, mapping, prefix,
-                     unlisted=CONSTRUCT_FRAMEWORK_FIELDS if top else ())
+        unlisted = CONSTRUCT_FRAMEWORK_FIELDS if top else ()
+        _check_names(properties, (), holder, mapping, prefix, unlisted)
+        written = {}
         for field, value in mapping.items():
-            if top and field == "kind":
-                continue
-            self.value(value, properties[field], holder, prefix + field)
+            if value is None and not (top and field == "kind") and not self.admits_null(properties[field]):
+                self.recovered[prefix + field] = "null"
+            else:
+                written[field] = value
+        for field in schema.get("required", ()):
+            if field not in written and "default" in properties[field]:
+                written[field] = copy.deepcopy(properties[field]["default"])
+                self.recovered[prefix + field] = "default"
+        _check_names(properties, schema.get("required", ()), holder, written, prefix, unlisted)
+        return {field: value if top and field == "kind" else
+                self.value(value, properties[field], holder, prefix + field)
+                for field, value in written.items()}
 
-    def value(self, value: Any, schema: JSON_Schema, holder: str, path: str) -> None:
-        """One value against its schema — its JSON type, an integer's
-        range, a string's markup characters, its `enum`, an empty list
-        against `minItems` — descending so that the field
-        reported is the innermost at fault: an object's field by its name,
-        a typed `items`' element by its index, an `anyOf` by the arm the
-        value is for.  The constructs are opaque here, `edit.py`'s to
-        check."""
+    def value(self, value: Any, schema: JSON_Schema, holder: str, path: str) -> Any:
+        """One value against its schema, answered as read — a string no arm
+        takes as a string read as JSON (`decoded`) where an arm takes what
+        it holds; its JSON type, an integer's range, a string's markup
+        characters, its `enum`, an empty list against `minItems` —,
+        descending so that the field reported is the innermost at fault:
+        an object's field by its name, a typed `items`' element by its
+        index, an `anyOf` by the arm the value is for.  The constructs are
+        opaque here, `edit.py`'s to check."""
         schema = _resolved(schema, self.defs)
-        arms = None
-        if "anyOf" in schema:
-            arms = [_resolved(arm, self.defs) for arm in schema["anyOf"]]
+        arms = [_resolved(arm, self.defs) for arm in schema["anyOf"]] if "anyOf" in schema else None
+        value = self.read(value, arms or [schema], path)
+        if arms is not None:
+            if isinstance(value, Mapping):
+                value = self.unwritten(value, [arm for arm in arms if arm["type"] == "object"], path)
             schema = self.arm(value, arms, holder, path)
         json_type = schema["type"]
         if not _fits(value, json_type):
@@ -1293,18 +1362,43 @@ class _Check:
         if "minItems" in schema and not value:
             raise InvalidField(path, "must not be empty")
         if json_type == "object" and not _is_bare_object(schema):     # a bare object is "an object", no more
-            self.object(schema, holder, value, path + ".")
-        elif json_type == "array" and not self.holds_constructs(schema["items"]):
-            for i, v in enumerate(value):
-                self.value(v, schema["items"], holder, f"{path}[{i}]")
+            return self.object(schema, holder, value, path + ".")
+        if json_type == "array" and not self.holds_constructs(schema["items"]):
+            return [self.value(v, schema["items"], holder, f"{path}[{i}]") for i, v in enumerate(value)]
+        return value
+
+    def read(self, value: Any, arms: list[JSON_Schema], path: str) -> Any:
+        """`value`, or, a string no arm takes as a string, what it holds
+        where an arm is of that JSON type (MODULE_STRUCTURE §4.4)."""
+        if not isinstance(value, str) or any(
+                arm["type"] == "string" and ("enum" not in arm or value in arm["enum"]) for arm in arms):
+            return value
+        read = decoded(value, self.levels)
+        if read is value or not any(_fits(read, arm["type"]) for arm in arms):
+            return value
+        self.recovered[path] = "string"
+        return read
+
+    def unwritten(self, value: Mapping[str, Any], arms: list[JSON_Schema], path: str) -> Mapping[str, Any]:
+        """An object of a union, its fields written null that some arm
+        declares and none admits as null taken as not written, before the
+        arm is chosen: such a field neither chooses nor excludes an arm."""
+        def dropped(field: str, v: Any) -> bool:
+            declaring = [arm["properties"][field] for arm in arms if field in arm["properties"]]
+            return v is None and bool(declaring) and not any(map(self.admits_null, declaring))
+        gone = [field for field, v in value.items() if dropped(field, v)]
+        for field in gone:
+            self.recovered[f"{path}.{field}"] = "null"
+        return {field: v for field, v in value.items() if field not in gone}
 
     def arm(self, value: Any, arms: list[JSON_Schema], holder: str, path: str) -> JSON_Schema:
         """The arm of an `anyOf` the value is checked against: by its JSON
         type — of no arm's, `must be` the arms (`_must_be_arms`); among
-        objects, a field none of them declares first, `UnexpectedField` over all their fields in the
-        order they first appear; then, told apart by a choosing field, that
-        field missing, then its value outside every arm, `must be one of`
-        all their values; told apart by their fields, `_arm_by_fields`."""
+        objects, a field none of them declares first, `UnexpectedField`
+        over all their fields in the order they first appear; then, told
+        apart by a choosing field, that field missing, then its value
+        outside every arm, `must be one of` all their values; told apart
+        by their fields, `_arm_by_fields`."""
         fitting = [arm for arm in arms if _fits(value, arm["type"])]
         if not fitting:
             raise InvalidField(path, _must_be_arms(arms))
@@ -1329,10 +1423,11 @@ def _arm_by_fields(value: Mapping[str, Any], arms: list[JSON_Schema], holder: st
     """The arm an object is checked against among arms told apart by their
     fields (MODULE_STRUCTURE §4.4), every field it carries declared by some
     arm: of the arms declaring all of them, the one whose required fields
-    it carries all — at most one.  No arm declaring them all,
-    `IncompatibleFields` over fields of the object no arm declares
+    it carries all, but those with a `default` — at most one.  No arm
+    declaring them all, `IncompatibleFields` over fields of the object no arm declares
     together, none of them to spare; none complete, `MissingField` for the
-    first required field each of those arms lacks, each once."""
+    first required field without a `default` each of those arms lacks,
+    each once."""
     def declaring(fields: Iterable[str]) -> list[JSON_Schema]:
         return [arm for arm in arms if all(f in arm["properties"] for f in fields)]
     taken = declaring(value)
@@ -1345,7 +1440,8 @@ def _arm_by_fields(value: Mapping[str, Any], arms: list[JSON_Schema], holder: st
         raise IncompatibleFields(path, together)
     lacking = []
     for arm in taken:
-        lacks = [f for f in arm["properties"] if f in arm.get("required", ()) and f not in value]
+        lacks = [f for f, p in arm["properties"].items()
+                 if f in arm.get("required", ()) and f not in value and "default" not in p]
         if not lacks:
             return arm
         lacking.append(f"{path}.{lacks[0]}")
@@ -1401,7 +1497,8 @@ def _must_be_arms(arms: list[JSON_Schema]) -> str:
 
 
 # --- the tool schema grammar (TOOL_SCHEMAS.md §4) ------------------------------
-# `_KEYWORDS` is the whole of what a tool's schema may say — closed like the
+# `_KEYWORDS`, with a required property's `default` (`_without_default`), is
+# the whole of what a tool's schema may say — closed like the
 # argument schema grammar above, so that every rendering stays within
 # RENDER_BASELINES §2's vocabulary; `validate_call_schema` refuses a schema
 # saying anything more.
@@ -1437,15 +1534,57 @@ def _validate_schema(schema: Any, where: str, top: bool) -> None:
     if json_type == "array" and not (where == _CONSTRUCTS_ARGUMENT and schema.get("items") == _CONSTRUCTS):
         _validate_schema(schema.get("items"), where + "[]", top=False)
     if json_type == "object":
+        required = schema.get("required", ())
         for field, property in schema["properties"].items():
             if top and (where, field) in _BARE_OBJECTS and _is_bare_object(property):
                 continue
-            _validate_schema(property, f"{where}.{field}", top=False)
+            _validate_schema(_without_default(property, field in required, refuse), f"{where}.{field}", top=False)
+            _check_default(_Check({}, False, NESTING_LEVELS, {}), property, field, refuse)
+
+
+def _without_default(property: Any, required: bool, refuse: Callable[[str], Exception]) -> Any:
+    """A property's entry, its `default` set aside: a default stands on a
+    required property alone, in the entry itself (PLUGIN_SYSTEM §5); one
+    anywhere else is a keyword outside the grammar."""
+    if not isinstance(property, dict) or "default" not in property:
+        return property
+    if not required:
+        raise refuse("a `default` stands only on a required property")
+    return {k: v for k, v in property.items() if k != "default"}
+
+
+def _check_default(check: _Check, property: Any, field: str, refuse: Callable[[str], Exception]) -> None:
+    """A property's `default` is a value the property accepts as written,
+    so that none needs recovering itself."""
+    if not isinstance(property, dict) or "default" not in property:
+        return
+    try:
+        read = check.value(property["default"], property, "default", field)
+    except RawASTError as e:
+        raise refuse(f"the `default` of `{field}` is refused: {e}") from e
+    if check.recovered:
+        raise refuse(f"the `default` of `{field}` is not written in full as the property accepts it")
 
 
 def _is_bare_object(schema: Any) -> bool:
     """`{"type": "object"}` with at most a `description`."""
     return isinstance(schema, dict) and schema.get("type") == "object" and set(schema) <= {"type", "description"}
+
+
+def as_shown(schema: JSON_Schema) -> JSON_Schema:
+    """A schema as the agent is shown it: every `default` left out, at any
+    depth, `$defs` included (PLUGIN_SYSTEM §4); a property named `default`
+    kept."""
+    shown = {k: v for k, v in schema.items() if k != "default"}
+    if "properties" in shown:
+        shown["properties"] = {f: as_shown(p) for f, p in shown["properties"].items()}
+    if isinstance(shown.get("items"), dict):
+        shown["items"] = as_shown(shown["items"])
+    if "anyOf" in shown:
+        shown["anyOf"] = [as_shown(arm) for arm in shown["anyOf"]]
+    if "$defs" in shown:
+        shown["$defs"] = {name: as_shown(entry) for name, entry in shown["$defs"].items()}
+    return shown
 
 
 # --- assembly ----------------------------------------------------------------

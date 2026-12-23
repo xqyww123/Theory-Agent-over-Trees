@@ -978,7 +978,7 @@ def test_a_call_is_checked_against_its_schema_down_to_the_innermost_argument():
         ({"names": ["x", 2], "at": {"row": 1}}, "names[1]", "must be a string"),
         ({"names": ["x"], "at": 5}, "at", "must be an object"),
         ({"names": ["x"], "at": {"row": True}}, "at.row", "must be a number"),
-        ({"names": ["x"], "at": {"row": "1"}}, "at.row", "must be a number"),
+        ({"names": ["x"], "at": {"row": "one"}}, "at.row", "must be a number"),
         ({"names": ["x"], "at": {"row": 1, "tag": 1}}, "at.tag", "must be a string"),
         ({"names": ["x"], "at": {"row": 1, "tag": "c"}}, "at.tag", "must be one of `a`, `b`"),
         ({"names": ["x"], "at": {"row": 1, "line": 1.5}}, "at.line", "must be an integer"),
@@ -1781,11 +1781,13 @@ def test_a_literal_is_an_arm_beside_arms_of_other_json_types():
     assert schema is not None
     for value in ([], ["x"], "inherit from family"):
         plugin.check_call(schema, "w1", {"kind": "w1", "where": value}, construct=True)
-    for value in ("inherit", 3, None):
+    for value in ("inherit", 3, "[1"):
         with pytest.raises(InvalidField) as e:
             plugin.check_call(schema, "w1", {"kind": "w1", "where": value}, construct=True)
         assert (e.value.field, e.value.reason) == ("where", "must be a list or `inherit from family`")
     assert str(e.value) == "The field `where` must be a list or `inherit from family`."
+    with pytest.raises(MissingField):                       # null: not written (MODULE_STRUCTURE §4.4)
+        plugin.check_call(schema, "w1", {"kind": "w1", "where": None}, construct=True)
     two = {"where": {"anyOf": [{"type": "array", "items": {"type": "string"}},
                                {"type": "string", "enum": ["a", "b"]}]}}
     class Two(TypedDict):
@@ -1799,6 +1801,186 @@ def test_a_literal_is_an_arm_beside_arms_of_other_json_types():
         where: list[str] | Literal["other"]
     refused(declaring("W3", where, Other, required=["where"]),
             r"an `enum` of \['inherit from family'\] against typing.Literal\['other'\]")
+
+
+# --- lenient reading (MODULE_STRUCTURE §4.4; ai-artifacts/LENIENT_PARSING_FABLE_DECISION.md) ---
+
+LENIENT = call_schema({
+    "flag": {"type": "boolean"}, "count": {"type": "integer"}, "ratio": {"type": "number"},
+    "text": {"type": "string"}, "names": {"type": "array", "items": {"type": "string"}},
+    "at": call_schema({"row": {"type": "integer"}, "use": {"type": "boolean", "default": False}},
+                      required=["row", "use"]),
+    "mode": {"type": "boolean", "default": True},
+}, required=["mode"])
+
+
+def read(arguments, schema=LENIENT, **options):
+    recovered = {}
+    return plugin.check_call(schema, "t", arguments, recovered=recovered, **options), recovered
+
+
+def test_a_default_stands_on_a_required_property_and_is_checked_at_load():
+    """PLUGIN_SYSTEM §5: `default` on a required property, beside `type`,
+    `anyOf` or `$ref`, in a construct schema and a tool schema; nowhere
+    else; written in full as the property accepts it; never on a field
+    that tells object arms apart."""
+    plugin.validate_call_schema(LENIENT, "t")
+    ok = {"flag": {"type": "boolean", "default": False},
+          "where": {"anyOf": [{"type": "array", "items": {"type": "string"}},
+                              {"type": "string", "enum": ["all"]}], "default": []},
+          "statement": {"$ref": "#/$defs/Statement", "default": {"text": "x"}}}
+    class Typed(TypedDict):
+        flag: bool
+        where: list[str] | Literal["all"]
+        statement: Thm_Statement
+    plugin.TAT_node(declaring("L1", ok, Typed, required=["flag", "where", "statement"], defs=STATEMENT))
+    for i, (fields, required, match) in enumerate([
+            ({"flag": {"type": "boolean", "default": False}}, [], "only on a required property"),
+            ({"names": {"type": "array", "items": {"type": "string", "default": "x"}}}, ["names"], "outside"),
+            ({"flag": {"type": "boolean", "default": "true"}}, ["flag"], "not written in full"),
+            ({"flag": {"type": "boolean", "default": 1}}, ["flag"], "`default` of `flag` is refused"),
+            ({"flag": {"type": "string", "enum": ["a"], "default": "b"}}, ["flag"], "`default` of `flag` is refused"),
+            ({"names": {"type": "array", "minItems": 1, "items": {"type": "string"}, "default": []}}, ["names"],
+             "`default` of `names` is refused")]):
+        td = TypedDict("Td", {f: (bool if "flag" in fields else Annotated[list[str], NON_EMPTY]
+                                  if "minItems" in fields["names"] else list[str]) for f in fields})
+        if "enum" in fields.get("flag", {}):
+            td = TypedDict("Td", {"flag": Literal["a"]})
+        refused(declaring(f"L{i + 2}", fields, td, required=required), match)
+    refused(leaf("L9", ["l9"], argument_schema=Sec_RawAST,
+                 construct_schema={**leaf_schema(["l9"]), "default": {}}), "outside")
+    with pytest.raises(TAT_InternalError, match="only on a required property"):
+        plugin.validate_call_schema(call_schema({"x": {"type": "string", "default": "y"}}), "t")
+    class Arm_A(TypedDict):
+        tag: Literal["a"]
+        x: str
+    class Arm_B(TypedDict):
+        tag: Literal["b"]
+        y: str
+    class Union_Of(TypedDict):
+        u: Arm_A | Arm_B
+    arms = {"u": {"anyOf": [call_schema({"tag": {"type": "string", "enum": ["a"], "default": "a"},
+                                         "x": {"type": "string"}}, required=["tag", "x"]),
+                            call_schema({"tag": {"type": "string", "enum": ["b"]}, "y": {"type": "string"}},
+                                        required=["tag", "y"])]}}
+    refused(declaring("L10", arms, Union_Of, required=["u"]), "tells the arms apart and carries a `default`")
+    class Arm_C(TypedDict):
+        x: str
+        y: str
+    class Arm_D(TypedDict):
+        y: str
+    class By_Fields(TypedDict):
+        u: Arm_C | Arm_D
+    by_fields = {"u": {"anyOf": [call_schema({"x": {"type": "string", "default": "x"}, "y": {"type": "string"}},
+                                             required=["x", "y"]),
+                                 call_schema({"y": {"type": "string"}}, required=["y"])]}}
+    refused(declaring("L11", by_fields, By_Fields, required=["u"]),
+            "told apart by their fields only through a field with a `default`")
+    class Some(TypedDict):
+        u: str | list[str]
+    on_arm = {"u": {"anyOf": [{"type": "string", "default": "x"}, {"type": "array", "items": {"type": "string"}}]}}
+    refused(declaring("L12", on_arm, Some, required=["u"]), "outside")
+    class Holder(TypedDict):
+        s: Thm_Statement
+    on_entry = {key: {**entry, "default": {"text": "x"}} for key, entry in STATEMENT.items()}
+    refused(declaring("L13", {"s": {"$ref": "#/$defs/Statement"}}, Holder, required=["s"], defs=on_entry),
+            "outside")
+
+
+def test_the_check_reads_what_it_refuses_as_written():
+    """MODULE_STRUCTURE §4.4: a value accepted as written is read as
+    written; a missing required field takes its default; null where no
+    null is admitted is not written; a string no arm takes as a string is
+    read as JSON where an arm takes what it holds — each recovery
+    recorded by its path."""
+    assert read({"flag": True, "mode": False}) == ({"flag": True, "mode": False}, {})
+    assert read({}) == ({"mode": True}, {"mode": "default"})
+    assert read({"mode": None}) == ({"mode": True}, {"mode": "default"})
+    assert read({"flag": None}) == ({"mode": True}, {"flag": "null", "mode": "default"})
+    assert read({"flag": " true ", "count": "3", "ratio": "1.5", "at": '{"row": "2"}'}) == (
+        {"flag": True, "count": 3, "ratio": 1.5, "at": {"row": 2, "use": False}, "mode": True},
+        {"flag": "string", "count": "string", "ratio": "string", "at": "string", "at.row": "string",
+         "at.use": "default", "mode": "default"})
+    assert read({"names": '["a", "[1]"]', "text": "[]"})[0] == {"names": ["a", "[1]"], "text": "[]", "mode": True}
+    assert read({"text": "true"})[0]["text"] == "true"                  # a string property takes any string
+    for arguments, field, reason in [
+            ({"count": "3.0"}, "count", "must be an integer"),
+            ({"count": "1e3"}, "count", "must be an integer"),
+            ({"count": str(2**63)}, "count", "must be a 64-bit integer"),
+            ({"flag": "True"}, "flag", "must be a boolean"),
+            ({"flag": "yes"}, "flag", "must be a boolean"),
+            ({"ratio": "NaN"}, "ratio", "must be a number"),
+            ({"ratio": "Infinity"}, "ratio", "must be a number"),
+            ({"names": "null"}, "names", "must be a list"),
+            ({"names": json.dumps(json.dumps(["a"]))}, "names", "must be a list"),    # a JSON string literal
+            ({"names": [None]}, "names[0]", "must be a string"),
+            ({"names": '["a", 1]'}, "names[1]", "must be a string"),
+            ({"names": '["a\\u0006b"]'}, "names[0]", "cannot hold Isabelle's internal markup (U+0005 or U+0006)"),
+            ({"names": "[" * 101 + "]" * 101}, "names", "must be a list"),
+            ({"names": "[" * 100000}, "names", "must be a list")]:
+        with pytest.raises(InvalidField) as e:
+            read(arguments)
+        assert (e.value.field, e.value.reason) == (field, reason), arguments
+    assert read({"names": '["a\\ud800"]'})[0]["names"] == ["a\ufffd"]          # repaired as any string
+    with pytest.raises(UnexpectedField):
+        read({"other": None})
+    with pytest.raises(MissingField):
+        read({"at": {"row": None}})
+    arguments = {"flag": "true", "at": {"row": 1}}
+    first, _ = read(arguments)
+    assert arguments == {"flag": "true", "at": {"row": 1}}                     # the input untouched
+    assert read(first) == (first, {})                                          # reading twice is reading once
+    defaulted = call_schema({"names": {"type": "array", "items": {"type": "string"}, "default": []}},
+                            required=["names"])
+    a, b = read({}, defaulted)[0], read({}, defaulted)[0]
+    assert a == b == {"names": []} and a["names"] is not b["names"]
+
+
+def test_a_union_reads_nulls_before_its_arm_is_chosen_and_counts_no_default_as_lacking():
+    """MODULE_STRUCTURE §4.4: in a union of objects a null field neither
+    chooses nor excludes an arm; a required field with a default is not
+    lacking; null stays where an arm admits it."""
+    class Long(TypedDict):
+        name: str
+        size: int
+    class Short(TypedDict):
+        label: str
+        flag: bool
+    class Holds(TypedDict):
+        u: Long | Short
+        v: str | None
+    fields = {"u": {"anyOf": [call_schema({"name": {"type": "string"}, "size": {"type": "integer", "default": 1}},
+                                          required=["name", "size"]),
+                              call_schema({"label": {"type": "string"}, "flag": {"type": "boolean"}},
+                                          required=["label", "flag"])]},
+              "v": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+    cls = plugin.TAT_node(declaring("U1", fields, Holds, required=["u", "v"]))
+    schema = cls.construct_schema
+    assert schema is not None
+    recovered = {}
+    assert plugin.check_call(schema, "u1", {"kind": "u1", "u": {"name": "n", "label": None, "flag": None}, "v": None},
+                             construct=True, recovered=recovered) == {"kind": "u1", "u": {"name": "n", "size": 1},
+                                                                       "v": None}
+    assert recovered == {"u.label": "null", "u.flag": "null", "u.size": "default"}
+    with pytest.raises(MissingField) as e:
+        plugin.check_call(schema, "u1", {"kind": "u1", "u": {}, "v": "x"}, construct=True)
+    assert (e.value.field, e.value.alternatives) == ("u.name", ["u.label"])
+
+
+def test_the_agent_is_shown_no_default():
+    """PLUGIN_SYSTEM §4: `as_shown` leaves out every `default`, `$defs`,
+    arms and items included, keeps a property named `default`, and
+    changes nothing of its input."""
+    schema = call_schema({"default": {"type": "string", "default": "x"},
+                          "u": {"anyOf": [{"$ref": "#/$defs/D"}, {"type": "null"}], "default": None},
+                          "l": {"type": "array", "items": call_schema({"y": {"type": "integer", "default": 1}},
+                                                                      required=["y"]), "default": []}},
+                         required=["default", "u", "l"], **{"$defs": {"D": call_schema(
+                             {"z": {"type": "boolean", "default": False}}, required=["z"])}})
+    before = json.dumps(schema)
+    shown = plugin.as_shown(schema)
+    assert '"default": ' not in json.dumps(shown).replace('"default": {"type"', "")
+    assert set(shown["properties"]) == {"default", "u", "l"} and json.dumps(schema) == before
 
 
 def test_plugin_tools_are_selected_per_load_and_checked_by_mcp_name(monkeypatch):

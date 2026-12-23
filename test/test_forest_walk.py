@@ -1095,6 +1095,48 @@ def test_a_read_cleans_up_on_refusal_but_starts_no_round_trip_on_a_bug():
     assert slots[1] not in tm.TABLE.deleted
 
 
+def test_a_plugin_tool_s_refusal_of_an_argument_is_marked_the_call_s():
+    """PLUGIN_SYSTEM §1: a `RawASTError` leaving a plugin tool's function,
+    with `location` and without, is the call's (`of_tool`); another
+    `TAT_Error` leaves untouched; a read sets its trailer and deletes its
+    slot as before."""
+    from isabelle_theory_agent.exceptions import InvalidField, MissingField, NodeNotFound, TAT_Error
+    me = Agent("main", True)
+    slots = []
+    for make in (lambda: InvalidField("name", "must not be empty"), lambda: MissingField("lookup", "name"),
+                 lambda: NodeNotFound("missing", [])):
+        f = forest(session("S", theory("T")))      # each read evaluates its location, and so has a trailer
+        errors = []
+        async def body(call, make=make):
+            slots.append(call.slot.name)
+            errors.append(make())
+            raise errors[-1]
+        bare = mcp._plugin_tool(f, plugin.Plugin_Tool("probe", "Probe", EMPTY, None, body), EMPTY,
+                                M.Isar_State_Slot.assign(f.conversation), 500)
+        for tool, arguments in ((reading_tool(f, body), at("theory_T")), (bare, {})):
+            with pytest.raises(TAT_Error) as raised:
+                run(tool.run(me, arguments))
+            assert raised.value is errors[-1]
+            assert getattr(raised.value, "of_tool", "untouched") == ("untouched" if isinstance(raised.value, NodeNotFound)
+                                                                    else True)
+            assert (raised.value._trailer is not None) == (tool is not bare)
+        assert slots[-2] in tm.TABLE.deleted
+
+
+def test_a_plugin_tool_is_given_its_arguments_as_read():
+    """MODULE_STRUCTURE §4.4: a plugin tool's `location` written as a JSON
+    string is read, its `evaluate` from `"true"`, before the read uses it."""
+    import json
+    f = forest(session("S", theory("T")))
+    seen = []
+    async def body(call):
+        seen.append(call.arguments)
+        return "ok"
+    location = {"position": "into", "node_id": "theory_T", "evaluate": "true"}
+    answer = run(reading_tool(f, body).run(Agent("main", True), {"location": json.dumps(location)}))
+    assert answer.text == "ok" and seen == [{}]
+
+
 def test_a_read_can_edit_away_the_original_state_while_holding_its_copy():
     f = forest(session("S", theory("X")))
     x = f.sub_nodes[0].sub_nodes[0]

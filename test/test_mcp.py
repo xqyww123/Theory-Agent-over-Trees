@@ -207,7 +207,7 @@ def test_the_tools_their_descriptions_and_schemas_as_the_documents_state_them():
     evaluate_to, construct, cancel_construct, check_construct, answer = fenced_blocks(TOOL_SCHEMAS, "5.")
     recall, _ = fenced_blocks(RECALL, "3.")
     assert ld.edit_schema == parse("\n".join(edit))        # the envelope `Loaded.edit_schema` fills
-    assert tools["edit"].input_schema is ld.edit_schema    # `Loaded.edit_schema`, as given
+    assert tools["edit"].input_schema == ld.edit_schema    # `Loaded.edit_schema`, as given: it holds no `default`
     evaluate_to = [line.replace("{titles}", "proof checks") for line in evaluate_to]   # completed at start
     for name, block in (("move", move), ("delete", delete), ("recall", recall), ("evaluate_to", evaluate_to),
                         ("construct", construct), ("cancel_construct", cancel_construct),
@@ -239,7 +239,7 @@ def test_the_construct_tools_exist_by_the_job_classes_loaded():
         'Whether to run the proof checks of the nodes: "no" runs none;')
     *_, tools = build({**KINDS, "lemma": Lemma})
     assert list(tools)[5:] == ["construct", "cancel_construct", "check_construct", "answer"]
-    assert tools["edit"].input_schema["properties"]["auto_construct"] is plugin.AUTO_CONSTRUCT_PROPERTY
+    assert tools["edit"].input_schema["properties"]["auto_construct"] == plugin.AUTO_CONSTRUCT_PROPERTY
     assert tools["check_construct"].description == "Wait until any proof construction has" + tail
     assert "checks" not in tools["evaluate_to"].input_schema["properties"]
     *_, tools = build({**KINDS, "lemma": Lemma, "searched": Searched})
@@ -928,6 +928,31 @@ def test_a_malformed_call_is_refused_on_its_own_shape_with_no_opening_line():
     assert names(thy) == ["Section", "c"] and names(sec) == ["a", "b"]
 
 
+def test_an_entry_is_given_the_arguments_as_read_and_a_recovery_is_logged():
+    """MODULE_STRUCTURE §4.4, §4.6; LOGGING.md §4: the tool shows its schema
+    less its defaults; the entry gets the arguments as the check read
+    them; a check that recovered something and went through writes one
+    `recovered` record, one that recovered nothing or refused none."""
+    seen = []
+    async def echo(agent, arguments):
+        seen.append(arguments)
+        return "ok"
+    log = stand_ins.log()
+    schema = {"type": "object", "properties": {"flag": {"type": "boolean", "default": False},
+                                               "n": {"type": "integer"}},
+              "required": ["flag"], "additionalProperties": False}
+    stub = mcp._tool("echo", "Echo.", schema, echo, read_only=True, log=log)
+    assert "default" not in json.dumps(stub.input_schema) and "default" in json.dumps(schema)
+    def recovered():
+        return [r["data"]["fields"] for r in stand_ins.records("tool", log.directory) if r["event"] == "recovered"]
+    asyncio.run(stub.run(agent(), {"n": "3"}))
+    assert seen == [{"n": 3, "flag": False}] and recovered() == [{"n": "string", "flag": "default"}]
+    asyncio.run(stub.run(agent(), {"n": 3, "flag": True}))
+    with pytest.raises(InvalidField):
+        asyncio.run(stub.run(agent(), {"n": "x", "flag": "true"}))
+    assert seen[1] == {"n": 3, "flag": True} and len(recovered()) == 1
+
+
 def test_every_string_of_a_call_is_repaired_before_the_check():
     """The input layer, the first step of every tool's body (MODULE_STRUCTURE
     §4.6): a lone surrogate becomes U+FFFD, shown on a stub tool since the
@@ -940,7 +965,7 @@ def test_every_string_of_a_call_is_repaired_before_the_check():
         return arguments["text"]
     stub = mcp._tool("echo", "Echo the text.", {"type": "object", "properties": {"text": {"type": "string"}},
                                                 "required": ["text"], "additionalProperties": False},
-                     echo, read_only=True)
+                     echo, read_only=True, log=stand_ins.log())
     assert asyncio.run(stub.run(agent(), {"text": json.loads(r'"a\ud800"')})) == "a\ufffd"
     f, thy, sec, *_, tools = build()
     assert call(tools["recall"], node_id=element("input", [], "t_c")) == call(tools["recall"], node_id="t_c")
@@ -1531,8 +1556,13 @@ def test_answer_s_four_refusals_and_its_results():
         e, _ = await refused(UnexpectedField, me, node_id=P, answer={"verdict": "accept", "x": 1})
         assert (e.holder, e.field, e.holder_is_top) == ("answer", "x", False)
         assert isinstance(job.pending_question, test_jobs.Verdict)
-        assert await answer.run(me, {"node_id": P, "answer": {"verdict": "reject"}}) == ""
+        assert await answer.run(me, {"node_id": P, "answer": '{"verdict": "reject"}'}) == ""   # read from JSON text
+        assert [r["data"]["fields"] for r in stand_ins.records("tool", f.conversation.log.directory)
+                if r["event"] == "recovered"][-1] == {"answer": "string"}
         assert isinstance(job.pending_question, test_jobs.Why)
+        class Defaulted(test_jobs.Why):
+            schema = {**test_jobs.Why.schema, "properties": {"reason": {"type": "string", "default": "none"}}}
+        assert "default" not in job.question_message(Defaulted())
         assert me.mailbox[-1].question is job.pending_question
         e, lines = await refused(BadAnswer, me, node_id=P, answer={"reason": ""})
         assert lines == ["A rejection needs a reason."] and isinstance(job.pending_question, test_jobs.Why)

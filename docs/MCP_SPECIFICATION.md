@@ -45,6 +45,18 @@ markup characters of Isabelle's internal YXML encoding) that Isabelle's
 inner-syntax reader reads as source text becomes that source text. A
 string still holding either character is refused (RENDER_BASELINES §2).
 
+The check then reads what the schema refuses as written where the
+agent's meaning is plain (MODULE_STRUCTURE §4.4), and a call it accepts
+as written is read as written: a required field left out takes the
+default its schema declares; a field written `null` where its schema
+admits no null is not written; a string where no string is taken, but
+the JSON text of a boolean, a number, a list or an object is, is that
+value — `"true"`, `"3"`, a list or a construct written as a string. A
+field the schema does not declare, and anything else, is refused. The
+agent is not told: the schemas
+and descriptions still ask for the standard form, and every recovery is
+logged (LOGGING.md §4).
+
 `move` exists because order carries meaning at theory level: a lemma must follow
 everything it uses. Reordering and re-homing declarations is what a tree does
 better than text.
@@ -229,9 +241,9 @@ node from being built, and its field check at evaluation, for the rest
 takes its contents in a `children` field, a list of constructs again; the
 field's name is the same for every class. In place of the list, the
 value `GivenLater` says the contents come in later calls: where the
-class declares `children`, a construct carrying it is taken as one
-without `children`, an amend's replacement included; anywhere else it
-is refused as any `children` is. Claude Code's schema offers it beside
+class declares `children`, a construct carrying it, or `null`, is taken
+as one without `children`, an amend's replacement included; anywhere
+else it is refused as any `children` is. Claude Code's schema offers it beside
 the list; Codex's offers it alone, and a list is accepted there all the
 same (PLUGIN_SYSTEM §4).
 

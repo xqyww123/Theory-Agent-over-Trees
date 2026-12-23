@@ -524,6 +524,9 @@ Answer with the `answer` tool, node_id `lemma_P`; the answer must follow the JSO
 }
 ```
 
+The schema is shown less every `default` it declares (`plugin.as_shown`,
+PLUGIN_SYSTEM §4).
+
 ## 4. The agents
 
 An `Agent` is one agent of the client process, created when its first
@@ -583,7 +586,8 @@ twice, both times with the checker every tool call goes through
 then, inside the entry once the job and its pending question are found,
 against the question's own schema substituted for it — a schema that
 carries no `$defs`, which `ask` refuses — so a wrong shape renders as `The argument \`answer.verdict\` must be one of
-\`accept\`, \`reject\`.`; then `receive` judges it. Messages travel
+\`accept\`, \`reject\`.`; then `receive` judges the answer as that
+check read it (MODULE_STRUCTURE §4.4). Messages travel
 only on tool results.
 
 `evaluate_to` (TOOL_SCHEMAS.md) takes `node_id`, required — `The id of

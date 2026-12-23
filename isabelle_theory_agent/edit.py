@@ -30,7 +30,7 @@ from .exceptions import (
 from .model import (
     FIELDS, Amendment, Evaluation, Forest, Insertion, Isar_State_Slot, Leaf, Location, Node,
     NodeConfig, NonLeaf_Node, RawAST, Role, _completed, _leaving, _wrote, is_valid_name)
-from .plugin import GIVEN_LATER, _must_be, check_call
+from .plugin import GIVEN_LATER, NESTING_LEVELS, _must_be, check_call, decoded
 
 if TYPE_CHECKING:
     from .jobs import Agent
@@ -403,7 +403,8 @@ def _take_name(node: Node, full_path: str, call: Edit_Call) -> None:
 
 
 async def _construct_siblings(parent: NonLeaf_Node, raws: list[RawAST], listname: str,
-                              call: Edit_Call, role: Role, path: str = "") -> list[Node]:
+                              call: Edit_Call, role: Role, path: str = "",
+                              levels: int = NESTING_LEVELS - 1) -> list[Node]:
     """Step 1 of an edit: one batch, every construct in submission order,
     built under `role` — an amend's top-level batch under
     `Amendment(old)`, whose first element replaces it; every other batch
@@ -420,7 +421,8 @@ async def _construct_siblings(parent: NonLeaf_Node, raws: list[RawAST], listname
     built, so a class nesting its own namespace blames the enclosing
     construct.  The element's coordinate is prefixed onto an exception
     here, around everything done for it — the framework's own checks
-    included (EXCEPTIONS.md §5)."""
+    included (EXCEPTIONS.md §5).  `levels` is how deep each element may
+    nest, the call's argument holding `NESTING_LEVELS`."""
     taken: dict[str, Node | str] = {c.id_component(): c for c in parent.sub_nodes
                                     if c is not _leaving(role)}
     nodes: list[Node] = []
@@ -428,7 +430,7 @@ async def _construct_siblings(parent: NonLeaf_Node, raws: list[RawAST], listname
         coordinate = f"{listname}[{i}]"
         full_path = f"{path}.{coordinate}" if path else coordinate
         try:
-            node = await _construct_element(raw, parent, tuple(nodes), role, call, full_path)
+            node = await _construct_element(raw, parent, tuple(nodes), role, call, full_path, levels)
             name = getattr(node, "name", None)
             if not isinstance(name, str):
                 raise TAT_InternalError(
@@ -460,12 +462,21 @@ def _require_forest_shape(cls: type[Node], kind: str, parent: NonLeaf_Node) -> N
 
 
 async def _construct_element(raw: RawAST, parent: NonLeaf_Node, batch_before: tuple[Node, ...],
-                             role: Role, call: Edit_Call, path: str) -> Node:
+                             role: Role, call: Edit_Call, path: str, levels: int) -> Node:
+    """One construct, read as the check reads a value (MODULE_STRUCTURE
+    §4.4): written as a JSON string, the object it holds; a null `kind` a
+    missing one; a null `children`, where the class declares `children`,
+    none."""
     forest = call.forest
     kinds = forest.kinds
+    recovered: dict[str, str] = {}
+    if isinstance(read := decoded(raw, levels), Mapping):
+        if read is not raw:
+            recovered[""] = "string"              # the construct itself
+        raw = read
     if not isinstance(raw, Mapping):
         raise MalformedRawAST(missing_kind=False)
-    if "kind" not in raw:
+    if raw.get("kind") is None:
         raise MalformedRawAST(missing_kind=True)
     kind = raw["kind"]
     if not isinstance(kind, str):
@@ -477,9 +488,12 @@ async def _construct_element(raw: RawAST, parent: NonLeaf_Node, batch_before: tu
                         parent=parent, batch_before=batch_before, role=role)
     replacing = config.replaces()
     # The marker stands where `children` is declared, as the schema a client
-    # is shown offers it (MCP_SPECIFICATION §3.1); a construct carrying it
-    # is one without `children`.
-    if raw.get("children") == GIVEN_LATER and "children" in cls.construct_schema["properties"]:
+    # is shown offers it (MCP_SPECIFICATION §3.1); a construct carrying it,
+    # or null there, is one without `children`.
+    if ("children" in raw and raw["children"] in (GIVEN_LATER, None)
+            and "children" in cls.construct_schema["properties"]):
+        if raw["children"] is None:
+            recovered["children"] = "null"
         raw = {k: v for k, v in raw.items() if k != "children"}
     # The children-legality checks run before any gen (MODULE_STRUCTURE
     # §4.2): a Leaf holds no children, an amend's replacement inherits them.
@@ -494,7 +508,10 @@ async def _construct_element(raw: RawAST, parent: NonLeaf_Node, batch_before: tu
                                      len(replacing.sub_nodes))
     schema = cls.construct_schema
     assert schema is not None                 # registration checked it
-    check_call(schema, kind, raw, construct=True)
+    raw = check_call(schema, kind, raw, construct=True, levels=levels - 1, recovered=recovered)
+    if recovered:
+        forest.conversation.log.tool.recovered(
+            fields={f"{path}.{p}" if p else path: how for p, how in recovered.items()})
     _require_forest_shape(cls, kind, parent)
     node = await cls.gen(config, {k: v for k, v in raw.items()
                                   if k != "children"})
@@ -515,7 +532,7 @@ async def _construct_element(raw: RawAST, parent: NonLeaf_Node, batch_before: tu
             raise TAT_InternalError(
                 f"{cls.__name__} took children but is no nesting class")
         children = await _construct_siblings(
-            node, raw["children"], "children", call, Insertion(), path=path)
+            node, raw["children"], "children", call, Insertion(), path=path, levels=levels - 2)
         for child in children:                # the framework sets `parent`
             child.parent = node
         node.sub_nodes.extend(children)

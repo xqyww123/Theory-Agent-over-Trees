@@ -695,9 +695,10 @@ class Construction_Job(ABC):
     @final
     def question_message(self, question: Interactive_Question) -> str:
         """The delivered form of a question (§3.4)."""
+        from .plugin import as_shown                  # plugin imports model, which imports this module
         return (f"The {self.title()} on `{self.shown_id}` asks:\n{question.text}\n"
                 f"Answer with the `answer` tool, node_id `{self.shown_id}`; the answer must follow the JSON schema:\n"
-                + json.dumps(question.schema, indent=2))
+                + json.dumps(as_shown(question.schema), indent=2))
 
     @final
     def _validate_question(self, question: Interactive_Question) -> None:

@@ -16,14 +16,16 @@ import jsoncomment
 from . import edit, isabelle_driver
 from .exceptions import (
     ConstructNotSupported, ConstructOwnedByAnother, FieldsNotSeen, HoldsNoChildren, MoveBesideItself,
-    LocationNotEvaluated, LocationOutsideTheory, NoQuestionPending, ProtectedNode, TAT_Error, TAT_InternalError, series)
+    LocationNotEvaluated, LocationOutsideTheory, NoQuestionPending, ProtectedNode, RawASTError, TAT_Error,
+    TAT_InternalError, series)
 from .jobs import RUNNING, Agent, Construction_Job, Job_Class, Standing, by_title, standing, state_lines
 from .mcp_server import TOOL_TIMEOUT_SECONDS, Body, TAT_Server, Tool, Trailer, With_Trailer
 from .model import (
     BRIEFING, FIELDS, Evaluation, Forest, Isar_State_Slot, JSON_Schema, Location, Node, NonLeaf_Node,
     RECALL, Relative_Focus, Session, Theory)
+from .log import Log
 from .plugin import (
-    TOOLS_DIRECTORY, CannotLoadPlugin, Loaded, Plugin_Tool, Tool_Call, agent_arguments, check_call,
+    TOOLS_DIRECTORY, CannotLoadPlugin, Loaded, Plugin_Tool, Tool_Call, agent_arguments, as_shown, check_call,
     validate_call_schema)
 
 # `check_construct`'s clamps on `wait_seconds` (CONSTRUCT_INTERACTION §5, §8): at
@@ -76,10 +78,14 @@ def _plugin_tool(forest: Forest, tool: Plugin_Tool, schema: JSON_Schema,
         marked: list[str] = []            # by this call; the agent's once it answers
 
         async def invoke(slot: Isar_State_Slot) -> str:
-            return await tool.body(Tool_Call(
-                arguments, conversation, slot,
-                lambda item: item in marked or Forest.item_key(tool.name, item) in agent.seen,
-                marked.append, agent.tool_state.setdefault(tool.name, {}), conversation.configuration, bound))
+            try:
+                return await tool.body(Tool_Call(
+                    arguments, conversation, slot,
+                    lambda item: item in marked or Forest.item_key(tool.name, item) in agent.seen,
+                    marked.append, agent.tool_state.setdefault(tool.name, {}), conversation.configuration, bound))
+            except RawASTError as e:              # the call's arguments are all the agent submitted (PLUGIN_SYSTEM §1)
+                e._mark_of_tool()
+                raise
 
         result = await (invoke(plugins) if tool.location is None else
                         _read(forest, agent, arguments.pop("location"), invoke))
@@ -88,7 +94,7 @@ def _plugin_tool(forest: Forest, tool: Plugin_Tool, schema: JSON_Schema,
         return result
 
     try:
-        result = _tool(tool.name, tool.description, schema, run, read_only=False)
+        result = _tool(tool.name, tool.description, schema, run, read_only=False, log=conversation.log)
     except TAT_InternalError as e:                # the schema's, which of a tool of TAT's own is a bug
         raise CannotLoadPlugin(tool.body.__module__, None, str(e)) from e
     if not unicodedata.is_normalized("NFKC", json.dumps([tool.description, schema], ensure_ascii=False)):
@@ -145,6 +151,7 @@ def framework_tools(forest: Forest, loaded: Loaded,
     schema before the entry runs (`_tool`), `edit`'s being
     `shown(loaded.edit_schema)`, `shown` the client's `advertised_schema`
     (PLUGIN_SYSTEM §4)."""
+    log = forest.conversation.log
 
     async def run_edit(agent: Agent, arguments: dict[str, Any]) -> str | With_Trailer:
         action, target_id = arguments["action"], arguments["target_id"]
@@ -302,8 +309,11 @@ def framework_tools(forest: Forest, loaded: Loaded,
             raise ConstructOwnedByAnother(node_id, job.owned_by_another_refusal())
         shaped = dict(answer_schema)
         shaped["properties"] = dict(answer_schema["properties"]) | {"answer": job.pending_question.schema}
-        check_call(shaped, "answer", arguments)
-        return job.receive_answer(arguments["answer"]) or ""
+        recovered: dict[str, str] = {}
+        read = check_call(shaped, "answer", arguments, recovered=recovered)
+        if recovered:
+            log.tool.recovered(fields=recovered)
+        return job.receive_answer(read["answer"]) or ""
 
     constructions, checks = loaded.construction_job_classes, loaded.evaluation_job_classes
     answer_schema = _schema("answer")
@@ -319,26 +329,26 @@ def framework_tools(forest: Forest, loaded: Loaded,
         construct_tools += [
             _tool("construct", "Start the construction jobs of nodes, such as "
                   f"{_joined([cls.title(plural=True) for cls in constructions], 'and')}.",
-                  _schema("construct"), run_construct, read_only=False),
+                  _schema("construct"), run_construct, read_only=False, log=log),
             _tool("cancel_construct", "Cancel the running construction jobs of nodes.",
-                  _schema("cancel_construct"), run_cancel_construct, read_only=False)]
+                  _schema("cancel_construct"), run_cancel_construct, read_only=False, log=log)]
     if constructions or checks:
         construct_tools.append(_tool("check_construct", _check_construct_description(constructions, checks),
-                                     _schema("check_construct"), run_check_construct, read_only=True))
+                                     _schema("check_construct"), run_check_construct, read_only=True, log=log))
     if constructions:
         construct_tools.append(_tool("answer", "Answer the question a construction job asked you",
-                                     answer_schema, run_answer, read_only=False))
+                                     answer_schema, run_answer, read_only=False, log=log))
 
-    return [_tool("edit", EDIT_DESCRIPTION, shown(loaded.edit_schema), run_edit, read_only=False),
+    return [_tool("edit", EDIT_DESCRIPTION, shown(loaded.edit_schema), run_edit, read_only=False, log=log),
             _tool("move", "Move an Isabelle theory construct", _schema("move"), run_move,
-                  read_only=False),
+                  read_only=False, log=log),
             _tool("delete", "Delete an Isabelle theory construct", _schema("delete"), run_delete,
-                  read_only=False),
+                  read_only=False, log=log),
             _tool("recall", "Read an Isabelle theory construct with what is under it, briefer the"
                   " deeper, or an outline of everything.", _schema("recall"), run_recall,
-                  read_only=True),
+                  read_only=True, log=log),
             _tool("evaluate_to", "Evaluate Isabelle theory constructs up to a node. Already evaluated"
-                  " constructs are skipped.", evaluate_schema, run_evaluate_to, read_only=False),
+                  " constructs are skipped.", evaluate_schema, run_evaluate_to, read_only=False, log=log),
             *construct_tools]
 
 
@@ -414,21 +424,25 @@ def _check_construct_description(constructions: tuple[Any, ...], checks: tuple[A
             " Returns at once when nothing is running. To ensure all jobs have finished, call it repeatedly.")
 
 
-def _tool(name: str, description: str, schema: JSON_Schema, run: Body, read_only: bool) -> Tool:
-    """One object per tool is what the agent is told and what a call is
-    held to: the schema validated as the tool is built
-    (`plugin.validate_call_schema`), and every call, its strings repaired
-    by the input layer (`plugin.agent_arguments`), checked against it
-    before `run` sees it (`plugin.check_call`); the constructs inside
-    `edit`'s are `edit.py`'s to check, element by element.  Both steps
-    stand inside the tool's body, after the tool log's `call` record."""
+def _tool(name: str, description: str, schema: JSON_Schema, run: Body, read_only: bool, log: Log) -> Tool:
+    """One schema per tool is what the agent is told, less its defaults,
+    and what a call is held to: the schema validated as the tool is built
+    (`plugin.validate_call_schema`) and shown less its defaults
+    (`plugin.as_shown`), and every call, its strings repaired by the input
+    layer (`plugin.agent_arguments`), checked against it before `run` sees
+    it as read (`plugin.check_call`), a `recovered` record written when
+    the check recovered something; the constructs inside `edit`'s are
+    `edit.py`'s to check, element by element.  Both steps stand inside the
+    tool's body, after the tool log's `call` record."""
     validate_call_schema(schema, name)
 
     async def checked(agent: Agent, arguments: dict[str, Any]) -> str | With_Trailer:
-        arguments = agent_arguments(arguments)
-        check_call(schema, name, arguments)
+        recovered: dict[str, str] = {}
+        arguments = check_call(schema, name, agent_arguments(arguments), recovered=recovered)
+        if recovered:
+            log.tool.recovered(fields=recovered)
         return await run(agent, arguments)
-    return Tool(name, description, schema, checked, read_only)
+    return Tool(name, description, as_shown(schema), checked, read_only)
 
 
 @contextmanager

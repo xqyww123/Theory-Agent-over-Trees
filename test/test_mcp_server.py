@@ -1500,7 +1500,7 @@ def test_a_calls_strings_are_repaired_and_checked_inside_its_body(era):
     async def scenario():
         tool = mcp._tool("echo", "the echo tool", {"type": "object", "properties": {"text": {"type": "string"}},
                                                    "required": ["text"], "additionalProperties": False},
-                         echo, read_only=True)
+                         echo, read_only=True, log=stand_ins.log())
         async with serving(free_port(), [tool]) as (server, serve), client(server.url, era) as session:
             assert text_of(await session.call_tool("echo", {"text": framed})) == "echo hi"
             post(server.ending.log, Message(server.agents["main"], "a message", interrupts=False))

@@ -112,11 +112,20 @@ such tool.
 - `when` is that of a text or a skill, below.
 
 The function returns the text the agent reads, or raises a `TAT_Error`.
+To refuse an argument it raises `InvalidField` with the argument's path
+and a predicate, or calls with that path a check it shares with a node
+class. A `RawASTError` leaving the function is marked the call's
+(`of_tool`, EXCEPTIONS.md §3), since the call's arguments are all the
+agent submitted to it; `InvalidField`, `MissingField` and
+`UnexpectedField` then say tool and argument (RENDER_BASELINES §2). The
+predicate is agent-facing text: its baseline is in the tool's document,
+pinned by the tool's test. A refusal of another shape is a subclass with
+a sentence of its own, as `Entry_Not_Read` is (CONCEPT_SYNTAX.md §4).
 It runs under no lock, and its argument has:
 
 | Field | What it is |
 | --- | --- |
-| `arguments` | the call's arguments, checked against the schema, without `location` |
+| `arguments` | the call's arguments, as the check against the schema read them (MODULE_STRUCTURE §4.4), without `location` |
 | `slot` | with `location`, a copy of the state there, deleted after the call: an edit made meanwhile does not change it; without, a state whose theory imports the theories the conversation was started with |
 | `conversation`, `configuration` | the conversation, through which the function calls Isabelle — `isabelle_driver.call`, or a library given `conversation.connection` (MODULE_STRUCTURE §4.3) — and its configuration |
 | `seen(item)`, `mark_seen(item)` | whether an earlier answer showed the calling agent `item`, any string that names something the tool shows; and the record that this answer shows it, under `Forest.item_key(<tool name>, item)` (PRINT.md §4) |
@@ -350,6 +359,11 @@ class Theorem(Proof_Obligation, Leaf):
   shape, which the framework checks at the edit, or by the placement
   check, at evaluation (§2). A
   leaf class declares no `children`.
+- A required property may carry a `default` in its own entry — beside
+  `type`, `anyOf` or `$ref` —, the value it takes when the agent leaves
+  the field out or writes it `null` (MODULE_STRUCTURE §4.4); the
+  TypedDict keeps the field `Required`, so `gen` always finds it. The
+  agent is never shown it (§4): the field stays the agent's to write.
 - Shared structures go in the class's own `$defs`, each key a Python
   identifier, and are used through `$ref`; a `$ref` under the top-level
   `children` names `Construct` or a node class (the bullet above), every other
@@ -401,7 +415,9 @@ behind Codex would be shown the recursive `Construct` inside a class as
 `any` (CLIENT_HOOKS.md §3); on Codex a node's children therefore come in
 later calls, and a list there is still accepted.
 The client's schema is applied before the tools are built, so it is the
-one a call is checked against (MODULE_STRUCTURE §4.6).
+one a call is checked against (MODULE_STRUCTURE §4.6). Every client is
+shown it less every `default` (`plugin.as_shown`), a plugin tool's
+schema and a question's schema alike; the check reads the defaults.
 
 ## 5. What the loader checks
 
@@ -483,6 +499,14 @@ registration, per class:
   bare `$ref`; every `$ref` outside the top-level `children` has the
   form `#/$defs/<Name>` and names a key of the class's own `$defs` —
   judgeable now, since a class carries what it refers to;
+- a `default` stands only in the entry of a required property, never on
+  `kind` or `children`, an `items`, an `anyOf` arm, a `$defs` entry or
+  the schema's top, and is a value its property accepts as written, so
+  that none needs recovering itself; a field that tells a union's object
+  arms apart carries none — not the choosing field, and of two arms told
+  apart by their fields one requires, without a default, a field the
+  other does not declare (MODULE_STRUCTURE §4.4); a tool's schema and a
+  question's keep the same rules;
 - every `$defs` entry is reached by a `$ref` of the class's schema
   outside the top-level `children`, directly or through other entries,
   and none refers back to itself: the construct schema's walk follows
@@ -508,7 +532,8 @@ registration, per class:
   "null"}`, JSON null, pairing with `None`: the one place null is
   admitted, as an arm of an `anyOf` and nowhere else (MODULE_STRUCTURE
   §4.4); and no schema carries a keyword besides
-  these, `description`, and `$defs` at the top alone. Values, fields
+  these, `description`, a required property's `default`, and `$defs` at
+  the top alone. Values, fields
   and arms are compared as
   sets, never by position, since an annotation does not reliably keep
   its order (MODULE_STRUCTURE §4.4). So what a construct schema says of

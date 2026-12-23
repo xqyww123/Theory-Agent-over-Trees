@@ -8,8 +8,9 @@ is RECALL.md §3 — and the first line a failed call renders. The JSON
 schemas are hand-written, one file per tool under
 `isabelle_theory_agent/tools/`, in the style of AoA's
 (`contrib/Isa-Mini/IsaMini/AoA/tools/`) though within the closed grammar
-of MODULE_STRUCTURE §4.4, which is narrower than AoA's — no `default`, so
-an optional argument's description states its default as `Default: …`;
+of MODULE_STRUCTURE §4.4, which is narrower than AoA's — a `default`
+stands only on a required argument and is never shown, so an optional
+argument's description states its default as `Default: …`;
 no `anyOf`, no `minimum`; `edit`'s is completed at start from the loaded
 node classes (PLUGIN_SYSTEM.md §4), and so are the descriptions of
 `construct`, of `check_construct` and of `evaluate_to`'s `checks`, from
@@ -155,14 +156,15 @@ No `evaluate`: there is nothing new to see (MCP_SPECIFICATION §3.2).
 
 ## 4. What a call renders
 
-A **malformed call** — an argument missing, one the tool does not take,
+A **malformed call** — one the check could not recover (MCP_SPECIFICATION
+§1): an argument missing, one the tool does not take,
 of the wrong type, outside its allowed set, an empty `constructs`, an
 integer outside the signed 64-bit range, a string still holding U+0005
-or U+0006 once the call's strings are repaired (MCP_SPECIFICATION §1),
+or U+0006 once the call's strings are repaired,
 or nested deeper than 100 levels —
 is refused before any operation is named — one nested deeper than 100
-levels before any other check, the rest against the schema the tool
-advertises, as a construct's fields are checked (EXCEPTIONS.md §3's
+levels before any other check, the rest against the tool's schema, as a
+construct's fields are checked (EXCEPTIONS.md §3's
 `MissingField`, `UnexpectedField` and `InvalidField`, in their forms for
 a tool call; RENDER_BASELINES §2) — and renders the cause alone:
 
@@ -221,6 +223,8 @@ renders the cause alone: it asked for nothing to be made or
 unmade, and a first line would only repeat the tool the agent just
 called. A plugin's tool that answers several questions in one call may
 give the cause of one question's failure where its answer would stand.
+An argument a plugin's tool's function refuses is told in the malformed
+call's words, `The argument …` (PLUGIN_SYSTEM §1).
 
 ## 5. `evaluate_to` and the construct tools *(decided 2026-09-30 and 2026-10-01, CONSTRUCT_INTERACTION §5)*
 

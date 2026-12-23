@@ -204,6 +204,9 @@ class _Tool(_Category):
     def given_up(self, *, tool: str, text: str | None, messages: list[Any], seen_withdrawn: list[Any],
                  duration: float) -> None: ...
 
+    @_event("info")
+    def recovered(self, *, fields: dict[str, str]) -> None: ...
+
     @_event("error")
     def unannounced(self, *, tool: str, _meta: Any, message: str) -> None: ...
 

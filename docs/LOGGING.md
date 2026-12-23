@@ -117,6 +117,7 @@ stood.
 | --- | --- | --- |
 | `call` | info | the tool, the arguments as received, `protocol_version`: the request's protocol revision |
 | `result` | info | the tool, `is_error`, the body's text, the messages delivered with it, the trailer, the `TAT_Error`'s class when there is one, the duration |
+| `recovered` | info | `fields`: each value a check recovered (MODULE_STRUCTURE §4.4), by its path from the call's arguments, and how it was read: `default`, `null` or `string`; one record for each check that recovered something and went through — the call's own arguments, an answer against its question's schema, each construct — under the call's stamp |
 | `given_up` | info | the tool, the text the body produced — when it produced one — the messages that would have gone with it, the keys withdrawn from the caller's seen set (`seen_withdrawn`, PRINT.md §4), the duration: the body finished after its client had given up on the call, and nobody received the answer (MODULE_STRUCTURE §4.6) |
 | `unannounced` | error | the tool, the call's `_meta` as sent — on 2026-07-28 with the envelope's keys — `message` (CONSTRUCT_INTERACTION §8) |
 | `result_over_limit` | warning | after a `result` whose text, the messages and trailer composed with it, the client would not pass to the model whole (CLIENT_HOOKS.md §2, §3): the tool, `is_error`, the measure, the limit and the unit, as the client counts — on Codex the measure counts the header and the limit is the budget —, `message`: `The <result or error result> of <tool> is <measure> <unit>, over the client's limit of <limit>; the client does not pass it to the model whole.`, the numbers with thousands separators; the text is sent as it is |
@@ -240,7 +241,9 @@ the duration of the hook that ran, or none — none for the placement
 check's or the field check's refusal, whose status is written without a
 run; `Forest_Store.transaction`;
 the edit's commit block; the ending object; a job's `start`, settlement,
-`cancel` and drop; the mailbox's post and delivery.
+`cancel` and drop; the mailbox's post and delivery; and the three
+callers of the check — the tool builder (`mcp._tool`), `answer`'s entry
+and `edit.py`'s construct step — which write `recovered`.
 
 A line is JSON with non-ASCII text written as it is; a lone surrogate,
 which UTF-8 cannot hold, is written as its `\udXXX` escape, as AoA's
