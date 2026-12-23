@@ -878,14 +878,18 @@ def test_an_amend_with_the_same_goal_structure_carries_the_record_and_the_proofs
             "`choose :: bool ⇒ bool ⇒ bool ⇒ bool` may not be monotone in its second argument, which"
             " `inductive_ev` requires:")
         assert f.store.get(p2.identity, "failed_obligation") == CHOOSE.goal()
+    inv(f)
     for changed in (EV | {"inductive_rules": [EV["inductive_rules"][0], rule("suc", "ev (Suc n)", premises=("ev n",))]},
                     EV | {"inductive_rules": [rule("zero", "ev (0::nat)"), EV["inductive_rules"][1]]},
-                    EV | {"constants": [{"name": "ev", "type": "nat ⇒ bool"}]}):
-        x.sub_nodes[0].monos, x.sub_nodes[0].failed_obligation = p.monos, CHOOSE.goal()
-        x.sub_nodes[0].job().outcome = PROVED_EV
-        (p3,) = run(locked(f, edit.amend(x.sub_nodes[0], [changed])))
+                    EV | {"constants": [{"name": "ev", "type": "int ⇒ bool"}]},
+                    EV | {"constants": [{"name": "ev", "type": "nat ⇒ bool", "syntax": {"form": "infixl", "symbol": "⊕", "priority": 65}}]}):
+        f, x = forest(EV)
+        (p,) = x.sub_nodes
+        evaluated(p, Monos((), (MYORF_LEMMA, CHOOSE)))
+        p.failed_obligation, p.job().outcome = CHOOSE.goal(), PROVED_EV
+        (p3,) = run(locked(f, edit.amend(p, [changed])))
         assert p3.job().outcome is NOT_STARTED and (p3.monos, p3.failed_obligation) == (None, None), changed
-    inv(f)
+        inv(f)
 
 
 def test_the_jobs_blocks_and_the_owing_line_print_as_section_8_shows():
@@ -1130,6 +1134,8 @@ MONOS_CASES = r"""
     "fun le_or :: \"'a::linorder \<Rightarrow> 'a \<Rightarrow> bool \<Rightarrow> bool\" where \"le_or x y b = (x \<le> y \<and> b)\"",
     "fun h :: \"bool \<Rightarrow> 'b \<Rightarrow> bool\" where \"h b x = b\"",
     "definition wrap :: \"bool \<Rightarrow> bool\" where \"wrap a = myorf a False\""]);
+  val st_abbrev = state_after (Toplevel.theory_of st1)
+    "abbreviation orf' :: \"bool \<Rightarrow> bool \<Rightarrow> bool\" where \"orf' a b \<equiv> myorf b a\"";
   val st_fun = state_after thy0
     "fun myor :: \"bool \<Rightarrow> bool \<Rightarrow> bool\" where \"myor a b = (a \<or> b)\"";
   fun definition kind constants rules recorded monos =
@@ -1190,6 +1196,8 @@ MONOS_CASES = r"""
     [("nil", "evp []", [], []),
      ("cons", "evp (x # xs)", ["case xs of [] \<Rightarrow> True | y # ys \<Rightarrow> evp ys"], ["x", "xs"])]);
   val _ = case_ "LA" (one' ["xs"] "list_all (h (ev n)) (xs :: nat list)");
+  val _ = show "M" "inductive" (one "myorf False (ev n)") NONE NONE st_abbrev;
+  val _ = show "M'" "inductive" (one "myorf (ev n) (ev n)") NONE NONE st_abbrev;
   val _ = show "L'" "coinductive" (one "myorf (ev n) (ev n)") NONE NONE st1;
   val _ = show "U" "inductive" (one "myor (ev n) False") (SOME []) (SOME (["myor_def"], [])) st_fun;
   val _ = show "V" "inductive" (one "ev n \<and> True") (SOME []) (SOME (["myor_def"], [])) st_fun;
@@ -1245,6 +1253,10 @@ MONOS_TABLE = [
     r"  evp_mono_: fixes c1 :: bool and P :: 'a::order \<Rightarrow> 'a::order list \<Rightarrow> bool and Q :: 'a::order \<Rightarrow> 'a::order list \<Rightarrow> bool and c3 :: 'a::order list shows P \<le> Q \<Longrightarrow> (case c3 of [] \<Rightarrow> c1 | x # xa \<Rightarrow> P x xa) \<le> (case c3 of [] \<Rightarrow> c1 | x # xa \<Rightarrow> Q x xa) | case_list at 1",
     r"LA: Accepted []",
     r"  ev_mono_: fixes P :: bool and Q :: bool and c2 :: nat shows P \<le> Q \<Longrightarrow> h P c2 \<le> h Q c2 | h at 0",
+    r"M: Accepted []",
+    r"  ev_mono_: fixes c1 :: bool and P :: bool and Q :: bool shows P \<le> Q \<Longrightarrow> orf' P c1 \<le> orf' Q c1 | orf' at 0",
+    r"M': Accepted []",
+    r"  ev_mono_: fixes P1 :: bool and Q1 :: bool and P2 :: bool and Q2 :: bool shows \<lbrakk>P1 \<le> Q1; P2 \<le> Q2\<rbrakk> \<Longrightarrow> orf' P2 P1 \<le> orf' Q2 Q1 | orf' at 0, 1",
     r"L': Accepted []",
     r"  ev_mono_: fixes P1 :: bool and Q1 :: bool and P2 :: bool and Q2 :: bool shows \<lbrakk>P1 \<le> Q1; P2 \<le> Q2\<rbrakk> \<Longrightarrow> myorf P1 P2 \<le> myorf Q1 Q2 | myorf at 0, 1",
     r"U: Accepted []",
@@ -1276,8 +1288,9 @@ async def test_the_monotonicity_facts_answer_the_table(std_harness, tmp_path):
     Y2) the shapes that ran forever before the fixes; (X13) `sup` at a
     function type, a lemma; (J2a) a polymorphic predicate, a partial
     application; (C1, C2) a sorted type variable read back at its sort;
-    (LA) `h` used at `nat` under `list_all`; (L') a `coinductive`
-    definition needing a lemma.  Records that no longer work, decided
+    (LA) `h` used at `nat` under `list_all`; (M, M') `myorf` where an
+    abbreviation writes it with its arguments exchanged, the texts the
+    abbreviation's; (L') a `coinductive` definition needing a lemma.  Records that no longer work, decided
     again: (U) an equation the context no longer has, `myor` now by `fun`,
     a lemma about `myor`; (V) the same where the command as written goes
     through, the empty set; (W) a lemma whose constant is gone, refused at
@@ -1304,6 +1317,7 @@ CONCEPT_CASES = r"""
     "context monoid begin",
     "definition both :: \"bool \<Rightarrow> 'a \<Rightarrow> bool\" where \"both P x = (P \<and> x \<in> carrier)\"",
     "fun inside :: \"bool \<Rightarrow> 'a \<Rightarrow> bool\" where \"inside True x = (x \<in> carrier)\" | \"inside False x = False\""]);
+  val in_group = state_after (Toplevel.theory_of in_block) "context group begin";
   fun definition constants structures rules recorded monos =
     ("inductive", map (fn (n, T, mx) => (n, SOME T, mx)) constants, structures, rules, recorded, monos)
     : TAT_Inductive.definition;
@@ -1388,6 +1402,8 @@ CONCEPT_CASES = r"""
   val _ = case_ "block, an equation" in_block (definition [("p", pT, NONE)] [] (p_rules "x * x" "both (p x) x") NONE NONE);
   val _ = case_ "block, a lemma about a function of S" in_block
     (definition [("p", pT, NONE)] [] (p_rules "x * x" "inside (p x) x") NONE NONE);
+  val _ = case_ "group's block, a lemma about a function of monoid" in_group
+    (definition [("p", pT, NONE)] [] (p_rules "x * x" "inside (p x) x") NONE NONE);
   val _ = case_ "block, an annotation" in_block
     (definition [("le", "'a \<Rightarrow> 'a \<Rightarrow> bool", SOME "(infix \"\<preceq>\" 50)")] []
       [("refl", "x \<preceq> x", ["x \<in> carrier"], vars ["x"])] NONE NONE);
@@ -1445,6 +1461,9 @@ block, an equation: Accepted [] [] [both_def]
 block, a lemma about a function of S: Accepted [] [] []
   p_mono_: P \<le> Q \<Longrightarrow> inside P c3 \<le> inside Q c3 | monoid.inside at 1
   syntax p\<^bsub>\<S>\<^esub>
+group's block, a lemma about a function of monoid: Accepted [] [] []
+  p_mono_: P \<le> Q \<Longrightarrow> inside P c3 \<le> inside Q c3 | monoid.inside at 1
+  syntax p\<^bsub>\<S>\<^esub>
 block, an annotation: Accepted [x] [] []
   syntax \<preceq>\<^bsub>\<S>\<^esub>
 block, an annotation, no S: Accepted [x] [] []
@@ -1474,7 +1493,8 @@ async def test_structures_and_a_concept_s_block_answer_the_table(std_harness, tm
     compound structure; a conclusion's own `⋀` apart from the rule's
     variables; an unused variable.  A block: a lemma cited in its local form,
     run again as recorded; a definition's equation found; a lemma about a
-    function that uses `𝒮`; a symbol, with `𝒮` and without; a predicate
+    function that uses `𝒮`, in its own concept's block and in a derived
+    one's; a symbol, with `𝒮` and without; a predicate
     without `𝒮`; two predicates, one of them using it, both with the
     syntax; `𝒮` itself as an argument, no rule's variable; a misspelt
     component; a bracket inside a block."""
@@ -1652,6 +1672,16 @@ MYORF = {"kind": "definition", "english": "Or, by fun", "constants": [{"name": "
          "equations": [equation("myorf True b = True", "b"), equation("myorf False b = b", "b")], "auto_reduction": True}     # not `definition`'s shape
 
 
+# A concept `group` of §5's bracket, whose block holds a definition owing a lemma.
+IN_GROUP = {"kind": "concept", "english": "A set with a multiplication", "name": "group", "type_parameters": [{"name": "'a"}],
+            "defining_type": True,
+            "components": [{"name": "carrier", "type": "'a set"},
+                           {"name": "mult", "type": "'a ⇒ 'a ⇒ 'a", "syntax": {"form": "infixl", "symbol": "*", "priority": 70}}],
+            "children": [definition(rule("base", "p x", premises=("x ∈ carrier",), for_any=("x",)),
+                                    rule("step", "p (x * x)", premises=("myorf (p x) False",), for_any=("x",)),
+                                    constants=({"name": "p", "type": "'a ⇒ bool"},))]}
+
+
 @pytest.mark.isabelle(deadline=900)
 async def test_the_lemmas_are_recorded_constructed_checked_and_emitted(std_conversation, std_harness, tmp_path):
     """§5's node through the harness: `myor`'s equation and one lemma about
@@ -1663,25 +1693,32 @@ async def test_the_lemmas_are_recorded_constructed_checked_and_emitted(std_conve
     evaluation runs the record; an upstream change removing `myor_def` has
     the record decided again, a lemma about `myor` now, and the stored
     proof, which lacks it, fails its check; an amend changing a rule starts
-    the record again."""
+    the record again.  In the same file, a lemma owed inside a concept's
+    block, cited by `[of_concept]`, its proof constructed and checked there,
+    and §5's node with the bracket."""
     from harness import until
     forest = std_conversation.forest
     async with std_conversation.client() as session:
         result = await session.call_tool("edit", {
             "action": "append", "target_id": "Sessions", "evaluate": True,
-            "constructs": [ts.session("TAT_Suite", ts.theory("TAT_Std_P") | {"children": [MYOR, MYORF, EV5]},
+            "constructs": [ts.session("TAT_Suite", ts.theory("TAT_Std_P") | {"children": [MYOR, MYORF, EV5, IN_GROUP, GEN]},
                                       ts.theory("TAT_Std_Q") | {"children": [STAR]})]})
         assert not result.is_error and "Error:" not in text_of(result), text_of(result)
         (s,) = forest.sub_nodes
         p_theory, q_theory = s.sub_nodes
-        myor, _, ev = p_theory.sub_nodes
+        myor, _, ev, group, gen = p_theory.sub_nodes
+        (p,) = group.sub_nodes
         (star,) = q_theory.sub_nodes
         assert ev.monos == Monos((term("myor_def"),), (MYORF_LEMMA,)) and ev.fixed_parameters == ()
         assert ev.mark(M.BRIEFING, 0) == "unverified definition, proof not started" and not ev.is_finished()
         assert ev.owing_line() == "The definition is unverified until the monotonicity is proven."
-        [_, block, _] = fenced_blocks(DI, "5.")
+        [_, block, bracket] = fenced_blocks(DI, "5.")
         file = C.render(forest).files[C.Path("TAT_Suite/TAT_Std_P.thy")]
-        assert "".join(ascii_of_unicode(line) + "\n" for line in block) in file, file
+        for text in (block, bracket):
+            assert "".join(ascii_of_unicode(line) + "\n" for line in text) in file, file
+        assert [q.unicode for q in gen.fixed_parameters or ()] == ["G", "A"] and gen.is_finished()
+        assert p.monos is not None and [lemma.name.unicode for lemma in p.monos.lemmas] == ["p_mono_"]
+        assert emitted(p)[-1] == "monos p_mono_[of_concept]" and "monos p_mono_[of_concept]\n" in file, file
         await read_back(std_harness, file, tmp_path)
         # a node owing nothing: `construct` and automatic construction start nothing
         assert star.monos == Monos((), ()) and star.is_finished()
@@ -1699,6 +1736,10 @@ async def test_the_lemmas_are_recorded_constructed_checked_and_emitted(std_conve
         assert isinstance(job.outcome, Succeeded) and set(job.outcome.product) == {MYORF_LEMMA.goal()}, job.outcome
         assert ev.check_outcome() is PASSED and ev.mark(M.BRIEFING, 0) == "valid definition" and ev.is_finished()
         assert emitted(ev) == [*block[:4], "  by aoa", *block[5:]]
+        result = await session.call_tool("construct", {"node_ids": ["concept_group.inductive_p"]})
+        assert not result.is_error, text_of(result)
+        await until(lambda: p.job().outcome is not RUNNING, "the outcome in the concept's block", 600.0)
+        assert p.check_outcome() is PASSED and p.mark(M.BRIEFING, 0).startswith("valid definition"), p.job().outcome
         # invalidated and evaluated with checks: the record run again, the proof replayed
         await tm._invalidate(ev)
         result = await session.call_tool("evaluate_to", {"node_id": "theory_TAT_Std_P", "checks": "blocking"})

@@ -27,12 +27,12 @@ from ..model import INDENT, NON_EMPTY, READY_CLEAN, RECALL, Leaf, Ready, Theory,
 from ..plugin import TAT_node
 from .common import (
     CONSTANT_DEFS, MIXFIX_DEFS, Defining_Constants, Proof_Check, Proof_Job, Variable_With_Syntax,
-    VariableWithSyntax_RawAST, check_identifier, check_not_bound_twice, constants_of, constructions_from_wire,
+    VariableWithSyntax_RawAST, check_constants, check_identifier, constants_of, constructions_from_wire,
     english_cartouche, fixes_text, normalised, proof_wire, text_line, unverified)
 from .concept import Concept
 from .statement import (
     STATEMENT_DEFS, Statement, Statement_RawAST, Structure_Premise, Variable, check_statement,
-    if_for_text, statement_of)
+    if_for_text, statement_of, variables_of, variables_text)
 from .theorem import long_form
 
 KINDS = ("inductive", "coinductive")
@@ -124,9 +124,7 @@ class Mono_Lemma:
     @classmethod
     def of_image(cls, image: dict[str, Any]) -> Mono_Lemma:
         return cls(IsaTerm.from_agent(image["name"]), IsaTerm.from_agent(image["statement"]),
-                   tuple(Variable(IsaTerm.from_agent(v["name"]), IsaTerm.from_agent(v["type"]))
-                         for v in image["variables"]),
-                   IsaTerm.from_agent(image["head"]), tuple(image["positions"]),
+                   variables_of(image["variables"]), IsaTerm.from_agent(image["head"]), tuple(image["positions"]),
                    IsaTerm.from_agent(image["type"]) if image["type"] is not None else None)
 
     def goal(self) -> str:
@@ -354,11 +352,7 @@ class Inductive(Defining_Constants, Leaf):
         constant's type blank; each rule's name an identifier, no two the
         same; each rule's statement; every rule's premises beginning with
         the node's structure premises."""
-        for i, c in enumerate(self.constants):
-            check_not_bound_twice(c.name, f"constants[{i}].name", [x.name for x in self.constants[:i]])
-        for i, c in enumerate(self.constants):
-            if c.type is None:
-                raise InvalidField(f"constants[{i}].type", "must not be blank")
+        check_constants(self.constants)
         for i, r in enumerate(self.inductive_rules):
             check_identifier(r.name, f"inductive_rules[{i}].name", [x.name for x in self.inductive_rules[:i]],
                              in_term=False)
@@ -506,9 +500,9 @@ class Inductive(Defining_Constants, Leaf):
         for lemma in self.monos.lemmas:
             emit_lines(indent, out, long_form("lemma", lemma.name, lemma.variables, (), lemma.statement,
                                               self.proof_text(), write))
-        parameters = [Variable_With_Syntax(p, self._first_type(p), None) for p in self.fixed_parameters]
+        parameters = [Variable(p, self._first_type(p)) for p in self.fixed_parameters]
         lines = [" ".join([self.kind, fixes_text(self.constants, write),
-                           *(["for " + fixes_text(parameters, write)] if parameters else []), "where"])]
+                           *(["for " + variables_text(parameters, write)] if parameters else []), "where"])]
         if structures := self.structure_premises():
             lines.append("  (structure " + " and ".join(f"{write(p.structure)} :: {write(p.concept)}"
                                                         for p in structures) + ")")

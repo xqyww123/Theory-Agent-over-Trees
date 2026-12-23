@@ -59,10 +59,8 @@ val read_methods = TAT_Mixfix.read_text (Method.parse -- Scan.option Method.pars
 
 (*** the commands' arguments ***)
 
-fun fixes_of for_any = map (fn (v, T) => (Binding.name v, T, NoSyn)) for_any
-
 fun specs (equations : equation list) : Specification.multi_specs_cmd =
-  map (fn (equation, conditions, for_any) => ((Binding.empty_atts, equation), conditions, fixes_of for_any)) equations
+  map (fn (equation, conditions, for_any) => ((Binding.empty_atts, equation), conditions, TAT_Theorem.fixes_of for_any)) equations
 
 (*** the reading (DEFINE.md §6) ***)
 

@@ -992,9 +992,11 @@ the reverse.
 `common.py`'s `constants_of(raw)` reads the construct's list and judges
 only each name's grammar, the id grammar without hyphens (`InvalidName`
 with `grammar` = `constant name`, §5), since the node's name is computed
-from them. No two constants the same is `check_not_bound_twice` over the
-names read, under `constants[i].name`: the field check of `Define`
-(DEFINE.md §4) and of `Inductive` (INDUCTIVE.md §4) runs it.
+from them. `check_constants(constants)` refuses two constants the same,
+by `check_not_bound_twice` under `constants[i].name`, then a constant
+whose type is blank, under `constants[i].type`: the field check of
+`Define` (DEFINE.md §4) and of `Inductive` (INDUCTIVE.md §4) begins with
+it.
 
 ## 5. Conventions
 

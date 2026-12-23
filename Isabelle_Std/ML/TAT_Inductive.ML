@@ -98,7 +98,7 @@ fun args ctxt ((_, constants, _, rules, _, _) : definition) params : args =
    map (fn p => (Binding.name p, first_type rules p, NoSyn)) params,
    map (fn (name, concl, prems, for_any) =>
      (((Binding.name name, []), concl), prems,
-      map (fn (v, T) => (Binding.name v, T, NoSyn)) (filter_out (member (op =) params o #1) for_any)))
+      TAT_Theorem.fixes_of (filter_out (member (op =) params o #1) for_any)))
      rules)
 
 (*the marks the command's bracket holds: each structure with its concept's type*)
@@ -231,14 +231,13 @@ fun mono_heads ctxt =
     | _ => NONE))
 
 (*step 5: one group per head -- the constant at its application's type, or the
-  fixed variable -- and the variables the context fixes that the application
-  carries at its other positions, each with its position; in the order of first
-  application, the positions the union, sorted*)
+  fixed variable -- and the arguments the application carries whose variables,
+  at least one, the context all fixes, each with its position; in the order of
+  first application, the positions the union, sorted*)
 fun groups ctxt cands =
   let
-    fun kept ts =
-      map_filter (fn (j, a as Free (x, _)) => if Variable.is_fixed ctxt x then SOME (j, a) else NONE | _ => NONE)
-        (map_index I ts)
+    fun fixed a = (case Term.add_frees a [] of [] => false | xs => forall (Variable.is_fixed ctxt o #1) xs)
+    fun kept ts = filter (fixed o #2) (map_index I ts)
     fun same ((h, k), (h', k')) =
       h aconv h' andalso eq_list (fn ((j, a), (j', a')) => j = j' andalso a aconv a') (k, k')
   in
@@ -287,39 +286,33 @@ fun le a b = \<^Const>\<open>less_eq \<open>fastype_of a\<close> for a b\<close>
 
 (*§6's lemma of a group: `P <= Q ==> h ... P ... <= h ... Q ...` at the head's
   full arity; an argument the group keeps as it is, every other a fresh variable
-  -- P/Q, or P1/Q1, ... at the positions, c<k> elsewhere --, named apart from the
-  context and from the base names of the statement's constants; what the texts
-  name from the left side contracted by the context's abbreviations.  The
+  -- P/Q, or P1/Q1, ... at the positions, c<k> at any other position k --, named
+  apart from the context and from the base names of the statement's constants; what
+  the texts name from the left side contracted by the context's abbreviations.  The
   statement printed on one line, the variables' types with their sorts.  The
   contracted head, and the lemma as a function of its name and of the head's
   type the texts write*)
 fun lemma ctxt ((h, kept), positions) =
   let
     val Ts = binder_types (fastype_of h)
-    val n = length Ts
-    val slots = filter_out (AList.defined (op =) kept) (0 upto n - 1)
-    val placeholders = map Free (Variable.variant_names ctxt (map (fn i => ("x", nth Ts i)) slots))
-    fun placeholder i = nth placeholders (find_index (equal i) slots)
-    fun argument f i = (case AList.lookup (op =) kept i of SOME a => a | NONE => f i)
-    val (chead, cargs) =
-      strip_comb (Proof_Context.contract_abbrevs ctxt (list_comb (h, map (argument placeholder) (0 upto n - 1))))
-    fun contracted i = find_index (fn a => a aconv placeholder i) cargs
-    val _ = if forall (fn i => contracted i >= 0) slots then ()
-            else raise TAT_Framework.Bug "the contraction lost an argument of a monotonicity lemma"
+    val slots = filter_out (AList.defined (op =) kept) (0 upto length Ts - 1)
     val many = length positions > 1
     fun rank i = string_of_int (find_index (equal i) positions + 1)
     fun pair_at i = map (fn v => (v ^ (if many then rank i else ""), nth Ts i)) ["P", "Q"]
     val specs = slots |> map (fn i =>
-      if member (op =) positions i then pair_at i else [("c" ^ string_of_int (contracted i + 1), nth Ts i)])
-    val bases = map Long_Name.base_name (Term.add_const_names h
+      if member (op =) positions i then pair_at i else [("c" ^ string_of_int (i + 1), nth Ts i)])
+    val bases = map Long_Name.base_name (fold Term.add_const_names (h :: map #2 kept)
       [\<^const_name>\<open>less_eq\<close>, \<^const_name>\<open>Trueprop\<close>, \<^const_name>\<open>Pure.imp\<close>])
     val names = Name.variant_names (fold Name.declare bases (Variable.names_of ctxt)) (flat specs)
     val vars_at = slots ~~ unflat specs (map Free names)
-    fun side f = map (argument (f o the o AList.lookup (op =) vars_at)) (0 upto n - 1)
+    val arguments = map (apsnd (fn a => [a])) kept @ vars_at
+    fun side f = map_index (fn (i, _) => f (the (AList.lookup (op =) arguments i))) Ts
     val (ls, rs) = (side hd, side List.last)
     val statement =
       Logic.list_implies (map (fn i => HOLogic.mk_Trueprop (le (nth ls i) (nth rs i))) positions,
         HOLogic.mk_Trueprop (le (list_comb (h, ls)) (list_comb (h, rs))))
+    val (chead, cargs) = strip_comb (Proof_Context.contract_abbrevs ctxt (list_comb (h, ls)))
+    fun contracted i = find_index (fn a => a aconv nth ls i) cargs
     val head =
       (case chead of
         Const (c, _) => Proof_Context.extern_const ctxt c
@@ -330,7 +323,7 @@ fun lemma ctxt ((h, kept), positions) =
     (chead, fn name => fn typ =>
       {name = name, statement = TAT_Theorem.term_text ctxt statement,
        variables = map (apsnd (TAT_Theorem.typ_text sorted)) names, head = head,
-       positions = map contracted positions, typ = typ} : lemma)
+       positions = sort int_ord (map contracted positions), typ = typ} : lemma)
   end
 
 (*a node's lemma names (§6): `<first predicate>_mono_`, `_mono_2_`, ...*)

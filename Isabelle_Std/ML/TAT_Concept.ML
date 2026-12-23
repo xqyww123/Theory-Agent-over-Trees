@@ -101,7 +101,7 @@ fun header ctxt ((no_type_reuse, args, name, parent, components, axioms, _) : de
       {name = Binding.name x, typ = typ, mixfix = TAT_Mixfix.read ctxt mixfix, where_ = where_entries entries}
     fun clause (a, declared, for_any, _, (simp, _)) =
       ([((Binding.name a, if simp then TAT_Mixfix.read_attribs ctxt "[simp]" else []), [(declared, [])])],
-        map (fn (v, T) => (Binding.name v, T, NoSyn)) for_any, [])
+        TAT_Theorem.fixes_of for_any, [])
   in
     {no_type_reuse = no_type_reuse, args = args, name = Binding.name name, major = parent,
      items = map item components, elements = map (Concept_Package.Assumes o clause) axioms}
@@ -172,7 +172,7 @@ fun type_messages not_defining thy name =
 fun parenthesised lthy ((_, declared, for_any, bare, _) : axiom) =
   let
     val ctxt =
-      #2 (lthy |> fold_map Proof_Context.read_var (map (fn (v, T) => (Binding.name v, T, NoSyn)) for_any)
+      #2 (lthy |> fold_map Proof_Context.read_var (TAT_Theorem.fixes_of for_any)
         |-> Proof_Context.add_fixes)
     val read = try (Syntax.read_prop ctxt)
   in (case (read declared, read bare) of (SOME t, SOME u) => not (t aconv u) | _ => true) end

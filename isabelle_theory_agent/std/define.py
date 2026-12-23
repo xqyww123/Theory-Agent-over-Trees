@@ -18,14 +18,14 @@ from IsaMini.AoA.model import Role_Major
 from IsaMini.AoA.task import StdTask, aoa_task
 
 from .. import isabelle_driver
-from ..exceptions import InvalidField, series
+from ..exceptions import series
 from ..jobs import Failed, Succeeded
 from ..model import (
     INDENT, NON_EMPTY, RECALL, Isar_State_Slot, Leaf, Theory, emit_lines, print_name, status_of_errors)
 from ..plugin import TAT_node
 from .common import (
     CONSTANT_DEFS, MIXFIX_DEFS, TERM_DESCRIPTION, Construction_Setup, Defining_Constants, Proof_Check, Proof_Job,
-    Variable_With_Syntax, VariableWithSyntax_RawAST, check_not_bound_twice, check_structure_marks, constants_of,
+    Variable_With_Syntax, VariableWithSyntax_RawAST, check_constants, check_structure_marks, constants_of,
     fixes_text, normalised, proof_wire, text_line, unverified)
 from .statement import VARIABLE_DEFS, Variable, Variable_RawAST, check_variables, if_for_lines, if_for_text, variables_of
 
@@ -321,11 +321,7 @@ class Define(Defining_Constants, Leaf):
         """§4's field check, in its order: no two constants the same; no
         constant's type blank; each equation's `for_any`; no term writing the
         structure mark, an equation's conditions before it."""
-        for i, c in enumerate(self.constants):
-            check_not_bound_twice(c.name, f"constants[{i}].name", [x.name for x in self.constants[:i]])
-        for i, c in enumerate(self.constants):
-            if c.type is None:
-                raise InvalidField(f"constants[{i}].type", "must not be blank")
+        check_constants(self.constants)
         for i, e in enumerate(self.equations):
             check_variables(e.for_any, f"equations[{i}]")
             for j, c in enumerate(e.conditions):

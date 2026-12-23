@@ -1,24 +1,6 @@
 # The `Inductive` node class
 
-Status: proposed 2026-10-24, from the design discussion of 2026-10-21 to
-2026-10-24 (the owner's rulings in the session `Inductive`,
-ai-artifacts/review/inductive/DECISIONS.md); revised the same day after
-its review (ai-artifacts/review/inductive/design_review.json) and its
-re-review (design_rereview.json); the agent-facing wording below is the
-owner's. Implemented on 2026-10-28. Revised 2026-10-28 with the
-unused-variable check (COMMON.md §4; ai-artifacts/UNUSED_TERM_VARIABLE_PLAN.md):
-§6's parse. Revised 2026-10-31 with `monos` (ai-artifacts/MONOS_PLAN.md):
-the monotonicity facts supplied by the evaluation, the lemmas among them
-proof obligations. Revised 2026-12-15 with the shared `Statement`
-(THEOREM.md §2; ai-artifacts/CONCEPT_NODE_PLAN.md D28, D53, D62, and the
-owner's rulings in the session "TAT inductive's structure"): a rule is a
-name and a `Statement`, the premises of the form `{structure, concept}`
-begin every rule alike and make the command's bracket; a variable no
-`for_any` declares is refused; reviewed the same day. Revised the same
-day with the subscript syntax of a predicate that a concept's block
-defines (COMMON.md §4), and 2026-12-17 with what `recall` prints at
-depths 1 to 3 (PRINT.md §3) and the rules in a lemma's statement form
-(THEOREM.md §8). Implemented on 2026-12-17.
+Status: implemented. The agent-facing wording below is the owner's.
 
 An `Inductive` defines one or more predicates by rules: under the kind
 `inductive` as the least predicates that satisfy the rules, under
@@ -67,8 +49,7 @@ A `Mono_Lemma` is a lemma's `name`, its `statement` and its `variables`
 the texts of §7 name: the `head`, the `positions` (`list[int]`, from 0)
 and the head's `type`, or none; every piece of Isabelle text an
 `IsaTerm`. `Monos` gives the facts as the command's `monos` clause
-cites them (§5), in record order, the equations first. Nodes stored before a
-rule held a `Statement` do not load.
+cites them (§5), in record order, the equations first.
 
 What the last evaluation reported travels on the status the evaluation
 hook returns, as for every class (COMPILATION.md §4): `CannotEvaluate
@@ -228,8 +209,9 @@ the node's id component is the framework's `DuplicateName`
 
 The field check (PLUGIN_SYSTEM §2), `check_fields`, refuses, before the
 node's first own operation, in this order, by the plugin's shared
-checks and with their sentences (COMMON.md §5): two constants the same name, by `check_not_bound_twice`
-over the stored constants' names; a constant whose `type` is blank; a rule's `name` not an Isabelle
+checks and with their sentences (COMMON.md §5): two constants the same
+name, or a constant whose `type` is blank, by `check_constants`
+(COMMON.md §4); a rule's `name` not an Isabelle
 identifier, or two rules the same name, by `check_identifier` with
 `in_term` false over the rule names — a fact's name, which may end with
 an underscore —; each rule's statement, by statement.py's
@@ -363,9 +345,7 @@ inductive gen :: "'a group ⇒ 'a set ⇒ 'a ⇒ bool" for G and A where
   the premises when there are premises, a premise of the form
   `{structure, concept}` as its proposition (THEOREM.md §2); `for`
   and the rule's `for_any` less the fixed parameters as `fixes_text`
-  writes them, when any remain — `for x :: "'a" and y :: "'a"`. A
-  `Variable` reaches `fixes_text` as a `Variable_With_Syntax` without
-  an annotation, built where the class calls it.
+  writes them, when any remain — `for x :: "'a" and y :: "'a"`.
 - Under each rule, indented four spaces, its statement's `english` as a formal
   comment: `―` before `english_cartouche`'s text (COMMON.md §2), as a
   concept's axiom carries its statement's. After the rule, so that no
@@ -554,12 +534,14 @@ heading a rule `A ⟶ B` of `Inductive.get_monos`, `A` and `B` headed by
 that constant, is dropped, compared by name: `¬`, `=`, `⟶`, `∧`, `If`
 and the rest get nothing.
 
-**Step 5, the facts.** The remaining candidates are grouped by head —
-the constant at its application's type, or the fixed variable — and by
-the variables the input context fixes that the application carries at
-its other positions: one group per head, type instance and such
-variables, in the order of first application, its positions the union
-over all rules. A group whose head is a constant takes its *equations*:
+**Step 5, the facts.** An argument is *kept* when it has variables and
+the input context fixes them all: `𝒮` in a concept's block, or
+`group.monoid 𝒮`, the structure a function of `monoid` takes in `group`'s
+block. The remaining candidates are grouped by head — the constant at its
+application's type, or the fixed variable — and by the kept arguments of
+the application: one group per head, type instance and kept arguments, in
+the order of first application, its positions the union over all rules.
+A group whose head is a constant takes its *equations*:
 every equational and named entry of `Spec_Rules` whose term is the
 constant, alone or applied to what its definition depends on — the
 structure of a concept's block, a variable a context fixes —, at a type
@@ -577,9 +559,9 @@ with no equation gets a lemma:
   type, so that the conclusion's `≤` is at `bool`; one position gives
   `P` and `Q`, several give `P1`/`Q1`, `P2`/`Q2`, … in position order,
   one premise each, all in one statement;
-- an argument that is a variable the input context fixes kept as it is;
-  every other argument a fresh variable `c<k>`, `k` its position among
-  the contracted arguments below, from 1;
+- a kept argument as it is, so that what the concept's block assumes of
+  `𝒮` can prove the lemma; every other argument a fresh variable `c<k>`,
+  `k` its position, from 1;
 - the variables renamed apart from the context and from the base names
   of the statement's constants;
 - the text the statement printed on one line, each variable's type
@@ -591,11 +573,12 @@ with no equation gets a lemma:
   `assm2`.
 
 What §7's texts name comes from the lemma's left side contracted by the
-input context's abbreviations, as the printer contracts it (`L.myg g P`
-reads `myg P`): the head as the context externs it — `myorf`, `myg`,
-`a.mgf`; `comp` and `case_list` as Isabelle names them —, the positions
-among the contracted arguments, and the head's type, kept only when two
-lemmas of the record have the same contracted head at different types. A
+input context's abbreviations, as the printer contracts it, so that they
+name what the goal shows: with `orf' a b` an abbreviation of `myorf b a`,
+the first argument of `orf'`, not the second of `myorf`. They name the
+head as the context externs it, the positions among the contracted
+arguments, in their order, and the head's type only when two lemmas of
+the record have the same contracted head at different types. A
 function that a concept's block defines and that uses `𝒮` is no
 abbreviation: the texts name it in full and count `𝒮` as its first
 argument, so that `inside P x` in the block reads `monoid.inside`,
@@ -640,7 +623,7 @@ exception to COMMON.md §5's "never a switch".
 - a position whose type does not end in `bool`, a set, gets nothing: the
   definition is refused;
 - two lemmas whose heads print alike at one type and that differ only
-  in a kept variable no abbreviation absorbs read the same texts in §7.
+  in a kept argument no abbreviation absorbs read the same texts in §7.
 
 **The answer.** A failure writes no state into the resulting slot; the
 callback answers the messages, and `_eval_opr` returns `CannotEvaluate`

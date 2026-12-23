@@ -597,6 +597,16 @@ def constants_of(raw: Sequence[VariableWithSyntax_RawAST]) -> tuple[Variable_Wit
     return tuple(constants)
 
 
+def check_constants(constants: Sequence[Variable_With_Syntax]) -> None:
+    """The field check's part on the constants a class defines (§4): no two
+    the same, then no type blank (`InvalidField`)."""
+    for i, c in enumerate(constants):
+        check_not_bound_twice(c.name, f"constants[{i}].name", [x.name for x in constants[:i]])
+    for i, c in enumerate(constants):
+        if c.type is None:
+            raise InvalidField(f"constants[{i}].type", "must not be blank")
+
+
 def fixes_text(variables: Sequence[Variable_With_Syntax], write: Callable[[str | IsaTerm], str]) -> str:
     """§4's writer: the variables joined by ` and `, each its name, its type
     after `::` and its annotation by `mixfix_text`; the name and the type
@@ -914,10 +924,10 @@ class With_Proof_Obligations(Node):
     What the proofs' standing decides for every such class: the mark's
     three words and the two-slot `mark`, the terminal proof `proof_text()`,
     the amend's carry by `goal_structure()`, `owes_proof()`, and
-    `_unfinished` by it.  Taken before the framework
-    base: `class Define(With_Proof_Obligations, Leaf)`.
-    Derives from `Node`, so that the abstract methods are enforced at the
-    class's first instantiation."""
+    `_unfinished` by it.  It, or a base derived from it, is taken before the
+    framework base: `class Define(Defining_Constants, Leaf)`.  Derives from
+    `Node`, so that the abstract methods are enforced at the class's first
+    instantiation."""
 
     valid_word: ClassVar[str]               # the mark's first slot under `ready` ...
     invalid_word: ClassVar[str]             # ... and under `cannot_evaluate`
@@ -976,8 +986,8 @@ class With_Proof_Obligations(Node):
 
 
 class Defining_Constants(With_Proof_Obligations):
-    """The base of a class whose command defines constants, `Inductive`'s
-    (§4): the subscript syntaxes its evaluation records, one per constant,
+    """The base of a class whose command defines constants, `Define` and
+    `Inductive` (§4): the subscript syntaxes its evaluation records, one per constant,
     None for a constant that has none, shown in the constants' line where
     the class writes it (`constants_recall`) and otherwise in the mark."""
 

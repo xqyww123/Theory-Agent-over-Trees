@@ -54,6 +54,9 @@ fun premise (name, prop, is_structure) =
    [(if is_structure then Syntax.add_structure_mark Position.none (Syntax.implode_input (Input.string prop))
      else prop, [])])
 
+(*a `for_any` list as a command's fixes*)
+fun fixes_of for_any = map (fn (v, T) => (Binding.name v, T, NoSyn)) for_any
+
 (*the `lemma` command's own transition in its long form (Pure.thy's `theorem`),
   the fact's attributes the text `attributes` read as the file has it in
   brackets, none where it is empty; the kind names the transition alone,
@@ -64,7 +67,7 @@ fun statement_transition attributes ((kind, name, for_any, premises, conclusion)
       Specification.theorem_cmd {verbose = true, long = true, kind = Thm.theoremK} NONE (K I)
         (Binding.name name,
           if attributes = "" then [] else TAT_Mixfix.read_attribs lthy ("[" ^ attributes ^ "]")) []
-        [Element.Fixes (map (fn (v, T) => (Binding.name v, T, NoSyn)) for_any),
+        [Element.Fixes (fixes_of for_any),
          Element.Assumes (map premise premises)]
         (Element.Shows [(Binding.empty_atts, [(conclusion, [])])]) lthy)
 
