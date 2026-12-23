@@ -1,7 +1,8 @@
 """`ConceptContext` (node_classes/CONCEPT_CONTEXT.md): with no Isabelle, the
 schema and the descriptions (§2, §3), the name `gen` derives and its
 refusal (§4), the store (§1), the place (§6), the beginning's call, the
-recorded kind and the notice (§6), what it prints (§8), the emitted text
+recorded kind and the notice, whose syntax lines the tool `concept_syntax`
+marks shown (§6), what it prints (§8), the emitted text
 (§5) and the id properties (§9); through the std harness, a concept's
 context and an instance's reopened with their notices, an unknown target,
 and the file read back (§5, §6); on a raw ML process, the beginning's ML
@@ -21,7 +22,7 @@ import test_session_theory as ts
 from baselines import DOCS, fenced_blocks, table_rows
 from harness import text_of
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
-from isabelle_theory_agent import compile as C, edit, isabelle_driver, model as M
+from isabelle_theory_agent import compile as C, edit, isabelle_driver, mcp, model as M, plugin
 from isabelle_theory_agent.exceptions import InvalidField
 from isabelle_theory_agent.jobs import PASSED
 from isabelle_theory_agent.std import common, concept_context, concept_syntax
@@ -229,6 +230,39 @@ def test_the_beginning_sends_the_target_in_ascii_and_records_the_kind(monkeypatc
     assert all(c._status is M.NOT_EVALUATED for c in foo.sub_nodes) and foo.evaluation_status_ending == M.READY_CLEAN
     assert (p.mark(M.BRIEFING, 0), g.mark(M.BRIEFING, 0), foo.mark(M.BRIEFING, 0)) == (
         "incomplete", "complete", "failed")
+
+
+def test_the_tool_s_listing_leaves_the_notice_s_syntax_lines_out(monkeypatch):
+    """§6: the tool `concept_syntax`, asked without `only` in the context,
+    answers the notice's syntax lines and marks them shown under the same
+    key; the quickview of the context then leaves them out for that agent
+    and shows them to another."""
+    f = Forest_Under_Test(kinds=KINDS)
+    (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [GROUP_SUB]})])
+    (x,) = s.sub_nodes
+    (p,) = x.sub_nodes
+    header, structures, syntax = wire_notice(NOTICES[0])
+    fake_wire(monkeypatch, lambda _: [[], [True, [header, structures, syntax]]])
+    opened = isabelle_driver.call
+
+    async def call(conversation, name, args):
+        return [None, syntax, []] if name == "TAT.Concept_Syntax.list" else await opened(conversation, name, args)
+    monkeypatch.setattr(isabelle_driver, "call", call)
+    run(x.evaluate_to(None, False))
+    [tool] = [t for _, t, _ in plugin.tools if t.name == concept_syntax.NAME]
+    built = mcp._plugin_tool(f, tool, concept_syntax.SCHEMA, M.Isar_State_Slot.assign(f.conversation), 500)
+    me, other = stand_ins.agent(f.conversation), stand_ins.agent(f.conversation, "other", False)
+    *_, listed = concept_context.notice(header, structures, syntax)
+    location = {"position": "into", "node_id": f.id_of(p), "evaluate": False}
+    assert run(built.run(me, {"show_short_names": False, "location": location})) == listed.text.unicode
+
+    def above_children(agent) -> list[str]:
+        lines = f.render(p, M.Relative_Focus(frozenset({p}), 0), agent).splitlines()
+        return lines[:lines.index("  concept context:")]
+    shown = [M.INDENT + line for line in listed.text.unicode.splitlines()]
+    everything = above_children(other)
+    assert everything[-len(shown) - 1:] == ["", *shown]
+    assert above_children(me) == everything[:-len(shown) - 1]
 
 
 # --- what it prints (§8) -----------------------------------------------------
