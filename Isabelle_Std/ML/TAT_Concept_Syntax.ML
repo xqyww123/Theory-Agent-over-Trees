@@ -12,7 +12,7 @@ datatype answer =
 
 (*the list in ctxt, Isabelle's markup stripped; shared with ConceptContext's notice*)
 fun lines ctxt names =
-  map Protocol_Message.clean_output (Concept_Notation.notation_lines ctxt {names = names})
+  map Protocol_Message.clean_output (Concept_Notation.notation_lines ctxt names)
 
 fun list st (props, names) =
   let
@@ -20,7 +20,7 @@ fun list st (props, names) =
     val prems = map (fn prop => TAT_Theorem.premise (NONE, prop, true)) props
     (*One Assumes as in a lemma: a later premise can constrain an earlier free.*)
     fun read ps = #2 (Expression.read_statement [Element.Assumes ps] (Element.Shows []) ctxt)
-    fun listed ctxt' = Listed (lines ctxt' names)
+    fun listed ctxt' = Listed (lines ctxt' {names = names})
     fun unreadable i exn = Unreadable (i,
       maps split_lines (TAT_Framework.messages_of_errors (Runtime.exn_messages exn)))
     (*Only on failure: the next entry after the longest readable prefix.

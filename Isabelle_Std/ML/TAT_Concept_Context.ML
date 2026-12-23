@@ -28,8 +28,8 @@ fun opening other =
 (*the notice's parts (§6): the header, the target's own printing as `print_context` shows it --
   without the lines of concept syntax it adds where the context is visible --, for an instance
   followed by its local axiom; the block's structures; the lines of concept syntax as the tool
-  `concept_syntax` lists them.  The axiom and the structures are printed in the context the
-  header is printed in*)
+  `concept_syntax` lists them without short names.  The axiom and the structures are printed in
+  the context the header is printed in*)
 fun notice lthy place =
   let
     val thy = Proof_Context.theory_of lthy
@@ -48,7 +48,7 @@ fun notice lthy place =
       Pretty.string_of leaves the indents to the markup*)
     (Pretty.pure_string_of header,
      map (TAT_Theorem.term_text ctxt o #2) (Concept_Type_Notation.block_structures lthy),
-     TAT_Concept_Syntax.lines lthy false)
+     TAT_Concept_Syntax.lines lthy {names = false})
   end
 
 (*the beginning: the target refused when the hook answers nothing, or when the context it opens

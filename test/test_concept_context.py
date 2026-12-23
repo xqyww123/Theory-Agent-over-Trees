@@ -96,11 +96,11 @@ def test_a_repeated_target_is_numbered_against_the_siblings_and_the_batch():
     assert other.name == "zg"
     first, second = run(locked(f, edit.amend(other, [block("group.sub"), block("group.sub")])))
     assert (first.name, second.name) == ("group_sub_2", "group_sub_3")
-    # a sibling of another kind with the same name takes nothing
-    (s,) = insert(f, x, 0, [{"kind": "section", "name": "group", "title": "Groups"}])
-    (fourth,) = insert(f, s, 0, [block("group")])
-    assert fourth.name == "group"
     inv(f)
+    # a sibling of another kind with the same name takes nothing
+    g, y = forest({"kind": "section", "name": "group", "title": "Groups"}, block("group"))
+    assert y.sub_nodes[1].name == "group"
+    inv(g)
 
 
 def test_a_target_from_which_no_name_results_is_refused_with_the_unknown_target_sentence():
@@ -364,22 +364,16 @@ TARGET_CASES = AFTER + r"""
     "concept_instance z: group where inv = \"uminus\" (transparent) sorry",
     "concept_instance z: comm_group sorry",
     "locale loc = fixes c :: nat"]);
-  fun answer target =
-    (case TAT_Concept_Context.open_context target st0 of
+  fun answer head st target =
+    (case TAT_Concept_Context.open_context target st of
       TAT_Framework.Accepted (_, (is_instance, (header, structures, syntax))) =>
-        writeln (cat_lines (("TARGET " ^ target ^ ": " ^ (if is_instance then "instance" else "concept")) ::
+        writeln (cat_lines ((head ^ target ^ ": " ^ (if is_instance then "instance" else "concept")) ::
           header :: "--" :: structures @ "--" :: syntax @ ["END"]))
-    | TAT_Framework.Refused messages => writeln (cat_lines (("TARGET " ^ target ^ ": refused") :: messages @ ["END"])));
-  val _ = List.app answer [""" + ", ".join(ml_string(t) for t in TARGETS) + r"""];
+    | TAT_Framework.Refused messages => writeln (cat_lines ((head ^ target ^ ": refused") :: messages @ ["END"])));
+  val _ = List.app (answer "TARGET " st0) [""" + ", ".join(ml_string(t) for t in TARGETS) + r"""];
   val st1 = Toplevel.make_state (SOME (Context.Theory
     (Theory.begin_theory ("Probe_Import", Position.none) [Theory.end_theory (Toplevel.theory_of st0)])));
-  fun imported target =
-    (case TAT_Concept_Context.open_context target st1 of
-      TAT_Framework.Accepted (_, (is_instance, (header, structures, syntax))) =>
-        writeln (cat_lines (("IMPORTED " ^ target ^ ": " ^ (if is_instance then "instance" else "concept")) ::
-          header :: "--" :: structures @ "--" :: syntax @ ["END"]))
-    | TAT_Framework.Refused messages => writeln (cat_lines (("IMPORTED " ^ target ^ ": refused") :: messages @ ["END"])));
-  val _ = List.app imported [""" + ", ".join(ml_string(t) for t in IMPORTED) + r"""];
+  val _ = List.app (answer "IMPORTED " st1) [""" + ", ".join(ml_string(t) for t in IMPORTED) + r"""];
   val _ = writeln "TARGETS DONE";
 """
 
@@ -389,8 +383,6 @@ def target_answers(lines: list[str], head: str = "TARGET ") -> dict[str, tuple[s
     `head` tells the declaring theory's (`TARGET `) from the importing one's."""
     answers, current = {}, None
     for line in lines:
-        if line.startswith(("TARGET ", "IMPORTED ")):
-            current = None
         if line.startswith(head):
             target, kind = line[len(head):].rsplit(": ", 1)
             current = answers.setdefault(target, (kind, []))

@@ -91,8 +91,9 @@ The class's construct schema:
 ```
 
 What the class does not take: an `english`; a name, which `gen` derives
-(§4); `includes`, `fixes` and `assumes`, which are not syntax of a named
-`context`; a structure term, a locale or a type class as the target.
+(§4); bundles, which a named `context` may open (`opening`); `includes`,
+`fixes` and `assumes`, which are not syntax of a named `context`; a
+structure term, a locale or a type class as the target.
 
 ## 3. Descriptions
 
@@ -237,8 +238,8 @@ notice's three parts; the status is `Ready` with the notice.
   line (`Concept_Type_Notation.block_structures`): an instance's
   structure term first, then, for an instance in a concept, `𝒮`;
 - the lines of concept syntax, as the tool `concept_syntax` lists them
-  (CONCEPT_SYNTAX.md), from the function the tool calls; none where the
-  list is empty.
+  with `show_short_names` false (CONCEPT_SYNTAX.md §3), from the
+  function the tool calls; none where the list is empty.
 
 The axiom and the structures are printed in the context the header is
 printed in, the theory's, so that the notice writes a term one way,
