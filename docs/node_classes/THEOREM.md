@@ -121,9 +121,9 @@ declares is used, free in a premise or the conclusion: one that is not
 is refused at evaluation too (§6; COMMON.md §4).
 
 `abbrevs` binds schematic variables to terms, `{"name": "?Q", "term":
-"quotient G N"}`, as Isabelle's `abbrevs` element does: the premises and
-the conclusion may write `?Q` for the term, and nothing outside the
-statement sees it, the proof included. A term may use the `for_any`
+"quotient G N"}`, as Isabelle's `abbrevs` element does: the premises,
+the conclusion and a lemma's proof may write `?Q` for the term, and
+nothing else sees it. A term may use the `for_any`
 variables; one abbreviation does not see another.
 
 `gen` normalises every piece of Isabelle text — the names, the types,
@@ -242,15 +242,16 @@ with `grammar` = `fact name`, rendered as RENDER_BASELINES §2's fourth
 form with that grammar), and reads the statement normalised (§2). The
 field check (PLUGIN_SYSTEM §2) refuses, before the node's first own
 operation, by the shared statement check (COMMON.md §4): every
-`for_any` variable's `name` and every written premise's `name` an
-Isabelle identifier (COMMON.md §5), a variable's not ending with an
-underscore (COMMON.md §5's clause on internal names), and no two of
-either the same (`InvalidField`); every abbreviation's `name` a
-schematic variable, `?` and an identifier, optionally `.` and an index,
-and no two the same; then no abbreviation's `term`, no ordinary
-premise's `term`, in order, and not the `conclusion`, writing the
-structure mark, refused with COMMON.md §4's sentences, a premise's under
-`premise`, an abbreviation's and the conclusion under `statement`.
+`for_any` variable's `name` an Isabelle identifier (COMMON.md §5), not
+ending with an underscore (COMMON.md §5's clause on internal names), no
+two the same (`InvalidField`); each abbreviation's `name` a schematic
+variable, `?` and an identifier, optionally `.` and an index, no two the
+same, and its `term` not writing the structure mark; every written
+premise's `name` an Isabelle identifier, no two the same, then no
+ordinary premise's `term`, in order, writing the mark; then not the
+`conclusion`. The marks are refused with COMMON.md §4's sentences, a
+premise's under `premise`, an abbreviation's and the conclusion's under
+`statement`.
 Whether the terms parse is Isabelle's
 business at evaluation (MODULE_STRUCTURE §4.1); a term Isabelle rejects
 is an evaluation failure, not an exception. `Theorem`'s
@@ -381,10 +382,11 @@ exit_global`, and inside a `Context` or a concept's block the statement
 is checked in that context, as ARCHITECTURE §2 promises. A failure is
 `Proof_Obligation`'s (COMMON.md §3). Before the statement runs, `open_goal`
 reads the `concept` of each premise of the second form as a type in the
-input state's context, abbreviations kept as a concept's header reads its
-types, and refuses each that `Concept_Package.dest_written` does not tell
-a concept's type, a message for each, by `TAT_Theorem.concept_messages`,
-which a concept's components and axioms share (CONCEPT.md §6):
+input state's context, type abbreviations kept as a concept's header
+reads its types, and refuses each that `Concept_Package.dest_written`
+does not tell a concept's type, a message for each, by
+`TAT_Theorem.concept_messages`, which a concept's axioms share; its
+components share the sentence (CONCEPT.md §6):
 
 ```
 The field `statement.premises[0].concept` must be a concept with its type arguments, such as `'a group`: `'a list` is not one.

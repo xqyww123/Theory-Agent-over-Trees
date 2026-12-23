@@ -1592,7 +1592,7 @@ async def test_structures_and_a_concept_s_block_answer_the_table(std_harness, tm
     compound structure; a conclusion's own `⋀` apart from the rule's
     variables; an unused variable; each rule's operator its own structure's;
     the operator of a rule without one Isabelle's own; a premise's `concept`
-    checked, and one that is no concept refused (THEOREM.md §4).  A block,
+    checked, and one that is no concept refused (THEOREM.md §6).  A block,
     opened as a `ConceptContext` reopens a concept's context: a lemma cited
     in its local form,
     run again as recorded; a definition's equation found; a lemma about a

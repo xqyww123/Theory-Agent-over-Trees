@@ -372,7 +372,7 @@ parameter included (CONCEPT_DESIGN_D_NOTATION.md 4.8).
 
 **The concept check**, before anything else: each premise's `concept`
 that is not a concept's type, by `TAT_Theorem.concept_messages`
-(THEOREM.md §4), refuses the definition with THEOREM.md §4's sentence,
+(THEOREM.md §6), refuses the definition with THEOREM.md §6's sentence,
 its path `inductive_rules[i].statement.premises[k].concept`.
 
 **The parse.** On the command's arguments for no parameters, each rule's

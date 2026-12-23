@@ -393,7 +393,7 @@ fun decide define ctxt reading st =
 
 (*from the input state to the state after the definition, with the parameters
   run, the notice's variables, the `monos` record and the constants' subscript
-  syntaxes: the premises' `concept` fields checked first (THEOREM.md §4), whose
+  syntaxes: the premises' `concept` fields checked first (THEOREM.md §6), whose
   messages refuse the definition; the rules parsed and read, step 1, for no
   parameters; the two variable checks, whose messages refuse the definition; the
   detection, whose run is the parameters; the definition under the

@@ -139,10 +139,10 @@ may reuse its parent's type, its own type name abbreviating the
 parent's.
 
 **The axioms.** Each is one proposition of a `Statement`: its
-`for_any` variables, its premises and its conclusion. Every variable an
-axiom uses is a component, an inherited one included, or declared in its
-`for_any`; a `for_any` variable is never the name of a component in
-`components`, which the field check refuses (§4), and one named after an
+`for_any` variables, its abbreviations, its premises and its
+conclusion. Every variable an axiom uses is a component, an inherited
+one included, or declared in its `for_any`; a `for_any` variable is
+never the name of a component in `components`, which the field check refuses (§4), and one named after an
 inherited component hides it in its axiom, as the command's `for` does. A premise of the second form,
 `{structure, concept, use_syntax}`, is written into the axiom's proposition, with
 its mark where `use_syntax` is true, and governs that axiom alone; on `𝒮` it is dropped where the
@@ -480,10 +480,13 @@ constant's annotation as `mixfix_wire` sends it or none, and its `where`
 entries, each its path and its term; the axioms, each its
 name, its proposition as the file writes it (§5), its `for_any`
 variables with their types, the proposition with the conclusion
-bare, and its marks, whether `simp` and `cong_rule`'s relation or none,
+bare, its marks, whether `simp` and `cong_rule`'s relation or none,
 `concept_rule` left out, the relation with its formal comments
 translated (`Attributes.wire`), since the text `rule_attributes` records
-from it is what the file carries; and whether `defining_type` is false
+from it is what the file carries, its abbreviations, each its name and
+its term, and the `concept` of each premise of the second form, its path
+and its text (`concept_fields`), one naming the concept being declared
+left out; and whether `defining_type` is false
 — every text in `ascii`. The ML writes no text of the declaration. The
 callback runs one operation:
 
@@ -526,7 +529,8 @@ callback runs one operation:
    4's in one refusal, after them.
 6. Whether each conclusion needs its parentheses, recorded as
    `parenthesised_conclusions`: in the block, with the axiom's `for_any`
-   variables fixed, the proposition with the bare conclusion is read
+   variables fixed and its abbreviations bound as the clause's `where`
+   binds them, the proposition with the bare conclusion is read
    beside the one declared, and the file writes the bare one where both
    read to one term. A form that does not read there keeps the
    parentheses, so does an axiom holding `_`.

@@ -225,6 +225,7 @@ def test_abbreviations_are_read_checked_written_sent_and_recalled():
     for abbrevs, field, sentence in (
             ([{"name": "Q", "term": "t"}], "abbrevs[0].name", fenced_lines(TH, "4.")[2]),
             ([{"name": "?x.y", "term": "t"}], "abbrevs[0].name", fenced_lines(TH, "4.")[2]),
+            ([{"name": "?x.٣", "term": "t"}], "abbrevs[0].name", fenced_lines(TH, "4.")[2]),
             ([{"name": "?Q", "term": "t"}, {"name": "?Q", "term": "u"}], "abbrevs[1].name", "repeats `?Q`."),
             ([{"name": "?Q", "term": "group G ⟦structure⟧"}], "abbrevs[0].term", "add a premise")):
         bad = lemma("b")

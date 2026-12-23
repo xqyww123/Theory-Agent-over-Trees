@@ -20,7 +20,7 @@ from typing import Any, NotRequired, TypedDict, cast
 from Isabelle_RPC_Host.unicode import IsaTerm, is_identifier
 
 from ..exceptions import InvalidField
-from ..model import INDENT, JSON_Schema, print_name, string_token
+from ..model import INDENT, JSON_Schema, is_id_nat, print_name, string_token
 from ..prose import _comments_translated
 from .common import (
     TERM_DESCRIPTION, TYPE_DESCRIPTION, Variable_With_Syntax, check_identifier, check_not_bound_twice,
@@ -300,9 +300,9 @@ class Statement:
         aligned, each after its written name, a premise of the second form
         its proposition, then `⟦structure⟧` where it sets `use_syntax`; one
         `for` line, the variables joined by `and`; one `abbrevs` line as
-        `abbrevs_text` writes it; every premise, name, type and term through
-        `print_name`; no `if` without premises, no `for` without variables,
-        no `abbrevs` without abbreviations."""
+        `abbrevs_text` writes it; every premise, name, type and term but an
+        abbreviation's name through `print_name`; no `if` without premises,
+        no `for` without variables, no `abbrevs` without abbreviations."""
         premises = [premise_text(p.name, p, print_name, "⟦structure⟧") for p in self.premises]
         return [*if_for_lines(self.conclusion.unicode, premises, self.for_any, print_name),
                 *(["abbrevs " + abbrevs_text(self.abbrevs, print_name)] if self.abbrevs else [])]
@@ -493,18 +493,17 @@ def statement_of(raw: Statement_RawAST) -> Statement:
 
 def check_statement(statement: Statement, path: str) -> None:
     """THEOREM.md §4's check of a statement under the field's `path`: its
-    `for_any` by `check_variables`; every abbreviation's name a schematic
-    variable, no two the same; the premises by `check_premises`; then no
-    abbreviation's term and not the conclusion writing the structure mark
-    (COMMON.md §4)."""
+    `for_any` by `check_variables`; each abbreviation's name a schematic
+    variable, no two the same, and its term not writing the structure mark
+    (COMMON.md §4); the premises by `check_premises`; then not the conclusion
+    writing the mark."""
     check_variables(statement.for_any, f"{path}.for_any")
     for j, a in enumerate(statement.abbrevs):
         if not is_schematic_variable(a.name.ascii):
             raise InvalidField(f"{path}.abbrevs[{j}].name", "must be a schematic variable, such as `?X`")
         check_not_bound_twice(a.name, f"{path}.abbrevs[{j}].name", [b.name for b in statement.abbrevs[:j]])
-    check_premises(statement.premises, f"{path}.premises")
-    for j, a in enumerate(statement.abbrevs):
         check_structure_marks(a.term, f"{path}.abbrevs[{j}].term", "statement")
+    check_premises(statement.premises, f"{path}.premises")
     check_structure_marks(statement.conclusion, f"{path}.conclusion", "statement")
 
 
@@ -512,7 +511,4 @@ def is_schematic_variable(text: str) -> bool:
     """Whether `text`, an `ascii` form, is one schematic variable as
     Isabelle's lexicon reads it (`Lexicon.scan_var`): `?` and an identifier,
     optionally a dot and an index, `?Q`, `?x.2`."""
-    if not text.startswith("?"):
-        return False
-    base, dot, index = text[1:].rpartition(".")
-    return is_identifier(text[1:]) or (dot == "." and index.isdigit() and is_identifier(base))
+    return text[:1] == "?" and is_id_nat(text[1:])

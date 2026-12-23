@@ -1,11 +1,12 @@
 (*  Title:      Isabelle_Std/ML/TAT_Concept.ML
 
 The ML half of the plugin's `Concept` (isabelle_theory_agent/std/concept.py;
-docs/node_classes/CONCEPT.md §6): the beginning -- each component's type judged,
-then the declaration by `Concept_Package.declare'` and the block as one transition,
-then, in the state it leaves, the axioms' variables, `defining_type`, each
-conclusion's parentheses and the notice --, and the ending, `end`.  The concept
-package (contrib/concept) supplies the command's functions named here.
+docs/node_classes/CONCEPT.md §6): the beginning -- each component's type and each
+axiom's premises' `concept` fields judged, then the declaration by
+`Concept_Package.declare'` and the block as one transition, then, in the state it
+leaves, the axioms' variables, `defining_type`, each conclusion's parentheses and
+the notice --, and the ending, `end`.  The concept package (contrib/concept)
+supplies the command's functions named here.
 *)
 
 structure TAT_Concept =

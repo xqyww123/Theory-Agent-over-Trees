@@ -49,15 +49,15 @@ type written = {simp : bool, concept_rule : string option, cong_rule : string op
 fun attributes_text ({simp, concept_rule, cong_rule} : written) =
   commas ((if simp then ["simp"] else []) @ the_list concept_rule @ the_list cong_rule)
 
-(*a premise's proposition as a command takes it: one of the second form carries
-  the structure mark in its input, as `(structure)` after it does
+(*a premise's proposition as a command takes it: a marked one carries the
+  structure mark in its input, as `(structure)` after it does
   (Parse.marked_prop)*)
-fun marked (prop, is_structure) =
-  if is_structure then Syntax.add_structure_mark Position.none (Syntax.implode_input (Input.string prop)) else prop
+fun marked (prop, is_marked) =
+  if is_marked then Syntax.add_structure_mark Position.none (Syntax.implode_input (Input.string prop)) else prop
 
 (*a premise as `assumes` takes it*)
-fun premise (name, prop, is_structure) =
-  ((the_default Binding.empty (Option.map Binding.name name), []), [(marked (prop, is_structure), [])])
+fun premise (name, prop, is_marked) =
+  ((the_default Binding.empty (Option.map Binding.name name), []), [(marked (prop, is_marked), [])])
 
 (*a `for_any` list as a command's fixes*)
 fun fixes_of for_any = map (fn (v, T) => (Binding.name v, T, NoSyn)) for_any
@@ -113,18 +113,17 @@ fun not_a_concept field text =
   "The field " ^ quoted field ^ " must be a concept with its type arguments, such as `'a group`: " ^
     quoted text ^ " is not one."
 
-(*the check of a premise's `concept` (THEOREM.md §4): each pair a field's path and
-  its text, read as a type in `ctxt` with abbreviations kept, as a concept's header
-  reads its types (concept_package.ML, declare_type), and told a concept's type or
-  not by `Concept_Package.dest_written`; a sentence for each that is not*)
-fun concept_messages _ [] = []
-  | concept_messages ctxt fields =
-      let
-        val thy = Proof_Context.theory_of ctxt
-        val Ts = Syntax.read_typs (Type.set_mode Type.mode_abbrev ctxt) (map #2 fields)
-        fun message ((field, text), T) =
-          if is_some (Concept_Package.dest_written thy T) then NONE else SOME (not_a_concept field text)
-      in map_filter message (fields ~~ Ts) end
+(*the check of a premise's `concept` (THEOREM.md §6): each pair a field's path and
+  its text, read as a type in `ctxt` with type abbreviations kept, as a concept's
+  header reads its types (concept_package.ML, declare_type), and told a concept's
+  type or not by `Concept_Package.dest_written`; a sentence for each that is not*)
+fun concept_messages ctxt fields =
+  let
+    val thy = Proof_Context.theory_of ctxt
+    val Ts = Syntax.read_typs (Type.set_mode Type.mode_abbrev ctxt) (map #2 fields)
+    fun message ((field, text), T) =
+      if is_some (Concept_Package.dest_written thy T) then NONE else SOME (not_a_concept field text)
+  in map_filter message (fields ~~ Ts) end
 
 (*a term, and a type, printed on one line in `ctxt`, Isabelle's markup stripped;
   a type's sorts under `show_sorts` in `ctxt`*)
@@ -337,9 +336,6 @@ fun open_goal statement = run statement no_attributes #> TAT_Framework.map_answe
   premises' `concept` fields, each its path and text, by `concept_messages`*)
 fun open_goal_with_marks (statement as (kind, name, _, _, _, _) : statement,
     (simp, concept_rule, cong_rule, recorded_concept, recorded_cong) : marks, concepts) st =
-  (case concept_messages (Toplevel.context_of st) concepts of
-    messages as _ :: _ => Refused messages
-  | [] =>
   let
     val ctxt0 = Toplevel.context_of st
     val probe =
@@ -370,11 +366,14 @@ fun open_goal_with_marks (statement as (kind, name, _, _, _, _) : statement,
           ({simp = simp, concept_rule = concept_text, cong_rule = cong}, notice))
       end
   in
-    TAT_Proof_Obligation.decide
-      {probe = (probe, NONE), command = fn (written, _) => run statement written, needed = needed} st
-    |> TAT_Framework.map_answer (fn (st', ({concept_rule, cong_rule, ...} : written, notice)) =>
-        (st', (concept_rule, cong_rule, notice)))
-  end)
+    (case concept_messages ctxt0 concepts of
+      [] =>
+        TAT_Proof_Obligation.decide
+          {probe = (probe, NONE), command = fn (written, _) => run statement written, needed = needed} st
+        |> TAT_Framework.map_answer (fn (st', ({concept_rule, cong_rule, ...} : written, notice)) =>
+            (st', (concept_rule, cong_rule, notice)))
+    | messages => Refused messages)
+  end
 
 (*`Theorem`'s `after_admission`: D9's hint on a lemma not marked `concept_rule`*)
 fun after_admission ((_, name, _, _, _, _) : statement, (_, concept_rule, _, _, _) : marks, _) st =

@@ -185,7 +185,7 @@ def test_the_emitted_text_is_section_5_s():
     out = io.StringIO()
     c.emit_beginning(0, out)
     assert '  + assumes mono [rule_format, simplifier_relation "eq"]: ' in out.getvalue()
-    # an axiom's abbreviations: sent last, written as the clause's `where` after its `for`
+    # an axiom's abbreviations: sent after its marks, written as the clause's `where` after its `for`
     mono = copy.deepcopy(ORDERED_GROUP["assumes"][0])
     mono["statement"]["abbrevs"] = [{"name": "?u", "term": "x * z"}]
     h, z = forest(with_(assumes=[mono]))
@@ -197,6 +197,14 @@ def test_the_emitted_text_is_section_5_s():
     e.emit_beginning(0, out)
     (line,) = [line for line in out.getvalue().splitlines() if line.startswith("  + assumes mono")]
     assert line.endswith(' for x y z where ?u = "x * z"'), line
+    # its premises' `concept` fields, sent last: one naming the concept declared left out
+    mono = copy.deepcopy(ORDERED_GROUP["assumes"][0])
+    mono["statement"]["premises"][:0] = [
+        {"structure": "𝒮", "concept": "'a ordered_group", "use_syntax": True},
+        {"structure": "H", "concept": "'b group", "use_syntax": False}]
+    h, z = forest(with_(assumes=[mono]))
+    (e,) = z.sub_nodes
+    assert e.declaration_wire()[5][0][6] == [("assumes[0].statement.premises[1].concept", "'b group")]
 
 
 def test_the_for_clause_and_the_proposition_are_section_5_s():

@@ -400,23 +400,25 @@ def print_name(text: str | IsaTerm) -> str:
 _SYMBOLIC_CHARS = frozenset("!#$%&*+-/<=>?@^_|~")   # `Symbol.is_symbolic_char`
 
 
+def is_id_nat(text: str) -> bool:
+    """`Lexicon.scan_id_nat`: an identifier, optionally a dot and an index."""
+    name, dot, index = text.partition(".")
+    return is_identifier(name) and (not dot or index.isascii() and index.isdigit())
+
+
 def is_embedded_token(ascii: str) -> bool:
     """`ascii` one token of a kind Isabelle's `Parse.embedded` reads
     unquoted, as `Token.explode` cuts it against no keyword (token.ML,
     lexicon.ML): an identifier, a long identifier (`List.list`), a symbolic
     identifier (`+`, `\\<le>`), a schematic variable (`?x`, `?x.1`), a type
     variable (`'a`, `?'a`), a natural number."""
-    def indexed(text: str) -> bool:     # `Lexicon.scan_id_nat`
-        name, dot, index = text.partition(".")
-        return is_identifier(name) and (not dot or index.isascii() and index.isdigit())
-
     def symbolic(symbol: str) -> bool:  # `Symbol.is_symbolic`, less the comment symbol, a comment's start
         return (symbol.startswith("\\<") and symbol.endswith(">") and not symbol.startswith("\\<^")
                 and symbol not in ("\\<open>", "\\<close>", "\\<comment>"))
     symbols = symbol_explode(ascii)
     return (all(map(is_identifier, ascii.split(".")))
-            or ascii[:2] == "?'" and indexed(ascii[2:])
-            or ascii[:1] == "?" and indexed(ascii[1:])
+            or ascii[:2] == "?'" and is_id_nat(ascii[2:])
+            or ascii[:1] == "?" and is_id_nat(ascii[1:])
             or ascii[:1] == "'" and is_identifier(ascii[1:])
             or ascii.isascii() and ascii.isdigit()
             or len(symbols) == 1 and symbolic(symbols[0])
