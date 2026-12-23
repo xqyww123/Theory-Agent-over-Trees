@@ -75,18 +75,16 @@ def _plugin_tool(forest: Forest, tool: Plugin_Tool, schema: JSON_Schema,
     async def run(agent: Agent, arguments: dict[str, Any]) -> str | With_Trailer:
         marked: list[str] = []            # by this call; the agent's once it answers
 
-        def key(item: str) -> tuple[int, str]:
-            return Forest.ROOT_IDENTITY, f"{tool.name}: {item}"
-
         async def invoke(slot: Isar_State_Slot) -> str:
             return await tool.body(Tool_Call(
-                arguments, conversation, slot, lambda item: item in marked or key(item) in agent.seen,
+                arguments, conversation, slot,
+                lambda item: item in marked or Forest.item_key(tool.name, item) in agent.seen,
                 marked.append, agent.tool_state.setdefault(tool.name, {}), conversation.configuration, bound))
 
         result = await (invoke(plugins) if tool.location is None else
                         _read(forest, agent, arguments.pop("location"), invoke))
         for item in marked:
-            conversation.remember(agent, key(item))
+            conversation.remember(agent, Forest.item_key(tool.name, item))
         return result
 
     try:

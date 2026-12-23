@@ -231,7 +231,7 @@ TAT_Error                     framework-written fields: raw_ast_path (§5), opr 
 ├─ BadEdit                    the request is well formed, but the change
 │  │                          would break a standing rule; "edit" in the
 │  │                          broad sense of the glossary (ARCHITECTURE §1)
-│  ├─ DuplicateName           id_component — the `<kind>_<name>` two
+│  ├─ DuplicateName           id_component — the id component two
 │  │                          siblings would share (MCP_SPECIFICATION §2);
 │  │                          taken_by — an existing sibling's id, or
 │  │                          the colliding element's coordinate in its own
@@ -243,11 +243,11 @@ TAT_Error                     framework-written fields: raw_ast_path (§5), opr 
 │  │                          MCP_SPECIFICATION §2, checked where
 │  │                          DuplicateName is [framework]; the theory
 │  │                          name's [Theory.gen]; the session name's
-│  │                          [Session.gen]; the fact, type, constant
-│  │                          and concept names' — a plugin node's own
+│  │                          [Session.gen]; the fact, type, constant,
+│  │                          concept and family names' — a plugin node's own
 │  │                          name, the id grammar without hyphens
 │  │                          (node_classes/COMMON.md §5) [the class's
-│  │                          gen]; the seven grammars are
+│  │                          gen]; the eight grammars are
 │  │                          RENDER_BASELINES §2's
 │  ├─ DuplicateTheoryShortName  short_name, holder — the base heap, another
 │  │                          tree, or a construct of the same call

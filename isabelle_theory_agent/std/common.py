@@ -92,14 +92,28 @@ def layout_normalised(text: str) -> str:
     return re.sub(r"[\t\n]", " ", text.replace("\r\n", "\n").replace("\r", "\n"))
 
 
+def id_name(name: IsaTerm) -> str | None:
+    """`name` in the id grammar without hyphens (§5; CONCEPT_CONTEXT.md §4):
+    the maximal runs of `[A-Za-z0-9']` of its `ascii` spelling joined by
+    `_`, from the first ASCII letter; None when there is no letter."""
+    joined = "_".join(re.findall(r"[A-Za-z0-9']+", name.ascii))
+    letter = re.search(r"[A-Za-z]", joined)
+    return joined[letter.start():] if letter else None
+
+
 _ID_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_']*")      # the id grammar without hyphens (§5)
 
 
+def is_id_name(name: str) -> bool:
+    """Whether `name` is in the id grammar without hyphens and does not end
+    with an underscore (§5)."""
+    return bool(_ID_NAME.fullmatch(name)) and not name.endswith("_")
+
+
 def require_id_name(name: str, grammar: Id_Name_Grammar) -> None:
-    """`InvalidName` unless `name` is in the id grammar without hyphens and
-    does not end with an underscore (§5): a node's own name, and each
+    """`InvalidName` unless `is_id_name` (§5): a node's own name, and each
     authored field a class computes it from."""
-    if not _ID_NAME.fullmatch(name) or name.endswith("_"):
+    if not is_id_name(name):
         raise InvalidName(name, grammar)
 
 
@@ -121,8 +135,8 @@ def check_not_bound_twice(name: IsaTerm | str, field: str, earlier: Iterable[Isa
 
 def check_dotted_name(name: IsaTerm, field: str, earlier: Iterable[IsaTerm], noun: str) -> None:
     """§4's check of a name that is an Isabelle identifier or identifiers
-    joined by dots — a `LiftingContext`'s `types` entry, the path of a
-    concept's `where` entry —: `InvalidField` unless each part on its
+    joined by dots — a `LiftingContext`'s `types` entry, the `component` of a
+    `where` entry —: `InvalidField` unless each part on its
     `ascii` is an identifier not ending with an underscore (§5), and not
     among `earlier`; `noun` is what the name names, `type` or
     `component`."""
@@ -138,14 +152,14 @@ _MARK = re.compile(r"⟦\s*structure\s*(⟧|:)")
 # A binder: one of these symbols or words, or what every dotted binder shares, a name or `)` and then a `.`
 # that no name continues (`∀x. `, `{x. `, `εx. `, `λ(a, b). `; not `Group.group`, `{1..n}`, `1.5`)
 _BINDER = re.compile(r"[∀∃∄λ⋀∑∏⋃⋂%]|\b(?:ALL|EX|THE|SOME|LEAST|GREATEST|case|let)\b|[\w')]\.(?![\w'.])")
-_NAME = re.compile(r"[\w'.]+")
+_NAME = re.compile(r"[\w'.⇩]+")         # `⇩`: a subscript that Unicode has no character for, `group⇩C`
 
 
 def concept_predicate(type_text: str) -> str | None:
     """A concept's predicate as a type written for it names it: the type
     constructor written last, `comm_group` of `'a comm_group`; None where
     the text ends with no name."""
-    m = re.search(r"[\w'.]+$", type_text)
+    m = re.search(_NAME.pattern + "$", pretty_unicode(type_text))
     return m.group() if m is not None else None
 
 
@@ -216,7 +230,8 @@ def _marked_application(text: str, mark: re.Match[str]) -> tuple[str, str | None
         predicate, written = text[start:argument[1]].strip(), argument[0]
     else:
         close = text.find("⟧", mark.end())
-        m = re.fullmatch(r"\s*([\w'.]+)\s+(\([^⟧]*\)|[\w'.]+)\s*", text[mark.end():close if close >= 0 else None])
+        m = re.fullmatch(rf"\s*({_NAME.pattern})\s+(\([^⟧]*\)|{_NAME.pattern})\s*",
+                         text[mark.end():close if close >= 0 else None])
         if m is None or not m.group(1)[0].isalpha():
             return None
         predicate, written, start = m.group(1), m.group(2), mark.start()
@@ -924,7 +939,9 @@ class With_Proof_Obligations(Node):
     What the proofs' standing decides for every such class: the mark's
     three words and the two-slot `mark`, the terminal proof `proof_text()`,
     the amend's carry by `goal_structure()`, `owes_proof()`, and
-    `_unfinished` by it.  It, or a base derived from it, is taken before the
+    `_unfinished` by it.  A class whose evaluation records its obligations
+    clears the stored check when it records other ones (§3).  It, or a base
+    derived from it, is taken before the
     framework base: `class Define(Defining_Constants, Leaf)`.  Derives from
     `Node`, so that the abstract methods are enforced at the class's first
     instantiation."""
@@ -957,8 +974,8 @@ class With_Proof_Obligations(Node):
         """What the construction that failed was to prove, the clause after
         `Failed to prove that` in `Proof_Job`'s two failure sentences (§3),
         the node named by `shown_id`; None, the default, names nothing and
-        leaves the sentences `No proof was found`.  `Theorem` keeps the
-        default; `Define`'s names the failed obligation (DEFINE.md §7), the
+        leaves the sentences `No proof was found`.  `Theorem` and
+        `ConceptInstance` keep the default; `Define`'s names the failed obligation (DEFINE.md §7), the
         other classes that define name what theirs proves."""
         return None
 

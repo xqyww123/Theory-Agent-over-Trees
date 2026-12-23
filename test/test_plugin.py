@@ -265,6 +265,23 @@ def test_a_kind_and_a_class_name_are_taken_once():
     plugin.TAT_node(leaf("Hyphenated", ["my-leaf"]))        # an interior hyphen is within it
 
 
+def test_an_id_head_heads_the_id_components_and_is_taken_once():
+    """`id_head` (MCP_SPECIFICATION §2): in place of the kind in the id
+    component, within the name grammar, and no class's head another's —
+    a kind is the head of a class that sets none."""
+    plugin.TAT_node(Thm)
+    Inst = leaf("Inst", ["concept_instance"], id_head="instance", emit=lambda self, indent, out: 0)
+    plugin.TAT_node(Inst)
+    node = object.__new__(Inst)
+    node.kind, node.name = "concept_instance", "int_group"
+    assert node.id_component() == "instance_int_group"
+    refused(leaf("Clash", ["clash"], id_head="lemma"), "id head `lemma` is already taken by Thm")
+    refused(leaf("Instance", ["instance"]), "id head `instance` is already taken by Inst")
+    for bad in ("a.b", "1st", "head_"):
+        refused(leaf("Odd", ["odd"], id_head=bad), f"id_head `{bad}` is outside the name grammar")
+    assert plugin.registry == {Thm: ["lemma", "theorem"], Inst: ["concept_instance"]}
+
+
 def test_children_only_on_a_nesting_class_and_only_as_refs():
     with_children = leaf_schema(["i"])
     with_children["properties"]["children"] = {
@@ -1748,6 +1765,40 @@ def test_json_null_is_an_arm_of_an_any_of_and_nothing_else():
     with pytest.raises(TAT_InternalError, match="not of one JSON type of the tool schema grammar"):
         plugin.validate_call_schema({"type": "object", "properties": {"v": {"type": "null"}}, "required": [],
                                      "additionalProperties": False}, "t")
+
+
+def test_a_literal_is_an_arm_beside_arms_of_other_json_types():
+    """PLUGIN_SYSTEM §5, MODULE_STRUCTURE §4.4: a string `enum` arm, paired
+    with a `Literal`, beside an array arm; a value of no arm's JSON type
+    and a string outside the `enum` are both told every arm, the `enum`'s
+    by its values (RENDER_BASELINES §2)."""
+    class Where(TypedDict):
+        where: list[str] | Literal["inherit from family"]
+    where = {"where": {"anyOf": [{"type": "array", "items": {"type": "string"}},
+                                 {"type": "string", "enum": ["inherit from family"]}]}}
+    cls = plugin.TAT_node(declaring("W1", where, Where, required=["where"]))
+    schema = cls.construct_schema
+    assert schema is not None
+    for value in ([], ["x"], "inherit from family"):
+        plugin.check_call(schema, "w1", {"kind": "w1", "where": value}, construct=True)
+    for value in ("inherit", 3, None):
+        with pytest.raises(InvalidField) as e:
+            plugin.check_call(schema, "w1", {"kind": "w1", "where": value}, construct=True)
+        assert (e.value.field, e.value.reason) == ("where", "must be a list or `inherit from family`")
+    assert str(e.value) == "The field `where` must be a list or `inherit from family`."
+    two = {"where": {"anyOf": [{"type": "array", "items": {"type": "string"}},
+                               {"type": "string", "enum": ["a", "b"]}]}}
+    class Two(TypedDict):
+        where: list[str] | Literal["a", "b"]
+    cls = plugin.TAT_node(declaring("W2", two, Two, required=["where"]))
+    assert cls.construct_schema is not None
+    with pytest.raises(InvalidField) as e:
+        plugin.check_call(cls.construct_schema, "w2", {"kind": "w2", "where": "c"}, construct=True)
+    assert e.value.reason == "must be a list or one of `a`, `b`"
+    class Other(TypedDict):
+        where: list[str] | Literal["other"]
+    refused(declaring("W3", where, Other, required=["where"]),
+            r"an `enum` of \['inherit from family'\] against typing.Literal\['other'\]")
 
 
 def test_plugin_tools_are_selected_per_load_and_checked_by_mcp_name(monkeypatch):

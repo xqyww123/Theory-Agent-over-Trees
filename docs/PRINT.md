@@ -78,15 +78,15 @@ summary of §2 says what. A `Session` runs no operation and is `complete`
 or `incomplete` by its trees. What blocks a `not evaluated` node is not on
 its line: the `failed` marks say where the obstacles are, and the tool
 that ran the evaluation names the first stop in its answer
-(RENDER_BASELINES §6; MCP_SPECIFICATION §4). An `Error:` block (§3)
-follows an operation that is an obstacle and a `Notice:` block one that
-reported something, whatever the line reads: under the default mark an
-`Error:` block stands beside a `failed` line, a `Notice:` block beside a
-`complete` or `incomplete` one — `incomplete` when the class still owes
-what the notice is about —; a class whose mark speaks for the
-operations its jobs depend on (CONSTRUCT_INTERACTION §3.1) shows another
-operation's `Error:` block under a line that reads its valid or its
-unverified word — a `QuotientType` whose ending is refused
+(RENDER_BASELINES §6; MCP_SPECIFICATION §4). An operation's messages
+(§3) follow its status, whatever the line reads — an `Error:` block one
+that is an obstacle and a `Notice:` block one that reported something:
+under the default mark an `Error:` block stands beside a `failed` line,
+a `Notice:` block beside a `complete` or `incomplete` one — `incomplete`
+when the class still owes what the notice is about —; a class whose
+mark speaks for the operations its jobs depend on
+(CONSTRUCT_INTERACTION §3.1) shows another operation's messages under a
+line that reads its valid or its unverified word — a `QuotientType` whose ending is refused
 (node_classes/COMMON.md §3).
 
 A class overrides `mark` to say more, and reads its instant statuses
@@ -112,8 +112,9 @@ the agent to call `construct` and the blocks (below), then the children
 at `depth + 1`: at `indent + 1`, directly
 under what was written, unless a **keyed line** stands among it — a
 line carrying a key and a colon, its value on the line (`imports:
-Main`) or on the lines below (`description:`, an `Error:` or `Notice:`
-header, a failure block's header over its message); a field written
+Main`) or on the lines below (`description:`, a message block's header
+such as `Error:` or `Notice:`, a failure block's header over its
+message), and a message without a header (§3); a field written
 bare, such as `english`, the owing line, the line telling the agent to
 call `construct` and a failure header closed with a period are none —,
 when the
@@ -256,16 +257,21 @@ is node_classes/SESSION_AND_THEORY.md §4, what `Theorem` writes
 node_classes/THEOREM.md §8.
 
 The messages are the framework's to write, in every mode but the
-briefing, whether or not it calls `print_fields`: for each of the node's own operations,
-the messages its status value carries (COMPILATION.md §4) — under the
-header `Error:` for a `CannotEvaluate`, and `Notice:` for a `Ready` that
-reported something, a run that failed in part and carried on or one that
-warned. One block per operation: the header line at `indent`, then every
-message of the status, each of its lines one level deeper — the block
-`with_message(header, message)` builds (jobs.py), the one writer of a
-header over a message, which also writes the failure blocks, the
-notifications and `description:`, written through `emit_lines`; the
-messages joined by a line break:
+briefing, whether or not it calls `print_fields`: the messages the
+status values of the node's own operations carry (COMPILATION.md §4). A
+message is a bare `IsaTerm`, under the header `Error:` in a
+`CannotEvaluate` and `Notice:` in a `Ready` that reported something — a
+run that failed in part and carried on or one that warned —, or a
+`Status_Message(text, header, key)`, under a header of the class's own
+or none, and shown once under its key where it has one (§4). The
+framework gathers the node's messages by header, across its operations,
+the messages without a header as one more group, in the order each
+group's first message comes. A header is written once: the
+header line at `indent`, then its messages, each of its lines one level
+deeper — the block `with_message(header, message)` builds (jobs.py), the
+one writer of a header over a message, which also writes the failure
+blocks, the notifications and `description:`, written through
+`emit_lines`; the messages joined by a line break:
 
 ```
 Error:
@@ -273,13 +279,19 @@ Error:
   Type error in application: incompatible operand type
 ```
 
+The messages without a header stand at `indent`, the fields' level,
+each keeping its own indentation, one empty line between two and none
+before the first or after the last. A message written, with or without a
+header, counts as a keyed line (§2).
+
 An operation's messages are its last run's, and that run is current
 exactly while the status it left stands: an invalidation replaces the
 value and the messages go with it, a rerun brings its own, so an
 operation that is `not_evaluated`, or given `ready` without running,
 shows none. The messages are written whole under `Recall` below depth 2,
-elsewhere only while the agent has not seen them (§4), never in
-`Briefing`. A class writes no
+elsewhere an operation's only while the agent has not seen them, and a
+keyed one only while its key is unseen too (§4); never in `Briefing`. A
+class writes no
 messages of its own in `print_fields`; what it has to say about a run it
 returns on the status (ARCHITECTURE §6.2).
 
@@ -304,7 +316,12 @@ status setter does this: it discards the key when a run leaves a
 `CannotEvaluate`, or a `Ready` that is not equal to the status the
 operation's last run left. An invalidation is no run, nor is the `ready`
 an ending is given without running (§3). A node an amend
-built has no last run, so its first notice shows. Two keys concern a
+built has no last run, so its first notice shows. A `Status_Message`'s
+key is the class's, recorded when the message is written and never
+discarded by the setter: where its operation's messages show again, it
+shows only while its key is unseen, so a class that wants a changed text
+shown puts the text into the key, and keys no message that must show
+after every run. Two keys concern a
 node's authored fields (below): `(identity, "fields")` says that they
 are in the agent's context, and `(identity, "quickview")` that a
 quickview's focus has written what the class shows there, which was not
@@ -312,9 +329,12 @@ all of them. Those five keys are the framework's, and so is every
 key under the forest root's identity, `Forest.ROOT_IDENTITY`: `(0,
 "background")` (CONSTRUCT_INTERACTION §5), per node class `(0,
 "construct <class name>")`, the class's Python name, for the line
-telling the agent to call `construct` (§2), and, for an item a plugin's
-tool marks as shown (PLUGIN_SYSTEM §1), `(0, "<tool name>: <item>")`; the
-root has no operations, so only a compaction clears these. A class chooses any other key. Every
+telling the agent to call `construct` (§2), and the item keys
+`Forest.item_key(name, item)`, `(0, "<name>: <item>")`: under a plugin
+tool's name for an item the tool marks as shown (PLUGIN_SYSTEM §1), under
+a node class's Python name for an item its messages show; a class may
+also use its plugin's tools' item keys. The root has no operations, so
+only a compaction clears these. A class chooses any other key. Every
 rendering that writes the thing records it, `Recall` included,
 so a quickview after a `recall` does not repeat it; a class checks the
 set to keep a quickview from repeating itself, never to abridge a

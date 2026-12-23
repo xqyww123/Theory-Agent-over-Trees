@@ -155,7 +155,7 @@ A refused edit is a `tool` `result` with its `TAT_Error`.
 | event | level | data |
 | --- | --- | --- |
 | `walk_started` | info | the destination, whether its beginning alone is to run (`beginning_only`), `ignore_error`, `checks` |
-| `operation` | info | the node, which operation — its own, its beginning, its ending — whether it ran, the status written with its `messages` (ARCHITECTURE §3.2; an empty list for a clean run; absent for an invalidation and for the copy a failed beginning leaves as the ending's write, present for the placement check's or the field check's refusal, which runs no hook — PLUGIN_SYSTEM §2), the duration |
+| `operation` | info | the node, which operation — its own, its beginning, its ending — whether it ran, the status written with its `messages` in their stored form (ARCHITECTURE §3.2, COMPILATION.md §4; an empty list for a clean run; absent for an invalidation and for the copy a failed beginning leaves as the ending's write, present for the placement check's or the field check's refusal, which runs no hook — PLUGIN_SYSTEM §2), the duration |
 | `stopped` | info | the node, and why: one of its own operations is `cannot_evaluate` — its command failed, or the placement check or the field check refused it (PLUGIN_SYSTEM §2) — (a stop, ARCHITECTURE §3.3), the order constraint, an import with no theory value — then also the importing tree, which was not run |
 | `walk_ended` | info | `continue` or the stop, the slots released, the duration |
 

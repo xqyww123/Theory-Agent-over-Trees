@@ -35,6 +35,8 @@ COMMON.md.
 | `Text` | `text` | `Leaf` | none | SECTION_AND_TEXT.md |
 | `Concept` | `concept`, the command of the concept mechanism (contrib/concept), with its block | `StdBlock`, beginning and ending | none | CONCEPT.md |
 | `ConceptContext` | `context <target> begin … end`, which reopens the context of an existing concept or concept instance | `StdBlock`, beginning and ending | none | CONCEPT_CONTEXT.md |
+| `ConceptInstance` | `concept_instance`, which defines an instance of a concept, a member of a family or not | `Leaf` | the instance satisfies the concept | CONCEPT_INSTANCE.md |
+| `ConceptFamily` | `concept_family`, which declares a family of instances | `Leaf` | none | CONCEPT_INSTANCE.md |
 | `Context` | `context` | `StdBlock`, beginning and ending | none | not yet; its id properties are open (MCP_SPECIFICATION §6) |
 | `LiftingContext` | `context includes t.lifting … begin … end`, which opens the Lifting setup of one or more types again; its ending emits `lifting_update` and `lifting_forget` for each type it opened | `StdBlock`, beginning and ending | none | LIFTING_CONTEXT.md |
 | `TypeClass` | `class` | `StdBlock`, beginning and ending | none | not yet |

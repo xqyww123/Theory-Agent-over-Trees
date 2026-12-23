@@ -21,6 +21,7 @@ from test_model import locked, run, st
 
 import isabelle_theory_agent.model as M
 from isabelle_theory_agent import edit, isabelle_driver, jobs, mcp, plugin
+from isabelle_theory_agent.exceptions import TAT_StartupError
 from isabelle_theory_agent.jobs import Agent
 from isabelle_theory_agent.mcp_server import Claude_Code_Server
 from isabelle_theory_agent.model import BRIEFING, NOT_EVALUATED, EvaluationResult, Session
@@ -445,6 +446,38 @@ def test_each_tree_is_stored_at_its_end(tmp_path):
     a2, b2 = f2.sub_nodes[0].sub_nodes
     assert a2.last_evaluation_statuses() == (READY, READY)
     assert b2.last_evaluation_statuses() == NE    # its header ran; the walk ended before B's store
+
+
+def test_status_messages_come_back_from_the_store_and_a_malformed_one_is_refused(tmp_path):
+    """COMPILATION.md §4: the next conversation reads each `Status_Message`
+    back, header and key, beside a bare message; a map it cannot read is
+    the store's corruption, refused at start."""
+    from Isabelle_RPC_Host.unicode import IsaTerm
+    left = M.Ready((M.Status_Message(IsaTerm.from_agent("hint"), "Hint:", (0, "Probe: hint")),
+                    M.Status_Message(IsaTerm.from_agent("plain"), None), IsaTerm.from_agent("bare")))
+    class Hinting(Rt):
+        async def _eval_opr(self):
+            await super()._eval_opr()
+            return left
+    kinds = KINDS | {"hinting": Hinting}
+    path = tmp_path / "TAT.sqlite"
+    f = ts.Forest_Under_Test(store=Forest_Store(path, stand_ins.log()), kinds=kinds)
+    run(locked(f, edit.insert(f, 0, [session("S", theory("A"))])))
+    (a,) = f.sub_nodes[0].sub_nodes
+    run(locked(f, edit.insert(a, 0, [{"kind": "hinting", "name": "z"}])))
+    run(a.evaluate_to(None, False))
+    (z,) = a.sub_nodes
+    identity = z.identity
+    f.store.close()
+    f2 = ts.Forest_Under_Test(store=Forest_Store(path, stand_ins.log()), kinds=kinds)
+    assert f2.sub_nodes[0].sub_nodes[0].sub_nodes[0].last_evaluation_statuses() == (left,)
+    f2.store.close()
+    store = Forest_Store(path, stand_ins.log())
+    with store.transaction():
+        store.put(identity, "last_evaluation_statuses", [["ready", [{"text": "x", "header": 1}]]])
+    store.close()
+    with pytest.raises(TAT_StartupError, match="last_evaluation_statuses"):
+        ts.Forest_Under_Test(store=Forest_Store(path, stand_ins.log()), kinds=kinds)
 
 
 # --- the Theory ending's rule (the plan's §4.1) -------------------------------

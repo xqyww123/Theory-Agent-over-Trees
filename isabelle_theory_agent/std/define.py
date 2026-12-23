@@ -323,7 +323,7 @@ class Define(Defining_Constants, Leaf):
         structure mark, an equation's conditions before it."""
         check_constants(self.constants)
         for i, e in enumerate(self.equations):
-            check_variables(e.for_any, f"equations[{i}]")
+            check_variables(e.for_any, f"equations[{i}].for_any")
             for j, c in enumerate(e.conditions):
                 check_structure_marks(c, f"equations[{i}].conditions[{j}]", "elsewhere")
             check_structure_marks(e.equation, f"equations[{i}].equation", "elsewhere")
@@ -437,13 +437,18 @@ class Define(Defining_Constants, Leaf):
         slot and `message()` (§6): the messages make the node an obstacle,
         the records untouched; none records the form — decided on this run
         when none was recorded, the recorded one otherwise —, the two
-        methods and the constants' subscript syntaxes."""
+        methods and the constants' subscript syntaxes.  Methods other than
+        the stored ones clear the stored check, which answered for other
+        obligations (COMMON.md §3)."""
         messages, what = await isabelle_driver.call(
             self.forest().conversation, "TAT.Define.evaluate",
             (self.state.to_msgpack(), self.completeness_state.to_msgpack(), self.termination_state.to_msgpack(),
              self.resulting_state().to_msgpack(), self.message()))
         if not messages:
-            self.form, self.completeness_method, self.termination_method, syntaxes = what
+            form, completeness, termination, syntaxes = what
+            if (completeness, termination) != (self.completeness_method, self.termination_method):
+                self._clear_check()
+            self.form, self.completeness_method, self.termination_method = form, completeness, termination
             self.subscript_syntaxes = tuple(IsaTerm.from_isabelle(s) if s is not None else None for s in syntaxes)
         return status_of_errors(messages)
 

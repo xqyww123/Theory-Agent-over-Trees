@@ -343,8 +343,7 @@ _COORDINATE = re.compile(r"(?:constructs|children)\[\d+\]")
 
 
 class DuplicateName(BadEdit):
-    """Two siblings would share an id component `<kind>_<name>`
-    (MCP_SPECIFICATION §2) — what must be unique, since ids are made of
+    """Two siblings would share an id component (MCP_SPECIFICATION §2) — what must be unique, since ids are made of
     them; a name alone need not be."""
 
     def __init__(self, id_component: str, taken_by: str):
@@ -368,7 +367,7 @@ class DuplicateName(BadEdit):
 # of `Isabelle_Std` that checks its node's name against it — one text
 # (RENDER_BASELINES §2), which the plugin also renders when it refuses a
 # field that is no Isabelle identifier.
-Id_Name_Grammar = Literal["fact name", "type name", "constant name", "concept name"]
+Id_Name_Grammar = Literal["fact name", "type name", "constant name", "concept name", "family name"]
 Grammar = Literal["name", "theory name", "session name", Id_Name_Grammar]
 ID_NAME_TEXT = ("starts with a letter and continues with letters, digits, underscores and primes ('), and"
                 " does not end with an underscore")

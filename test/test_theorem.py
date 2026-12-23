@@ -53,7 +53,7 @@ def lemma(name, conclusion="length (rev xs) = length xs", english="The length of
 COMM = {"kind": "lemma", "name": "comm", "statement": {
     "english": "Multiplication in a commutative group commutes",
     "for_any": [{"name": "G"}, {"name": "x"}, {"name": "y"}],
-    "premises": [{"structure": "G", "concept": "'a comm_group"},
+    "premises": [{"structure": "G", "concept": "'a comm_group", "use_syntax": True},
                  {"name": "hx", "term": "x ∈ carrier"}, {"term": "y ∈ carrier"}],
     "conclusion": "x * y = y * x"}}
 
@@ -71,7 +71,7 @@ def test_the_schema_and_the_descriptions_are_the_documents(monkeypatch):
     loaded = plugin.load(["isabelle_theory_agent.std"])
     assert loaded.imports == ("TAT_Std.TAT_Std",) and loaded.kinds["lemma"] is Theorem
     long, marks = fenced_blocks(TH, "3.")
-    assert sorted(descriptions(Theorem.construct_schema)) == sorted(long + [long[-1]] + marks)   # the last twice (§3)
+    assert sorted(descriptions(Theorem.construct_schema)) == sorted(long + 2 * [long[-1]] + marks)  # the last thrice (§3)
 
 
 # --- `gen` (§4) --------------------------------------------------------------
@@ -93,9 +93,9 @@ def test_gen_keeps_the_statement_normalised_as_isaterms():
     assert isinstance(p, Proof_Obligation) and p.goal_state is not p.state
     assert p.goal_state in p._states_inside() and p._slots_written_by(None) == (p.goal_state,)
     assert f.id_of(p) == "lemma_rev_length" and p.statement.structure() == (
-        [("xs", "'a list")], [("ne", "xs \\<noteq> []", False)], "length (rev xs) = length xs")
+        [("xs", "'a list")], [("ne", "xs \\<noteq> []", False)], "length (rev xs) = length xs", [])
     assert p.goal_structure() == p.statement.structure()                 # COMMON §3; §4, §6
-    assert p.message() == (("lemma", "rev_length", *p.goal_structure()), (False, None, None, None, None))
+    assert p.message() == (("lemma", "rev_length", *p.goal_structure()), (False, None, None, None, None), [])
     inv(f)
     # an untyped variable, no premises
     (q,) = insert(f, x, 1, [lemma("q", for_any=({"name": "n"},), premises=())])
@@ -128,7 +128,7 @@ def test_the_field_check_refuses_as_section_4_says():
     before it; a premise's name may end with an underscore; under two
     faults the `for_any` first."""
     f, x = forest()
-    identifier, binds = fenced_lines(TH, "4.")
+    identifier, binds, _ = fenced_lines(TH, "4.")
     [invalid] = [line for line in fenced_lines(DOCS / "RENDER_BASELINES.md", "2.")
                  if line.startswith("`rev-length` is not a valid fact name")]
     for name in ("1x", "x_", "x y"):                       # one sentence, the grammar text the fact name's
@@ -176,6 +176,61 @@ def test_a_premise_of_the_second_form_is_read_stored_named_and_sent_as_section_2
     assert names({"structure": "quotient N", "concept": "'a group"}) == ["group"]           # no identifier: the base
     assert names({"structure": "H", "concept": "('a, 'b) Hom.group_hom"}) == ["group_hom_H"]  # the last part
     assert names({"name": "g", **group_g}) == ["g"]
+    # with a base, an ordinary premise without a name is given one too, from the same free indices
+    ps = statement.premises_of([{"term": "P"}, {"name": "cond", "term": "Q"}, group_g, {"term": "R"}])
+    assert [n.unicode for n in statement.premise_names(ps, "cond")] == ["cond1", "cond", "group_G", "cond2"]
+
+
+def test_a_premise_that_sets_no_use_syntax_is_unmarked_and_a_stored_one_without_it_is_marked():
+    """§2: `use_syntax` false: the goal structure says unmarked, the file
+    writes no `(structure)` (§5) and `recall` no `⟦structure⟧` (§8); the
+    image keeps the field, and a stored premise without it, from before
+    the field, reads as marked."""
+    g0, *rest = COMM["statement"]["premises"]
+    f, x = forest({**COMM, "statement": {**COMM["statement"], "premises": [{**g0, "use_syntax": False}, *rest]}})
+    (c,) = x.sub_nodes
+    x.keywords = frozenset()
+    s = c.statement
+    assert s.premises[0].use_syntax is False and s.image()["premises"][0]["use_syntax"] is False
+    assert c.goal_structure()[1][0] == ("comm_group_G", "comm_group (G :: 'a comm_group)", False)
+    out = io.StringIO()
+    c.emit(0, out)
+    assert '  assumes comm_group_G: "comm_group (G :: \'a comm_group)" and hx:' in out.getvalue().splitlines()[3]
+    assert s.lines()[1] == 'if "comm_group (G :: \'a comm_group)"'
+    old = {**s.image(), "premises": [{k: v for k, v in s.image()["premises"][0].items() if k != "use_syntax"},
+                                     *s.image()["premises"][1:]]}
+    assert Statement.of_image(old).premises[0].use_syntax is True
+
+
+def test_abbreviations_are_read_checked_written_sent_and_recalled():
+    """§2: `abbrevs` stored, the image keeping it only where there is one;
+    §4: a name that is no schematic variable, a repeat and a structure mark
+    in a term refused; §5: the clause between `fixes` and `assumes`, the
+    name bare; §6: the goal structure's last part; §8: one `abbrevs` line."""
+    q = lemma("q", conclusion="card ?Q = 1", for_any=({"name": "G"}, {"name": "N"}),
+              premises=({"term": "group ?Q"},))
+    q["statement"]["abbrevs"] = [{"name": "?Q", "term": "quotient G N"}, {"name": "?x.2", "term": "x"}]
+    f, x = forest(q)
+    (c,) = x.sub_nodes
+    x.keywords = frozenset()
+    s = c.statement
+    assert [(a.name.unicode, a.term.unicode) for a in s.abbrevs] == [("?Q", "quotient G N"), ("?x.2", "x")]
+    assert Statement.of_image(s.image()) == s and "abbrevs" not in Statement.of_image(COMM["statement"]).image()
+    assert c.goal_structure()[3] == [("?Q", "quotient G N"), ("?x.2", "x")]
+    out = io.StringIO()
+    c.emit(0, out)
+    assert out.getvalue().splitlines()[2:5] == [
+        "  fixes G and N", '  abbrevs ?Q = "quotient G N" and ?x.2 = x', '  assumes "group ?Q"']
+    assert s.lines() == ["card ?Q = 1", 'if "group ?Q"', "for G and N", 'abbrevs ?Q = "quotient G N" and ?x.2 = x']
+    for abbrevs, field, sentence in (
+            ([{"name": "Q", "term": "t"}], "abbrevs[0].name", fenced_lines(TH, "4.")[2]),
+            ([{"name": "?x.y", "term": "t"}], "abbrevs[0].name", fenced_lines(TH, "4.")[2]),
+            ([{"name": "?Q", "term": "t"}, {"name": "?Q", "term": "u"}], "abbrevs[1].name", "repeats `?Q`."),
+            ([{"name": "?Q", "term": "group G ⟦structure⟧"}], "abbrevs[0].term", "add a premise")):
+        bad = lemma("b")
+        bad["statement"]["abbrevs"] = abbrevs
+        e = field_check(f, x, [bad])
+        assert e.field == "statement." + field and sentence in str(e), str(e)
 
 
 def test_the_field_check_refuses_the_structure_mark_in_a_statement():
@@ -384,13 +439,14 @@ def with_proof(node, status, outcome, check=None):
     node._check_outcome = check if check in (PASSED, BAD) else None
 
 
-def assert_the_eleven_ways(node, block, owing_line):
+def assert_the_eleven_ways(node, block, owing_line, noun="definition"):
     """§7 of a class that defines, state by state — COMMON §3's table with
     its three words: `valid definition` alone once the proof stands,
     `unverified definition` with the proof's word before, `invalid
     definition`, the three `not evaluated` ways; the eleven, and no other,
     are the document's `block`; `owing_line()` answers `owing_line` exactly
-    while the line reads `unverified definition`."""
+    while the line reads `unverified definition`.  `noun` is the class's
+    word for `definition`."""
     assert node.mark(M.BRIEFING, 0) == "not evaluated, proof not started" and node.owing_line() is None
     proof = [(NOT_STARTED, None, "proof not started"), (RUNNING, None, "proving"), (Failed("no"), None, "failed to prove"),
              (PROVED, None, "unchecked proof"), (PROVED, RUNNING, "proof checking"), (PROVED, PASSED, None),
@@ -398,13 +454,13 @@ def assert_the_eleven_ways(node, block, owing_line):
     marks = set()
     for outcome, check, word in proof:
         with_proof(node, M.READY_CLEAN, outcome, check)
-        expected = "valid definition" if word is None else f"unverified definition, {word}"
+        expected = f"valid {noun}" if word is None else f"unverified {noun}, {word}"
         assert node.mark(M.BRIEFING, 0) == expected, (outcome, check)
         assert node.owing_line() == (None if word is None else owing_line), (outcome, check)
         marks.add(f"({expected})")
         with_proof(node, INVALID, outcome, check)
-        assert node.mark(M.BRIEFING, 0) == "invalid definition" and node.owing_line() is None, (outcome, check)
-        marks.add("(invalid definition)")
+        assert node.mark(M.BRIEFING, 0) == f"invalid {noun}" and node.owing_line() is None, (outcome, check)
+        marks.add(f"(invalid {noun})")
         if outcome is not RUNNING and check is None:    # no run and no check live under `not evaluated`
             with_proof(node, M.NOT_EVALUATED, outcome, check)
             expected = "not evaluated" if outcome is PROVED else f"not evaluated, {word}"
@@ -769,7 +825,7 @@ async def test_a_statement_is_admitted_and_a_bad_one_is_an_obstacle(std_conversa
     messages, what = await isabelle_driver.call(
         forest.conversation, "TAT.Theorem.evaluate",
         (p.state.to_msgpack(), p.goal_state.to_msgpack(), p.resulting_state().to_msgpack(),
-         (("lemma", "again", [["xs", "'a list"]], [], "xs = (0::nat)"), (False, None, None, None, None))))
+         (("lemma", "again", [["xs", "'a list"]], [], "xs = (0::nat)", []), (False, None, None, None, None), [])))
     assert messages and what is None                                         # `[[msgs], nil]` (COMMON.md §3)
     assert not await p.goal_state.is_initialized() and await p.resulting_state().is_initialized()
     messages, what = await isabelle_driver.call(                             # `[[], [a, b]]`: no attribute, no notice, no hint
@@ -791,7 +847,8 @@ async def test_an_undeclared_or_unused_variable_is_refused(std_conversation):
     variables in alphabetical order; so does a variable `for_any` declares
     and neither uses, one only under the statement's own `⋀` included, with
     COMMON §4's unused-variable sentence after the undeclared one; a
-    variable a premise alone uses is used."""
+    variable a premise alone uses is used; a premise whose `concept` is not
+    a concept, refused before the statement runs, with §6's sentence."""
     one_unused, two_unused = (line for line in fenced_lines(COMMON, "4.") if line.startswith("The field `statement.for_any`"))
     forest = std_conversation.forest
     async with std_conversation.client() as session:
@@ -809,13 +866,16 @@ async def test_an_undeclared_or_unused_variable_is_refused(std_conversation):
                       conclusion="⋀x::nat. x = x", english="A declared variable only under the statement's own binder"),
                 lemma("premise", for_any=({"name": "xs", "type": "'a list"},),
                       premises=({"name": "ne", "term": "xs ≠ []"},), conclusion="True",
-                      english="A variable a premise alone uses"))]})
+                      english="A variable a premise alone uses"),
+                lemma("not_a_concept", for_any=({"name": "L"},),
+                      premises=({"structure": "L", "concept": "'a list", "use_syntax": False},), conclusion="True",
+                      english="A premise whose concept is a type but no concept"))]})
         assert not result.is_error and "evaluation stopped at lemma_one" in text_of(result), text_of(result)
         result = await session.call_tool("evaluate_to", {"node_id": "theory_TAT_Std_A", "ignore_error": True})
         assert not result.is_error, text_of(result)
         (s,) = forest.sub_nodes
         (x,) = s.sub_nodes
-        one, two, unused, bound, premise = x.sub_nodes
+        one, two, unused, bound, premise, not_a_concept = x.sub_nodes
         assert isinstance(one._status, M.CannotEvaluate) and not await one.goal_state.is_initialized()
         assert [m.unicode for m in one._status.messages] == ["Undeclared variable `ys`: declare it in `for_any`."]
         assert isinstance(two._status, M.CannotEvaluate)
@@ -827,6 +887,9 @@ async def test_an_undeclared_or_unused_variable_is_refused(std_conversation):
         assert [m.unicode for m in bound._status.messages] == [
             "The field `statement.for_any` declares `x`, but it is not used."]
         assert isinstance(premise._status, M.Ready) and premise._status.messages == ()
+        assert isinstance(not_a_concept._status, M.CannotEvaluate) and not await not_a_concept.goal_state.is_initialized()
+        assert [m.unicode for m in not_a_concept._status.messages] == [
+            line for line in fenced_lines(TH, "6.") if line.startswith("The field `statement.premises[0].concept`")]
 
 
 def marked(name, conclusion, attributes, for_any=(), premises=(), english="A marked fact"):
@@ -927,11 +990,11 @@ async def test_the_marks_are_written_as_isabelle_attributes(std_conversation):
 
     async def under(record):
         """The callback on `cen_group` with `record` as its recorded attribute."""
-        statement_part, marks = p.message()
+        statement_part, marks, concepts = p.message()
         return await isabelle_driver.call(
             forest.conversation, "TAT.Theorem.evaluate",
             (p.state.to_msgpack(), p.goal_state.to_msgpack(), p.resulting_state().to_msgpack(),
-             (statement_part, (*marks[:3], record, None))))
+             (statement_part, (*marks[:3], record, None), concepts)))
     assert await under("concept_intro!") == [[], [["concept_intro!", None, None], None]]
     assert await under("concept_intro") == [[], [["concept_intro", None, None], None]]       # run as recorded
     assert await under("concept_extraction") == [[], [["concept_intro!", None, None], None]]  # refused: decided again

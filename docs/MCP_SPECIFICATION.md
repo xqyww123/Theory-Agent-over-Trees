@@ -87,9 +87,12 @@ short name, a `Session`'s Isabelle session name, a `Datatype`'s type
 names joined with `_` (node_classes/DATATYPE.md §2). The framework makes
 the node's **id component** from it, the kind joined to the name —
 `lemma_P`, `theorem_Q`, `corollary_R`, `section_Basics`, `text_intro`,
-`datatype_expr_bexp`, `theory_X`, `session_Arith`; a kind keeps to the
-name grammar below, which
-the loader checks when the class registers (PLUGIN_SYSTEM §5). The tree
+`datatype_expr_bexp`, `theory_X`, `session_Arith` —, or the class's
+`id_head` joined to the name where the class sets one, as
+`instance_int_group` of kind `concept_instance`. A kind and a head
+keep to the name grammar below, and no two classes' components have the
+same head; the loader checks both when the class registers
+(PLUGIN_SYSTEM §5). The tree
 root is a `Theory` node, and it owns
 the theory header, the `imports` list and the `end`; above the trees, the
 forest's first layer is its `Session` nodes (ARCHITECTURE §2), omissible in
@@ -179,7 +182,8 @@ The id is TAT's name for a node: its ancestors' id components and its own,
 joined (§2). The qualified name is Isabelle's name for what the node declares:
 `theory_X.lemma_P` declares `X.P`, `theory_X.concept_foo.lemma_P` declares
 `X.foo.P`, and `theory_X.concept_context_group_sub.lemma_P` declares `X.group.sub.P`,
-the block's target being its scope to Isabelle.
+the block's target being its scope to Isabelle. `theory_X.instance_int_group`
+declares `X.int.group`, or `X.int` where `int` is no family.
 A `Section` is in the id, being an ancestor, and not in the qualified name,
 being no scope to Isabelle.
 
@@ -190,15 +194,18 @@ declarations of §2.1 are the authority, though — `Session`, `Theory` and
 and not Isabelle's. Shortest-form printing of an id is the same computation
 as Isabelle's shortest-form printing of a qualified name.
 
-The **id** changes on an amend that changes the node's kind or its name —
+The **id** changes on an amend that changes its id component's head or
+the node's name —
 a `Theorem`'s `kind`, a `Datatype`'s type names — and on
 any move except between positions under the same parent; a move can also
 change the printed short form alone, by creating or removing an ambiguity.
 The **qualified name** changes only on a move into or out of a `Concept`, a
-`ConceptContext` or a `Context`, or into another tree, and on an amend of an enclosing `Concept`'s name
-or `ConceptContext`'s `target` — the changes after which a statement written
-against a context's assumptions may no longer hold, and references to the
-fact may break.
+`ConceptContext` or a `Context`, or into another tree, on an amend of an
+enclosing `Concept`'s name or `ConceptContext`'s `target`, and on an edit
+that makes a `ConceptInstance` a member of a family or no longer one
+(node_classes/CONCEPT_INSTANCE.md §6) — the changes after which a statement
+written against a context's assumptions may no longer hold, and references
+to the fact may break.
 
 ## 3. Running a change
 

@@ -499,6 +499,53 @@ def test_the_check_replays_every_open_obligation_s_stored_proof_in_one_call(monk
     assert isinstance(Define_Proof_Check.passed(p), Define_Proof_Check) and Define_Proof_Check.passed(p).outcome is PASSED
 
 
+def test_other_methods_after_a_restart_clear_the_check(tmp_path, monkeypatch):
+    """§6, COMMON §3: a node proved and checked, the store reopened, the
+    evaluation recording other methods: the stored check is cleared and the
+    check runs on the open obligations, the stored proof where the product
+    has one; when completeness is split by `pat_completeness`, although the
+    open obligations are the same; the same methods keep `PASSED`, and
+    nothing but the evaluation is called."""
+    proof = {"text": "by auto", "thread_cpu": 1, "wall": 2}
+    for k, (old, new, proved, sent) in enumerate((
+            (("pat_completeness auto", None), (None, None), TERMINATION, [False, True]),     # completeness opens
+            ((None, "lexicographic_order"), ("pat_completeness", "lexicographic_order"), PATTERN_COMPLETENESS, [True]),
+            (("pat_completeness auto", None), ("pat_completeness auto", None), TERMINATION, None))):  # the same
+        path = tmp_path / f"{k}.sqlite"
+        f = Forest_Under_Test(store=Forest_Store(path, ts.stand_ins.log()), kinds=KINDS)
+        (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [SUM_UPTO]})])
+        x = s.sub_nodes[0]
+        (p,) = x.sub_nodes
+        answer = {"methods": old}
+        calls = []
+
+        async def call(conversation, name, args):
+            calls.append((name, args))
+            if name == "TAT.Define.evaluate":
+                return [[], [SEQUENTIAL, *answer["methods"], [None]]]
+        monkeypatch.setattr(isabelle_driver, "call", call)
+        run(x.evaluate_to(None, False))
+        p.job().outcome, p._check_outcome = Succeeded({proved: proof}), PASSED
+        with f.store.transaction():
+            f._store_node(p)
+        f.store.close()
+        f2 = Forest_Under_Test(store=Forest_Store(path, ts.stand_ins.log()), kinds=KINDS)
+        x2 = f2.sub_nodes[0].sub_nodes[0]
+        (q,) = x2.sub_nodes
+        assert q.check_outcome() is PASSED
+        calls.clear()
+        answer["methods"] = new
+        run(x2.evaluate_to(stand_ins.agent(f2.conversation), False, "quick"))
+        if sent is None:
+            assert [name for name, _ in calls] == ["TAT.Define.evaluate"] and q.check_outcome() is PASSED, k
+        else:
+            assert [name for name, _ in calls] == ["TAT.Define.evaluate", "TAT.Proof_Obligation.check"], k
+            [(_, (goals, _))] = calls[1:]
+            assert [proof is not None for _, proof in goals] == sent, k
+            q.drop_evaluation_job("ending")
+        f2.store.close()
+
+
 def test_check_answers_common_section_3_s_table_and_no_open_obligation():
     f, x = forest(SUM_UPTO)
     (p,) = x.sub_nodes

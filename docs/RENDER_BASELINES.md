@@ -94,7 +94,10 @@ The argument `constructs` <reason>.
 A schema check's own reasons are `must be` followed by the JSON type —
 `a string`, `an integer`, `a number`, `a boolean`, `a list`, `an object`,
 and `null` for the one arm a construct's union may admit (PLUGIN_SYSTEM §5)
-— several joined with ` or `, each JSON type once, in the order the schema first names them; `must be one of` followed by the `enum`,
+— several joined with ` or `, each JSON type once, in the order the
+schema first names them, an `anyOf` arm with an `enum` by its values
+instead (``must be a list or `inherit from family` ``; with several,
+`one of` followed by them); `must be one of` followed by the `enum`,
 backticked, `must not be empty` for `minItems`, `must be a 64-bit
 integer` for an integer outside the signed 64-bit range, and `cannot
 hold Isabelle's internal markup (U+0005 or U+0006)` for a string still
@@ -151,12 +154,12 @@ with `and`, a comma between all but the last two (MODULE_STRUCTURE
 `InvalidName`, against the name grammar of MCP_SPECIFICATION §2 (the
 framework's check), against the theory name's grammar (`Theory.gen`'s
 check), against the session name's (`Session.gen`'s check), and
-against the fact name's, the type name's, the constant name's and the
-concept name's — a plugin node's own name, checked by its class's `gen`
+against the fact name's, the type name's, the constant name's, the
+concept name's and the family name's — a plugin node's own name, checked by its class's `gen`
 against the id grammar without hyphens (node_classes/COMMON.md §5; the
 class's document, §4); `grammar` selects the rendering, the fact
-name's, the type name's, the constant name's and the concept name's
-sharing one text:
+name's, the type name's, the constant name's, the concept name's and
+the family name's sharing one text:
 
 ```
 `Ch 2` is not a valid name: a name starts with a letter and continues with letters, digits, underscores, primes (') and interior hyphens, and does not end with a hyphen or an underscore.
@@ -166,10 +169,11 @@ sharing one text:
 `my-list` is not a valid type name: a type name starts with a letter and continues with letters, digits, underscores and primes ('), and does not end with an underscore.
 `dl-rev` is not a valid constant name: a constant name starts with a letter and continues with letters, digits, underscores and primes ('), and does not end with an underscore.
 `ordered-group` is not a valid concept name: a concept name starts with a letter and continues with letters, digits, underscores and primes ('), and does not end with an underscore.
+`int-ring` is not a valid family name: a family name starts with a letter and continues with letters, digits, underscores and primes ('), and does not end with an underscore.
 ```
 
 `DuplicateName` — two siblings would share an id component
-`<kind>_<name>` (MCP_SPECIFICATION §2) — colliding with an existing
+(MCP_SPECIFICATION §2) — colliding with an existing
 sibling:
 
 ```
@@ -399,8 +403,8 @@ agent the rendering is for; both, in that order:
 ```
 
 A message block, as `with_message` builds it — `Error:` under a
-`CannotEvaluate`, `Notice:` under a `Ready` that reported something
-(PRINT.md §3):
+`CannotEvaluate`, `Notice:` under a `Ready` that reported something,
+unless the class gives a header of its own or none (PRINT.md §3):
 
 ```
 Error:

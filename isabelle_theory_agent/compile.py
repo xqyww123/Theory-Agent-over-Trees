@@ -26,7 +26,8 @@ from Isabelle_RPC_Host.unicode import ascii_of_unicode
 from .exceptions import TAT_InternalError, TAT_StartupError
 from .model import (
     INDENT, CannotEvaluate, EvaluationStatus, Forest, Node, NotEvaluated, Ready, Session,
-    StdBlock, Theory, _indented, _option_value, make_session_folder, session_folder_refusal, string_token)
+    StdBlock, Theory, _indented, _option_value, make_session_folder, message_text, session_folder_refusal,
+    string_token)
 from .prose import _cartouche
 
 
@@ -312,7 +313,7 @@ def report_lines(report: Compile_Report) -> list[str]:
             case Does_Not_Emit(node):
                 placed = _placed(node)
                 if isinstance(placed, CannotEvaluate):
-                    what, messages = "failed", tuple(m.unicode for m in placed.messages)
+                    what, messages = "failed", tuple(message_text(m).unicode for m in placed.messages)
                 elif isinstance(placed, NotEvaluated):
                     what = "is not evaluated"
                 else:

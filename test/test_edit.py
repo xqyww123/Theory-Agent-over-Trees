@@ -678,7 +678,7 @@ def test_schema_grammar_is_closed_at_registration():
                       (TwoObjectsThroughAUnionInAList, "one JSON type"), (AnyArm, "outside"),
                       (Nums, "one JSON type"), (Dangling, "unresolvable"),
                       (Nesting_RawAST, "nests itself"),
-                      (LitArm, "never an arm"), (NonEmptyArm, "never an arm")]:
+                      (LitArm, "one JSON type"), (NonEmptyArm, "never an arm")]:
         refused(td, match)
     refused(dict, "not a TypedDict")         # not a TypedDict at all
     # a declaration is compulsory (PLUGIN_SYSTEM §5); an empty one declares no field

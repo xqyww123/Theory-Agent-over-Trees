@@ -304,8 +304,8 @@ def phrased(cls: Job_Class, ids: list[str], opening: str, tail: str, plural_tail
 
 def with_message(header: str, message: str) -> str:
     """A header over a message on the lines below, two spaces deeper (§6;
-    PRINT.md §3) — a notification, a failure block, an `Error:` or
-    `Notice:` block, `description:`: the header ends in a colon, which a
+    PRINT.md §3) — a notification, a failure block, a status's message
+    block, `description:`: the header ends in a colon, which a
     period replaces when the message is empty; the message's trailing line
     breaks dropped, its lines cut at each line break."""
     if not message:

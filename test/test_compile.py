@@ -306,6 +306,20 @@ def test_which_tree_a_reason_names(tmp_path):
         "S/W1.thy written", "S/W2.thy written"]
 
 
+def test_the_report_gives_a_status_message_by_its_text(tmp_path):
+    """COMPILATION.md §2: a `Status_Message` among the refusing operation's
+    messages is reported by its text, as a bare message is; its header
+    and key are the rendering's (PRINT.md §3)."""
+    f = forest(tmp_path / "work", session("S", theory("U") | {"children": [lemma("u", fail=True)]}))
+    (u,) = f.trees()
+    run(f.evaluate_to(None, True))
+    u.sub_nodes[0]._last_evaluation_statuses[0] = M.CannotEvaluate((
+        M.Status_Message(IsaTerm.from_agent("why\n  deeper"), "Hint:", (0, "Probe: why")),
+        IsaTerm.from_agent("bare")))
+    assert C.report_lines(C.Compile_Report(C.render(f).trees, ()))[:4] == [
+        "S/U.thy not written: lemma_u failed", "  why", "    deeper", "  bare"]
+
+
 def test_a_nesting_node_is_met_at_its_beginning_when_that_did_not_pass(tmp_path):
     """The scan runs in the walk's order of operations: a nesting node
     whose beginning failed is named before its children, which never ran;

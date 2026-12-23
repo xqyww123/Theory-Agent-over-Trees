@@ -17,7 +17,8 @@ ML_file "ML/TAT_Define.ML"
 ML_file "ML/TAT_Inductive.ML"
 ML_file "ML/TAT_Quotient_Type.ML"
 ML_file "ML/TAT_Lifting_Context.ML"
-
 ML_file "ML/TAT_Concept.ML"
 ML_file "ML/TAT_Concept_Context.ML"
+ML_file "ML/TAT_Concept_Instance.ML"
+
 end

@@ -105,7 +105,7 @@ fun read ctxt (definition as (constants, equations, _, mode) : definition) =
   let
     val fixes = TAT_Mixfix.fixes ctxt constants
     val specs = specs equations
-    val parses = TAT_Theorem.parsed ctxt fixes specs
+    val parses = Specification.parse_multi_specs_abbrevs fixes specs (map (K []) specs) ctxt
     fun reading props = {props = props, parses = parses}
     fun read_function () = reading (map snd (#2 (#1 (Specification.read_multi_specs fixes specs ctxt))))
     fun read_definition () =

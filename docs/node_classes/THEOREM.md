@@ -59,7 +59,7 @@ compulsory construction job are `Proof_Obligation`'s (COMMON.md §3).
 ## 2. The statement
 
 `statement` is the plugin's `Statement`, shared through `STATEMENT_DEFS`
-(`Variable` and `Statement`, adapted from AoA's `LongStatement` in
+(`Variable`, `Premise` and `Statement`, adapted from AoA's `LongStatement` in
 `contrib/Isa-Mini/IsaMini/AoA/tools/cc_edit.jsonc`, with the
 descriptions of §3) so that every class
 using it merges the same definition (PLUGIN_SYSTEM §5); a concept's
@@ -75,19 +75,24 @@ inductive definition (INDUCTIVE.md §2):
 }
 ```
 
-`english` and `conclusion` are required, `for_any` and `premises`
-optional. A premise has one of two forms, told apart by their fields
-(MODULE_STRUCTURE §4.4): `{name, term}`, `term` required; or
-`{name, structure, concept}`, `structure` and `concept` required, which
-assumes that the structure belongs to the concept and makes it an
-implicit structure of the statement and of its proof, so that a bare
-symbol or name the concept provides is read as the structure's:
+`english` and `conclusion` are required, `for_any`, `abbrevs` and
+`premises` optional. A premise, `Premise`, has one of two forms, told apart by
+their fields (MODULE_STRUCTURE §4.4): `{name, term}`, `term` required;
+or `{name, structure, concept, use_syntax}`, `structure`, `concept` and
+`use_syntax` required, which assumes that the structure belongs to the
+concept. Where `use_syntax` is true the premise also marks the
+structure: it becomes an implicit structure of the statement and of its
+proof, so that a bare symbol or name the concept provides is read as the
+structure's, before the implicit structures of later premises and of the
+context the node stands in, a concept's `𝒮` included. The framework
+reads a `use_syntax` the agent leaves out as false; a stored premise
+from before the field, every one of which was marked, reads as true:
 
 ```json
 {
   "english":    "Multiplication in a commutative group commutes",
   "for_any":    [{"name": "G"}, {"name": "x"}, {"name": "y"}],
-  "premises":   [{"structure": "G", "concept": "'a comm_group"},
+  "premises":   [{"structure": "G", "concept": "'a comm_group", "use_syntax": true},
                  {"name": "hx", "term": "x ∈ carrier"}, {"term": "y ∈ carrier"}],
   "conclusion": "x * y = y * x"
 }
@@ -114,15 +119,23 @@ concept's structure `𝒮` inside its block (CONCEPT.md §6): one Isabelle
 fixed by itself is refused at evaluation (§6). Every variable `for_any`
 declares is used, free in a premise or the conclusion: one that is not
 is refused at evaluation too (§6; COMMON.md §4).
+
+`abbrevs` binds schematic variables to terms, `{"name": "?Q", "term":
+"quotient G N"}`, as Isabelle's `abbrevs` element does: the premises and
+the conclusion may write `?Q` for the term, and nothing outside the
+statement sees it, the proof included. A term may use the `for_any`
+variables; one abbreviation does not see another.
+
 `gen` normalises every piece of Isabelle text — the names, the types,
 the terms — and `english` once, when the construct is accepted:
 newlines become spaces and runs of whitespace one space; printing,
 emission and evaluation all use the stored text.
 
 Every piece of Isabelle text is an `IsaTerm` (MODULE_STRUCTURE §4.3):
-`for_any[].name`, `for_any[].type`, `premises[].name`,
-`premises[].term`, `premises[].structure`, `premises[].concept` and
-`conclusion` are `IsaTerm`s; `english` and `name` are `str`.
+`for_any[].name`, `for_any[].type`, `abbrevs[].name`,
+`abbrevs[].term`, `premises[].name`, `premises[].term`,
+`premises[].structure`, `premises[].concept` and `conclusion` are
+`IsaTerm`s; `english` and `name` are `str`.
 
 The class's construct schema:
 
@@ -184,23 +197,27 @@ framework's setting on the construction job (CONSTRUCT_INTERACTION
 
 ## 3. Descriptions
 
-`Statement`, in the order `english`, `for_any`, `for_any[].type`, the
-premise of the second form, its `structure` and its `concept`, and
-`premises[].term` with `conclusion`:
+`Statement` and `Premise`, in the order `english`, `for_any`,
+`for_any[].type`, `abbrevs`, `abbrevs[].name`, the premise of the second
+form, its `structure`, its `concept` and its `use_syntax`, and
+`premises[].term` with `abbrevs[].term` and `conclusion`:
 
 ```
 the statement in English
 universally quantified variables to fix
 An Isabelle/HOL type. Leave empty ("") if unsure
-assumes that a structure belongs to a concept and activates its concept-parameterized syntax
+introducing term abbreviations, effective only within this statement; multiple abbrevs are parallel and cannot depend on each other
+must start with a question mark, as a schematic variable such as `?X`
+assumes that a structure belongs to a concept
 an Isabelle/HOL term
 with its type arguments, e.g. `'a group`
+set it as an implicit structure in parsing subscript-free notations, with priority over later premises and outer contexts
 Isabelle/HOL term with literal numbers annotated with types
 ```
 
-(`for_any[].type` is `Variable.type`; the last line is both an ordinary
-premise's `term` and `conclusion`.) `premises` and a premise's `name`
-carry none. An empty `type` is no type.
+(`for_any[].type` is `Variable.type`; the last line is an ordinary
+premise's `term`, an abbreviation's `term` and `conclusion`.) `premises`
+and a premise's `name` carry none. An empty `type` is no type.
 
 `Attributes`, in the order `simp`, `concept_rule`, its `safe`,
 `cong_rule`:
@@ -228,17 +245,21 @@ operation, by the shared statement check (COMMON.md §4): every
 `for_any` variable's `name` and every written premise's `name` an
 Isabelle identifier (COMMON.md §5), a variable's not ending with an
 underscore (COMMON.md §5's clause on internal names), and no two of
-either the same (`InvalidField`); then no ordinary premise's `term`, in
-order, and not the `conclusion`, writing the structure mark, refused with
-COMMON.md §4's sentences, a premise's under `premise` and the
-conclusion under `statement`. Whether the terms parse is Isabelle's
+either the same (`InvalidField`); every abbreviation's `name` a
+schematic variable, `?` and an identifier, optionally `.` and an index,
+and no two the same; then no abbreviation's `term`, no ordinary
+premise's `term`, in order, and not the `conclusion`, writing the
+structure mark, refused with COMMON.md §4's sentences, a premise's under
+`premise`, an abbreviation's and the conclusion under `statement`.
+Whether the terms parse is Isabelle's
 business at evaluation (MODULE_STRUCTURE §4.1); a term Isabelle rejects
 is an evaluation failure, not an exception. `Theorem`'s
-`goal_structure()` (COMMON.md §3) is the `for_any`, `premises` and
-`conclusion`, names included — each binds a fact a stored proof may cite
-—, a premise as its name (`Statement.premise_names`) or none, its
-proposition and whether it is of the second form, each `IsaTerm` as its
-`ascii`; `message()` carries it as its goal
+`goal_structure()` (COMMON.md §3) is the `for_any`, `premises`,
+`conclusion` and `abbrevs`, names included — each premise's binds a fact
+a stored proof may cite —, a premise as its name
+(`Statement.premise_names`) or none, its proposition and whether it is
+marked (§2), an abbreviation as its name and its term, each `IsaTerm` as
+its `ascii`; `message()` carries it as its goal
 part (§6; COMMON.md §3). `english`, `kind`, `name` and `attributes` are
 not in it, since Isabelle opens the same goal for the four kinds, for
 any name and under any attribute, an attribute acting on the fact after
@@ -252,6 +273,12 @@ The `InvalidField` sentences:
 ```
 The field `statement.for_any[0].name` must be an Isabelle identifier: it starts with a letter and continues with letters, digits, underscores and primes ('), and does not end with an underscore.
 The field `statement.premises[1].name` repeats `ne`.
+```
+
+and for an abbreviation's name that is not a schematic variable:
+
+```
+The field `statement.abbrevs[0].name` must be a schematic variable, such as `?X`.
 ```
 
 The grammar text after the colon is the framework's, the one
@@ -283,11 +310,14 @@ lemma rev_length:
   (COMPILATION.md §3), so the attribute recorded from it is what the file
   carries.
 - A variable without `type` is fixed bare (`fixes xs`); an empty
-  `for_any` or `premises` omits its clause.
+  `for_any`, `abbrevs` or `premises` omits its clause.
+- The abbreviations under `abbrevs`, between `fixes` and `assumes`,
+  joined by ` and `, each its name, ` = ` and its term:
+  `abbrevs ?Q = "quotient G N"`.
 - Each premise under `assumes`, joined by ` and `: its name and a colon
   when it has one (§2), then its term; a premise of the second form its
-  proposition and `(structure)`, which makes the structure an implicit
-  structure of the statement and of its proof:
+  proposition, then `(structure)` where it sets `use_syntax`, which makes
+  the structure an implicit structure of the statement and of its proof:
 
 ```
 lemma comm:
@@ -298,8 +328,8 @@ lemma comm:
 ```
 
 - Every piece of Isabelle text — a name, a variable's type, a term —
-  is written through the theory's `print_name` (SESSION_AND_THEORY §2):
-  `lemma "open":`, `fixes "for"`, `assumes "if":`; `fixes xs :: "'a"`
+  but an abbreviation's name, which Isabelle takes only bare, is written
+  through the theory's `print_name` (SESSION_AND_THEORY §2): `lemma "open":`, `fixes "for"`, `assumes "if":`; `fixes xs :: "'a"`
   quoted, a conclusion `True` bare, `"P x"` quoted.
 - The terminal proof, `by aoa` or `sorry`, is `Proof_Obligation`'s
   `proof_text()` (COMMON.md §3); the `aoa` method's import is the
@@ -317,13 +347,15 @@ sends the class's callback — `evaluation_callback`,
 `TAT.Theorem.evaluate` — the input slot, `goal_state`, the resulting
 slot, and its `message()`: `kind`, `name` and `goal_structure()` — the
 `for_any` variables with their types, the premises, each its name or
-none, its proposition and whether it is of the second form, the
-conclusion —; then the marks — `simp`, `concept_rule`'s `safe` or none,
+none, its proposition and whether it is marked, the
+conclusion, the abbreviations, each its name and its term —; then the marks — `simp`, `concept_rule`'s `safe` or none,
 `cong_rule`'s relation or none — and the two recorded attributes, each
-or none; each `IsaTerm` as its `ascii` (§2, §4). A premise of the
-second form is assumed with the structure mark in its input
+or none; then the `concept` of each premise of the second form, its path
+and its text (`concept_fields`); each `IsaTerm` as its `ascii` (§2, §4). A marked premise is
+assumed with the structure mark in its input
 (`Syntax.add_structure_mark`), as `(structure)` after it gives it; a
-premise without a name with the empty binding. The callback is built by
+premise without a name with the empty binding; the abbreviations are
+the `abbrevs` element, empty where there are none. The callback is built by
 `TAT_Proof_Obligation` (COMMON.md §3) from `Theorem`'s two steps:
 `open_goal`, the `lemma` command's transition with the fact's
 attributes and, on the open goal, the two checks below, the attributes
@@ -335,7 +367,7 @@ toplevel goal (`Isar_Cmd.global_skip_proof`):
 
 ```
 Toplevel.local_theory_to_proof NONE NONE
-  (Specification.theorem_cmd … Element.Fixes / Element.Assumes / Element.Shows …)
+  (Specification.theorem_cmd … Element.Fixes / Element.Abbrevs / Element.Assumes / Element.Shows …)
 
 Toplevel.end_proof Proof.global_skip_proof
 ```
@@ -347,7 +379,18 @@ their goal; the second's into the resulting slot (COMMON.md §3): at
 theory level the same four steps as a hand-written `theory_init …
 exit_global`, and inside a `Context` or a concept's block the statement
 is checked in that context, as ARCHITECTURE §2 promises. A failure is
-`Proof_Obligation`'s (COMMON.md §3). On the open goal, `Theorem`'s
+`Proof_Obligation`'s (COMMON.md §3). Before the statement runs, `open_goal`
+reads the `concept` of each premise of the second form as a type in the
+input state's context, abbreviations kept as a concept's header reads its
+types, and refuses each that `Concept_Package.dest_written` does not tell
+a concept's type, a message for each, by `TAT_Theorem.concept_messages`,
+which a concept's components and axioms share (CONCEPT.md §6):
+
+```
+The field `statement.premises[0].concept` must be a concept with its type arguments, such as `'a group`: `'a list` is not one.
+```
+
+On the open goal, `Theorem`'s
 `open_goal` refuses the statement whose
 free variables — in the goal, or in the premises assumed beside it —
 `for_any` does not declare and the input state's context does not fix
@@ -508,12 +551,15 @@ The statement is written from the stored text, without a round trip to
 Isabelle: the conclusion alone on the first line, as written; `if` and
 the premises, one a line, aligned, each after its written name and a
 colon, a premise of the second form as its proposition, then
-`⟦structure⟧`; one `for` line, the variables joined by `and`, each with
-`:: <type>` where it has one. Every premise, name and type is written
-through `print_name` (SESSION_AND_THEORY §2). No `if` without premises,
-no `for` without variables. `english` follows; no line carries a key.
-An amend is written from what `recall` shows, and from the marked
-premise both fields of the second form are read back.
+`⟦structure⟧` where it sets `use_syntax`; one `for` line, the variables
+joined by `and`, each with `:: <type>` where it has one; one `abbrevs`
+line, written as the file writes the clause (§5). Every premise, name,
+type and term but an abbreviation's name is written through `print_name`
+(SESSION_AND_THEORY §2).
+No `if` without premises, no `for` without variables, no `abbrevs`
+without abbreviations. `english` follows; no line carries a key. An amend is written from what `recall`
+shows, and from a premise of the second form its fields are read back,
+`use_syntax` from the mark.
 
 ```
 length (rev xs) = length xs

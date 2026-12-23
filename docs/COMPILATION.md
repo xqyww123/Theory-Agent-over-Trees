@@ -963,8 +963,10 @@ run that went through — a failure it carried on past, or a notice of
 its own — and `Ready()` a clean
 run; nothing Isabelle prints on its warning channel reaches a status
 (MODULE_STRUCTURE §2.4). `Ready` and `CannotEvaluate` are frozen
-dataclasses with one field, `messages: tuple[IsaTerm, ...]`
-(MODULE_STRUCTURE §4.3), and each has exactly one form: there is no module-level `READY` or
+dataclasses with one field, `messages: tuple[IsaTerm | Status_Message, ...]`
+(MODULE_STRUCTURE §4.3) — a `Status_Message` carrying a header of the
+class's own or none, and a seen key (PRINT.md §3, §4) —, and each has
+exactly one form: there is no module-level `READY` or
 `CANNOT_EVALUATE`, a status's kind is tested with `isinstance`, and
 `==` compares the messages too *(decided)*. A module-level `Ready()`
 instance may be reused for clean runs, as a value and never by
@@ -977,14 +979,16 @@ escapes ends the conversation as it is (EXCEPTIONS §1) *(decided)*. So the mess
 and reported are those of the run, or the refusal, whose status stands: an invalidation
 replaces the value and the messages go with it, a rerun brings its own.
 Rendering is the framework's: in every mode but the briefing
-(PRINT.md §2–§3), the framework writes each own
-operation's messages as `with_message`'s block, under the header
-`Error:` for a `CannotEvaluate` and `Notice:` for a `Ready` *(decided)*.
-The mark is PRINT.md §1's table unchanged, and each block follows its
-operation's status, not the line's words (PRINT.md §1). The seen set's keys for an
-operation's messages are the framework's, discarded by the setter
-(below) by PRINT.md §4's rule: an error shows again after every run, a
-notice only when it differs from what the last run left *(decided)*.
+(PRINT.md §2–§3), the framework writes the own operations' messages
+as `with_message`'s blocks, a bare message under the header `Error:`
+for a `CannotEvaluate` and `Notice:` for a `Ready` *(decided)*, a
+`Status_Message` under its own header or none, gathered by header
+(PRINT.md §3). The mark is PRINT.md §1's table unchanged, and each block
+follows its operation's status, not the line's words (PRINT.md §1). The
+seen set's keys for an operation's messages are the framework's,
+discarded by the setter (below) by PRINT.md §4's rule: an error shows
+again after every run, a notice only when it differs from what the last
+run left *(decided)*; a keyed message, only while its key is unseen too.
 
 **The setter.** Every status write goes through one setter per
 operation (`Leaf._set_status`, `StdBlock._set_beginning`,
@@ -1066,7 +1070,9 @@ restored at load from the `check` row and written by `_store_node`. It
 is cleared exactly when the stored status of an operation the node's
 jobs depend on (CONSTRUCT_INTERACTION §3.1) leaves `Ready`, and
 when a construction job starts on the node — which stores the node,
-below — or another evaluation job is attached in its place; a rerun
+below — or another evaluation job is attached in its place, or the
+node's class clears it in its evaluation hook, the hook having recorded
+other obligations (node_classes/COMMON.md §3); a rerun
 that confirms a `Ready` over a `Ready` does not clear it, whatever its
 messages, nor does the conversation's ending, nor a write of an
 operation the jobs do not depend on *(decided)*. The clearing
@@ -1093,8 +1099,10 @@ under a cut-off nesting node, grouped by the carried class's title.
 **Storage.** One row of the node in `fields`, named
 `last_evaluation_statuses`, holding the list with each status's
 messages in their `unicode` spelling, as every stored term is held
-(MODULE_STRUCTURE §4.3) *(decided)*. It is a reserved framework field beside
-`kind`, `children`, `job`, `check` and the construction job's
+(MODULE_STRUCTURE §4.3) *(decided)* — a `Status_Message` as a map of its
+text so spelt, its header and, where it has one, its key. It is a
+reserved framework field beside `kind`, `children`, `job`, `check` and
+the construction job's
 automatic-construction field (ARCHITECTURE §4.1), written by
 `_store_node` and gone with `delete_node`. A row that is missing, or
 whose length is not the node's

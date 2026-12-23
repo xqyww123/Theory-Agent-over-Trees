@@ -18,16 +18,18 @@ local open MessagePackBinIO.Pack MessagePackBinIO.Unpack in
 
 (*the statement as the Python class sends it: the kind, the fact's name, the
   `for_any` variables with their types, the premises -- each its name or none,
-  its proposition, and whether it is of the second form, a structure's -- and
-  the conclusion; every term and type in its ascii*)
+  its proposition, and whether it is marked, a structure's --, the conclusion,
+  and the abbreviations, each the schematic variable and the term; every term
+  and type in its ascii*)
 type statement =
   string * string * (string * string option) list * (string option * string * bool) list * string
+    * (string * string) list
 
 val unpack_statement =
-  unpackTuple5 (unpackString, unpackString,
+  unpackTuple6 (unpackString, unpackString,
     unpackList (unpackPair (unpackString, unpackOption unpackString)),
     unpackList (unpackTuple3 (unpackOption unpackString, unpackString, unpackBool)),
-    unpackString)
+    unpackString, unpackList (unpackPair (unpackString, unpackString)))
 
 (*the agent's marks as the Python class sends them (§6): `simp`; `concept_rule`'s
   `safe`, none without the mark; `cong_rule`'s relation, none without the mark;
@@ -60,17 +62,22 @@ fun premise (name, prop, is_structure) =
 (*a `for_any` list as a command's fixes*)
 fun fixes_of for_any = map (fn (v, T) => (Binding.name v, T, NoSyn)) for_any
 
+(*a statement's abbreviations as the `abbrevs` element and a clause's `where`
+  take them (Parse_Spec.abbrevs)*)
+fun abbrevs_of abbrevs = map (apfst (the o Lexicon.read_variable)) abbrevs
+
 (*the `lemma` command's own transition in its long form (Pure.thy's `theorem`),
   the fact's attributes the text `attributes` read as the file has it in
   brackets, none where it is empty; the kind names the transition alone,
   Isabelle's kind being Thm.theoremK for every one of the four commands*)
-fun statement_transition attributes ((kind, name, for_any, premises, conclusion) : statement) =
+fun statement_transition attributes ((kind, name, for_any, premises, conclusion, abbrevs) : statement) =
   TAT_Framework.transition kind
   |> Toplevel.local_theory_to_proof NONE NONE (fn lthy =>
       Specification.theorem_cmd {verbose = true, long = true, kind = Thm.theoremK} NONE (K I)
         (Binding.name name,
           if attributes = "" then [] else TAT_Mixfix.read_attribs lthy ("[" ^ attributes ^ "]")) []
         [Element.Fixes (fixes_of for_any),
+         Element.Abbrevs (abbrevs_of abbrevs),
          Element.Assumes (map premise premises)]
         (Element.Shows [(Binding.empty_atts, [(conclusion, [])])]) lthy)
 
@@ -101,10 +108,35 @@ fun series _ [one] = one
 
 fun quoted name = "`" ^ name ^ "`"
 
+(*the sentence on a field whose text is not a concept with its type arguments*)
+fun not_a_concept field text =
+  "The field " ^ quoted field ^ " must be a concept with its type arguments, such as `'a group`: " ^
+    quoted text ^ " is not one."
+
+(*the check of a premise's `concept` (THEOREM.md §4): each pair a field's path and
+  its text, read as a type in `ctxt` with abbreviations kept, as a concept's header
+  reads its types (concept_package.ML, declare_type), and told a concept's type or
+  not by `Concept_Package.dest_written`; a sentence for each that is not*)
+fun concept_messages _ [] = []
+  | concept_messages ctxt fields =
+      let
+        val thy = Proof_Context.theory_of ctxt
+        val Ts = Syntax.read_typs (Type.set_mode Type.mode_abbrev ctxt) (map #2 fields)
+        fun message ((field, text), T) =
+          if is_some (Concept_Package.dest_written thy T) then NONE else SOME (not_a_concept field text)
+      in map_filter message (fields ~~ Ts) end
+
 (*a term, and a type, printed on one line in `ctxt`, Isabelle's markup stripped;
   a type's sorts under `show_sorts` in `ctxt`*)
 fun term_text ctxt t = Protocol_Message.clean_output (Pretty.unformatted_string_of (Syntax.pretty_term ctxt t))
 fun typ_text ctxt T = Protocol_Message.clean_output (Pretty.unformatted_string_of (Syntax.pretty_typ ctxt T))
+
+(*a constant's name and its type, as a notice shows them*)
+fun constant_texts thy c =
+  let val ctxt = Proof_Context.init_global thy in
+    (Proof_Context.extern_const ctxt c,
+     typ_text ctxt (Logic.unvarifyT_global (Consts.type_scheme (Sign.consts_of thy) c)))
+  end
 
 (*the head of an undeclared-variable sentence, `Theorem`'s and a concept's
   axiom's (§6; CONCEPT.md §6): the variables, then the axioms they occur in
@@ -114,11 +146,12 @@ fun undeclared_head names axioms =
   ^ (if null axioms then ""
      else " in the axiom" ^ (if length axioms = 1 then " " else "s ") ^ series "and" (map quoted axioms))
 
-(*`Theorem`'s one message on undeclared variables; no message when there is none*)
-fun undeclared_sentence [] = []
-  | undeclared_sentence names =
-      [undeclared_head names [] ^
-        (if length names = 1 then ": declare it in `for_any`." else ": declare them in `for_any`.")]
+(*the one message on variables that the list `field` of the construct does not
+  declare; no message when there is none*)
+fun undeclared_sentence _ [] = []
+  | undeclared_sentence field names =
+      [undeclared_head names [] ^ ": declare " ^ (if length names = 1 then "it" else "them") ^
+        " in " ^ quoted field ^ "."]
 
 (*COMMON.md §4's one message on unused variables: each `for_any` list as its
   path and its unused names, in field order; a list with none left out; no
@@ -136,17 +169,6 @@ fun unused_sentence groups =
 (*** a command's specifications that each declare their own `for_any`: `Define`'s
   equations, `Inductive`'s rules (COMMON.md §4) ***)
 
-(*each specification parsed, never checked, where the command parses it
-  (specification.ML, prep_specs): in the context read_multi_specs leaves for the
-  command's variables `vars`, the specification's own variables fixed; its
-  proposition and its premises*)
-fun parsed ctxt vars (specs : Specification.multi_specs_cmd) =
-  let val vars_ctxt = #2 (Specification.read_multi_specs vars [] ctxt) in
-    specs |> map (fn ((_, concl), prems, for_any) =>
-      let val spec_ctxt = #2 (vars_ctxt |> fold_map Proof_Context.read_var for_any |-> Proof_Context.add_fixes)
-      in (Syntax.parse_prop spec_ctxt concl, map (Syntax.parse_prop spec_ctxt) prems) end)
-  end
-
 (*how many of the leading binders of a specification, as read_multi_specs reads
   it, its closing added (specification.ML, close_form): all but those its
   proposition binds itself, counted on its parse*)
@@ -160,7 +182,7 @@ fun closed_count prop (concl_parse, _) =
   in an item.  Undeclared are, of the binders the closing added, those free in the
   parse, which leaves out the variable of a `_`; a name that a concept's block
   gives a meaning is free in the parse and no binder.  `props` the specifications as
-  read, `parses` as parsed*)
+  read, `parses` as Specification.parse_multi_specs_abbrevs parses them*)
 fun variable_messages {field, noun, for_any = path} for_anys (props, parses) =
   let
     fun item i = field ^ "[" ^ string_of_int i ^ "]"
@@ -287,14 +309,14 @@ fun hint name st =
 (*the statement's transition from the input state, the fact's attributes
   `written`, then the checks on the open goal: refused when a variable is
   undeclared or unused -- the undeclared-variable message first*)
-fun run (statement as (_, _, for_any, _, _) : statement) written st =
+fun run (statement as (_, _, for_any, _, _, _) : statement) written st =
   TAT_Framework.apply_transition (statement_transition (attributes_text written) statement) st
   |> TAT_Framework.bind_answer (fn st' =>
       let
         val ctxt0 = Toplevel.context_of st
         val frees = Term.add_free_names (goal_statement ctxt0 st') []
         val messages =
-          undeclared_sentence (undeclared for_any ctxt0 frees) @
+          undeclared_sentence "for_any" (undeclared for_any ctxt0 frees) @
           unused_sentence [(\<^unchecked_name>\<open>statement.for_any\<close>, unused_in frees (map #1 for_any))]
       in if null messages then Accepted st' else Refused messages end)
 
@@ -311,9 +333,13 @@ fun open_goal statement = run statement no_attributes #> TAT_Framework.map_answe
   as recorded where the admission tried on the probe's state goes through,
   otherwise decided on an admitted probe without attributes.  Both read the fact
   as it is stored, so `rule_format` is written only where it changes the fact.
-  Yields the attribute of each rule mark and D14's notice*)
-fun open_goal_with_marks (statement as (kind, name, _, _, _) : statement,
-    (simp, concept_rule, cong_rule, recorded_concept, recorded_cong) : marks) st =
+  Yields the attribute of each rule mark and D14's notice.  Before all, the
+  premises' `concept` fields, each its path and text, by `concept_messages`*)
+fun open_goal_with_marks (statement as (kind, name, _, _, _, _) : statement,
+    (simp, concept_rule, cong_rule, recorded_concept, recorded_cong) : marks, concepts) st =
+  (case concept_messages (Toplevel.context_of st) concepts of
+    messages as _ :: _ => Refused messages
+  | [] =>
   let
     val ctxt0 = Toplevel.context_of st
     val probe =
@@ -348,15 +374,15 @@ fun open_goal_with_marks (statement as (kind, name, _, _, _) : statement,
       {probe = (probe, NONE), command = fn (written, _) => run statement written, needed = needed} st
     |> TAT_Framework.map_answer (fn (st', ({concept_rule, cong_rule, ...} : written, notice)) =>
         (st', (concept_rule, cong_rule, notice)))
-  end
+  end)
 
 (*`Theorem`'s `after_admission`: D9's hint on a lemma not marked `concept_rule`*)
-fun after_admission ((_, name, _, _, _) : statement, (_, concept_rule, _, _, _) : marks) st =
+fun after_admission ((_, name, _, _, _, _) : statement, (_, concept_rule, _, _, _) : marks, _) st =
   Accepted (st, if is_some concept_rule then NONE else hint name st)
 
 val _ = Theory.setup (TAT_Proof_Obligation.register
   {name = \<^unchecked_name>\<open>TAT.Theorem.evaluate\<close>,
-   message = unpackPair (unpack_statement, unpack_marks),
+   message = unpackTuple3 (unpack_statement, unpack_marks, unpackList (unpackPair (unpackString, unpackString))),
    open_goal = open_goal_with_marks,
    after_admission = after_admission,
    records =

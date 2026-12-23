@@ -200,7 +200,7 @@ def test_invalid_name():
           " letter and continues with letters, digits, underscores and"
           " interior hyphens, and does not end with a hyphen or an"
           " underscore.")
-    # The fact name's, the type name's, the constant name's and the concept name's grammars share one text.
+    # The fact name's, the type name's, the constant name's, the concept name's and the family name's grammars share one text.
     check(InvalidName("rev-length", "fact name"),
           "`rev-length` is not a valid fact name: a fact name starts with a letter and continues with"
           " letters, digits, underscores and primes ('), and does not end with an underscore.")
@@ -212,6 +212,9 @@ def test_invalid_name():
           " letters, digits, underscores and primes ('), and does not end with an underscore.")
     check(InvalidName("ordered-group", "concept name"),
           "`ordered-group` is not a valid concept name: a concept name starts with a letter and continues with"
+          " letters, digits, underscores and primes ('), and does not end with an underscore.")
+    check(InvalidName("int-ring", "family name"),
+          "`int-ring` is not a valid family name: a family name starts with a letter and continues with"
           " letters, digits, underscores and primes ('), and does not end with an underscore.")
 
 def test_duplicate_theory_short_name():

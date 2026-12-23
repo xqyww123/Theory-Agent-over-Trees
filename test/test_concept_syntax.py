@@ -41,10 +41,10 @@ def test_call_and_premise_schema():
     assert schema == syntax.SCHEMA
     validate_call_schema(syntax.SCHEMA, syntax.NAME)
     assert schema["required"] == ["show_short_names"]
-    premise = STATEMENT_DEFS["Statement"]["properties"]["premises"]["items"]["anyOf"][1]
+    premise = STATEMENT_DEFS["Premise"]["anyOf"][1]
     entry = schema["properties"]["additional_structures"]["items"]
-    assert entry["properties"] == {k: v for k, v in premise["properties"].items() if k != "name"}
-    assert entry["required"] == premise["required"] == ["structure", "concept"]
+    assert entry["properties"] == {k: v for k, v in premise["properties"].items() if k not in ("name", "use_syntax")}
+    assert entry["required"] == [k for k in premise["required"] if k != "use_syntax"] == ["structure", "concept"]
     with pytest.raises(MissingField):
         check_call(schema, syntax.NAME, {})
     with pytest.raises(UnexpectedField):
@@ -177,9 +177,9 @@ CASES = AFTER + r"""
           val ctxt = Config.put Concept_Notation.folding false context;
         in emit label [TAT_Theorem.term_text ctxt (Logic.unprotect (Thm.concl_of goal))] end);
   val _ = lemma "lemma" ("lemma", "map_mult", fixes,
-    [(SOME "group_G", g, true), (SOME "group_H", h, true)], "f (x * y) = f x * f y");
+    [(SOME "group_G", g, true), (SOME "group_H", h, true)], "f (x * y) = f x * f y", []);
   val _ = lemma "shared lemma" ("lemma", "shared_mult", [("F", NONE), ("G", NONE), ("x", SOME "nat")],
-    [(SOME "group_FG", fg, true), (SOME "group_G", gn, true)], "x * x = x");
+    [(SOME "group_FG", fg, true), (SOME "group_G", gn, true)], "x * x = x", []);
   val _ = writeln "CASES DONE";
 """
 

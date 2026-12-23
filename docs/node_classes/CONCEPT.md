@@ -54,7 +54,7 @@ One kind, `concept`, which heads the id component:
 | `type_parameters` | the shared `TypeParameter`s (COMMON.md §4), each a type variable and an optional sort; empty when there are none | authored |
 | `parent` | an `IsaTerm`, the concept this one extends, written as a type, `'a group`; none when left out | authored |
 | `defining_type` | `bool`, whether the concept has a type of its own (§2) | authored |
-| `components` | what the concept adds, in the order written, each a `Constant` (COMMON.md §4) or a `StructureSpec` (§2); empty when there are none | authored |
+| `components` | what the concept adds, in the order written, each a `Constant` (COMMON.md §4) or a structure of another concept (§2); empty when there are none | authored |
 | `assumes` | the axioms, each a name, a `Statement` and its marks, the `Attributes` a lemma carries (THEOREM.md §2), of which `simp` and `cong_rule` act on an axiom and `concept_rule` is ignored; empty when there are none | authored |
 | `parenthesised_conclusions` | one `bool` per axiom: whether the file writes the axiom's conclusion in parentheses (§5), which the evaluation finds (§6) | recorded |
 | `rule_attributes` | one entry per axiom: the attribute text the declaration added to an axiom marked `cong_rule`, `simplifier_relation "R"` or `cong "R"` with `rule_format` before it where ATTRIBUTE_PLAN.md D15 asks it, or none (§6) | recorded |
@@ -116,9 +116,11 @@ emission and evaluation all use the stored text.
 **The components.** The two arms of `components` are told apart by
 their fields (MODULE_STRUCTURE §4.4): `concept` is required in one and
 not declared in the other, `type` the other way round. A `Constant` is
-a constant over the structure, with a mixfix annotation in `syntax`; a
-`StructureSpec` is a structure of another concept, with `where`
-entries. A `where` entry's path starts at the root of the component's
+a constant over the structure, with a mixfix annotation in `syntax`; the
+other arm is a structure of another concept, with `where` entries, each
+a `ComponentSpec`. An entry's `transparent` is for an instance
+(CONCEPT_INSTANCE.md §2): a concept's header has no such option, and the
+field is dropped when the construct is read. A `where` entry's path starts at the root of the component's
 structure and does not carry the component's own name, `ord :: "'a
 order" where carrier = "carrier⇘𝒮⇙"`; a segment is a component's name, or the
 name of a concept on the structure's chain of parents, for that whole
@@ -142,8 +144,8 @@ axiom uses is a component, an inherited one included, or declared in its
 `for_any`; a `for_any` variable is never the name of a component in
 `components`, which the field check refuses (§4), and one named after an
 inherited component hides it in its axiom, as the command's `for` does. A premise of the second form,
-`{structure, concept}`, is written into the axiom's proposition with
-its mark, and governs that axiom alone; on `𝒮` it is dropped where the
+`{structure, concept, use_syntax}`, is written into the axiom's proposition, with
+its mark where `use_syntax` is true, and governs that axiom alone; on `𝒮` it is dropped where the
 concept is the one being declared, and an ordinary premise without the
 mark otherwise, `𝒮` being an implicit structure already. A premise's
 `name` is checked by the field check and stored; nothing else uses it.
@@ -156,9 +158,9 @@ mark otherwise, `𝒮` being an implicit structure already. A premise's
 through `CONSTANT_DEFS`, `Mixfix`, which `Constant` reaches, through
 `MIXFIX_DEFS`, `Statement` and `Variable` through `STATEMENT_DEFS`,
 `Attributes`, a lemma's marks, through `ATTRIBUTES_DEFS`, all the
-plugin's (COMMON.md §4); `StructureSpec` is the class's own,
-`STRUCTURE_SPEC_DEFS` of concept.py; an axiom is an inline object of
-this class.
+plugin's (COMMON.md §4); `ComponentSpec`, `COMPONENT_SPEC_DEFS` of
+concept.py, is shared with `ConceptInstance`; a component that is a
+structure and an axiom are inline objects of this class.
 
 The class's construct schema:
 
@@ -177,8 +179,17 @@ The class's construct schema:
     "defining_type":   { "type": "boolean",
                          "description": "whether to define a new type to represent the instances. Must be true if the concept introduces its own component" },
     "components":      { "type": "array",
-                         "items": { "anyOf": [ { "$ref": "#/$defs/Constant" }, { "$ref": "#/$defs/StructureSpec" } ] },
-                         "description": "the concept's components besides its parent. Each component is either a constant (e.g. the group multiplication operator and the carrier set) or an instance of another concept (e.g. the commutative group of a ring), given as a `StructureSpec`. For a `StructureSpec`, `where` defines all or some of its components and leaves the rest free.\nExample: `concept 'a ring = 'a monoid + add: 'a comm_group where carrier = carrier⇘\\<S>⇙` defines the carrier of the group `add` to be the carrier of the ring (inherited from the monoid). As usual, `⇘\\<S>⇙` can be left out here.\nAlways prefer `where` to an equivalent assumption such as `assumes add_carrier: \"carrier⇘add⇙ = carrier⇘\\<S>⇙\"`: TAT's automation works better with it." },
+                         "items": { "anyOf": [
+                           { "$ref": "#/$defs/Constant" },
+                           { "type": "object",
+                             "description": "an instance of another concept",
+                             "properties": {
+                               "name":    { "type": "string" },
+                               "concept": { "type": "string", "description": "with its type arguments, e.g. `'a comm_group`" },
+                               "where":   { "type": "array", "items": { "$ref": "#/$defs/ComponentSpec" },
+                                            "description": "defines all or some of its components and leaves the rest free. Example: `concept 'a ring = 'a monoid + add: 'a comm_group where carrier = carrier⇘\\<S>⇙` defines the carrier of the group `add` to be the carrier of the ring (inherited from the monoid). As usual, `⇘\\<S>⇙` can be left out here. Always prefer `where` to an equivalent assumption such as `assumes add_carrier: \"carrier⇘add⇙ = carrier⇘\\<S>⇙\"`: TAT's automation works better with it." } },
+                             "required": ["name", "concept"], "additionalProperties": false } ] },
+                         "description": "the concept's components besides its parent. Each component is either a constant (e.g. the group multiplication operator and the carrier set) or an instance of another concept (e.g. the commutative group of a ring)" },
     "assumes":         { "type": "array",
                          "items": { "type": "object",
                                     "properties": { "name": { "type": "string" },
@@ -191,29 +202,22 @@ The class's construct schema:
   },
   "required": ["kind", "english", "name", "defining_type"],
   "additionalProperties": false,
-  "$defs": { ...TYPE_PARAMETER_DEFS, ...CONSTANT_DEFS, ...STRUCTURE_SPEC_DEFS, ...STATEMENT_DEFS, ...ATTRIBUTES_DEFS, ...MIXFIX_DEFS }
+  "$defs": { ...TYPE_PARAMETER_DEFS, ...CONSTANT_DEFS, ...COMPONENT_SPEC_DEFS, ...STATEMENT_DEFS, ...ATTRIBUTES_DEFS, ...MIXFIX_DEFS }
 }
 ```
 
-`STRUCTURE_SPEC_DEFS`:
+`COMPONENT_SPEC_DEFS`:
 
 ```jsonc
 {
-  "StructureSpec": {
+  "ComponentSpec": {
     "type": "object",
-    "description": "specifies a structure of a concept (StructureSpec)",
     "properties": {
-      "name":    { "type": "string" },
-      "concept": { "type": "string", "description": "with its type arguments, e.g. `'a comm_group`" },
-      "where":   { "type": "array",
-                   "items": { "type": "object",
-                              "properties": {
-                                "component": { "type": "string", "description": "a path to the component specified, not a term: e.g. `carrier`; `add.mult` in `R: 'a ring where add.mult = ...`; or the name of a parent concept for that whole part, as `monoid` in `cm: 'a comm_monoid where monoid = group.monoid \\<S>`" },
-                                "term":      { "type": "string", "description": "the right-hand side: an Isabelle/HOL term with all literal numbers annotated with types. For a parent part, the whole structure may be given: `cm: 'a comm_monoid where monoid = \\<S>` takes the monoid part of `\\<S>`." } },
-                              "required": ["component", "term"], "additionalProperties": false },
-                   "description": "specifies components of the structure. Its use differs between a `concept` node and a `concept_instance` node; see each node's description." }
+      "component":   { "type": "string", "description": "a path to the component specified, not a term: e.g. `carrier`; `add.mult` in `R: 'a ring where add.mult = ...`; or the name of a parent concept for that whole part, as `monoid` in `cm: 'a comm_monoid where monoid = group.monoid \\<S>`" },
+      "term":        { "type": "string", "description": "the right-hand side: an Isabelle/HOL term with all literal numbers annotated with types. For a parent part, the whole structure may be given: `cm: 'a comm_monoid where monoid = \\<S>` takes the monoid part of `\\<S>`." },
+      "transparent": { "type": "boolean", "description": "false to keep the components abstract (opaque), hiding their concrete constructions" }
     },
-    "required": ["name", "concept"],
+    "required": ["component", "term"],
     "additionalProperties": false
   }
 }
@@ -221,10 +225,9 @@ The class's construct schema:
 
 `#/$defs/Construct` is the framework's (PLUGIN_SYSTEM §4). No
 description stands beside a `$ref`: on Codex it would be lost, the
-definition's own standing in its place; `StructureSpec`'s description
-ends with its name for the same reason. Every description is written in
-characters NFKC leaves alone. `kind`, an axiom's `name` and
-`StructureSpec`'s `name` carry none.
+definition's own standing in its place. Every description is written in
+characters NFKC leaves alone. `kind`, an axiom's `name` and the `name`
+of a component that is a structure carry none.
 
 What the class does not take: `implicit_structure` — the block's own
 structure is always one, and an assumption `C K` gives notation by
@@ -273,42 +276,46 @@ whether to define a new type to represent the instances. Must be true if the con
 the parent concept this one extends. The parent is also a component of the concept. Examples: 'a monoid in the group example, and the first item after = in the other examples; the type arguments are required
 ```
 
-`components`, which also says what `where` is for in a concept:
+`components`:
 
 ```
-the concept's components besides its parent. Each component is either a constant (e.g. the group multiplication operator and the carrier set) or an instance of another concept (e.g. the commutative group of a ring), given as a `StructureSpec`. For a `StructureSpec`, `where` defines all or some of its components and leaves the rest free.
-Example: `concept 'a ring = 'a monoid + add: 'a comm_group where carrier = carrier⇘\<S>⇙` defines the carrier of the group `add` to be the carrier of the ring (inherited from the monoid). As usual, `⇘\<S>⇙` can be left out here.
-Always prefer `where` to an equivalent assumption such as `assumes add_carrier: "carrier⇘add⇙ = carrier⇘\<S>⇙"`: TAT's automation works better with it.
+the concept's components besides its parent. Each component is either a constant (e.g. the group multiplication operator and the carrier set) or an instance of another concept (e.g. the commutative group of a ring)
 ```
 
-`StructureSpec`, the object that is the second arm of `components`:
+The second arm of `components`, a structure:
 
 ```
-specifies a structure of a concept (StructureSpec)
+an instance of another concept
 ```
 
-`StructureSpec`'s `concept`:
+its `concept`:
 
 ```
 with its type arguments, e.g. `'a comm_group`
 ```
 
-`where`:
+its `where`:
 
 ```
-specifies components of the structure. Its use differs between a `concept` node and a `concept_instance` node; see each node's description.
+defines all or some of its components and leaves the rest free. Example: `concept 'a ring = 'a monoid + add: 'a comm_group where carrier = carrier⇘\<S>⇙` defines the carrier of the group `add` to be the carrier of the ring (inherited from the monoid). As usual, `⇘\<S>⇙` can be left out here. Always prefer `where` to an equivalent assumption such as `assumes add_carrier: "carrier⇘add⇙ = carrier⇘\<S>⇙"`: TAT's automation works better with it.
 ```
 
-`where[].component`:
+`ComponentSpec`'s `component`:
 
 ```
 a path to the component specified, not a term: e.g. `carrier`; `add.mult` in `R: 'a ring where add.mult = ...`; or the name of a parent concept for that whole part, as `monoid` in `cm: 'a comm_monoid where monoid = group.monoid \<S>`
 ```
 
-`where[].term`:
+`ComponentSpec`'s `term`:
 
 ```
 the right-hand side: an Isabelle/HOL term with all literal numbers annotated with types. For a parent part, the whole structure may be given: `cm: 'a comm_monoid where monoid = \<S>` takes the monoid part of `\<S>`.
+```
+
+`ComponentSpec`'s `transparent`:
+
+```
+false to keep the components abstract (opaque), hiding their concrete constructions
 ```
 
 `assumes`:
@@ -338,7 +345,7 @@ the node's first own operation, in this order: the type parameters by
 the shared check, each used in `parent` or in a component's `type` or
 `concept` (COMMON.md §4); each component's `name` an Isabelle
 identifier not ending with an underscore, no two the same; a
-`Constant`'s `type` not blank; a `StructureSpec`'s `concept` not blank,
+`Constant`'s `type` not blank; a structure's `concept` not blank,
 each `where` path identifiers joined by dots (`check_dotted_name` under
 the noun `component`), no two the same in one component, each term not
 blank; each axiom's `name` an Isabelle identifier, no two the same, and
@@ -422,18 +429,21 @@ end
   —, a colon, its proposition, and its `for_any` variables as the
   clause's `for` — Isabelle's `Parse.for_fixes`, the variables in their
   order, a typed one `x :: "T"` with `and` on either side, `for x y z`,
-  `for x and y :: "'a" and z`. Under the line, indented six spaces, the
+  `for x and y :: "'a" and z` —, then its abbreviations as the clause's
+  `where`, written as THEOREM.md §5 writes `abbrevs`, `where ?Q =
+  "quotient 𝒮 N"`. Under the line, indented six spaces, the
   axiom's `english` as a formal comment, `―` before
   `english_cartouche`'s text (COMMON.md §2).
 - An axiom's proposition, the text inside the string token, is
   `proposition_text`'s: the premises, their names left out, inside `⟦`
   and `⟧` separated by `; ` and followed by ` ⟹ `, none when there is
-  none; a premise of the second form as `C (K :: T) ⟦structure⟧`, on
+  none; a premise of the second form as `C (K :: T)`, followed by
+  ` ⟦structure⟧` where it sets `use_syntax`, on
   `𝒮` as §2 says; then the conclusion, in parentheses where the recorded
   `parenthesised_conclusions` says so (§6). No `⋀` binds the `for_any`
   variables in it: the `for` carries them.
-- Every piece of Isabelle text but a `where` path and an axiom's
-  attributes, written as recorded, goes through the
+- Every piece of Isabelle text but a `where` path, an abbreviation's
+  name and an axiom's attributes, written as recorded, goes through the
   theory's `print_name` (SESSION_AND_THEORY §2), in the `unicode`
   spelling; the file takes the `\<name>` form from the compile's
   conversion (COMPILATION.md §2).
@@ -482,14 +492,19 @@ callback runs one operation:
    `Concept_Package.dest_written`, the command's own test: a
    `type_synonym` of a concept's type is an ordinary type to both. A
    `Constant` whose type is a concept's type, and a `concept` that is not
-   one, are refused, each with the other key named.
+   one, are refused, each with the other key named. Then the `concept` of
+   each axiom's premise of the second form is told so too
+   (`TAT_Theorem.concept_messages`, THEOREM.md §6), but one naming the
+   concept being declared, which does not exist yet: a premise on `𝒮` §5
+   drops, on another structure written as it is.
 2. The declaration, by the concept package's entry point for TAT,
    `Concept_Package.declare'`, on the package's `header`: the type
    parameters, the parent, the components with their annotations and
    `where` clauses, the axioms. A `where` path is read from the agent's
    text by the package's own parser, `TAT_Mixfix.read_text
    Concept_Package.path`. Each axiom is an `assumes` clause of its own:
-   its proposition, its `for_any` variables as the clause's `for`, the
+   its proposition, its `for_any` variables as the clause's `for`, its
+   abbreviations as the term bindings of the clause's `where`, the
    conclusion in parentheses, `simp` in its binding where it carries the
    mark.
 3. The block, in the same transition (`Toplevel.begin_main_target`): the
@@ -554,8 +569,9 @@ The evaluation's own sentences:
 
 ```
 The field `components[0].type` is a concept's type, `'a order`: give it as `concept` instead of `type`.
-The field `components[1].concept` must be a concept's type, such as `'a group`: `'a set` is not one.
+The field `components[1].concept` must be a concept with its type arguments, such as `'a group`: `'a set` is not one.
 The field `defining_type` must be true: `where` does not specify every component of `add`.
+The field `assumes[0].statement.premises[0].concept` must be a concept with its type arguments, such as `'a group`: `'a list` is not one.
 ```
 
 **The notice of a declaration.** When the beginning went through, its
@@ -720,7 +736,7 @@ A concept with a type of its own also has the projection to its parent, e.g. `gr
 
 #### Concept-parameterized syntax
 
-The operators and components of a concept take the structure they belong to as a subscript: in `x *⇘G⇙ y` and `carrier⇘G⇙`, the subscript `⇘G⇙` says that `*` and `carrier` are those of G.
+The operators and components of a concept, and constants defined in its context, take the structure they belong to as a subscript: in `x *⇘G⇙ y` and `carrier⇘G⇙`, the subscript `⇘G⇙` says that `*` and `carrier` are those of G.
 The subscript can be a compound term, like `x *⇘ring.add R⇙ y`, the operation of the additive group of the ring R.
 
 You can leave the subscript out by declaring *implicit structures*. Example: `lemma "x * y = y * x" if "comm_group G" (structure) and ...`
@@ -735,11 +751,17 @@ In the block of a `concept` node, a special variable `𝒮` is fixed (also writt
 
 Isabelle can reason incompletely about whether a given structure belongs to a given concept. Mark rules with attribute `concept_rule` to strengthen this automation, e.g. `group G ⟹ comm_group (center G)` or `subgroup H G ⟹ group H`.
 
+#### Instances and Families
+
+You can only define an instance of a concept by `concept_instance`.
+
+Instances can form a family along the lattice of concepts, defined from general to specific. Example: `int.semigroup`, `int.monoid`, `int.group`. Name convention: `{family name}.{concept name}`.
+
 ### Simplify by relations
 
 Isabelle's simplifier is extended to support an arbitrary equivalence relation `R` other than HOL.eq, if you first prove `equivp R` and then provide congruence rules `R' x x' ⟹ R'' y y' ⟹ R (f x y) (f x' y')`, to simplify the arguments of `f` by potentially different relations `R'`, `R''`. To provide the rules, mark `equivp R` and each congruence rule with attribute `cong_rule`.
 ```
 
-The last two sections are ATTRIBUTE_PLAN.md's (its D13): `#### Inference`
-on the mark `concept_rule`, and `### Simplify by relations`, which stands
-after the whole of `### Concept`, being about any relation.
+`#### Inference`, on the mark `concept_rule`, and `### Simplify by
+relations`, which stands after the whole of `### Concept`, being about
+any relation, are ATTRIBUTE_PLAN.md's (its D13).

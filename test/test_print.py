@@ -1143,6 +1143,88 @@ def test_a_status_s_messages_stand_under_one_header():
                                           "  declarations:", empty("theory_X", 2)]
 
 
+def t(text: str) -> IsaTerm:
+    return IsaTerm.from_agent(text)
+
+
+def test_messages_are_gathered_by_header_and_those_without_one_stand_at_the_fields_indent():
+    """PRINT.md §3: a `Status_Message` under a header of its own or none,
+    the node's messages gathered by header across its operations in the
+    order each header is first written — a custom `Notice:` beside the bare
+    ones —, those without a header at the fields' indent, one empty line
+    between two, their own indentation kept."""
+    f = new_forest()
+    a = session(f, "A")
+    x = theory(a, "X", beginning=M.Ready((M.Status_Message(t("hint one"), "Hint:"),
+                                          M.Status_Message(t("plain one\n  inner"), None), t("bare"),
+                                          M.Status_Message(t("plain two"), None),
+                                          M.Status_Message(t("custom"), "Notice:"))),
+               ending=M.Ready((t("from the ending"), M.Status_Message(t("hint two"), "Hint:"))))
+    assert render(f, x, RECALL) == [
+        "- theory_X (complete)", "  imports: Main", "  Hint:", "    hint one", "    hint two",
+        "  plain one", "    inner", "", "  plain two", "  Notice:", "    bare", "    custom", "    from the ending",
+        "  declarations:", empty("theory_X", 2)]
+
+
+def test_a_keyed_message_is_shown_once_across_nodes_and_whole_under_recall():
+    """PRINT.md §4: a keyed message while its key is unseen, at another
+    node too, the unkeyed ones beside it shown at each; `recall` where
+    detailed writes it whatever the set holds; an operation whose messages
+    are all seen writes nothing and records its key."""
+    f = new_forest()
+    a = session(f, "A")
+    shared = f.item_key("Probe", "shared")
+    def ready(*own: str):
+        return M.Ready((M.Status_Message(t("shared"), None, shared), *(M.Status_Message(t(o), None) for o in own)))
+    x = theory(a, "X", beginning=ready("own x"), ending=READY)
+    y = theory(a, "Y", beginning=ready("own y"), ending=READY)
+    z = theory(a, "Z", beginning=ready(), ending=READY)
+    holding(agent(f), x, y, z)
+    assert render(f, x, focus(x))[1:4] == ["  shared", "", "  own x"]
+    assert shared in agent(f).seen
+    assert render(f, y, focus(y))[1:] == ["  own y", "  declarations:", empty("theory_Y", 2)]
+    assert render(f, z, focus(z))[1:] == [empty("theory_Z")]
+    assert (z.identity, "beginning") in agent(f).seen
+    assert render(f, y, RECALL)[2:5] == ["  shared", "", "  own y"]
+
+
+def test_a_rerun_shows_a_keyed_message_only_while_its_key_is_unseen():
+    """PRINT.md §4: the setter never discards a message's own key — an
+    equal rerun shows nothing again, a rerun with another text shows that
+    text and not the keyed one, and a `CannotEvaluate` shows its `Error:`
+    again after every run but not its keyed message."""
+    f = new_forest()
+    a = session(f, "A")
+    x = theory(a, "X", beginning=READY, ending=READY)
+    holding(agent(f), x)
+    keyed = M.Status_Message(t("shared"), None, f.item_key("Probe", "shared"))
+    def runs(status):
+        async def hook():
+            return status
+        x._eval_beginning_opr = hook
+        rerun(x, "beginning")
+        return render(f, x, focus(x))[1:]
+    tail = ["  declarations:", empty("theory_X", 2)]
+    assert runs(M.Ready((keyed, M.Status_Message(t("own"), None)))) == ["  shared", "", "  own", *tail]
+    assert runs(M.Ready((keyed, M.Status_Message(t("own"), None)))) == [empty("theory_X")]
+    assert runs(M.Ready((keyed, M.Status_Message(t("own anew"), None)))) == ["  own anew", *tail]
+    broke = M.CannotEvaluate((keyed, t("broke")))
+    assert runs(broke) == ["  Error:", "    broke", *tail]
+    assert runs(broke) == ["  Error:", "    broke", *tail]
+
+
+def test_a_status_message_round_trips_through_the_store():
+    """COMPILATION.md §4: a bare message stored as its `unicode` string, a
+    `Status_Message` as a map; anything else no status writes."""
+    for status in (M.Ready((t("bare"),)), M.Ready((M.Status_Message(t("plain"), None),)),
+                   M.CannotEvaluate((M.Status_Message(t("why"), "Hint:", (0, "Probe: why")), t("bare")))):
+        assert M._status_from_store(M._status_to_store(status)) == status
+    assert M._status_to_store(M.Ready((t("bare"),))) == ["ready", ["bare"]]
+    for bad in ({"text": "x"}, {"text": "x", "header": 1}, {"text": "x", "header": None, "key": [0]},
+                {"text": "x", "header": None, "extra": 1}):
+        assert M._status_from_store(["ready", [bad]]) is None
+
+
 class Keyed_Lemma(Lemma):
     """A leaf writing a keyed field under `Recall` and answering a phrase:
     the framework asks a leaf for no header."""

@@ -57,7 +57,7 @@ language. A concept that needs a name gets one here first.
 | **owner** | the agent a construction job's current run belongs to: the one whose `construct` started it, or, for a run started automatically, the one whose call ran the evaluation that started it |
 | **starter** | the agent whose call ran the evaluation that started an evaluation job |
 | **title** | a job class's words for its work, singular and plural: `proof construction`, `proof check` |
-| **message** | text addressed to one agent: a notification, told once, or a question, which waits for an answer (CONSTRUCT_INTERACTION §3.4); also, the messages of a status value: Isabelle's output of a run, or a class's notice about it, as `IsaTerm`s, shown under `Error:` or `Notice:` (§3.2, PRINT.md §3) |
+| **message** | text addressed to one agent: a notification, told once, or a question, which waits for an answer (CONSTRUCT_INTERACTION §3.4); also, the messages of a status value: Isabelle's output of a run, or a class's notice about it, as `IsaTerm`s, shown under `Error:` or `Notice:`, or as `Status_Message`s, under a header of the class's own or none (§3.2, PRINT.md §3) |
 | **mailbox** | an agent's undelivered messages, delivered on its next tool result |
 | **compulsory** | a construction job the forest is not complete without (§3.2) |
 
@@ -249,13 +249,14 @@ order its base class fixes — one for a leaf, two for a nesting node, none
 for a container whose children are not chained — and no class adds
 operations of its own. The values have one form each: `NOT_EVALUATED`,
 `Ready(messages)` and `CannotEvaluate(messages)`, where `messages` are
-what the class's callback reported, as `IsaTerm`s — a
+what the class's callback reported, as `IsaTerm`s or `Status_Message`s — a
 `CannotEvaluate`'s the reason it failed, a `Ready`'s what the class
 chose to report: a failure it carried on past, a notice of its own —
 `Ready()` a clean run; what Isabelle prints on its warning channel is
 no part of it (MODULE_STRUCTURE §2.4); the evaluation
 hook returns the status (§6.2), and the framework prints the messages
-under `Error:` or `Notice:` (PRINT.md §3). Which field a reader reads:
+under `Error:` or `Notice:`, or the header a `Status_Message` gives
+(PRINT.md §3). Which field a reader reads:
 everything about slots and running — the walk's rerun tests, the
 releases, `finished` and the mark — reads `evaluation_status`; every
 decision to invalidate or keep a stored status (§3.4), `can_emit`
@@ -648,7 +649,9 @@ row `["PASSED"]` or `["FAILED", message, kind]`, `RUNNING` as none — kept on t
 the stored check, cleared when the stored status of an operation the
 node's jobs depend on (CONSTRUCT_INTERACTION §3.1) leaves
 `Ready`, when a construction job starts on it or another evaluation job
-takes its place, and by nothing else; each synchronous step of a job
+takes its place, when its class clears it in its evaluation hook, the
+hook having recorded other obligations (node_classes/COMMON.md §3), and
+by nothing else; each synchronous step of a job
 that changes the job or the check on its node — a construction's start,
 a run's settlement, an evaluation job's report, an attach, a tool
 writing the automatic-construction setting — stores the

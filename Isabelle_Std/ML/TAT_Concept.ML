@@ -21,11 +21,15 @@ local open MessagePackBinIO.Pack MessagePackBinIO.Unpack in
   whether it is a structure, its type or concept, a constant's annotation text or
   none and its `where` entries, each the path and the term; the axioms, each its
   name, the proposition as the file writes it, its `for_any` variables with their
-  types or none, the proposition with the conclusion bare, and its marks, whether
-  `simp` and `cong_rule`'s relation or none; whether `defining_type` is false --
+  types or none, the proposition with the conclusion bare, its marks, whether
+  `simp` and `cong_rule`'s relation or none, its abbreviations, each the
+  schematic variable and the term, and its premises' `concept` fields, each its
+  path and text; whether `defining_type` is false --
   every text in its ascii*)
 type component = string * bool * string * string option * (string * string) list
-type axiom = string * string * (string * string option) list * string * (bool * string option)
+type axiom =
+  string * string * (string * string option) list * string * (bool * string option) * (string * string) list
+    * (string * string) list
 type declaration =
   bool * (string * string option) list * string * string option * component list * axiom list * bool
 
@@ -34,9 +38,10 @@ val unpack_declaration =
     unpackOption unpackString,
     unpackList (unpackTuple5 (unpackString, unpackBool, unpackString, unpackOption unpackString,
       unpackList (unpackPair (unpackString, unpackString)))),
-    unpackList (unpackTuple5 (unpackString, unpackString,
+    unpackList (unpackTuple7 (unpackString, unpackString,
       unpackList (unpackPair (unpackString, unpackOption unpackString)), unpackString,
-      unpackPair (unpackBool, unpackOption unpackString))),
+      unpackPair (unpackBool, unpackOption unpackString), unpackList (unpackPair (unpackString, unpackString)),
+      unpackList (unpackPair (unpackString, unpackString)))),
     unpackBool)
 
 (*the answer (§6): the messages; with none, the records -- whether each axiom's
@@ -80,7 +85,7 @@ fun component_messages ctxt0 ((_, args, _, parent, components, _, _) : declarati
         (false, SOME _) =>
           SOME (field i ("type` is a concept's type, " ^ quoted text ^ ": give it as `concept` instead of `type`."))
       | (true, NONE) =>
-          SOME (field i ("concept` must be a concept's type, such as `'a group`: " ^ quoted text ^ " is not one."))
+          SOME (TAT_Theorem.not_a_concept ("components[" ^ string_of_int i ^ "].concept") text)
       | _ => NONE)
   in map_filter message (map_index I (components ~~ Ts)) end
 
@@ -89,7 +94,8 @@ fun component_messages ctxt0 ((_, args, _, parent, components, _, _) : declarati
 
 (*the package's header: a `where` path read by the package's own parser, each
   axiom an `assumes` clause of its own, `simp` in its binding where it carries the
-  mark, its `for_any` variables the clause's `for`, no term bindings*)
+  mark, its `for_any` variables the clause's `for`, its abbreviations the term
+  bindings of the clause's `where`*)
 fun header ctxt ((no_type_reuse, args, name, parent, components, axioms, _) : declaration)
     : Concept_Package.header =
   let
@@ -99,9 +105,9 @@ fun header ctxt ((no_type_reuse, args, name, parent, components, axioms, _) : de
             map (fn (path, t) => (TAT_Mixfix.read_text Concept_Package.path "where path" ctxt path, t)) entries)
     fun item (x, _, typ, mixfix, entries) =
       {name = Binding.name x, typ = typ, mixfix = TAT_Mixfix.read ctxt mixfix, where_ = where_entries entries}
-    fun clause (a, declared, for_any, _, (simp, _)) =
+    fun clause (a, declared, for_any, _, (simp, _), abbrevs, _) =
       ([((Binding.name a, if simp then TAT_Mixfix.read_attribs ctxt "[simp]" else []), [(declared, [])])],
-        TAT_Theorem.fixes_of for_any, [])
+        TAT_Theorem.fixes_of for_any, TAT_Theorem.abbrevs_of abbrevs)
   in
     {no_type_reuse = no_type_reuse, args = args, name = Binding.name name, major = parent,
      items = map item components, elements = map (Concept_Package.Assumes o clause) axioms}
@@ -111,7 +117,7 @@ fun header ctxt ((no_type_reuse, args, name, parent, components, axioms, _) : de
   `TAT_Theorem.cong_rule_text` on its proposition, kept in `added` by the axiom's
   name; none for any other*)
 fun ask (axioms : axiom list) added ctxt b props =
-  (case (AList.lookup (op =) (map (fn (a, _, _, _, (_, cong)) => (a, cong)) axioms) (Binding.name_of b), props) of
+  (case (AList.lookup (op =) (map (fn (a, _, _, _, (_, cong), _, _) => (a, cong)) axioms) (Binding.name_of b), props) of
     (SOME (SOME R), [prop]) =>
       let val text = TAT_Theorem.cong_rule_text ctxt prop R in
         added := AList.update (op =) (Binding.name_of b, text) (! added);
@@ -139,7 +145,7 @@ fun variable_messages (axioms : axiom list) (read : Concept_Package.read_assumpt
   let
     val per_axiom = map (fn {undeclared, ...} => distinct (op =) (flat undeclared)) read
     val names = sort_strings (distinct (op =) (flat per_axiom))
-    val occurring = map_filter (fn ((a, _, _, _, _), xs) => if null xs then NONE else SOME a) (axioms ~~ per_axiom)
+    val occurring = map_filter (fn ((a, _, _, _, _, _, _), xs) => if null xs then NONE else SOME a) (axioms ~~ per_axiom)
     val undeclared_message =
       if null names then []
       else
@@ -167,14 +173,16 @@ fun type_messages not_defining thy name =
   else []
 
 (*step 6: whether an axiom's conclusion keeps its parentheses: in the block, its
-  `for_any` variables fixed, unless its bare form reads to the term its declared
-  form reads to; a form that does not read there keeps them*)
-fun parenthesised lthy ((_, declared, for_any, bare, _) : axiom) =
+  `for_any` variables fixed and its abbreviations bound as the clause's `where`,
+  unless its bare form reads to the term its declared form reads to; a form that
+  does not read there keeps them*)
+fun parenthesised lthy ((_, declared, for_any, bare, _, abbrevs, _) : axiom) =
   let
     val ctxt =
       #2 (lthy |> fold_map Proof_Context.read_var (TAT_Theorem.fixes_of for_any)
         |-> Proof_Context.add_fixes)
-    val read = try (Syntax.read_prop ctxt)
+    val read =
+      try (fn s => Syntax.check_prop ctxt (Specification.parse_prop_abbrevs ctxt (TAT_Theorem.abbrevs_of abbrevs) s))
   in (case (read declared, read bare) of (SOME t, SOME u) => not (t aconv u) | _ => true) end
 
 (*the notice (§6), on the theory the declaration leaves: the head's types; the
@@ -188,7 +196,6 @@ fun notice thy name (components : component list) : notice =
     val {owner, scheme, args, ...} = Concept_Type.the_info thy name
     val owns = owner = name
     val typ = TAT_Theorem.typ_text ctxt
-    fun type_of c = Logic.unvarifyT_global (Consts.type_scheme (Sign.consts_of thy) c)
     val {components = printed, ...} = Concept_Print.print_of thy name
     val (s, _) = dest_Free (Concept_Notation.structure_of thy name)
     fun short x c =
@@ -200,8 +207,10 @@ fun notice thy name (components : component list) : notice =
       map (fn (x, _, _, _, _) => (Long_Name.append name x, SOME x)) components
   in
     (owns, typ (if owns then scheme else Type (name, map TFree args)), if owns then NONE else SOME (typ scheme),
-     (Proof_Context.extern_const ctxt name, typ (type_of name)),
-     map (fn (c, x) => (Proof_Context.extern_const ctxt c, typ (type_of c), Option.map (fn x => short x c) x))
+     TAT_Theorem.constant_texts thy name,
+     map (fn (c, x) =>
+         let val (shown, T) = TAT_Theorem.constant_texts thy c
+         in (shown, T, Option.map (fn x => short x c) x) end)
        constants)
   end
 
@@ -211,17 +220,19 @@ fun opened ((_, _, _, _, components, axioms, not_defining) : declaration) (name,
   let
     val lthy = Toplevel.context_of st
     val thy = Proof_Context.theory_of lthy
-    val rule_attributes = map (fn (a, _, _, _, _) => AList.lookup (op =) added a) axioms
+    val rule_attributes = map (fn (a, _, _, _, _, _, _) => AList.lookup (op =) added a) axioms
   in
     (case variable_messages axioms read @ type_messages not_defining thy name of
       [] => Accepted (st, ((map (parenthesised lthy) axioms, rule_attributes), notice thy name components))
     | messages => Refused messages)
   end
 
-(*the beginning: step 1, then the transition, then the steps after it*)
+(*the beginning: step 1 -- the components' types, then the axioms' premises'
+  `concept` fields (TAT_Theorem.concept_messages) --, then the transition, then the
+  steps after it*)
 fun open_block (declaration as (_, _, _, _, _, axioms, _) : declaration) st =
   let val ctxt = Proof_Context.init_global (Toplevel.theory_of st) in
-    (case component_messages ctxt declaration of
+    (case component_messages ctxt declaration @ TAT_Theorem.concept_messages ctxt (maps #7 axioms) of
       [] =>
         let
           val told = Unsynchronized.ref NONE

@@ -74,7 +74,8 @@ and every class deriving from it:
 | `LiftDefinition`, `LiftingContext` | `Section`, `Typedef`, `QuotientType`, `LiftingContext` |
 | `Datatype`, `Record` | `Section`, `Concept_Block` |
 | `Typedef`, `QuotientType` | `Section` |
-| `Concept`, `ConceptContext` | `Section` |
+| `Concept`, `ConceptContext`, `ConceptFamily` | `Section` |
+| `ConceptInstance` | `Section`, `Typedef`, `QuotientType`, `Concept_Block` |
 | `Section`, `Text` | `StdBlock` |
 
 `Concept_Block` is the base of `Concept` and `ConceptContext`, the
@@ -96,7 +97,10 @@ home:
   refuses every descendant with §6's sentence while its
   `refuses_children()` is true.
 - `Concept_Block`'s `cannot_stand_under` (CONCEPT.md §6) refuses every
-  ancestor but the theory and a `Section` with `Move it out.`.
+  ancestor but the theory and a `Section` with `Move it out.`;
+  `ConceptFamily`'s answers the same (CONCEPT_INSTANCE.md §9).
+- `ConceptInstance`'s `cannot_stand_under` (CONCEPT_INSTANCE.md §6)
+  refuses a `LiftingContext` at any depth with `Move it out.`.
 - `Concept_Block`'s `cannot_hold` (CONCEPT.md §6) refuses a `Typedef`, a
   `QuotientType`, a `LiftingContext` and a `LiftDefinition` at any depth
   with `Move it out.`.
@@ -179,8 +183,9 @@ by default, `Define`'s whether an obligation is open, `Inductive`'s
 whether its `monos` records a lemma — and `_unfinished`, the
 framework's (CONSTRUCT_INTERACTION §3.1) when the node owes a proof and
 `None` otherwise; it derives from `Node`, so that its abstract methods,
-`goal_structure()` and `message()`, are enforced. `Theorem` and `LiftDefinition` derive from
-`Proof_Obligation` (THEOREM.md, LIFT_DEFINITION.md), `Typedef` and
+`goal_structure()` and `message()`, are enforced. `Theorem`,
+`LiftDefinition` and `ConceptInstance` derive from `Proof_Obligation`
+(THEOREM.md, LIFT_DEFINITION.md, CONCEPT_INSTANCE.md), `Typedef` and
 `QuotientType` from `Beginning_Proof_Obligation` (TYPEDEF.md,
 QUOTIENT_TYPE.md); `Instantiation`, whose goal
 opens on a `StdBlock`'s ending, decides in its own document how it
@@ -224,9 +229,15 @@ check derives its limits from; it is stored. The proof check's outcome
 `check_outcome()`: `RUNNING` while a running proof check is on the
 node, the stored check otherwise, which is cleared when the stored
 status of an operation the node's jobs depend on leaves `ready`, when a
-proof construction starts, or when another check takes its place, and
-by nothing else
-(CONSTRUCT_INTERACTION §3.3, ARCHITECTURE §4.1). The mark, `_check()`,
+proof construction starts, when another check takes its place, or when
+the class's evaluation records obligations other than the stored ones,
+and by nothing else (CONSTRUCT_INTERACTION §3.3, ARCHITECTURE §4.1). The
+last applies to `Define` and `Inductive`, which record their
+obligations (DEFINE.md §6, INDUCTIVE.md §6): a check made for other
+obligations answers for none of them. Within one conversation the first
+cause has already cleared the check before an evaluation runs, so it
+acts only on a loaded node's first evaluation, after a change outside
+the forest. The mark, `_check()`,
 `proof_text()` and the failure block read it there.
 
 **The slot.** `goal_state`, a state slot beside the node's own
@@ -421,11 +432,15 @@ sentences in their first form. The refutation sentence is the hook
 failure's kind is `refute` —, `None` by default, which leaves a
 refutation's sentences those of any failure. `Theorem` names no
 assertion, and its refutation sentence is `` `theory_X.lemma_P` may
-not hold `` (THEOREM.md §7); the classes that define name both: `Define`
+not hold `` (THEOREM.md §7); the classes that define name both, but for
+`ConceptInstance`: `Define`
 for the failed obligation (DEFINE.md §7), `Inductive` for the failed
 lemma's monotonicity (INDUCTIVE.md §7), `Typedef` for its set
 (TYPEDEF.md §7), `QuotientType` for its relation (QUOTIENT_TYPE.md §7),
 `LiftDefinition` for its term (LIFT_DEFINITION.md §7).
+`ConceptInstance` names no assertion, has a refutation sentence, and
+writes a `failure_header` of its own, with the instance's name in place
+of the node's (CONCEPT_INSTANCE.md §7).
 
 `Proof_Check`: `title()` is `proof check`, `title(plural=True)` `proof
 checks`. `make` is the default; `_start` calls
@@ -513,20 +528,21 @@ own document why its goal is not decided by those fields alone. No
 class's `gen` reads the replaced node for it; `Define`'s reads it for
 `failed_obligation`, which goes with the outcome, under the same
 question (DEFINE.md §7), `Inductive`'s for `failed_obligation` and
-`monos` (INDUCTIVE.md §4). `Theorem`'s is its
+`monos` (INDUCTIVE.md §4), `ConceptInstance`'s for `full_name`
+(CONCEPT_INSTANCE.md §4). `Theorem`'s is its
 statement, names included (THEOREM.md §4); `Typedef`'s is
 `type_parameters` and `set` (TYPEDEF.md §4); `LiftDefinition`'s is
 `type` and `is` (LIFT_DEFINITION.md §4).
 
 **The mark.** `With_Proof_Obligations` overrides `mark` with two slots,
-`(<status>, <proof>)`; the framework's `complete` never appears on the line. The
-first slot is the class's word for `job_operation_status()`
-(CONSTRUCT_INTERACTION §3.1), its
-class attributes `valid_word` and `invalid_word` — `valid statement`
-and `invalid statement` for `Theorem`, `valid definition` and `invalid
-definition` for a class that defines (below) — and
-`not evaluated`. The second, from `proof` and the proof
-check:
+`(<status>, <proof>)`; the framework's `complete` never appears on the
+line. The first slot is the class's word for `job_operation_status()`
+(CONSTRUCT_INTERACTION §3.1), its class attributes `valid_word` and
+`invalid_word` — `valid statement` and `invalid statement` for
+`Theorem`, `valid definition` and `invalid definition` for a class that
+defines (below), `valid instance` and `invalid instance` for
+`ConceptInstance` — and `not evaluated`. The second, from `proof` and
+the proof check:
 
 | `proof` | proof check | word |
 | --- | --- | --- |
@@ -547,22 +563,22 @@ one of eleven ways, plus the tags of CONSTRUCT_INTERACTION §6
 (THEOREM.md §7).
 
 A class that defines — `Typedef`, `LiftDefinition`, `QuotientType`,
-`Define`, `Inductive` — sets a third word, `unverified_word`, `unverified
-definition`: its definition is valid only once its obligation is
-discharged, so under `ready` the first slot is `valid_word` alone, the
-proof slot left out, when the node owes no proof — its `owes_proof()`
-false, `Define`'s with no open obligation (DEFINE.md §7), `Inductive`'s
-with no lemma in its `monos` (INDUCTIVE.md §7), or `proof`
-`SUCCEEDED` and the proof check `PASSED` — and `unverified_word` with
-the proof slot's word while it does; `proven` never stands on such a
-line, `valid definition` saying it. Such a line reads one of eleven
-ways too, listed in the class's document. While it reads
-`unverified_word`, the class's `owing_line()` — the framework's hook,
-`None` on `Node` and so on `Theorem`; printed under the line after the
-fields and the messages, before the jobs' blocks, wherever the node is
-detailed (PRINT.md §2) — names what the node owes, in the sentence the
-class's document gives: `Define`'s `The definition is unverified until
-termination is proven.` (DEFINE.md §7).
+`Define`, `Inductive`, `ConceptInstance` — sets a third word,
+`unverified_word`, `unverified definition`, or `unverified instance`:
+its definition is valid only once its obligation is discharged, so under
+`ready` the first slot is `valid_word` alone, the proof slot left out,
+when the node owes no proof — its `owes_proof()` false, `Define`'s with
+no open obligation (DEFINE.md §7), `Inductive`'s with no lemma in its
+`monos` (INDUCTIVE.md §7), or `proof` `SUCCEEDED` and the proof check
+`PASSED` — and `unverified_word` with the proof slot's word while it
+does; `proven` never stands on such a line, `valid definition` saying
+it. Such a line reads one of eleven ways too, listed in the class's
+document. While it reads `unverified_word`, the class's `owing_line()` —
+the framework's hook, `None` on `Node` and so on `Theorem`; printed
+under the line after the fields and the messages, before the jobs'
+blocks, wherever the node is detailed (PRINT.md §2) — names what the
+node owes, in the sentence the class's document gives: `Define`'s `The
+definition is unverified until termination is proven.` (DEFINE.md §7).
 
 **The emission.** `proof_text()` is the terminal proof the class writes
 after its command: `by aoa` when `proof` is `SUCCEEDED` and the proof
@@ -600,7 +616,7 @@ stores no row of its own: `proof` and the check are the framework's
 ## 4. Shared `$defs`
 
 A structure several classes use is defined once and merged by name
-(PLUGIN_SYSTEM §4–§5): `VARIABLE_DEFS` and `STATEMENT_DEFS` in
+(PLUGIN_SYSTEM §4–§5): `VARIABLE_DEFS`, `PREMISE_DEFS` and `STATEMENT_DEFS` in
 `std/statement.py`, which also holds `Statement`, what a node keeps of a
 statement, shared by `Theorem`, `Concept` and `Inductive`: its reader
 `Statement.of_image`, of the construct and the stored image alike, which
@@ -613,20 +629,23 @@ Beside it, `variables_of(raw)` reads a `for_any` list into `Variable`s,
 each name and type normalised, and judges nothing, and
 `check_variables(variables, path)` judges the `Variable`s — each name by
 `check_identifier` with `in_term` true, a repeat included — with
-THEOREM.md §4's sentences under `path.for_any[j].name`. `Statement`'s
+THEOREM.md §4's sentences under `<path>[j].name`, `path` the
+list's, `statement.for_any` or `parameters`. `Statement`'s
 reader uses the one and its check the other; the other four here, in
 `common.py`. A class's `$defs`
 spreads only the definitions its schema reaches (PLUGIN_SYSTEM §5).
 
 | definition | holds | used by |
 | --- | --- | --- |
-| `VARIABLE_DEFS` | `Variable` (THEOREM.md §2) | `STATEMENT_DEFS`; `Define` for its equations |
-| `STATEMENT_DEFS` | `VARIABLE_DEFS`'s `Variable`, `Statement` (THEOREM.md §2) | `Theorem`; `Concept` for its axioms; `Inductive` for its rules |
+| `VARIABLE_DEFS` | `Variable` (THEOREM.md §2) | `STATEMENT_DEFS`; `Define` for its equations; `ConceptInstance` for its parameters |
+| `PREMISE_DEFS` | `Premise` (THEOREM.md §2) | `STATEMENT_DEFS`; `ConceptInstance` for its conditions |
+| `STATEMENT_DEFS` | `VARIABLE_DEFS`'s `Variable`, `PREMISE_DEFS`'s `Premise`, `Statement` (THEOREM.md §2) | `Theorem`; `Concept` for its axioms; `Inductive` for its rules |
 | `ATTRIBUTES_DEFS` | `Attributes`, the marks on a fact (THEOREM.md §2); `std/statement.py` holds it, with `Attributes`, what a node keeps of the marks | `Theorem`, `Concept` for its axioms |
 | `TYPE_PARAMETER_DEFS` | `TypeParameter` | `Datatype`, `Record`, `Typedef`, `Concept` |
 | `TYPE_MIXFIX_DEFS` | `TypeMixfix` | `Typedef`, `QuotientType`, and `Datatype` for a type's syntax |
 | `MIXFIX_DEFS` | `Mixfix` | `Datatype` for a constructor's syntax, `Define`, `Inductive`, `LiftDefinition`, `Concept` and `Notation` for a constant's |
 | `CONSTANT_DEFS` | `Constant` | `Define`, `Inductive`, `Concept` |
+| `COMPONENT_SPEC_DEFS` | `ComponentSpec`, an entry of `where` (CONCEPT.md §2); `std/concept.py` holds it, with `Component_Spec`, what a node keeps of one | `Concept` for a component that is a structure, `ConceptInstance` |
 
 `QuotientType`'s parameters take no sort (`Parse.type_args`): type
 variables written bare, read by `type_variables_of`, judged by the
@@ -791,7 +810,7 @@ holds that is an Isabelle identifier or identifiers joined by dots —
 each part on its `ascii` an identifier (§5) not ending with an
 underscore —, not among the `earlier` ones; the
 noun is what the name names, `type` for a `LiftingContext`'s `types` entry
-(LIFTING_CONTEXT.md §4), `component` for the path of a concept's `where`
+(LIFTING_CONTEXT.md §4), `component` for the `component` of a `where`
 entry (CONCEPT.md §4, where its sentence is pinned); its one
 `InvalidField` sentence, pinned here under the noun `type`:
 
@@ -846,14 +865,19 @@ The unused-variable check, its term-variable twin: a variable a
 `Theorem`'s `statement.for_any` in the statement, a concept's axiom's
 `assumes[i].statement.for_any` in that axiom, an `Inductive` rule's
 `inductive_rules[i].statement.for_any` in that rule, a `Define`'s
-`equations[i].for_any` in that equation or its conditions —, in a premise or the
-conclusion; an occurrence only under the agent's own `⋀x.` or `λx.`
-binds another variable and does not count. Isabelle reads such a
-variable and drops it silently. The check needs Isabelle's parse of the
-proposition, so it runs at evaluation, in each class's ML (THEOREM.md §6, CONCEPT.md §6,
-INDUCTIVE.md §6, DEFINE.md §6), and refuses the run: one message for the node, written
-by `unused_sentence` of TAT_Theorem.ML — one group per list holding an
-unused variable, in field order, each "the field `<path>.for_any`
+`equations[i].for_any` in that equation or its conditions —, in a
+premise or the conclusion; an occurrence only under the agent's own
+`⋀x.` or `λx.` binds another variable and does not count. Isabelle reads
+such a variable and drops it silently. A `ConceptInstance`'s
+`parameters` are checked alike, in its conditions and the terms of its
+`where`; an unused one Isabelle does not drop but makes an argument of
+the constant. A member of a family is not checked (CONCEPT_INSTANCE.md
+§6). The check needs Isabelle's parse of the
+proposition, so it runs at evaluation, in each class's ML (THEOREM.md §6,
+CONCEPT.md §6, INDUCTIVE.md §6, DEFINE.md §6, CONCEPT_INSTANCE.md §6),
+and refuses the run: one message for the node, written by
+`unused_sentence` of TAT_Theorem.ML — one group per list holding an
+unused variable, in field order, each "the field `<path>`
 declares" and the list's unused names in its order, separated by
 spaces; the groups separated by `, `, with `, and` before the last; the
 ending `it is` for one variable in all, `they are` for more. Where the
@@ -1019,11 +1043,13 @@ it.
   `ConceptContext`'s `name` is derived from its `target` and lies in the
   framework's name grammar by construction, a target from which no name
   results being refused by `gen` with the class's own sentence
-  (CONCEPT_CONTEXT.md §4); a type
+  (CONCEPT_CONTEXT.md §4); `ConceptInstance`'s joins its constant's or
+  family's name, in the id grammar, to its concept's, derived likewise
+  (CONCEPT_INSTANCE.md §4); a type
   parameter's name is a type variable,
   shown in its refusal by Isabelle's own example, `such as 'a`, since
   it has no grammar text of its own; a `LiftingContext`'s `types` entry
-  and the path of a concept's `where` entry are an Isabelle identifier or
+  and the `component` of a `where` entry are an Isabelle identifier or
   identifiers joined by dots, each part judged as one, by
   `check_dotted_name` (§4); `Define`'s and `Inductive`'s constants' names,
   from which each node's name is computed, are in the id grammar too, as `IsaTerm`s, since
@@ -1059,19 +1085,18 @@ it.
   `cannot_stand_under` answer, the words of its mark — are in its own
   document, pinned by the baseline tests. Every shared sentence — a
   shared `$defs` description, a shared refusal sentence, a shared
-  remedy — has one home, §4,
-  THEOREM.md for `STATEMENT_DEFS`'s descriptions (§3) and the sentences
-  of its check and of the `for_any` check (§4), §1 for `Move it out.`, or §6 for the sentences of a `Lifting_Closing`
-  block, and one test pin
-  there; a class document lists its own sentences alone and names that
-  home for the rest.
+  remedy — has one home, and one test pin there: §4; for the descriptions
+  of a definition whose row in §4's table names a class document, that
+  document's §3; THEOREM.md §4 for the sentences of `Statement`'s check
+  and of the `for_any` check; §1 for `Move it out.`; or §6 for the
+  sentences of a `Lifting_Closing` block. A class document lists its own
+  sentences alone and names that home for the rest.
   A framework exception's whole rendering is RENDER_BASELINES §2's own.
 - A choice the evaluation makes between commands, or between a
   command's options — `Define`'s `definition`, `function (sequential,
   no_partials)` or `function` (DEFINE.md §6), `Typedef`'s
   `setup_lifting` (TYPEDEF.md §6), `LiftDefinition`'s `(code_dt)`
-  (LIFT_DEFINITION.md §6), `Inductive`'s `for` clause and its `monos`
-  (INDUCTIVE.md §6), the attribute `Theorem` writes for `concept_rule`
+  (LIFT_DEFINITION.md §6), `Inductive`'s `monos` (INDUCTIVE.md §6), the attribute `Theorem` writes for `concept_rule`
   (THEOREM.md §6) — is decided once per set of the
   authored fields it depends on, `monos` and `Theorem`'s `concept_rule`
   attribute aside (below), and recorded:
@@ -1083,9 +1108,7 @@ it.
   evaluation decides — a first form tried and a second on its refusal;
   a command tried once and kept exactly when accepted; a heuristic on
   the authored fields that decides where it can and, where it cannot, a
-  probe run whose result decides; or a computation on the authored
-  fields as Isabelle reads them, which always decides — and records the
-  choice;
+  probe run whose result decides — and records the choice;
   under a
   recorded choice it runs that alone, and a refusal is the operation's
   failure, never a switch — but for `Inductive`'s `monos`, which names
@@ -1095,7 +1118,9 @@ it.
   the evaluation tries at the admission of a probe. A text computed from
   the authored fields as Isabelle reads them, at every evaluation, is no
   choice: `Theorem`'s attribute for `cong_rule` is recorded for the file
-  alone, and the probe runs with it (THEOREM.md §6). So the text the evaluation ran is the
+  alone, and the probe runs with it (THEOREM.md §6); so is `Inductive`'s
+  `for` clause, whose parameters every evaluation finds and runs with
+  (INDUCTIVE.md §6). So the text the evaluation ran is the
   text the file carries, but for the bodies of the formal comments
   inside its Isabelle text, which the file carries translated
   (COMPILATION.md §3) and Isabelle's term reader skips; `monos` and
@@ -1111,8 +1136,8 @@ it.
 is open: `Lifting_Closing`, below, and `LiftingContext`
 (LIFTING_CONTEXT.md) derive from it. It sets the children header
 below, and its `cannot_hold` refuses a `Type_Definition` (§1) at any
-depth with `Move it out.` (§1); a `Concept` refuses to stand in it
-(CONCEPT.md §6).
+depth with `Move it out.` (§1); the classes that refuse to stand in it
+are in §1.
 
 `Lifting_Closing` is the plugin's `StdBlock` whose ending closes the
 Lifting setup its beginning made: the base of a block whose beginning,

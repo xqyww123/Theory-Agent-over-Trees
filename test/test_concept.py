@@ -20,7 +20,7 @@ from ml_process import read_back
 from test_theorem import lemma
 from isabelle_theory_agent.exceptions import InvalidName
 from isabelle_theory_agent.std import common, concept, statement
-from isabelle_theory_agent.std.concept import Concept, Structure_Spec, Where
+from isabelle_theory_agent.std.concept import Component_Spec, Concept, Structure_Spec
 import stand_ins
 import test_session_theory as ts
 from std_forest import assert_a_missing_row_is_refused_at_start, field_check, forest, inv, refused, reloaded
@@ -50,15 +50,15 @@ def with_(**changes):
 # --- the schema and the descriptions (§2, §3) ---------------------------------
 
 def test_the_schema_and_the_descriptions_are_the_documents():
-    [example, schema, structure_spec] = fenced_blocks(CO, "2.")
+    [example, schema, component_spec] = fenced_blocks(CO, "2.")
     assert jsoncomment.JsonComment().loads("\n".join(example)) == ORDERED_GROUP
     expected = jsoncomment.JsonComment().loads("\n".join(schema).replace(
-        '{ ...TYPE_PARAMETER_DEFS, ...CONSTANT_DEFS, ...STRUCTURE_SPEC_DEFS, ...STATEMENT_DEFS, ...ATTRIBUTES_DEFS,'
+        '{ ...TYPE_PARAMETER_DEFS, ...CONSTANT_DEFS, ...COMPONENT_SPEC_DEFS, ...STATEMENT_DEFS, ...ATTRIBUTES_DEFS,'
         ' ...MIXFIX_DEFS }', "{}"))
-    expected["$defs"] = {**common.TYPE_PARAMETER_DEFS, **common.CONSTANT_DEFS, **concept.STRUCTURE_SPEC_DEFS,
+    expected["$defs"] = {**common.TYPE_PARAMETER_DEFS, **common.CONSTANT_DEFS, **concept.COMPONENT_SPEC_DEFS,
                          **statement.STATEMENT_DEFS, **statement.ATTRIBUTES_DEFS, **common.MIXFIX_DEFS}
     assert Concept.construct_schema == expected
-    assert jsoncomment.JsonComment().loads("\n".join(structure_spec)) == concept.STRUCTURE_SPEC_DEFS
+    assert jsoncomment.JsonComment().loads("\n".join(component_spec)) == concept.COMPONENT_SPEC_DEFS
     shared = [d for defs in (common.TYPE_PARAMETER_DEFS, common.CONSTANT_DEFS, statement.STATEMENT_DEFS,
                              statement.ATTRIBUTES_DEFS, common.MIXFIX_DEFS) for d in descriptions(defs)]
     own = descriptions(Concept.construct_schema)
@@ -76,8 +76,12 @@ def test_gen_reads_the_construct_normalised_and_refuses_only_the_name():
     assert isinstance(c, Concept) and f.id_of(c) == "concept_ordered_group" and c.parent_concept.unicode == "'a group"
     ord_, norm = c.components
     assert ord_ == Structure_Spec(IsaTerm.from_agent("ord"), IsaTerm.from_agent("'a order"),
-                                  (Where(IsaTerm.from_agent("carrier"), IsaTerm.from_agent("carrier⇘𝒮⇙")),))
+                                  (Component_Spec(IsaTerm.from_agent("carrier"), IsaTerm.from_agent("carrier⇘𝒮⇙")),))
     assert isinstance(norm, common.Variable_With_Syntax) and norm.type.unicode == "'a ⇒ real"
+    opaque = copy.deepcopy(ORDERED_GROUP["components"][0])
+    opaque["where"][0]["transparent"] = False                                    # an instance's field: dropped (§2)
+    g, y = forest(with_(components=[opaque]))
+    assert y.sub_nodes[0].components == (ord_,)
     assert c.parenthesised_conclusions is None and c.rule_attributes is None
     e = refused(f, x, [with_(name="ordered-group")], InvalidName)
     assert e.grammar == "concept name" and str(e) == "At `constructs[0]`: " + fenced_blocks(CO, "4.")[1][0]
@@ -181,6 +185,18 @@ def test_the_emitted_text_is_section_5_s():
     out = io.StringIO()
     c.emit_beginning(0, out)
     assert '  + assumes mono [rule_format, simplifier_relation "eq"]: ' in out.getvalue()
+    # an axiom's abbreviations: sent last, written as the clause's `where` after its `for`
+    mono = copy.deepcopy(ORDERED_GROUP["assumes"][0])
+    mono["statement"]["abbrevs"] = [{"name": "?u", "term": "x * z"}]
+    h, z = forest(with_(assumes=[mono]))
+    (e,) = z.sub_nodes
+    z.keywords = frozenset()
+    e.parenthesised_conclusions, e.rule_attributes = (False,), (None,)
+    assert e.declaration_wire()[5][0][5] == [("?u", "x * z")] and c.declaration_wire()[5][0][5] == []
+    out = io.StringIO()
+    e.emit_beginning(0, out)
+    (line,) = [line for line in out.getvalue().splitlines() if line.startswith("  + assumes mono")]
+    assert line.endswith(' for x y z where ?u = "x * z"'), line
 
 
 def test_the_for_clause_and_the_proposition_are_section_5_s():
@@ -193,14 +209,18 @@ def test_the_for_clause_and_the_proposition_are_section_5_s():
     assert concept.for_text([V(term("y"), term("'a"))], write) == "for y :: \"'a\""
     assert concept.for_text([], write) == ""
     s = statement.statement_of({"english": "e", "for_any": [{"name": "x"}, {"name": "G", "type": "'a group"}],
-                                "premises": [{"structure": "G", "concept": "'a group"},
-                                             {"structure": "\\<S>", "concept": "'a ordered_group"},
-                                             {"structure": "\\<S>", "concept": "'a order"},
+                                "premises": [{"structure": "G", "concept": "'a group", "use_syntax": True},
+                                             {"structure": "\\<S>", "concept": "'a ordered_group", "use_syntax": True},
+                                             {"structure": "\\<S>", "concept": "'a order", "use_syntax": True},
                                              {"term": "x ∈ carrier"}],
                                 "conclusion": "P x"})
     assert concept.proposition_text(s, "ordered_group", False) == \
         "⟦group (G :: 'a group) ⟦structure⟧; order \\<S>; x ∈ carrier⟧ ⟹ P x"
     assert concept.proposition_text(s, "ordered_group", True).endswith("⟹ (P x)")
+    unmarked = statement.statement_of({"english": "e", "for_any": [{"name": "G", "type": "'a group"}],
+                                       "premises": [{"structure": "G", "concept": "'a group", "use_syntax": False}],
+                                       "conclusion": "P G"})
+    assert concept.proposition_text(unmarked, "ordered_group", False) == "⟦group (G :: 'a group)⟧ ⟹ P G"
 
 
 def test_an_axiom_is_recalled_as_an_inductive_rule_is():
@@ -210,8 +230,8 @@ def test_an_axiom_is_recalled_as_an_inductive_rule_is():
     a = concept.Axiom.of_image({"name": "hom_closed", "statement": {
         "english": "A homomorphism maps into the carrier",
         "for_any": [{"name": "H", "type": "'b group"}, {"name": "x"}],
-        "premises": [{"structure": "H", "concept": "'b group"}, {"name": "hom", "term": "f ∈ hom H 𝒮"},
-                     {"structure": "\\<S>", "concept": "'a ordered_group"}],
+        "premises": [{"structure": "H", "concept": "'b group", "use_syntax": True}, {"name": "hom", "term": "f ∈ hom H 𝒮"},
+                     {"structure": "\\<S>", "concept": "'a ordered_group", "use_syntax": True}],
         "conclusion": "f x ∈ carrier"}})
     assert a.statement.recalled(a.name) == [
         "hom_closed: f x ∈ carrier",
@@ -363,12 +383,20 @@ CCOMM_GROUP = declared(
     children=[lemma("swap", "mult y x = mult x y", "Multiplication commutes the other way",
                     for_any=({"name": "x"}, {"name": "y"}), premises=tuple({"term": p} for p in IN_CARRIER))])
 CGROUP2 = declared("cgroup2", "A group with a type of its own", parent="'a cgroup",
-                   assumes=[axiom("inv_closed", "inv x ∈ carrier", "The inverse stays in the carrier", ("x",),
+                   assumes=[axiom("inv_closed", "?i ∈ carrier", "The inverse stays in the carrier", ("x",),
                                   IN_CARRIER[:1])])
+CGROUP2["assumes"][0]["statement"]["abbrevs"] = [{"name": "?i", "term": "inv x"}]     # the clause's `where` (§5)
 # A lemma with a premise of the second form (THEOREM.md §2): `G` the implicit structure of its statement
 G_CLOSED = lemma("g_closed", "mult x y ∈ carrier", "Multiplying in a group stays in its carrier",
                  for_any=({"name": "G"}, {"name": "x"}, {"name": "y"}),
-                 premises=({"structure": "G", "concept": "'a cgroup"}, *({"term": p} for p in IN_CARRIER)))
+                 premises=({"structure": "G", "concept": "'a cgroup", "use_syntax": True}, *({"term": p} for p in IN_CARRIER)))
+G_CLOSED["statement"]["abbrevs"] = [{"name": "?p", "term": "mult x y"}]                # the `abbrevs` element
+G_CLOSED["statement"]["conclusion"] = "?p ∈ carrier"
+# One whose structure is not marked: every symbol written with the structure's subscript
+G_PLAIN = lemma("g_plain", "x ⊙⇘G⇙ y ∈ carrier⇘G⇙", "Multiplying in a group stays in its carrier",
+                for_any=({"name": "G"}, {"name": "x"}, {"name": "y"}),
+                premises=({"structure": "G", "concept": "'a cgroup", "use_syntax": False},
+                          {"term": "x ∈ carrier⇘G⇙"}, {"term": "y ∈ carrier⇘G⇙"}))
 
 
 @pytest.mark.isabelle(deadline=900)
@@ -377,20 +405,23 @@ async def test_concepts_are_declared_with_their_notices_and_the_file_is_read_bac
     """§6 through `TAT.Concept.open` and `.close`: a chain of concepts, each
     `Ready` at both ends, every conclusion bare and no attribute added; the
     notices of a type of its own, of a reused one and of one made by
-    `(no_type_reuse)`; a lemma in a reused type's block admitted, and one
-    with a premise of the second form after the concepts; the file written
-    as §5 has it and read back whole by Isabelle."""
+    `(no_type_reuse)`; a lemma in a reused type's block admitted, and
+    after the concepts one with a marked premise of the second form and
+    abbreviations and one with an unmarked one; an axiom's abbreviations
+    as its clause's `where`; the file written as §5 has it and read back
+    whole by Isabelle."""
     forest = std_conversation.forest
     async with std_conversation.client() as session:
         result = await session.call_tool("edit", {
             "action": "append", "target_id": "Sessions", "evaluate": True,
             "constructs": [ts.session("TAT_Suite", ts.theory("TAT_Std_C") | {"children": [
-                CMONOID, CGROUP, CORDER, CORDERED_GROUP, CCOMM_GROUP, CGROUP2, G_CLOSED]})]})
+                CMONOID, CGROUP, CORDER, CORDERED_GROUP, CCOMM_GROUP, CGROUP2, G_CLOSED, G_PLAIN]})]})
         text = text_of(result)
         assert not result.is_error and "Error:" not in text, text
     ((t,),) = (s.sub_nodes for s in forest.sub_nodes)
-    *concepts, g_closed = t.sub_nodes
+    *concepts, g_closed, g_plain = t.sub_nodes
     assert g_closed._status == M.READY_CLEAN, g_closed._status
+    assert g_plain._status == M.READY_CLEAN, g_plain._status
     for node in concepts:
         assert isinstance(node, Concept) and isinstance(node.evaluation_status_beginning, M.Ready), node.name
         assert node.evaluation_status_ending == M.READY_CLEAN, (node.name, node.evaluation_status_ending)
@@ -429,6 +460,8 @@ async def test_concepts_are_declared_with_their_notices_and_the_file_is_read_bac
     assert "\nconcept 'a ccomm_group = \"'a cgroup\"\n" in file
     assert "\nconcept (no_type_reuse) 'a cgroup2 = \"'a cgroup\"\n" in file
     assert "\"cgroup (G :: 'a cgroup)\" (structure)" in file
+    assert '  abbrevs ?p = "mult x y"\n' in file and ' for x where ?i = "inv x"\n' in file
+    assert '  assumes cgroup_G: "cgroup (G :: \'a cgroup)" and "x \\<in> carrier\\<^bsub>G\\<^esub>"' in file  # g_plain: no mark
     assert "(infixl " in file                                     # `mult`'s annotation
     await read_back(std_harness, file, tmp_path)
 
@@ -487,7 +520,8 @@ async def test_the_evaluation_refuses_as_section_6_says(std_conversation):
     of a concept's type and a structure of another type, before the
     declaration; `defining_type` false where a structure's `where` leaves
     a component unspecified; a concept fact inside a conjunction, refused
-    in strict mode.  Each an obstacle with no records, the ending
+    in strict mode; an axiom's premise whose `concept` is not a concept,
+    before the declaration.  Each an obstacle with no records, the ending
     `Ready` by the copy; no such theory written."""
     [_, variables, own] = fenced_blocks(CO, "6.")[:3]
     unused = "The field `assumes[1].statement.for_any` declares `z`, but it is not used."
@@ -514,7 +548,12 @@ async def test_the_evaluation_refuses_as_section_6_says(std_conversation):
                         " it appears inside a conjunction"]),
         "TAT_Std_CY": ([CMONOID, CGROUP, CORDER,
                         declared("cy", "A group with an order on it", parent="'a cgroup", defining_type=False,
-                                 components=[{"name": "add", "concept": "'a corder"}])], [own[2]])}
+                                 components=[{"name": "add", "concept": "'a corder"}])], [own[2]]),
+        "TAT_Std_CP": ([declared("cp", "An axiom's premise on a type that is no concept", components=carrier,
+                                 assumes=[{"name": "lst", "statement": {
+                                     "english": "A list premise", "for_any": [{"name": "L"}],
+                                     "premises": [{"structure": "L", "concept": "'a list", "use_syntax": False}],
+                                     "conclusion": "carrier = carrier"}}])], [own[3]])}
     forest = std_conversation.forest
     async with std_conversation.client() as session:
         result = await session.call_tool("edit", {

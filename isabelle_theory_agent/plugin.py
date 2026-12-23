@@ -393,6 +393,12 @@ def _refuse(cls: type, reason: str) -> CannotLoadPlugin:
     return CannotLoadPlugin(cls.__module__, cls.__name__, reason)
 
 
+def _id_heads(cls: type[Node], kinds: list[str]) -> list[str]:
+    """What heads the id components of a class answering to `kinds`: its
+    `id_head`, else each kind (MCP_SPECIFICATION §2)."""
+    return kinds if cls.id_head is None else [cls.id_head]
+
+
 def _kinds_of(cls: type[Node]) -> list[str]:
     """The kinds `properties.kind` names, as an `enum` or a `const`, not
     both, with nothing else but `type` — `string` when present — and
@@ -442,11 +448,17 @@ def _check_class(cls: type[Node]) -> list[str]:
     own_kinds = _kinds_of(cls)
     for kind in own_kinds:
         if not is_valid_name(kind):
-            # the kind heads every id component `<kind>_<name>` (MCP_SPECIFICATION §2)
+            # a kind heads the id component `<kind>_<name>` (MCP_SPECIFICATION §2)
             raise _refuse(cls, f"kind `{kind}` is outside the name grammar")
         for other, other_kinds in registry.items():
             if kind in other_kinds:
                 raise _refuse(cls, f"kind `{kind}` is already registered by {other.__name__}")
+    if cls.id_head is not None and not is_valid_name(cls.id_head):
+        raise _refuse(cls, f"id_head `{cls.id_head}` is outside the name grammar")
+    for other, other_kinds in registry.items():
+        for head in _id_heads(cls, own_kinds):
+            if head in _id_heads(other, other_kinds):
+                raise _refuse(cls, f"id head `{head}` is already taken by {other.__name__}")
     if "kind" not in required:
         raise _refuse(cls, "`kind` must be in `required`")
     if any(c.__name__ == cls.__name__ for c in registry):
@@ -668,7 +680,8 @@ def _validate_node(schema: Any, top: bool, grammar: str, refuse: Callable[[str],
 # --- the argument schema grammar (MODULE_STRUCTURE §4.4) ----------------------
 # `str`, `bool`, `int`, `float`, `Literal[...]` of strings, `list[X]`, a
 # non-empty list `Annotated[list[X], NON_EMPTY]`, a TypedDict, and unions of
-# `str`, `bool`, `int`, `float`, `list[X]`, TypedDicts and `None` — no two of
+# `str`, `bool`, `int`, `float`, `Literal[...]` of strings, `list[X]`,
+# TypedDicts and `None` — no two of
 # one JSON type (`int` and `float` both numbers), but TypedDicts told apart by
 # a choosing field or by their fields (`_told_apart`) — each field
 # optionally wrapped in `NotRequired[X]` or `Required[X]`.  Closed, so that
@@ -749,12 +762,12 @@ def _validate_annotation(ann: Any, where: str, enclosing: tuple) -> None:
 def _validate_union(arms: tuple, where: str, enclosing: tuple) -> None:
     """A union's arms, no two of one JSON type but TypedDicts told apart
     (`_told_apart`); `None`, JSON null, is an arm and nothing else.  A
-    `Literal` and a non-empty list are never arms: their refusals speak
-    for the whole field, and would be false where another arm accepts what
-    they refuse."""
+    non-empty list is never an arm: its refusal speaks for the whole field,
+    and would be false where another arm accepts what it refuses.  A
+    `Literal` is, the check's refusal naming every arm (`_must_be_arms`)."""
     for arm in arms:
-        if get_origin(arm) is Literal or (_list_item(arm) or (None, False))[1]:
-            raise TAT_InternalError(f"{where}: a `Literal` or a non-empty list is never an arm")
+        if (_list_item(arm) or (None, False))[1]:
+            raise TAT_InternalError(f"{where}: a non-empty list is never an arm")
         if arm is not _NULL:
             _validate_annotation(arm, where, enclosing)
     types = [_arm_type(_json_type(arm)) for arm in arms]
@@ -1264,8 +1277,10 @@ class _Check:
         value is for.  The constructs are opaque here, `edit.py`'s to
         check."""
         schema = _resolved(schema, self.defs)
+        arms = None
         if "anyOf" in schema:
-            schema = self.arm(value, [_resolved(arm, self.defs) for arm in schema["anyOf"]], holder, path)
+            arms = [_resolved(arm, self.defs) for arm in schema["anyOf"]]
+            schema = self.arm(value, arms, holder, path)
         json_type = schema["type"]
         if not _fits(value, json_type):
             raise InvalidField(path, _must_be([json_type]))
@@ -1274,7 +1289,7 @@ class _Check:
         if _holds_markup(value):
             raise InvalidField(path, "cannot hold Isabelle's internal markup (U+0005 or U+0006)")
         if "enum" in schema and value not in schema["enum"]:
-            raise InvalidField(path, _one_of(schema["enum"]))
+            raise InvalidField(path, _one_of(schema["enum"]) if arms is None else _must_be_arms(arms))
         if "minItems" in schema and not value:
             raise InvalidField(path, "must not be empty")
         if json_type == "object" and not _is_bare_object(schema):     # a bare object is "an object", no more
@@ -1285,15 +1300,14 @@ class _Check:
 
     def arm(self, value: Any, arms: list[JSON_Schema], holder: str, path: str) -> JSON_Schema:
         """The arm of an `anyOf` the value is checked against: by its JSON
-        type — of no arm's, `must be` the arms' distinct types, each once,
-        in the schema's order; among objects, a field none of them
-        declares first, `UnexpectedField` over all their fields in the
+        type — of no arm's, `must be` the arms (`_must_be_arms`); among
+        objects, a field none of them declares first, `UnexpectedField` over all their fields in the
         order they first appear; then, told apart by a choosing field, that
         field missing, then its value outside every arm, `must be one of`
         all their values; told apart by their fields, `_arm_by_fields`."""
         fitting = [arm for arm in arms if _fits(value, arm["type"])]
         if not fitting:
-            raise InvalidField(path, _must_be([arm["type"] for arm in arms]))
+            raise InvalidField(path, _must_be_arms(arms))
         if len(fitting) == 1:
             return fitting[0]
         declared = list(dict.fromkeys(field for arm in fitting for field in arm["properties"]))
@@ -1371,6 +1385,19 @@ def _must_be(json_types: Iterable[str]) -> str:
 
 def _one_of(values: Iterable[Any]) -> str:
     return "must be one of " + ", ".join(f"`{v}`" for v in values)
+
+
+def _must_be_arms(arms: list[JSON_Schema]) -> str:
+    """`must be` an `anyOf`'s arms, each once, in the schema's order, joined
+    by `or`: an arm with an `enum` by its values, any other by its JSON
+    type's phrase — what a value outside every arm, or outside the `enum`
+    of the one arm of its JSON type, is told."""
+    def phrase(arm: JSON_Schema) -> str:
+        if "enum" not in arm:
+            return _JSON_TYPES[arm["type"]].phrase
+        values = [f"`{v}`" for v in arm["enum"]]
+        return values[0] if len(values) == 1 else "one of " + ", ".join(values)
+    return "must be " + " or ".join(dict.fromkeys(phrase(arm) for arm in arms))
 
 
 # --- the tool schema grammar (TOOL_SCHEMAS.md §4) ------------------------------

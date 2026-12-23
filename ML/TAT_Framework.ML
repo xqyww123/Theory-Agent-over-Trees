@@ -997,11 +997,10 @@ fun start' procedure theories working_directory port client =
     val theory_table = Theories.create ()
     val jobs = Jobs.create ()
     val setups = map #2 (distinct (eq_fst op =) (maps (rev o Theory_Setups.get) theories))
-    (*This unpacker must not raise: mk_callback advances the input stream only
-      after a successful unpack (contrib/Isabelle_RPC/Tools/RPC.ML), so an
-      exception here leaves the message pending on the connection and every later
-      callback misparses.  It is safe because Slots.slot only builds two
-      closures and touches no table -- do not "validate the slot exists" here.*)
+    (*This unpacker must not raise: mk_callback re-raises a failed argument read,
+      which ends the command (contrib/Isabelle_RPC/Tools/RPC.ML), here the whole
+      conversation.  It is safe because Slots.slot only builds two closures and
+      touches no table -- do not "validate the slot exists" here.*)
     val env : env = {
       slot_unpacker = fn src =>
         let val (name, src') = unpackString src in (Slots.slot slots name, src') end,

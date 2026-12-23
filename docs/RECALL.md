@@ -56,8 +56,10 @@ messages, no summary. It is what an agent reads after its context was replaced
 renders the root in `Recall` like any other node.
 
 An evaluation's messages follow the framework's rule (PRINT.md §3, §4),
-`Error:` and `Notice:` blocks alike: an operation's messages are written whole at depths 0 and 1, whatever the seen set
-holds, and at depths 2 and 3 only while the agent has not seen them. Every rendering records what
+whatever their header: an operation's messages are written whole at
+depths 0 and 1, whatever the seen set holds, and at depths 2 and 3 only
+while the agent has not seen them, a keyed one only while its key is
+unseen too. Every rendering records what
 it writes into the seen set, a `recall` included, so the quickview after
 a `recall` does not repeat a message the `recall` showed, nor the fields
 it showed at depths 0 and 1 (PRINT.md §4).

@@ -54,7 +54,7 @@ JSON_Schema: TypeAlias = dict[str, Any]
 
 # What an id is made of (MCP_SPECIFICATION §2, MODULE_STRUCTURE §4.1).
 Id: TypeAlias = str                      # the dotted string the agent sees
-Id_Component: TypeAlias = str            # one `<kind>_<name>`
+Id_Component: TypeAlias = str            # one `<kind>_<name>`, or `<id_head>_<name>`
 Id_Components: TypeAlias = list[Id_Component]
 Identity: TypeAlias = int                # the stored, opaque number
 
@@ -127,12 +127,23 @@ class NotEvaluated(_Singleton):
     """No current result; nothing in the resulting state to rely on."""
 
 @dataclass(frozen=True)
+class Status_Message:
+    """A status's message with a header of its own, or none, and the key of
+    the seen set it is shown once under (PRINT.md §3, §4).  A bare
+    `IsaTerm` among a status's messages stands under the status's header,
+    `Error:` or `Notice:`, with no key."""
+    text: IsaTerm
+    header: str | None         # a line ending in a colon; None, no header
+    key: Key | None = None
+
+
+@dataclass(frozen=True)
 class Ready:
     """The operation ran and its resulting state is current.  Evaluation
     passes through.  `messages`: what the run reported — warnings, or the
     failure the class carried on past — empty for a clean run
     (ARCHITECTURE §3.2)."""
-    messages: tuple[IsaTerm, ...] = ()
+    messages: tuple[IsaTerm | Status_Message, ...] = ()
 
 @dataclass(frozen=True)
 class CannotEvaluate:
@@ -145,7 +156,7 @@ class CannotEvaluate:
     `NotEvaluated` and runs when a walk reaches it unblocked.  What it
     blocks is `NotEvaluated` too.
     `messages`: the reason."""
-    messages: tuple[IsaTerm, ...] = ()
+    messages: tuple[IsaTerm | Status_Message, ...] = ()
 
 NOT_EVALUATED = NotEvaluated()
 READY_CLEAN = Ready()              # the clean run's value: a `Ready`, compared with `==`
@@ -160,26 +171,58 @@ def _wrote(status: EvaluationStatus) -> bool:
     return status is not NOT_EVALUATED
 
 
+def message_text(message: IsaTerm | Status_Message) -> IsaTerm:
+    """A status message's text, of either form."""
+    return message.text if isinstance(message, Status_Message) else message
+
+
 # The stored form of a status (COMPILATION.md §4): the kind, and the
-# messages in their `unicode` spelling.
+# messages — a bare one its `unicode` spelling, a `Status_Message` a map of
+# its text so spelt, its header, and its key where it has one.
 _STATUS_KINDS: dict[type, str] = {NotEvaluated: "not_evaluated", Ready: "ready",
                                   CannotEvaluate: "cannot_evaluate"}
-_STATUS_OF_KIND: dict[str, Callable[[tuple[IsaTerm, ...]], EvaluationStatus]] = {
+_STATUS_OF_KIND: dict[str, Callable[[tuple[IsaTerm | Status_Message, ...]], EvaluationStatus]] = {
     "not_evaluated": lambda _: NOT_EVALUATED, "ready": Ready, "cannot_evaluate": CannotEvaluate}
+
+
+def _message_to_store(message: IsaTerm | Status_Message) -> Any:
+    if not isinstance(message, Status_Message):
+        return message.unicode
+    stored: dict[str, Any] = {"text": message.text.unicode, "header": message.header}
+    if message.key is not None:
+        stored["key"] = list(message.key)
+    return stored
+
+
+def _message_from_store(value: Any) -> IsaTerm | Status_Message | None:
+    if isinstance(value, str):
+        return IsaTerm.from_agent(value)
+    if not (isinstance(value, dict) and set(value) in ({"text", "header"}, {"text", "header", "key"})
+            and isinstance(value["text"], str) and isinstance(value["header"], (str, type(None)))):
+        return None
+    key = value.get("key")
+    if key is not None and not (isinstance(key, list) and len(key) == 2 and isinstance(key[0], int)
+                                and isinstance(key[1], (str, type(None)))):
+        return None
+    return Status_Message(IsaTerm.from_agent(value["text"]), value["header"],
+                          None if key is None else (key[0], key[1]))
 
 
 def _status_to_store(status: EvaluationStatus) -> list[Any]:
     messages = () if isinstance(status, NotEvaluated) else status.messages
-    return [_STATUS_KINDS[type(status)], [m.unicode for m in messages]]
+    return [_STATUS_KINDS[type(status)], [_message_to_store(m) for m in messages]]
 
 
 def _status_from_store(value: Any) -> EvaluationStatus | None:
     """The status a stored value means, or None for a value no status
     writes."""
-    if (isinstance(value, list) and len(value) == 2 and value[0] in _STATUS_OF_KIND
-            and isinstance(value[1], list) and all(isinstance(m, str) for m in value[1])):
-        return _STATUS_OF_KIND[value[0]](tuple(IsaTerm.from_agent(m) for m in value[1]))
-    return None
+    if not (isinstance(value, list) and len(value) == 2 and value[0] in _STATUS_OF_KIND
+            and isinstance(value[1], list)):
+        return None
+    messages = [_message_from_store(m) for m in value[1]]
+    if any(m is None for m in messages):
+        return None
+    return _STATUS_OF_KIND[value[0]](tuple(m for m in messages if m is not None))
 
 
 # ---------------------------------------------------------------------------
@@ -395,7 +438,7 @@ def is_valid_name(name: str) -> bool:
     underscore may not end a name, and a hyphen cannot begin one, since a
     name starts with a letter.  Judged on both halves of an id component
     `<kind>_<name>`: the agent's name by `edit._construct_siblings`, a
-    class's kinds by `plugin._check_class`.  The forest root's id
+    class's kinds and `id_head` by `plugin._check_class`.  The forest root's id
     `Sessions` needs no reservation: an id component always carries an
     underscore."""
     return bool(_NAME_GRAMMAR.fullmatch(name)) and not name.endswith(("-", "_"))
@@ -449,6 +492,10 @@ class Node(ABC):
     # name against the forest and the call when the node is built
     # (`edit._take_name`).
     namespace: ClassVar[Namespace | None] = None
+
+    # What heads the node's id component in place of its kind
+    # (MCP_SPECIFICATION §2); None, the kind.
+    id_head: ClassVar[str | None] = None
 
     # The class's job classes (CONSTRUCT_INTERACTION §3.1; PLUGIN_SYSTEM §2):
     # the construction job `construct` starts on the node, built with the
@@ -617,15 +664,17 @@ class Node(ABC):
     def _forget_messages(self, index: int, new: EvaluationStatus) -> None:
         """A run of operation `index`, or its refusal, left `new`: its
         messages are shown again to every agent, but for the notice its
-        last run left already (PRINT.md §4)."""
+        last run left already and a keyed message whose key is seen
+        (PRINT.md §4)."""
         if isinstance(new, CannotEvaluate) or new != self._last_run_statuses[index]:
             self.forest().conversation.forget((self.identity, self._operation_names()[index]))
         self._last_run_statuses[index] = new
 
     def id_component(self) -> Id_Component:
-        """The node's one component of an id, `<kind>_<name>`
+        """The node's one component of an id, `<kind>_<name>`, the class's
+        `id_head` in place of the kind where it sets one
         (MCP_SPECIFICATION §2): `lemma_P`, `theory_X`, `session_Arith`."""
-        return f"{self.kind}_{self.name}"
+        return f"{type(self).id_head or self.kind}_{self.name}"
 
     def index_of(self) -> int:
         """The node's position in its parent's `sub_nodes` — computed, never
@@ -858,7 +907,9 @@ class Node(ABC):
     def _clear_check(self) -> None:
         """The stored check cleared (§3.3): when the stored status of an
         operation the node's jobs depend on leaves `Ready`, when a
-        construction starts, when a running job is attached in its place."""
+        construction starts, when a running job is attached in its place,
+        and when the class's evaluation hook has recorded obligations other
+        than the stored ones (node_classes/COMMON.md §3)."""
         self._check_outcome = None
 
     @final
@@ -1185,27 +1236,46 @@ class Node(ABC):
         return False
 
     def _print_messages(self, indent: int, out: TextIO, mode: PrintMode, depth: int) -> bool:
-        """The framework's (PRINT.md §3): each own operation's messages, one
-        block headed `Error:` under a `CannotEvaluate` and `Notice:` under
-        a `Ready`, every message of the status under it — whole under
-        `recall` where detailed, elsewhere while the agent has not seen
-        them (§4), never in the briefing.  Answers whether it wrote a
-        block."""
+        """The framework's (PRINT.md §3): the own operations' messages,
+        gathered by header in the order each header is first written — a
+        bare message under `Error:` in a `CannotEvaluate` and `Notice:` in
+        a `Ready` — one block per header, and the messages without one at
+        `indent`, an empty line between two.  Whole under `recall` where
+        detailed; elsewhere an operation's messages while the agent has not
+        seen them, a keyed one while its key is unseen too (§4); never in
+        the briefing.  Answers whether it wrote a message."""
         if mode is BRIEFING:
             return False
         seen = self.forest().agent.seen
         whole = mode is RECALL and self.detailed(mode, depth)
-        written = False
+        blocks: dict[str | None, list[str]] = {}
         for operation, status in zip(self._operation_names(), self.evaluation_statuses()):
             if isinstance(status, NotEvaluated) or not status.messages:
                 continue
             key = (self.identity, operation)
-            if whole or key not in seen:
-                header = "Error:" if isinstance(status, CannotEvaluate) else "Notice:"
-                emit_lines(indent, out, with_message(header, "\n".join(m.unicode.rstrip("\n") for m in status.messages)))
-                seen.add(key)
-                written = True
-        return written
+            if not whole and key in seen:
+                continue
+            seen.add(key)
+            default = "Error:" if isinstance(status, CannotEvaluate) else "Notice:"
+            for message in status.messages:
+                if isinstance(message, Status_Message):
+                    text, header, once = message.text, message.header, message.key
+                else:
+                    text, header, once = message, default, None
+                if once is not None:
+                    if not whole and once in seen:
+                        continue
+                    seen.add(once)
+                blocks.setdefault(header, []).append(text.unicode.rstrip("\n"))
+        for header, texts in blocks.items():
+            if header is not None:
+                emit_lines(indent, out, with_message(header, "\n".join(texts)))
+                continue
+            for i, text in enumerate(texts):
+                if i:
+                    out.write("\n")
+                emit_lines(indent, out, text)
+        return bool(blocks)
 
     @final
     def detailed(self, mode: PrintMode, depth: int) -> bool:
@@ -1992,6 +2062,12 @@ class Forest(Unchained_Node):
     _agent: Agent | None                       # the agent the rendering is for, while `render` runs
 
     ROOT_IDENTITY: ClassVar[Identity] = 0      # `next_identity` starts at 1
+
+    @classmethod
+    def item_key(cls, name: str, item: str) -> Key:
+        """The seen set's key of an item shown under `name`, a plugin tool's
+        name or a node class's Python name (PRINT.md §4)."""
+        return cls.ROOT_IDENTITY, f"{name}: {item}"
 
     def __init__(self, conversation: Conversation, store: Forest_Store,
                  kinds: Mapping[str, type[Node]], imports: Sequence[str] = ()):

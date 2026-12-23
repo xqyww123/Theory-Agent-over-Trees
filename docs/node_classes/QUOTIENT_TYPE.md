@@ -155,11 +155,11 @@ text.
 through `TYPE_MIXFIX_DEFS` (COMMON.md §4).
 
 What stands inside the block: any node but a type definition, which the
-block refuses at any depth (COMMON.md §1, §6), and a `concept`, which
-refuses to stand in it (CONCEPT.md §6). The type's Lifting setup is open
-inside the block
-and closed at its end (§6), so a `LiftDefinition` on the type stands
-here or inside a `LiftingContext`, which opens the setup again
+block refuses at any depth (COMMON.md §1, §6), and a `concept`, a
+`concept_context` and a `concept_family`, which refuse to stand in it
+(COMMON.md §1). The type's Lifting setup is open inside the block and
+closed at its end (§6), so a `LiftDefinition` on the type stands here or
+inside a `LiftingContext`, which opens the setup again
 (LIFTING_CONTEXT.md); lemmas about the type proved by `transfer`
 likewise, since `lifting_forget` deletes the type's transfer rules. A
 node that uses the type by name alone — a `Theorem` proved without

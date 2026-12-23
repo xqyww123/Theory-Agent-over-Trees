@@ -125,17 +125,17 @@ stored text.
 through `TYPE_MIXFIX_DEFS`, both the plugin's (COMMON.md §4).
 
 What stands inside the block: any node but a type definition, which the
-block refuses at any depth (COMMON.md §1, §6), and a `concept`, which
-refuses to stand in it (CONCEPT.md §6). The subtype's Lifting setup is
-open inside the block and closed at
-its end (§6), so a `LiftDefinition` on the subtype stands here or inside
-a `LiftingContext`, which opens the setup again (LIFTING_CONTEXT.md);
-lemmas about the subtype proved by `transfer` likewise, since
-`lifting_forget` deletes the subtype's transfer rules. A node that uses
-the subtype by name alone — a `Theorem` proved without `transfer` —
-needs no open setup, so the block does not bound it: it stands wherever
-the placement check admits it (COMMON.md §1). A block whose `lifting` is
-recorded false (§6) refuses children.
+block refuses at any depth (COMMON.md §1, §6), and a `concept`, a
+`concept_context` and a `concept_family`, which refuse to stand in it
+(COMMON.md §1). The subtype's Lifting setup is open inside the block and
+closed at its end (§6), so a `LiftDefinition` on the subtype stands here
+or inside a `LiftingContext`, which opens the setup again
+(LIFTING_CONTEXT.md); lemmas about the subtype proved by `transfer`
+likewise, since `lifting_forget` deletes the subtype's transfer rules. A
+node that uses the subtype by name alone — a `Theorem` proved without
+`transfer` — needs no open setup, so the block does not bound it: it
+stands wherever the placement check admits it (COMMON.md §1). A block
+whose `lifting` is recorded false (§6) refuses children.
 
 The class's construct schema:
 

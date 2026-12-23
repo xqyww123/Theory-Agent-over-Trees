@@ -131,14 +131,14 @@ lifting could not be set up (TYPEDEF.md §6), a type whose
 checks neither: each needs the context where the block stands.
 
 What stands inside the block: any node but a type definition, which the
-block refuses at any depth, and a `concept`, which refuses to stand in
-it — the block's children header and its refusal are `Lifting_Block`'s
-(COMMON.md §1, §6; CONCEPT.md §6). The opened types' Lifting setups are
-open inside
-the block and closed at its end (§6), so a `LiftDefinition` on an
-opened type stands here, as does a `Theorem` about it proved by
-`transfer`; a node that uses the type by name alone needs no open setup
-and stands wherever the placement check admits it (COMMON.md §1).
+block refuses at any depth, and a `concept`, a `concept_context`, a
+`concept_instance` and a `concept_family`, which refuse to stand in it —
+the block's children header and its refusal are `Lifting_Block`'s
+(COMMON.md §1, §6). The opened types' Lifting setups are open inside the
+block and closed at its end (§6), so a `LiftDefinition` on an opened
+type stands here, as does a `Theorem` about it proved by `transfer`; a
+node that uses the type by name alone needs no open setup and stands
+wherever the placement check admits it (COMMON.md §1).
 
 The class's construct schema:
 

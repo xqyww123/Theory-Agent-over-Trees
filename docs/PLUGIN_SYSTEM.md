@@ -119,7 +119,7 @@ It runs under no lock, and its argument has:
 | `arguments` | the call's arguments, checked against the schema, without `location` |
 | `slot` | with `location`, a copy of the state there, deleted after the call: an edit made meanwhile does not change it; without, a state whose theory imports the theories the conversation was started with |
 | `conversation`, `configuration` | the conversation, through which the function calls Isabelle — `isabelle_driver.call`, or a library given `conversation.connection` (MODULE_STRUCTURE §4.3) — and its configuration |
-| `seen(item)`, `mark_seen(item)` | whether an earlier answer showed the calling agent `item`, any string that names something the tool shows; and the record that this answer shows it (PRINT.md §4) |
+| `seen(item)`, `mark_seen(item)` | whether an earlier answer showed the calling agent `item`, any string that names something the tool shows; and the record that this answer shows it, under `Forest.item_key(<tool name>, item)` (PRINT.md §4) |
 | `agent_state` | a dict of the tool's own for the calling agent, emptied when that agent's context is replaced |
 | `result_bound` | how many bytes of UTF-8 the text may have for the client to pass it to the model whole |
 
@@ -220,6 +220,7 @@ Besides its hooks a class declares, as class attributes:
 | `construct_schema` | the complete JSON schema of a construct of this class, hand-written (§3) |
 | `argument_schema` | a TypedDict of the same fields, which types `gen`'s `raw`; a submitted construct is checked against `construct_schema` itself, and the loader holds the two to each other (§5; MODULE_STRUCTURE §4.4) |
 | `output_omissible`, `input_omissible`, `drop_priority` | the id properties of MCP_SPECIFICATION §2.1; compulsory in both directions and priority 0 by default, so an omissible class declares them and a leaf declares none |
+| `id_head`, optional | what heads the node's id component in place of its kind, `None` by default: the kind (MCP_SPECIFICATION §2) |
 | `namespace`, optional | the forest-wide namespace the node's name lives in, which the framework checks against the forest and the call (MODULE_STRUCTURE §4.2), and the `BadEdit` to raise when the name is taken — `Theory`'s short names, `DuplicateTheoryShortName` |
 | `construction_job_class`, `evaluation_job_class`, optional | the class's job classes, `None` by default: the `Construction_Job` subclass `construct` starts on the node, the `Evaluation_Job` subclass an evaluation starts on it (CONSTRUCT_INTERACTION §3) |
 | `job_operation`, optional | the operation that writes what the node's jobs read, named as `_operation_names()` names it — `None` for a `Leaf`'s one operation, `"beginning"` or `"ending"` for a `StdBlock`'s; the jobs depend on it and on every own operation before it (CONSTRUCT_INTERACTION §3.1). The base's default is its last operation, so a class that declares nothing has jobs depending on every operation; a `StdBlock` class whose jobs read what its beginning wrote declares `"beginning"`, as the plugin's `Beginning_Proof_Obligation` does (node_classes/COMMON.md §3) |
@@ -288,7 +289,8 @@ judge their fields themselves (node_classes/SESSION_AND_THEORY.md).
 A class sets `name` in its `gen` to the name the agent supplied, or to
 one computed from its fields (a `Datatype`'s, DATATYPE.md §2), and
 refuses there a field that yields no name; the framework makes the id
-component `<kind>_<name>` from it (MCP_SPECIFICATION §2). Besides its
+component `<kind>_<name>` from it, or `<id_head>_<name>` where the class
+sets an `id_head` (MCP_SPECIFICATION §2). Besides its
 own node, a class may read `forest().conversation` — what
 MODULE_STRUCTURE §4.1 lists; of its log a class writes `note` records
 alone, the named events being the framework's (LOGGING.md §3, §5) —,
@@ -359,8 +361,7 @@ class Theorem(Proof_Obligation, Leaf):
   beside its field table; for a class delivered separately, it is its
   author's. A text the agent is shown that names a `$defs` definition in a
   code span requires that definition's own `description` to end with the
-  name in parentheses, as `specifies a structure of a concept
-  (StructureSpec)`: Codex's model is never shown a `$defs` name, only each
+  name in parentheses, `<description> (<Name>)`: Codex's model is never shown a `$defs` name, only each
   definition expanded where it is used, with its own description
   (CLIENT_HOOKS.md §3). `test_plugin.py` holds the shipped tools and
   guidance to it.
@@ -416,10 +417,13 @@ registration, per class:
 - `properties.kind` is present with an `enum` or a `const`, not both,
   and nothing else but `type` — `"string"` when present — and
   `description`, every value a string
-  within the name grammar of MCP_SPECIFICATION §2 — it heads every id
-  component `<kind>_<name>` — and `kind` is in `required`;
-- no kind it names is registered by another class, and no other class has
-  the same Python class name;
+  within the name grammar of MCP_SPECIFICATION §2 — it heads the id
+  component `<kind>_<name>` unless the class sets an `id_head` — and
+  `kind` is in `required`;
+- an `id_head` it sets is within the same grammar;
+- no kind it names is registered by another class, no other class has
+  the same Python class name, and no other class's id components have
+  the same head — its `id_head`, else each of its kinds;
 - no field of `construct_schema` bears the name of a row the framework
   stores, `kind` and `children` aside — `last_evaluation_statuses`
   (COMPILATION.md §4), `job`, `check` and `auto_construct` (ARCHITECTURE

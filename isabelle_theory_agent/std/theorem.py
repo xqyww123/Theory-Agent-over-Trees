@@ -17,8 +17,9 @@ from ..model import Leaf, Theory, emit_lines
 from ..plugin import TAT_node
 from .common import Proof_Obligation, require_id_name, text_line
 from .statement import (
-    ATTRIBUTES_DEFS, STATEMENT_DEFS, Any_Premise, Attributes, Attributes_RawAST, Statement, Statement_RawAST,
-    Variable, check_statement, premise_text, statement_of, variables_text)
+    ATTRIBUTES_DEFS, STATEMENT_DEFS, Abbreviation, Any_Premise, Attributes, Attributes_RawAST, Statement,
+    Statement_RawAST, Variable, abbrevs_text, check_statement, concept_fields, premise_text, statement_of,
+    variables_text)
 
 KINDS = ("lemma", "theorem", "corollary", "proposition")   # the Isar commands Isabelle treats alike
 
@@ -97,9 +98,11 @@ class Theorem(Proof_Obligation, Leaf):
     def message(self):
         """What `TAT.Theorem.evaluate` unpacks (§6): `kind`, `name` and the
         goal structure; then the marks and the two recorded attributes in
-        `ascii`, None for none."""
+        `ascii`, None for none; then the premises' `concept` fields to check
+        (`concept_fields`)."""
         return ((self.kind, self.name, *self.goal_structure()),
-                (*self.attributes.wire(), _ascii(self.concept_rule_attribute), _ascii(self.cong_rule_attribute)))
+                (*self.attributes.wire(), _ascii(self.concept_rule_attribute), _ascii(self.cong_rule_attribute)),
+                concept_fields(self.statement.premises, "statement.premises"))
 
     def record_from_evaluation(self, what):
         """§6: the two attributes `open_goal` yielded, recorded; the notice of
@@ -139,7 +142,7 @@ class Theorem(Proof_Obligation, Leaf):
         attributes = [*(["simp"] if self.attributes.simp else []),
                       *(a.unicode for a in (self.concept_rule_attribute, self.cong_rule_attribute) if a is not None)]
         emit_lines(indent, out, long_form(self.kind, self.name, s.for_any, tuple(zip(s.premise_names(), s.premises)),
-                                          s.conclusion, self.proof_text(), print_name, attributes))
+                                          s.conclusion, self.proof_text(), print_name, attributes, s.abbrevs))
         return indent
 
 
@@ -153,17 +156,21 @@ def _ascii(text: IsaTerm | None) -> str | None:
 
 def long_form(kind: str, name: str | IsaTerm, for_any: Sequence[Variable],
               premises: Sequence[tuple[IsaTerm | None, Any_Premise]], conclusion: IsaTerm, proof: str,
-              write: Callable[[str | IsaTerm], str], attributes: Sequence[str] = ()) -> str:
+              write: Callable[[str | IsaTerm], str], attributes: Sequence[str] = (),
+              abbrevs: Sequence[Abbreviation] = ()) -> str:
     """§5's command in its long form, every piece of Isabelle text through
     `write`: the kind and the name, the attributes in brackets when there
-    are any, `fixes` and `assumes` when there are any — each premise with
-    the name it is written with, as `Statement.premise_names` gives it, a
-    name and a colon when it has one, a premise of the second form its
-    proposition and `(structure)` —, `shows`, the terminal proof."""
+    are any, `fixes`, `abbrevs` and `assumes` when there are any — each
+    premise with the name it is written with, as `Statement.premise_names`
+    gives it, a name and a colon when it has one, a premise of the second
+    form its proposition, then `(structure)` where it sets `use_syntax` —,
+    `shows`, the terminal proof."""
     brackets = f" [{', '.join(attributes)}]" if attributes else ""
     lines = [f"{kind} {write(name)}{brackets}:"]
     if for_any:
         lines.append("  fixes " + variables_text(for_any, write))
+    if abbrevs:
+        lines.append("  abbrevs " + abbrevs_text(abbrevs, write))
     if premises:
         lines.append("  assumes " + " and ".join(premise_text(n, p, write, "(structure)") for n, p in premises))
     lines.append(f"  shows {write(conclusion)}")

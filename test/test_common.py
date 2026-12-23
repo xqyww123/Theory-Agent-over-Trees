@@ -25,7 +25,7 @@ from baselines import DOCS, composed_refusal, fenced_blocks, fenced_lines, table
 from isabelle_theory_agent import edit, isabelle_driver, model as M, plugin
 from isabelle_theory_agent.exceptions import GRAMMARS, InvalidField, InvalidName
 from isabelle_theory_agent.std import (
-    common, concept, concept_context, datatype, define, inductive, lift_definition, lifting_context, quotient_type,
+    common, concept, concept_context, concept_instance, datatype, define, inductive, lift_definition, lifting_context, quotient_type,
     record, section, text, theorem, typedef)
 from isabelle_theory_agent.std.common import (
     Binder, Infix, Lifting_Block, Lifting_Closing, Proof_Obligation, Template, Type_Definition, Type_Parameter,
@@ -63,7 +63,11 @@ EXAMPLES = {**{kind: lemma("p", kind=kind) for kind in theorem.KINDS},
             **{kind: {"kind": kind, "name": "H", "title": "A heading"} for kind in section.KINDS},
             **{kind: {"kind": kind, "name": "p", "text": "A passage."} for kind in text.KINDS},
             **{kind: ORDERED_GROUP for kind in concept.KINDS},
-            **{kind: {"kind": kind, "target": "group"} for kind in concept_context.KINDS}}
+            **{kind: {"kind": kind, "target": "group"} for kind in concept_context.KINDS},
+            **{kind: {"kind": kind, "english": "The group of the integers", "name": "int", "concept": "int group",
+                      "where": []} for kind in concept_instance.KINDS},
+            **{kind: {"kind": kind, "english": "The structures on the integers", "name": "int"}
+               for kind in concept_instance.FAMILY_KINDS}}
 
 
 def marked(text: str | IsaTerm) -> str:
@@ -117,6 +121,8 @@ def test_the_placement_check_answers_section_1_s_table():
         if issubclass(container_cls, Lifting_Block) and issubclass(cls, Type_Definition):
             return move_it_out
         if issubclass(cls, concept.Concept_Block) or issubclass(container_cls, concept.Concept_Block):   # CONCEPT.md §6
+            return move_it_out
+        if issubclass(cls, (concept_instance.ConceptInstance, concept_instance.ConceptFamily)):   # CONCEPT_INSTANCE.md §6, §9
             return move_it_out
         raise AssertionError(f"no remedy known for a {cls.__name__} under a {container_cls.__name__}")
 
@@ -406,7 +412,8 @@ def test_a_proof_obligation_takes_its_goal_s_hook_from_the_class_that_sets_its_j
             for hook in ("_eval_opr", "_eval_beginning_opr", "_eval_ending_opr") if hook in vars(setter))
     loaded = plugin.load(["isabelle_theory_agent.std"])
     obligations = {cls for cls in loaded.kinds.values() if issubclass(cls, Proof_Obligation)}
-    assert obligations == {theorem.Theorem, typedef.Typedef, lift_definition.LiftDefinition, quotient_type.QuotientType}
+    assert obligations == {theorem.Theorem, typedef.Typedef, lift_definition.LiftDefinition, quotient_type.QuotientType,
+                           concept_instance.ConceptInstance}
     assert all(takes_its_hook_from_the_class_that_sets_its_job_operation(cls) for cls in obligations)
     assert takes_its_hook_from_the_class_that_sets_its_job_operation(Block_Stand_In)
 
@@ -858,6 +865,8 @@ def test_check_structure_marks_renders_section_4_s_three_sentences_and_reads_wha
             ("comm_group G ⟦structure⟧", "premise", 'give this premise as `{"structure": "G", "concept": ...}`'),
             ("comm_group (G :: 'a group) ⟦structure⟧", "premise",
              'give this premise as `{"structure": "G", "concept": ...}`'),
+            ("group⇩C (G :: 'a group⇩C) ⟦structure⟧", "premise",
+             'give this premise as `{"structure": "G", "concept": "\'a group⇩C"}`'),
             ("group (quotient N) ⟦structure⟧", "premise",
              'give this premise as `{"structure": "quotient N", "concept": ...}`'),
             ("x ∈ carrier ∧ group G ⟦structure⟧", "premise", 'add a premise `{"structure": "G", "concept": ...}`'),

@@ -474,7 +474,7 @@ after the plugin's shared structures, `TAT_Proof_Obligation`
 | `Theorem` | `TAT.Theorem.evaluate`: built by `TAT_Proof_Obligation` from the statement's transition with the fact's attributes, decided from the agent's marks through `decide`, and, on the open goal, the undeclared-variable check and the unused-variable check (node_classes/COMMON.md §4), yielding the attributes decided and the notice of a covered rule; after the admission, the hint on a lemma that could be marked `concept_rule` (THEOREM.md §6) |
 | `Define` | `TAT.Define.evaluate`: the arguments the input slot, the two goal slots, the resulting slot and the definition with its recorded form or none; one `operation'` into the resulting slot — the equations, each with its conditions and its variables, parsed and read as the command parses and reads them, the definition refused when an equation uses a variable its `for_any` does not declare, or declares one it does not use (node_classes/COMMON.md §4); with no recorded form the command decided on that reading, `definition` by the equations' shape, else plain `function` where an equation has conditions, else `function (sequential, no_partials)`, `fun`'s configuration, and, when that command refuses them, plain `function`; with a recorded form that command alone (node_classes/COMMON.md §5) —, then `definition`'s `declare`, or the function command and `termination`, each goal closed by `fun`'s own method as a terminal proof, or put into its slot, the completeness goal split by `pat_completeness` where that applies, and admitted through `TAT_Proof_Obligation.admit`, then the `declare` of the `simps`; answering the command run, the two methods and each constant's subscript syntax or none (node_classes/COMMON.md §4); a refusal empties both goal slots (node_classes/DEFINE.md §6); its jobs are `TAT_Proof_Obligation`'s, one call per open obligation under the call's setup |
 | `Datatype` | `TAT.Datatype.evaluate`: one transition, `co_datatype_cmd` on the structure built inside the local theory's function, each mixfix annotation read as the plugin wrote it by `Parse.mixfix` through `TAT_Mixfix` (node_classes/COMMON.md §4), under `operation` (DATATYPE.md §6) |
-| `Inductive` | `TAT.Inductive.evaluate`: one `operation'` into the resulting slot — each rule parsed where the command parses it, then the rules read as the command reads them, with the constants and the recorded fixed parameters; the definition refused when a rule uses a variable its `for_any` does not declare, or declares one it does not use (node_classes/COMMON.md §4); the fixed parameters decided on that reading when none are recorded (node_classes/COMMON.md §5), then one transition, `add_inductive_cmd` on the constants, the parameters, the rules and the recorded monotonicity facts, the lemmas among them opened and admitted first; with no record, or a record whose run is refused, and the bare transition refused, the missing facts found — definition equations, or lemmas — and the transition run again with them —, answering the parameters run, the notice's variables, the `monos` record and each constant's subscript syntax or none (node_classes/COMMON.md §4; node_classes/INDUCTIVE.md §6); `TAT.Inductive.construct` and `TAT.Inductive.check`: the lemmas opened from the input slot before the fork, then `TAT_Proof_Obligation`'s construction loop, each lemma under the task `TAT.monotonicity` and the switches, or its check loop, as the job's work (node_classes/INDUCTIVE.md §7) |
+| `Inductive` | `TAT.Inductive.evaluate`: one `operation'` into the resulting slot — each rule parsed where the command parses it, then the rules read as the command reads them, with the constants, for no parameters; the definition refused when a rule uses a variable its `for_any` does not declare, or declares one it does not use (node_classes/COMMON.md §4); the fixed parameters found on that reading at every evaluation (node_classes/COMMON.md §5), then one transition, `gen_add_inductive_abbrevs_cmd` on the constants, the parameters, the rules and the recorded monotonicity facts, the lemmas among them opened and admitted first; with no record, or a record whose run is refused, and the bare transition refused, the missing facts found — definition equations, or lemmas — and the transition run again with them —, answering the parameters run, the notice's variables, the `monos` record and each constant's subscript syntax or none (node_classes/COMMON.md §4; node_classes/INDUCTIVE.md §6); `TAT.Inductive.construct` and `TAT.Inductive.check`: the lemmas opened from the input slot before the fork, then `TAT_Proof_Obligation`'s construction loop, each lemma under the task `TAT.monotonicity` and the switches, or its check loop, as the job's work (node_classes/INDUCTIVE.md §7) |
 | `Typedef` | `TAT.Typedef.evaluate`: built by `TAT_Proof_Obligation` from `open_goal` — the `typedef` transition, its structure built inside the local theory's function and the type's mixfix annotation read as the plugin wrote it by `Parse.mixfix` through `TAT_Mixfix` (node_classes/COMMON.md §4), yielding nothing — and `after_admission` — the `setup_lifting` transition as the recorded `lifting` says: tried once with none, its state kept when Isabelle accepts it and the admitted one otherwise; run with true, a refusal the failure; nothing with false — yielding `lifting` (node_classes/TYPEDEF.md §6); its ending is `Lifting_Closing`'s, which runs nothing while the recorded `lifting` is false (node_classes/COMMON.md §6) |
 | `LiftDefinition` | `TAT.LiftDefinition.evaluate`: built by `TAT_Proof_Obligation` from `open_goal` — the `lift_definition` transition through `TAT_Lift_Definition_Command`, its structure built inside the local theory's function, the function's mixfix annotation read as the plugin wrote it through `TAT_Mixfix`, its option `(code_dt)` decided through `decide` under the recorded-choice convention: as recorded, or, with none, without it when `code_dt` is false and otherwise by `TAT_Lift_Definition_Command.code_dt_verdict` on the function with its type and the term — not needed or without effect, without the option; undecided, the probe with the option and the admission tried on its state through `admit`, the probe's state kept when the trial passes and the command run without the option otherwise —; the command's two refusals at the open goal rendered as the class's sentence naming the Lifting setups the definition needs or as Isabelle renders them; yielding `with_code_dt` — and `after_admission`, the identity (node_classes/LIFT_DEFINITION.md §6) |
 | `Lifting_Closing` | the plugin's shared base of a block whose ending closes a type's Lifting setup, `TAT_Lifting_Closing` (§4.5; node_classes/COMMON.md §6): `TAT.Lifting_Closing.close`, the two transitions of `lifting_update` and `lifting_forget` on the bundle's pointer, read from the bundle `t.lifting`'s one attribute as the two commands read it, as one `operation` from the slot after the last child into the block's resulting slot, answering its messages |
@@ -482,6 +482,8 @@ after the plugin's shared structures, `TAT_Proof_Obligation`
 | `LiftingContext` | `TAT.LiftingContext.open`: each entry's pointer read from the bundle `t.lifting` as `Lifting_Closing`'s is, and its restore data looked up, the class's sentence answered for an entry with none; an entry whose quotient is registered already left out of `opened`, silently; then the `context` transition, `Toplevel.begin_nested_target` of `Target_Context.context_begin_nested_cmd` on every entry's bundle, under `operation'` into the beginning's resulting slot, answering `opened` beside the messages; `TAT.LiftingContext.close`: the `end` transition, `Toplevel.end_context`, then, for each entry of `opened`, the pointer read again and `Lifting_Closing`'s two transitions on it, as one operation into the block's resulting slot (node_classes/LIFTING_CONTEXT.md §6) |
 | `Concept` | `TAT.Concept.open`: in one `operation'`, the components' types read and told concepts' types or not, the declaration through `Concept_Package.declare'` with ATTRIBUTE_PLAN.md's function asked of each axiom, and the block opened in the same transition into the beginning's resulting slot; then the undeclared and unused variables of the axioms, `defining_type`, and the readings of the axioms in the block, answering `parenthesised_conclusions`, `rule_attributes` and the notice of the declaration beside the messages; `TAT.Concept.close`: the `end` transition, `Toplevel.end_context`, under `operation` into the block's resulting slot (node_classes/CONCEPT.md §6) |
 | `ConceptContext` | `TAT.ConceptContext.open`: in one `operation'`, the target asked of the hook of Isabelle's `context`, `Named_Target.Other_Target.invoke`, refused with the class's sentence where it answers nothing; then the transition `Toplevel.begin_main_target` of `Named_Target.init_other` on the target it answers, into the beginning's resulting slot, and, in the state it leaves, the place by `Concept_Package.place_of`, refused with the same sentence outside a concept's block and an instance's context, answering whether the target is an instance and the notice's three parts beside the messages; the ending is `Concept`'s `TAT.Concept.close` (node_classes/CONCEPT_CONTEXT.md §6) |
+| `ConceptInstance` | `TAT.ConceptInstance.evaluate`: built by `TAT_Proof_Obligation` from `open_goal` — the checks of what only a member of a family may say and of the conditions, the `concept_instance` transition, whose messages give way to the undeclared variables of its conditions, read as a lemma's premises, then the unused-variable check (node_classes/COMMON.md §4), yielding the conditions in which no variable occurs — and `after_admission` — the state as it was given, with the instance's name and the constant defined, or the member whose constant is used (node_classes/CONCEPT_INSTANCE.md §6) |
+| `ConceptFamily` | `TAT.ConceptFamily.evaluate`: one `operation` of one transition, `concept_family` (node_classes/CONCEPT_INSTANCE.md §9) |
 | `Context`, … | unspecified (OPEN_QUESTIONS §1) |
 
 `Theory`'s evaluator is registered like every other class's. `Session`
@@ -513,7 +515,7 @@ isabelle_theory_agent/
   guard.py             the guard script that keeps Claude Code's agents in the agent directory, copied likewise, and the list of the files of the agent clients the server classes read (CLIENT_HOOKS.md §5)
   isabelle_driver.py   typed calls to the ML side's callbacks; IsaTerm in, IsaTerm out for Isabelle text
   plugin.py            loading node classes and their table, and the compile hooks, imports, guidance and tools the packages register; the input layer's repair of a tool call's strings; the argument schema grammar
-  std/                 the Python half of the plugin Isabelle_Std (§4.5): common.py, what its classes share — With_Proof_Obligations and under it Proof_Obligation with Proof_Job and Proof_Check, text_line (the text line), the shared $defs and their writers, Lifting_Closing (the StdBlock whose ending closes a type's Lifting setup), the compile hook for AoA's proof stores (node_classes/COMMON.md; COMPILATION.md §5) — then one module per node class, named after it, with the class's document under node_classes/ (INDEX.md); concept.py also holds Concept_Block, the base of Concept and ConceptContext (node_classes/CONCEPT.md); statement.py, the statement's schema definitions, Statement, its reader, its check and the lines the agent reads it in (Statement.lines), shared by Theorem, Concept and Inductive, and Attributes with ATTRIBUTES_DEFS, the marks of a lemma or a concept's axiom; concept_rules.py and concept_syntax.py, the plugin's tools `concept_rules` (CONCEPT_RULES.md §5) and `concept_syntax` (CONCEPT_SYNTAX.md §5)
+  std/                 the Python half of the plugin Isabelle_Std (§4.5): common.py, what its classes share — With_Proof_Obligations and under it Proof_Obligation with Proof_Job and Proof_Check, text_line (the text line), the shared $defs and their writers, Lifting_Closing (the StdBlock whose ending closes a type's Lifting setup), the compile hook for AoA's proof stores (node_classes/COMMON.md; COMPILATION.md §5) — then one module per node class, named after it, with the class's document under node_classes/ (INDEX.md); concept.py also holds Concept_Block, the base of Concept and ConceptContext (node_classes/CONCEPT.md); concept_instance.py also holds ConceptFamily; statement.py, the statement's schema definitions, Statement, its reader, its check and the lines the agent reads it in (Statement.lines), shared by Theorem, Concept and Inductive, and Attributes with ATTRIBUTES_DEFS, the marks of a lemma or a concept's axiom; concept_rules.py and concept_syntax.py, the plugin's tools `concept_rules` (CONCEPT_RULES.md §5) and `concept_syntax` (CONCEPT_SYNTAX.md §5)
   mcp.py               the tools, recall, and the reading at a location for the plugins' tools
   mcp_server.py        the Streamable HTTP MCP server and its tool boundary, which delivers an agent's mailbox; TAT_Server and its two client subclasses (CONSTRUCT_INTERACTION §8)
   toplevel.py          the two RPC entry points Isabelle calls into, launch_TAT and compile_TAT: the ending object, the Conversation, the Forest, the server
@@ -594,7 +596,8 @@ walk handles; anything else `check_fields` raises is its class's bug
 (EXCEPTIONS.md §1). Nothing asks it at the edit.
 
 Four aliases name what an id is made of: `Id = str`, the dotted string the
-agent sees; `Id_Component = str`, one `<kind>_<name>`; `Id_Components =
+agent sees; `Id_Component = str`, one `<kind>_<name>`, or
+`<id_head>_<name>` (MCP_SPECIFICATION §2); `Id_Components =
 list[Id_Component]`, what `id_components(id)` splits an `Id` into; and
 `Identity = int`, the stored, opaque number (ARCHITECTURE §4.1).
 
@@ -620,6 +623,8 @@ session's form (PRINT.md §6): descending from the forest into its only
 child, at `depth >= 1`, it writes the child's line without the dash and
 the child's body at the same indent. The seen set (PRINT.md §4) is each
 agent's, `Agent.seen: set[Key]` with `Key = tuple[int, str | None]`;
+`Forest.item_key(name, item)` is the key of an item a plugin tool or a
+status message shows (PRINT.md §4);
 `Conversation.forget(key)` removes a key from every agent's set, which is
 how the status setter discards an operation's message key when a run
 left messages to show again, and `Conversation.forget_node(identity)`
@@ -827,7 +832,8 @@ with `_state_after_ending` (ai-artifacts/FIRST_END_TO_END_RUN_PLAN.md §6).
 a `Ready(messages)` or a `CannotEvaluate(messages)` — the Python classes
 of ARCHITECTURE §3.2's `not_evaluated`, `ready` and `cannot_evaluate`;
 the last two are frozen dataclasses with one field, `messages:
-tuple[IsaTerm, ...]`, the output of the run that left the status, or the
+tuple[IsaTerm | Status_Message, ...]` (a `Status_Message` with a header
+of its own or none and a seen key, PRINT.md §3–§4), the output of the run that left the status, or the
 placement check's or the field check's refusal (§4.1), so a
 kind is tested with `isinstance` and `==` compares the messages too;
 `Ready()` is a clean run, and `READY_CLEAN` a module-level instance of
@@ -1160,7 +1166,7 @@ and its resolved imports, the `Theory` nodes themselves
    framework assigns each new node a fresh state slot and reads the name
    off the finished node: a name outside the grammar of
    MCP_SPECIFICATION §2 (`InvalidName`), or an id component
-   `<kind>_<name>` that collides with a surviving sibling's or with the
+   that collides with a surviving sibling's or with the
    batch's (`DuplicateName`), is refused; a
    class may also declare that its names live in a forest-wide namespace
    — `Theory`'s short names — and the framework then refuses a name a
@@ -1447,8 +1453,8 @@ optionally wrapped in `NotRequired[X]` or `Required[X]`, which the
 loader reads off the annotation itself — which, through the agreement
 check (PLUGIN_SYSTEM §5), keeps every construct schema within what
 `check_call` enforces and its sentences can say, RENDER_BASELINES §2's
-vocabulary. A union's arms are `str`, `bool`,
-`int`, `float`, `list[X]`, TypedDicts and `None` — JSON null, the arm
+vocabulary. A union's arms are `str`, `bool`, `int`, `float`,
+`Literal[...]` of strings, `list[X]`, TypedDicts and `None` — JSON null, the arm
 `{"type": "null"}` of the construct schema's `anyOf`, admitted as an
 arm of a union and nowhere else —, no two of one JSON type —
 `int` and `float` are both numbers — except TypedDicts that are told
@@ -1463,9 +1469,12 @@ declare has the same annotation in both, a `Required` or `NotRequired`
 wrapper set aside — so that what the arm an object is checked against
 says of a field, every arm declaring that field says. The value's JSON
 type chooses the arm, and among TypedDicts the choosing field's value
-or the fields the object carries. A `Literal` and a non-empty list are never arms: their refusals,
-`must be one of …` and `must not be empty`, speak for the whole field,
-and would be false where another arm accepts what they refuse. There is
+or the fields the object carries. A non-empty list is never an arm: its
+refusal, `must not be empty`, speaks for the whole field, and would be
+false where another arm accepts what it refuses. A `Literal` is, beside
+arms of other JSON types: a value of no arm's JSON type, and a string
+outside its values, are told every arm, the `Literal`'s by its values
+(RENDER_BASELINES §2). There is
 no `Any`: a field the construct schema structures is checked as deep as
 the value goes, and the grammar offers no field left opaque. No
 TypedDict nests itself: recursion happens only at `children`
