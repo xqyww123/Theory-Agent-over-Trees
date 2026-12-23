@@ -21,7 +21,7 @@ import test_session_theory as ts
 from baselines import DOCS, fenced_blocks, table_rows
 from harness import text_of
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
-from isabelle_theory_agent import compile as C, edit, isabelle_driver, model as M
+from isabelle_theory_agent import compile as C, edit, isabelle_driver, model as M, plugin
 from isabelle_theory_agent.exceptions import InvalidField, InvalidName
 from isabelle_theory_agent.jobs import NOT_STARTED, PASSED, Failed, Succeeded
 from isabelle_theory_agent.std import common, concept, concept_instance, statement
@@ -80,6 +80,22 @@ def test_the_schemas_and_the_descriptions_are_the_documents():
     assert own == ["\n".join(b) for b in fenced_blocks(CI, "3.")]
     family_schema, _ = fenced_blocks(CI, "9.")
     assert ConceptFamily.construct_schema == jsoncomment.JsonComment().loads("\n".join(family_schema))
+
+
+def test_a_field_left_out_or_null_has_its_default():
+    """§2: `where` an empty list, a condition's `use_syntax` false; a value
+    written is taken as written."""
+    schema = ConceptInstance.construct_schema
+    construct = {"kind": "concept_instance", "english": "e", "name": "n", "concept": "int group"}
+    condition = {"name": "c", "structure": "G", "concept": "'a group"}
+    for written, read in (({}, False), ({"use_syntax": None}, False), ({"use_syntax": True}, True)):
+        checked = plugin.check_call(schema, "concept_instance", construct | {"conditions": [condition | written]},
+                                    construct=True)
+        assert checked["conditions"] == [condition | {"use_syntax": read}]
+    for written in ({}, {"where": None}):
+        assert plugin.check_call(schema, "concept_instance", construct | written, construct=True)["where"] == []
+    for where in ([], [{"component": "one", "term": "0"}], "inherit from family"):
+        assert plugin.check_call(schema, "concept_instance", construct | {"where": where}, construct=True)["where"] == where
 
 
 # --- the names and `gen` (§4) ------------------------------------------------

@@ -115,7 +115,8 @@ class ConceptInstance(Proof_Obligation, Leaf):
             "where": {"anyOf": [{"type": "array", "items": {"$ref": "#/$defs/ComponentSpec"}},
                                 {"type": "string", "enum": [INHERIT]}],
                       "description": "Specify all components except those inherited from the family. In field"
-                                     " `component`, you can use keyword `others` to denote all those not listed"},
+                                     " `component`, you can use keyword `others` to denote all those not listed",
+                      "default": []},
         },
         "required": ["kind", "english", "name", "concept", "where"],
         "additionalProperties": False,

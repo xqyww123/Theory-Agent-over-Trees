@@ -43,7 +43,7 @@ are headed by `instance` and `family` (`id_head`, PLUGIN_SYSTEM §2):
 | `concept` | an `IsaTerm`, the concept with its type arguments, `int group` | authored |
 | `parameters` | the parameters of the instance, each a `Variable` (THEOREM.md §2); empty when there are none | authored |
 | `conditions` | what the parameters must satisfy, each a `Premise` of either form (THEOREM.md §2); empty when there are none | authored |
-| `where` | the values of the components, each a `ComponentSpec` (CONCEPT.md §2), or `inherit from family` | authored |
+| `where` | the values of the components, each a `ComponentSpec` (CONCEPT.md §2), or `inherit from family`; an empty list when the agent leaves it out | authored |
 | `full_name` | `str`, the instance's name in Isabelle, recorded by every evaluation that goes through (§6); None until one has | recorded |
 
 Every field is stored, `name` as authored, and read with `rows.get`, so
@@ -97,7 +97,8 @@ The class's construct schema:
                     "description": "what the parameters must satisfy. Example: `prime p` for `zmod p` to be a field. Each needs a name. Consider whether to assume that the structures used in `where` satisfy their concepts" },
     "where":      { "anyOf": [ { "type": "array", "items": { "$ref": "#/$defs/ComponentSpec" } },
                                { "type": "string", "enum": ["inherit from family"] } ],
-                    "description": "Specify all components except those inherited from the family. In field `component`, you can use keyword `others` to denote all those not listed" }
+                    "description": "Specify all components except those inherited from the family. In field `component`, you can use keyword `others` to denote all those not listed",
+                    "default": [] }
   },
   "required": ["kind", "english", "name", "concept", "where"],
   "additionalProperties": false,
