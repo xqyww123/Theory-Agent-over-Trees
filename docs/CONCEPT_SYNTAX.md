@@ -29,6 +29,9 @@ Tool description: `List the concept-parameterized syntax resolution of the subsc
   "properties": {
     "show_short_names": { "type": "boolean",
         "description": "Whether to also list the subscript-free short names, e.g. `carrier`" },
+    "only": { "type": "array",
+        "description": "if provided, list only the syntax of the provided symbols (like `*`) and short names (like `carrier`), regardless of `show_short_names`; otherwise, list all",
+        "items": { "type": "string" } },
     "additional_structures": { "type": "array",
         "description": "the additional implicit structures",
         "items": {
@@ -58,8 +61,8 @@ Tool description: `List the concept-parameterized syntax resolution of the subsc
 }
 ```
 
-Omitting `additional_structures` is the same as passing `[]`. The call below asks at
-theory level, after the declaration of `group`:
+Omitting `additional_structures` or `only` is the same as passing `[]`. The call below asks
+at theory level, after the declaration of `group`:
 
 ```json
 { "show_short_names": false,
@@ -85,8 +88,10 @@ infixl ‹*› 70
 Each symbol's mixfix annotation heads its list of `type  ↝  term` candidates. A single
 candidate goes on the same line as the annotation. Isabelle's ordinary operation comes
 last; a symbol with only that operation is omitted. With `show_short_names` true, short
-names such as `carrier` follow the symbols, in alphabetical order. The tool returns the
-whole list on every call.
+names such as `carrier` follow the symbols, in alphabetical order. Every call answers in
+full, whether or not the same lines were shown before. A non-empty list, asked without `only`, is recorded as shown to
+the agent under `Forest.item_key("concept_syntax", text)`: the notice of a `ConceptContext`
+node then leaves out the same lines (node_classes/CONCEPT_CONTEXT.md §6).
 
 When the list is empty, with `show_short_names` false and true respectively:
 
@@ -98,9 +103,29 @@ No concept-parameterized symbol at this location.
 No concept-parameterized symbol or short name at this location.
 ```
 
+With `only`, the answer is the part of the list that the entries select, in the list's
+order, each item once. An entry selects a symbol when the symbol's first delimiter, the
+one its subscript follows, occurs in it; and a short name when the name occurs in it as
+a whole identifier. So `*`, `a * b`, `_ * _`, `(*)`, `x *⇘G⇙ y` and the heading
+`infixl ‹*› 70` all select `*`; `carrier⇘G⇙` and `monoid.carrier` select `carrier`;
+`mult` selects the short name `mult`, not `*`; `⨆x. f x` selects the binder `⨆`. The
+entry and the name are both cut into identifiers, numerals and single other symbols,
+ignoring blanks, so `carriers` does not select `carrier`. One entry can select several items, such as a
+symbol's infix and prefix forms.
+
+After the selected items comes one line for each entry that selects nothing, in the
+order of `only`, each text once:
+
+```
+`+` is not a concept-parameterized symbol or short name at this location.
+```
+
+These lines take the place of the empty-list sentence. The answer to `only` is not
+recorded as shown.
+
 ## 4. Refusals
 
-The first unreadable entry refuses the whole call. Its zero-based index precedes
+The first unreadable entry of `additional_structures` refuses the whole call. Its zero-based index precedes
 Isabelle's message. For example, for an unknown type in the second entry:
 
 ```
@@ -121,12 +146,18 @@ answer or the refusal.
 
 `std/concept_syntax.py` takes a state slot and the arguments other than `location`.
 It sends the propositions made by `Structure_Premise` in one `TAT.Concept_Syntax.list`
-call. `Isabelle_Std/ML/TAT_Concept_Syntax.ML` groups the results of `TAT_Theorem.premise`
+call, with the entries of `only` in ASCII. `Isabelle_Std/ML/TAT_Concept_Syntax.ML` groups
+the results of `TAT_Theorem.premise`
 in one `Element.Assumes` and calls `Expression.read_statement` in an invisible, temporary
 context. Only if that fails does it try successively shorter prefixes. It reports the
-entry immediately after the longest readable prefix. The reply pairs an optional index
-with the lines of the error message or, without an index, those of
-`Concept_Notation.notation_lines` stripped of markup. The slot is unchanged.
+entry immediately after the longest readable prefix. The reply is an optional index, lines
+and indexes into `only`. With an index, the lines are the error message's. Without one,
+they are `Concept_Notation.notation_lines` stripped of markup, or with `only` the
+`key_lines` of the selected items of `Concept_Notation.notations` with short names, and the
+indexes are the entries that select nothing. The cutting takes identifiers with
+`Symbol_Pos.scan_ident`, numerals with `scan_nat` and any other symbol alone, so it accepts
+any text, where `Syntax.tokenize` raises a lexical error on an unknown symbol such as `⊗`.
+The slot is unchanged.
 `test/test_concept_syntax.py` checks the call, the rendering of `Entry_Not_Read` (§4),
 and the readings against an actual lemma.
 

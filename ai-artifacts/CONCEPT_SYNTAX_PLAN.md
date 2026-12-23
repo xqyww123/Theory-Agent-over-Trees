@@ -1,9 +1,10 @@
 # `concept_syntax`: design
 
-Status: implemented, accepted in code review, committed (TAT 5fee375); rev 7, 2026-12-20.
-Every text for the agent is approved (§2). The owner agreed to the design review's changes
-(2026-12-18 15:53:56: 「同意」). The implementation depends on the framework's `TAT_tool`
-and reading at a location (§3.7).
+Status: rev 8, 2026-12-23. §3.1 to §3.7 are implemented, accepted in code review and pushed
+(TAT 5fee375); the owner agreed to that design review's changes (2026-12-18 15:53:56: 「同意」).
+`only` (D10, §3.8), marking the list as seen (D11, §3.3) and the guide's line (D12, §4) are
+implemented and accepted in code review (`wf_4cb3d831-2c7`), not yet committed. Every text
+for the agent is approved.
 Maintained by the session "notation table", a fork of the session "TAT query" made on
 2026-12-13 (the owner then: 「我 fork 了 session，接下来将跟你专心讨论 notation table」).
 
@@ -69,6 +70,29 @@ one way, and the framework's part is one for all of them (QUERY_FRAMEWORK_PLAN.m
   message. "read" and "here" as `concept_rules`' `The proposition cannot be read here:`.
 - **D9. Every text of this tool uses the guide's words.** 2026-12-13 15:42:39: 「与 concept 相关的
   我们都必须很小心，因为这不是 Isabelle 标准概念，LLM 并没有接触过」.
+- **D10. The agent may name symbols and short names and get only their resolution.** The
+  owner in the session "ConceptContext", 2026-12-21, relayed by it: 「提醒一下语法工具那边要允许
+  agent 给一些 symbol/short name 然后单独它们的解析」; confirmed here 2026-12-23 06:30:13:
+  「确认要做。先跟我讨论 JSON schema 如何改」.
+  - The argument is `only`, optional, an array of strings. 2026-12-23 08:12:33: 「赞同命名为 only」.
+  - Its description, 2026-12-23 10:32:08 (「1. 批准」, with the text):
+    `if provided, list only the syntax of the provided symbols (like `*`) and short names (like `carrier`), regardless of `show_short_names`; otherwise, list all`
+  - "Short names", not "identifiers", and `show_short_names` and D7 unchanged: decided by a
+    Fable agent at the owner's request (08:31:55: 「run a Fable agent 讨论一下」), approved with the
+    description. Its reader test: both words were read alike; "identifier" already names
+    Isabelle's lexical class in TAT's texts; mixing the two words in one schema was flagged.
+  - Which strings select what, how several selections and an unmatched string are printed, and
+    in what order: §3.8, designed by a Fable agent (09:20:05: 「赞同合在一起交给一个新的 Fable agent
+    去设计，但之后需要我批准」), approved 10:32:08 (「3. 批准」).
+  - The line for an entry that selects nothing, the Fable agent's first choice of two drafts,
+    approved 2026-12-23 (「用写法 1」):
+    `` `+` is not a concept-parameterized symbol or short name at this location. ``
+- **D11. Every call answers in full; a list without `only` is marked as seen.** With `only`,
+  2026-12-23 09:21:10: 「only 这边肯定是要全部打印的，即便之前打印过现在也要打印的」. Without
+  it, a Fable agent's recommendation at the owner's request (「至于 only=nil 的情况，run a Fable
+  agent 讨论一下」), approved 10:32:08: 「2. 照建议做」. The rule is in §3.3.
+- **D12. The guide names the tool** (§4), 2026-12-23 09:20:05: 「你是只加了 “Call `concept_syntax` to
+  check how operators are resolved at a location.” 是吗？若是 批准」.
 
 ## 3. The design
 
@@ -180,9 +204,18 @@ infixl ‹*› 70
 Where nothing is listed, the one line of D7. With `show_short_names` false that line is printed
 whether or not a short name would be listed.
 
-The list is printed whole at every call: no line is abridged for having been shown, and the tool
-keeps no seen key (this session's; a list changes with the entries given and is short without
-the short names).
+The list is printed whole at every call; the tool never reads the seen set (D11). Without
+`only`, a non-empty answer is marked as seen, `call.mark_seen(text)` with the returned text, so
+the framework records `Forest.item_key("concept_syntax", text)`. `ConceptContext`'s notice keys
+its syntax lines the same way (§5), so a list the agent got from either is not repeated by the
+notice. With `only` nothing is marked: a selection is not the list of the place. D7's line and
+a refusal are not marked.
+
+- The key is the whole text: a list that changed is a new key, and equal text is equal content
+  wherever it was asked.
+- A mark is withdrawn when the client gives up on the call and cleared by compaction
+  (`Tool_Call`), so the notice shows the lines again exactly when the agent may not hold them.
+- A list with short names never equals the notice's, which has none; no special case.
 
 ### 3.4 Refusals
 
@@ -268,10 +301,12 @@ datatype answer =
    An even shorter prefix might lack a type constraint that resolves an ambiguity. Each read
    uses `Exn.result`, which lets an interrupt through. The lines come from `Runtime.exn_messages`
    via `TAT_Framework.messages_of_errors` and `split_lines`, including errors inside `Par_Exn` (F9).
-4. The lines are `Concept_Notation.notation_lines ctxt {names = show_short_names}` (F1), each
-   through `Protocol_Message.clean_output`, as `TAT_Theorem.term_text` cleans a term's text:
-   under the print mode of a PIDE process a line carries markup, which concept D's own alignment
-   does not count. Not `notations_text`, whose sentences for an empty list are a command's (D7).
+4. The lines are `TAT_Concept_Syntax.lines ctxt {names = show_short_names}`:
+   `Concept_Notation.notation_lines` (F1), each line through `Protocol_Message.clean_output`, as
+   `TAT_Theorem.term_text` cleans a term's text: under the print mode of a PIDE process a line
+   carries markup, which concept D's own alignment does not count. Not `notations_text`, whose
+   sentences for an empty list are a command's (D7). `ConceptContext`'s notice calls `lines` too,
+   and `concept_syntax.unicode_text` on the Python side (TAT 5f9b673, 7680ef6).
 
 On the wire the answer is `[index, lines]`: `nil` for the index means `Listed`; any integer,
 including zero, means `Unreadable`.
@@ -333,8 +368,16 @@ cases call `TAT_Concept_Syntax.list st (props, names)`:
 - agreement with lemmas read through `TAT_Theorem.statement_transition`: inspect the actual goal
   for `*` at two distinct types, and for `*` on `F G` where the second premise fixes `G`'s type.
 
+For `only` and D11: the body through `run` marks the list it returns; an answer with `only`,
+D7's line and a refusal mark nothing; the entries go in ASCII and the unmatched lines come back
+in `unicode`, an identical one once. The ML table has six rows of `only`: the ways of writing
+`*`, a short name written with its subscript or its long name, unmatched entries (a blank one
+among them), a theory without structures, a short name in a block, and a binder, a template of
+two delimiters and a symbol with infix and prefix forms (a concept `clat` in the helper text).
+
 With Isabelle through the registered tool (`std_conversation`): one list
-`into` a `concept` node; the line of D7; one refusal of D8 as rendered. The positions and the
+`into` a `concept` node, and the same with `only` and an unmatched entry; the line of D7; one
+refusal of D8 as rendered. The positions and the
 refusals of the location are the framework's own tests (QUERY_FRAMEWORK_PLAN.md §5).
 
 ### 3.7 Integration dependency
@@ -343,19 +386,100 @@ The standard plugin imports the decorated body at startup. Its revision must inc
 framework's `TAT_tool` and `Tool_Call`, the location reader in `mcp.py`, and the ML callback
 `TAT.plugins_state`. Verify the registered tool against those changes together (§3.6).
 
+### 3.8 `only` (D10)
+
+Designed by a Fable agent and approved by the owner (D10). Terms here: an
+*item* is one heading of the list with its candidate lines, one symbol or one short name; a
+symbol's *first delimiter* is the first literal piece of its template, the one its subscript
+follows (`*` in `x * y`, `⨆` in `⨆x. f x`, `⟨` in `⟨a, b⟩`).
+
+**Selection.** Every string is accepted; nothing in `only` refuses the call. An entry selects
+each listed symbol whose first delimiter occurs in it, and each listed short name that occurs in
+it as a whole identifier. An entry is converted with `IsaTerm` as every agent text, so `𝟭` and
+`\<one>` are one.
+
+- "Occurs": the entry and the name are both cut into identifiers, numerals and single other
+  symbols, blanks dropped, and the name's pieces must appear as a contiguous run. `carriers`
+  does not select `carrier`; `70` does not select a symbol `0`.
+- The first delimiter is in every way of writing the symbol in a term. All delimiters would
+  refuse `⨆` alone; any delimiter would let `.` select every binder.
+- `Syntax.tokenize` is not used: it raises `Inner lexical error` on a symbol it does not know
+  (`x ⊗ y`), and takes `‹*›` and `monoid.carrier` as one token each. The cutting takes
+  identifiers with `Symbol_Pos.scan_ident`, numerals with `scan_nat`, and any other symbol
+  alone, so it accepts any text.
+
+| Entry | Selects |
+| --- | --- |
+| `*`, `a * b`, `_ * _`, `(*)`, `‹*›`, `infixl ‹*› 70`, `x *⇘G⇙ y`, `f (x * y) = f x * f y` | the symbol `*` |
+| `𝟭`, `\<one>`, `‹𝟭›` | the symbol `𝟭` |
+| `carrier`, `carrier⇘G⇙`, `monoid.carrier` | the short name `carrier` |
+| `mult`, `monoid.mult` | the short name `mult`, not the symbol `*` |
+| `⨆`, `⨆x. f x`, `binder ‹⨆› 10` | the binder `⨆` |
+| `⟨`, `⟨a, b⟩`, `‹⟨_, _⟩›` | the symbol `⟨_, _⟩` |
+| `⟩`, `,`, `.`, `[`, `carriers`, `times` | nothing |
+
+Over-selection is harmless: `a ** b` also selects `*`; a copied heading of a general mixfix
+template can select a symbol such as `/` through its layout characters. A template without a
+delimiter cannot be named; none was seen.
+
+**Several items** selected by one entry are all listed (`⊖` selects the infix `⊖` and the
+prefix `⊖ _`); each stands under its own heading.
+
+**Order.** `only` filters the full list, whose order stays (§3.3): the answer does not change
+with the order, spelling or repetition of the entries. An item selected twice is listed once.
+
+**An entry that selects nothing** does not refuse the call: whether a symbol is the
+structure's here is what the tool answers, and it cannot tell that case from a typo. After the
+selected items, one line for each such entry, in `only`'s order, echoed as written, an identical
+line once (D10). When nothing is selected, the answer is those lines alone; D7's line is
+not printed while `only` is non-empty. `concept_rules` too reports a proposition's fault inside
+its answer and answers the rest.
+
+**Cases.**
+- `only: []` is as if left out, as `additional_structures: []` is, so the property has no
+  `minItems`.
+- A blank entry `""` selects nothing and gets the line of an unmatched entry.
+- An unreadable entry of `additional_structures` refuses the call first, as now (§3.4).
+- Without `only` the matching does not run.
+
+**Build.** On the ML side in `TAT_Concept_Syntax.ML`, since the matching needs the scanners and
+the keys' slots and filters before printing: the items from `Concept_Notation.notations ctxt
+{names = true}` (already in list order); a symbol's first delimiter from
+`Concept_Notation.registration`'s template key; `key_lines` for the selected items only.
+`Listed` gains the indexes of the unmatched entries, and the callback a fourth argument. On the
+Python side: the property, each entry through `IsaTerm` (sent in `ascii`, echoed in `unicode`),
+and `layout` appending the lines. With `only` the whole list with short names is computed and
+then filtered; the cost is not measured on a large hierarchy.
+
+The Fable agent ran the selection against `Concept_Notation.notations` in the blocks of two
+concepts, 51 entries, on another session's `TAT_Std` heap without a build; not through `list`,
+`additional_structures` or the tool.
+
 ## 4. Guidance
 
-The guide does not name the tool. If agents in real runs do not find it, propose a sentence to
-the owner, as for `concept_rules` (QUERY_TOOLS_PLAN.md O2).
+The guide (`concept.GUIDE`, mirrored in `docs/node_classes/CONCEPT.md` §10) ends its section
+`#### Concept-parameterized syntax` with `Call `concept_syntax` to check how operators are
+resolved at a location.` (D12; in the working tree, to be committed with §3.8). On Claude Code
+the model reads a tool's name alone until it loads the tool (QUERY_TOOLS_PLAN.md F3), so the
+description alone may not bring an agent to it.
 
-## 5. What is asked of other sessions
+## 5. Other sessions
 
-- **"TAT framework"** (QUERY_FRAMEWORK_PLAN.md rev 2): a tool registered by a plugin with
-  `location="<sentence>"`, the reading at a location, the refusals of the location, the trailer.
-  Nothing beyond that plan: the tool reads no seen key and keeps no state of an agent.
-- **Concept D**: nothing. Its function is exported (F1).
+- **"TAT framework"**: the tool registration and the reading at a location are in code
+  (TAT dcfcb26, c9ba0b2).
+- **"ConceptContext"**: its notice shares `lines` and `unicode_text` (§3.5). Its syntax lines
+  are to be keyed `Forest.item_key("concept_syntax", text)` instead of its own key (§3.3),
+  together with its test that pins the key and its §6 and §8; told 2026-12-23, and to be told
+  the commit of §3.3's marking.
+- **Concept D**: nothing. Its function is exported (F1). Its output change in
+  `contrib/concept` 5e3168c (open types in a structure written out) leaves the 24 cases of §3.6
+  unchanged, run on its heap without a build (2026-12-20).
 
-## 6. Facts the design rests on
+## 6. Open
+
+Nothing.
+
+## 7. Facts the design rests on
 
 - **F1. Concept D's list** (`contrib/concept`, concept_notation.ML as of ce27b71, read, and run
   in the probe of F8). Exported: `notations: Proof.context -> {names: bool} -> (string *

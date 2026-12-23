@@ -748,6 +748,7 @@ The subscript can be a compound term, like `x *⇘ring.add R⇙ y`, the operatio
 You can leave the subscript out by declaring *implicit structures*. Example: `lemma "x * y = y * x" if "comm_group G" (structure) and ...`
 An operator without a subscript is resolved by the types of its operands. Example: `lemma "f (x * y) = f x * f y" if "group G" (structure) and "group H" (structure) for G :: "'a group" and H :: "'b group" and f :: "'a ⇒ 'b"` abbreviates `f (x *⇘G⇙ y) = f x *⇘H⇙ f y`.
 When the types alone cannot tell which operator is meant (e.g. several implicit structures have the same type), you must write the subscript explicitly: `x *⇘G⇙ y` for the structure G, and `m *⇩∅ n` for Isabelle's ordinary operator `(*) :: 'a::times ⇒ 'a ⇒ 'a`.
+Call `concept_syntax` to check how operators are resolved at a location.
 
 #### Block
 
