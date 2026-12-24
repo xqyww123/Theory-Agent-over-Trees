@@ -1157,8 +1157,8 @@ synchronous commit block, before its store write (MODULE_STRUCTURE
 
 Decided on 2026-10-03 and stated in node_classes/COMMON.md §3 and THEOREM.md §6: the drive path —
 `Proof_Job._run` through `Proof_Obligation`'s callback `TAT.Proof_Obligation.construct` (node_classes/COMMON.md §3) on
-the `goal_state` slot the evaluation fills, one call of AoA's
-`hammer_or_AoA'` — the entry beside `hammer_or_AoA` with the replay
+the slots of the goals the evaluation left open, for each goal one call
+of AoA's `hammer_or_AoA'` — the entry beside `hammer_or_AoA` with the replay
 times beside the text — forked through `fork_job`, the proof store read and
 written on AoA's own path, the product returned with its times —, the
 driver and the budget from Isabelle's configuration, the bound on

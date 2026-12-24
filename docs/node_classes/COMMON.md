@@ -178,15 +178,15 @@ block, `None` being no operation of a block, as it refuses
 every class whose commands open proof obligations — `Define`'s open up
 to two, on two commands (DEFINE.md); `Inductive`'s one per lemma among
 the monotonicity facts its evaluation supplies (INDUCTIVE.md) —, which
-holds what the
+holds the two job classes (the jobs, below) and what the
 proofs' standing decides for every such class: the mark's three words
 and `mark` (the mark, below), `proof_text()` (the emission, below),
-`_carries_job_from` (the amend, below), the hook `owes_proof()` — true
-by default, `Define`'s whether an obligation is open, `Inductive`'s
-whether its `monos` records a lemma — and `_unfinished`, the
+`_carries_job_from` (the amend, below), `owes_proof()` — whether an
+obligation is open — and `_unfinished`, the
 framework's (CONSTRUCT_INTERACTION §3.1) when the node owes a proof and
 `None` otherwise; it derives from `Node`, so that its abstract methods,
-`goal_structure()` and `message()`, are enforced. `Theorem`,
+`goal_structure()`, `message()`, `open_obligations()`,
+`construct_call()` and `check_call()`, are enforced. `Theorem`,
 `LiftDefinition` and `ConceptInstance` derive from `Proof_Obligation`
 (THEOREM.md, LIFT_DEFINITION.md, CONCEPT_INSTANCE.md), `Typedef` and
 `QuotientType` from `Beginning_Proof_Obligation` (TYPEDEF.md,
@@ -327,17 +327,33 @@ the attributes decided and a notice; its `after_admission` a hint, and
 its `record_from_evaluation` records the attributes and answers the two
 (THEOREM.md §6).
 
-**The jobs.** `Proof_Job` and `Proof_Check` are `Proof_Obligation`'s
-`construction_job_class` and `evaluation_job_class`, their callbacks
-`TAT.Proof_Obligation.construct` and
-`TAT.Proof_Obligation.check`. A class with several goals subclasses
-them: `Define`'s jobs call these two callbacks, its construction once
-per open obligation (DEFINE.md §7); `Inductive`'s call callbacks of
-their own, one call per job, which open its goals from the input slot before the fork and run the list work
-`TAT_Proof_Obligation` exports (INDUCTIVE.md §7) — the construction
+**The jobs.** `Proof_Job` and `Proof_Check` are
+`With_Proof_Obligations`'s `construction_job_class` and
+`evaluation_job_class`, and every such class uses them. A job is one
+callback call for all the goals the node owes. The class says what they
+are:
+
+- `open_obligations()` — the obligations the last evaluation left open,
+  in command order, each its key, by which the product holds its proof
+  and `failed_obligation` names it; `None` while no evaluation has gone
+  through. `Proof_Obligation` answers its one goal, which has no key.
+- `construct_call()` — the construction callback and its arguments, to
+  which the job adds the experience switches. `Proof_Obligation` and
+  `Define` name `TAT.Proof_Obligation.construct`, whose argument is a list,
+  each goal's slot with its setup: the task, the goal hint, the tactic
+  whitelist and whether the goal is kept as it stands, empty for a
+  `Proof_Obligation` (DEFINE.md §7).
+- `check_call(proofs)` — the check callback and its arguments, the goals'
+  stored proofs among them; `Proof_Obligation` and `Define` name
+  `TAT.Proof_Obligation.check`.
+
+`Inductive` names callbacks of its own, which open its goals from the
+input slot before the fork (INDUCTIVE.md §7). All four callbacks fork one
+of the two loops of `TAT_Proof_Obligation`: the construction
 loop, each goal's construction in turn under its setup, stopping at the
-first give-up, its report one proof per goal in order or the failed
-goal's index with the give-up, which `constructions_from_wire` reads;
+first goal it does not prove, its report one proof per goal in order or
+the failed goal's index with the give-up or the error, which
+`constructions_from_wire` reads;
 and the check loop, every goal's stored proof replayed in order, a goal
 without one failing it. The ML setup holds a built AoA task: the
 Python side sends a task's name and payload, or none for AoA's `usual`,
@@ -353,15 +369,13 @@ one on leaving the option as the theory declares it.
 `Proof_Job`: `title()` is `proof construction`, `title(plural=True)`
 `proof constructions`; `compulsory` is true, so the node is finished
 only when `proof` is `SUCCEEDED` and the proof check `PASSED`
-(ARCHITECTURE §3.2, the framework's `_unfinished`). Its `_run` calls
-`TAT.Proof_Obligation.construct` with `goal_state`, an empty setup — the
-call's task, goal hint, tactic whitelist and whether its goal is kept as
-it stands, which `Define`'s calls fill
-(DEFINE.md §7) —, the switches and the id of the run's fork (CONSTRUCT_INTERACTION
-§3.2), and waits for the report. The
-callback takes the slot's `Proof.state` (`Toplevel.proof_of`), its
-context and goal (`Proof.goal`), and forks through the framework's
-`fork_job` (MODULE_STRUCTURE §2.4) one call of AoA's `hammer_or_AoA'`
+(ARCHITECTURE §3.2, the framework's `_unfinished`). Its `_run` makes the
+construction call, with the switches and the id of the run's fork
+(CONSTRUCT_INTERACTION §3.2), and waits for the report. The
+callback takes each slot's `Proof.state` (`Toplevel.proof_of`), its
+context and goal (`Proof.goal`), and forks the loop through the
+framework's `fork_job` (MODULE_STRUCTURE §2.4). A goal's construction is
+one call of AoA's `hammer_or_AoA'`
 (`contrib/Isa-Mini/Agent/agent_server.ML`) on them — what the `aoa`
 method does on a goal: the proof store looked up first, then
 Sledgehammer, then the AoA agent, and the proof found written back into
@@ -380,9 +394,14 @@ the other three the `aoa` method's rendering, AoA's `give_up_message`:
 the banner over the `detail`, the banner alone when the `detail` is
 empty. A give-up
 settles the run `FAILED` with the message and the reason as the
-failure's kind (CONSTRUCT_INTERACTION §3.1); the engine's own failure,
-the error the `aoa` method renders it as, is the report's error and
-settles it `FAILED` with no kind. A run waiting
+failure's kind (CONSTRUCT_INTERACTION §3.1); the engine's own failure
+settles it `FAILED` with no kind, its message the error the `aoa` method
+renders it as. Either way the node records the key of the goal the run
+failed on, `failed_obligation`, for the sentences below. An interrupt and
+a breakdown are the report's errors, which name no goal: `FAILED` with no
+kind, and `failed_obligation` is `None`, as it is after a success. The
+proofs found before the failure are not kept, which costs nothing on the
+next run, since AoA's store serves them back without a search. A run waiting
 for its turn under the framework's bound on runs (CONSTRUCT_INTERACTION
 §3.2) is `RUNNING`, and shows as any running one, `proving`. AoA's Python half, the remote
 procedure `IsaMini.AoA`, is served by TAT's own process — the plugin's
@@ -392,7 +411,8 @@ questions themselves — AoA's `request` as a question to the owner, what
 it asks and what the answer does, and AoA being told it runs under TAT
 — are the AoA round's remainder (CONSTRUCT_INTERACTION §10). On success
 the run attaches `Proof_Check.passed(node)` to the node and returns
-`SUCCEEDED` with the product: a run that reaches its end saw no context
+`SUCCEEDED` with the product — the proof of a `Proof_Obligation`'s one
+goal, else each obligation's proof under its key —: a run that reaches its end saw no context
 change (the default `_on_context_change` below), so the proof AoA
 verified holds in the current context and the node is `proven` from
 the run's settlement on. `_check()` answers whether a proof can be
@@ -426,6 +446,13 @@ class (the rest are the framework's defaults from `title`):
 | `failure_header` | `No proof was found:`; with an assertion, `Failed to prove that <assertion>:`; a refutation, with a refutation sentence, `<refutation sentence>:` |
 | `short_construct_line` | ``Call `construct` to prove.`` — the line telling the agent to call `construct` once it has seen the framework's full sentence for the node's class (PRINT.md §2) |
 
+The failure block stands only while the failure is still owed:
+`failure_header` is `None`, and nothing is printed, once an evaluation has
+gone through under which the obligation the block names is not open — or,
+for a failure naming none, under which none is. The line's mark still
+reads `failed to prove` while an obligation is open, and the block returns
+with the next failed run.
+
 The assertion is the hook `failed_assertion(shown_id)` of
 `With_Proof_Obligations` — what the construction was to prove, the node
 named by its shown id —, `None` by default, which leaves the two failure
@@ -445,15 +472,14 @@ writes a `failure_header` of its own, with the instance's name in place
 of the node's (CONCEPT_INSTANCE.md §7).
 
 `Proof_Check`: `title()` is `proof check`, `title(plural=True)` `proof
-checks`. `make` is the default; `_start` calls
-`TAT.Proof_Obligation.check` with the one pair of `goal_state` and the
-stored `product` — the callback takes a list of goals, each with its
-proof, and replays them in order, `Define`'s one per open obligation
-(DEFINE.md §7) — and the job's `id`, once the framework has put the job
+checks`. `make` is the default; `_start` makes the check call, with the
+proof the product holds for each open obligation, or none where it lacks
+one, and the job's `id`, once the framework has put the job
 on the node (CONSTRUCT_INTERACTION §3.3). Its work, the Future task the
-callback forks: the goal is `Proof.goal` of the `Proof.state` `goal_state` holds
-— the goal the construction worked on; no Toplevel transition — and the
-stored `product`, the text with its times, is replayed on it through a
+callback forks, is the check loop: each goal is `Proof.goal` of the
+`Proof.state` its slot holds
+— the goal the construction worked on; no Toplevel transition — and its
+proof, the text with its times, is replayed on it through a
 function exported from AoA: the part of
 `Proof_Store_AoA.store_hit_replay`
 (`contrib/Isa-Mini/Agent/proof_store_AoA.ML`) that takes one record,
@@ -462,11 +488,11 @@ derives the replay limits from its times
 the goal (`Phi_Sledgehammer_Solver.eval_prf_str`). TAT writes no limit
 of its own; the check reads nothing from AoA's proof store, which only
 the construction's AoA call reads and writes (`Proof_Job` above). A
-`product` of the form `aoa_replay "<b64>"` is itself a method that
+proof of the form `aoa_replay "<b64>"` is itself a method that
 re-runs the recorded Minilang commands; one Sledgehammer found is a
-plain method text such as `metis …`. The check and the construction
-work on the same goal, the one `goal_state` holds. A theorem out is
-`PASSED` and is discarded. No theorem — the method failing, subgoals
+plain method text such as `metis …`. A theorem out of every goal is
+`PASSED`, the theorems discarded. A goal without one — no proof stored for
+it, the method failing, subgoals
 left, a limit exceeded — is `FAILED` with an empty message: the replay
 reports a class of failure and no text, and the agent can only have
 the proof constructed again; the callback reports it as one empty

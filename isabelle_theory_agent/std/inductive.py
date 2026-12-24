@@ -324,11 +324,6 @@ class Inductive(Defining_Constants, Leaf):
         assert self.monos is not None
         return "TAT.Inductive.check", (self.state.to_msgpack(), self.monos.wire(), proofs)
 
-    def record_failure(self, failure, obligation):
-        """§7: the lemma the agent gave up on; an error, a failure of no
-        kind, is no lemma's."""
-        super().record_failure(failure, obligation if failure.kind is not None else None)
-
     def _failed_lemma(self) -> Mono_Lemma | None:
         """The record's lemma stating what the last run did not prove; None
         when the node records none (an error on no lemma) or the record no

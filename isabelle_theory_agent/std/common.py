@@ -750,7 +750,7 @@ class Proof_Job(jobs.Construction_Job):
         callback, arguments = node.construct_call()
         constructions, index = constructions_from_wire(*await self.forked(callback, (arguments, self._switches())))
         if isinstance(constructions, Failed):
-            node.record_failure(constructions, obligations[index] if index is not None else None)
+            node.failed_obligation = obligations[index] if index is not None else None
             return constructions
         node.failed_obligation = None
         node.attach_evaluation_job(Proof_Check.passed(node))
@@ -914,11 +914,6 @@ class With_Proof_Obligations(Node):
         """The callback that forks the check loop over the open obligations'
         goals and its arguments (§3); `proofs` are the goals' proofs in
         order, each `proof_wire`'s, None for one the product lacks."""
-
-    def record_failure(self, failure: Failed, obligation: str | None) -> None:
-        """What the node keeps of a construction that failed (§3): the
-        obligation the report names, None when it names none."""
-        self.failed_obligation = obligation
 
     def owes_proof(self) -> bool:
         """Whether the node has a proof to owe (§3): an obligation open."""

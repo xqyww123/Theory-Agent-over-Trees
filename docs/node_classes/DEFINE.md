@@ -27,9 +27,8 @@ base of the classes whose commands define constants, a
 `With_Proof_Obligations` (COMMON.md §3) — `class
 Define(Defining_Constants, Leaf)` — and not from `Proof_Obligation`, which serves one command opening one goal: `Define`'s commands
 open up to two goals, on two commands, and its common forms open none.
-Its jobs, `Define_Proof_Job` and `Define_Proof_Check`, derive from
-`Proof_Obligation`'s `Proof_Job` and `Proof_Check` and run their work
-once per obligation (§7). Its Python half is
+Its jobs are `With_Proof_Obligations`'s, over its open obligations (§7).
+Its Python half is
 `isabelle_theory_agent/std/define.py`, its ML half
 `Isabelle_Std/ML/TAT_Define.ML`; the two AoA tasks it runs its
 constructions under are registered in the plugin's theory `TAT_Std`,
@@ -560,45 +559,26 @@ of the two obligations are two records in the store, and the
 construction makes one AoA call per open obligation, pattern
 completeness first.
 
-**The construction.** `Define_Proof_Job` derives from
-`Proof_Obligation`'s `Proof_Job` (COMMON.md §3): its title, its
-sentences and its `_check()` are `Proof_Job`'s — the sentences naming
-the failed obligation through `Proof_Job`'s hook (below) —, and
-`Proof_Job`'s `_check()` answers false when the node owes no proof
-(COMMON.md §3), so when no obligation is open — the common `Define` has
-nothing to prove, and `construct` and automatic construction skip it
-with no sentence of their own (CONSTRUCT_INTERACTION §3.2). `compulsory`
-is `Proof_Job`'s, true; `With_Proof_Obligations`'s `_unfinished` answers
-`None` when the last evaluation recorded no open obligation, and the
-framework's table otherwise (CONSTRUCT_INTERACTION §3.1). Its `_run` calls
-`TAT.Proof_Obligation.construct` once per open obligation, in command
-order, with the obligation's slot, the call's setup (below), the
-experience switches (COMMON.md §3) and the id of the run's fork; each call is what `Proof_Job`'s one call is — AoA's
-`hammer_or_AoA'` on the slot's goal, the proof store read and written on
-AoA's own path, the driver and the budget Isabelle's configuration —
-under the setup's task, with its declarations added to the goal's proof
-context before the call. A call that fails ends the run: the outcome is
-the call's failure, its message and kind (COMMON.md §3), the node recording which obligation failed,
-`failed_obligation` (§1), for the job's sentences (below), and the
-proofs of the obligations before it are not kept, which costs nothing
-on the next run, since AoA's store serves them back without a search.
-All calls passing, the run clears `failed_obligation`, attaches
-`Define_Proof_Check.passed(node)` and returns `SUCCEEDED` with the
-product: one proof per open obligation, under the obligation's name,
-each the method text with its two times in the store's standard-machine
-form, the proof `Proof_Job` returns for its one goal (COMMON.md §3).
+**The jobs** are `Proof_Job` and `Proof_Check` (COMMON.md §3).
+`open_obligations()` answers the names of the obligations left open:
+none under `definition`; under a function command, each that no method
+closed. With none open — the common `Define` — the node has nothing to
+prove: `construct` and automatic construction skip it with no sentence of
+their own (CONSTRUCT_INTERACTION §3.2). `construct_call()` gives
+`TAT.Proof_Obligation.construct` each open obligation's slot with its
+setup, and `check_call()` gives `TAT.Proof_Obligation.check` each one's
+slot with its proof. `failed_obligation` (§1) is the obligation the last
+run did not prove.
 
-The setup — the call's task with its payload, its goal hint, its
-tactic whitelist, and whether its goal is kept as it stands — is
-`TAT.Proof_Obligation.construct`'s argument beside the slot, the
-experience switches (COMMON.md §3) and the fork id, empty for
-`Theorem` and `Typedef`, whose call stays `task = usual` with no
+The setup — the obligation's task with its payload, its goal hint, its
+tactic whitelist, and whether its goal is kept as it stands — is empty for
+a `Proof_Obligation`, whose task stays AoA's `usual` with no
 declaration (COMMON.md §3); the body makes the declarations on the goal's
 proof context through the three ML entries AoA exports for it,
 `Agent_Hint.add_goal_hint` (GOAL_HINTS.md §1), `MiniLang_Agent_AoA.add_tactics`
 (TACTIC_DESIGN.md §5.1) and `Auto_Intro.add_hook` (AUTO_INTRO_DECISION.md
-§2), for this call alone, so that none reaches the theory, its file, or
-any other call. The setup's four parts, a call carrying up to four:
+§2), for this goal's construction alone, so that none reaches the theory,
+its file, or the other obligation. The setup's four parts:
 
 - *The task*, what the proof agent is told it is doing
   (contrib/Isa-Mini/IsaMini/AoA/docs/USER_OPERATIONS.md §4.2): one of
@@ -684,19 +664,7 @@ relation            `relation R` proves termination with a well-founded relation
 size_change         `size_change` proves termination by analyzing how the sizes of the arguments change in each recursive call. It either closes the goal or fails, leaving nothing to prove; on a large function it can take a while.
 ```
 
-**The check.** `Define_Proof_Check` derives from `Proof_Check`: its
-title, its sentences and `passed` are `Proof_Check`'s; its `_start`
-calls `TAT.Proof_Obligation.check` once, with every open obligation's
-slot and the proof the product holds for it — none when the product
-lacks one — and the job's id; the callback replays them in order, each
-what `Proof_Check`'s one goal gets: the proof replayed on the slot's
-goal under limits derived from its times, no Toplevel transition
-(COMMON.md §3). The outcome is `PASSED` when every replay yields its
-theorem, `FAILED` with an empty message at the first that does not, a
-missing proof among them; the failure block and the notification are
-`Proof_Check`'s.
-
-**Its sentences.** `Define` names what was not proved through the hook
+**The construction's sentences.** `Define` names what was not proved through the hook
 `failed_assertion(shown_id)` (COMMON.md §3), so that the construction's
 failure header and its failure notification both read `Failed to prove
 that <assertion>:` with AoA's message after it; the assertion is
@@ -710,16 +678,9 @@ Function `definition_sum_upto` may not terminate: `` or ``
 `definition_quot`'s definitional equations may not cover the whole
 argument space or agree where they overlap: ``. An amend whose commit carries the outcome carries
 `failed_obligation` with it: `gen` reads the replaced node for it under
-the commit's own question, `_carries_job_from` (COMMON.md §3). A
-`FAILED` outcome on a node that records no `failed_obligation` — stored
-before the carry — reads `Proof_Job`'s sentences. The
-success notification and the titles are `Proof_Job`'s. The failure
-block stands only while the failure is still owed: `failure_header` is
-`None`, and nothing is printed, once an evaluation has recorded a `form`
-under which the obligation the block names is closed — or, for a carried
-failure naming none, under which no obligation is open —; the line's
-mark still reads `failed to prove` while an obligation is open, and the
-block returns with the next failed run.
+the commit's own question, `_carries_job_from` (COMMON.md §3). A failure
+naming no obligation — an interrupt, a breakdown, or an outcome stored
+before the carry — reads `Proof_Job`'s sentences.
 
 **The mark.** `Define`'s `mark` is `Defining_Constants`'s (COMMON.md
 §4), `With_Proof_Obligations`'s two slots,
@@ -841,7 +802,7 @@ not exist, with the framework's `Error:` block:
 ```
 
 The jobs' blocks have `Proof_Obligation`'s shape (COMMON.md §3), the
-construction's header `Define_Proof_Job`'s (§7); a node under `recall`
+construction's header naming the failed obligation (§7); a node under `recall`
 whose termination proof the construction did not find, one whose
 termination the agent refuted, and one whose stored proofs failed their
 check:

@@ -55,8 +55,7 @@ with §6's notice when there is one.
 
 The class owns no slot beyond the resulting one: a lemma's goal is
 opened again from the input slot in each job's callback (§7). Its jobs
-are `Inductive_Proof_Job` and `Inductive_Proof_Check` (§7); its
-`_unfinished` is `With_Proof_Obligations`'s (COMMON.md §3), so a node
+and its `_unfinished` are `With_Proof_Obligations`'s (COMMON.md §3), so a node
 whose `monos` records no lemma is finished when its one operation is
 `ready`.
 
@@ -635,35 +634,28 @@ no rule uses it, none has one.
 
 ## 7. The jobs and the mark
 
-**The jobs**, one callback call each, both opening the lemmas from the
+**The jobs** are `Proof_Job` and `Proof_Check` (COMMON.md §3), over
+callbacks of the class's own, which open the lemmas from the
 input slot with the opening function before the fork, so that no
 transition runs inside the work (EVALUATOR_DESIGN §6):
 
-- `Inductive_Proof_Job` calls `TAT.Inductive.construct` with the input
-  slot, `monos` and the experience switches (COMMON.md §3); the work is
-  `TAT_Proof_Obligation`'s construction loop over the lemmas' goals, each
-  under its task (below) and the switches, stopping at
-  the first give-up. A lemma is known by its goal, its variables with
+- `open_obligations()` answers the recorded lemmas, each by its goal. A
+  lemma is known by its goal, its variables with
   their types and its statement, not by its name, its place in a record
-  that may be decided again. The product is one proof per lemma, by its
-  goal; `failed_obligation` is the goal of the lemma the run gave up on,
-  `None` when the
-  run succeeded or failed on no lemma (an error of the engine, an
-  interrupt), the header then `No proof was found:`. On success the
-  passed check is attached.
-- `Inductive_Proof_Check` calls `TAT.Inductive.check` with the input
-  slot, `monos` and each lemma's stored proof by its goal, or none; the
-  work is the check loop, a lemma without a proof failing it.
+  that may be decided again.
+- `construct_call()` gives `TAT.Inductive.construct` the input
+  slot and `monos`; the work is the construction loop over the lemmas'
+  goals, each under its task (below).
+- `check_call()` gives `TAT.Inductive.check` the input
+  slot, `monos` and each lemma's stored proof, or none.
 - A node whose `monos` records no lemma owes nothing: `construct` and
   automatic construction start nothing on it (COMMON.md §3's `_check()`).
 - On an amend that carries the outcome, `failed_obligation` and `monos`
   come from the replaced node.
 - A record decided again (§6) may renumber, change or add lemmas: the
   failure block then stands only while the record holds a lemma of the
-  goal `failed_obligation` names, under whatever name — or, for a
-  failure naming none, while a lemma is owed —, its header None
-  otherwise, as `Define`'s is for an obligation no longer open (DEFINE.md
-  §7); a lemma that changed or is new has no stored proof, and fails the
+  goal `failed_obligation` names, under whatever name, or, for a
+  failure naming none, while a lemma is owed (COMMON.md §3); a lemma that changed or is new has no stored proof, and fails the
   check, which tells the agent to call `construct` again.
 
 **The task.** Each lemma's construction runs under the AoA task

@@ -731,10 +731,11 @@ def test_a_node_owing_no_lemma_is_finished_and_its_construction_skipped():
 
 def test_the_construction_is_one_call_and_records_the_lemma_it_failed_on():
     """§7: `_run` calls `TAT.Inductive.construct` once with the input slot
-    and the record; a give-up on the second lemma records its goal, the
-    header naming it; an error, at a lemma or naming no goal, records none,
-    the header `No proof was found:`; success, one proof per lemma by its
-    goal, `failed_obligation` cleared and a `PASSED` check attached."""
+    and the record; a failure on the second lemma, a give-up or an error,
+    records its goal, the header naming it; an interrupt, which names no
+    goal, records none, the header `No proof was found:`; success, one proof
+    per lemma by its goal, `failed_obligation` cleared and a `PASSED` check
+    attached."""
     f, x = forest(EV)
     (p,) = x.sub_nodes
     monos = Monos((term("myor_def"),), (MYORF_LEMMA, CHOOSE))
@@ -754,10 +755,11 @@ def test_the_construction_is_one_call_and_records_the_lemma_it_failed_on():
     assert job.failure_header(Failed("No idea.")) == (
         "Failed to prove that `choose :: bool ⇒ bool ⇒ bool ⇒ bool` is monotone in its second argument, as"
         " `inductive_ev` requires:")
-    for error in ("Interrupt", "No prover."):
-        assert run(job._run()) == Failed(error)
-        assert p.failed_obligation is None and job.failure_header(Failed(error)) == "No proof was found:"
-        assert run(job._run()) == Failed("No idea.", "surrender") and p.failed_obligation == CHOOSE.goal()
+    assert run(job._run()) == Failed("Interrupt")
+    assert p.failed_obligation is None and job.failure_header(Failed("Interrupt")) == "No proof was found:"
+    assert run(job._run()) == Failed("No idea.", "surrender") and p.failed_obligation == CHOOSE.goal()
+    assert run(job._run()) == Failed("No prover.") and p.failed_obligation == CHOOSE.goal()
+    assert run(job._run()) == Failed("No idea.", "surrender")
     assert run(job._run()) == Succeeded({MYORF_LEMMA.goal(): {"text": "by auto", "thread_cpu": 1, "wall": 2},
                                          CHOOSE.goal(): {"text": "by simp", "thread_cpu": 3, "wall": 4}})
     assert p.failed_obligation is None and p.check_outcome() is PASSED
