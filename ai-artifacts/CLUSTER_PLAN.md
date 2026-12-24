@@ -158,7 +158,7 @@ Checked on every class on 2026-12-23:
 
 | operation | its call reads |
 | --- | --- |
-| `Theory`'s beginning | the header's fields and the imports the forest resolves, the session's name, the theory's folder, the slots |
+| `Theory`'s beginning | the header's fields and the imports the forest resolves, those the plugins add included; the session's name, the theory's folder, the slots |
 | `Theory`'s ending | the slots |
 | `ConceptInstance`, `Datatype`, `QuotientType`, `ConceptFamily` | fields, slots |
 | `LiftingContext`'s and `ConceptContext`'s beginnings | fields, slots |
