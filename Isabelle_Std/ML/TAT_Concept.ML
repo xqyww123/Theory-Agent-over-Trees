@@ -1,8 +1,9 @@
 (*  Title:      Isabelle_Std/ML/TAT_Concept.ML
 
 The ML half of the plugin's `Concept` (isabelle_theory_agent/std/concept.py;
-docs/node_classes/CONCEPT.md §6): the beginning -- each component's type and each
-axiom's premises' `concept` fields judged, then the declaration by
+docs/node_classes/CONCEPT.md §6): the beginning -- a bare parent read by
+`TAT_Parent.reading`, the answer saying whether it was applied; each component's
+type and each axiom's premises' `concept` fields judged, then the declaration by
 `Concept_Package.declare'` and the block as one transition, then, in the state it
 leaves, the axioms' variables, `defining_type`, each conclusion's parentheses and
 the notice --, and the ending, `end`.  The concept package (contrib/concept)
@@ -18,7 +19,8 @@ local open MessagePackBinIO.Pack MessagePackBinIO.Unpack in
 
 (*the header as the Python class sends it (§6, `declaration_wire`): whether the
   command carries `(no_type_reuse)`; the type parameters, each its name and its
-  sort or none; the name; the parent or none; the components, each its name,
+  sort or none; the name; the parent or none, as `TAT_Parent.reading` takes it
+  and, once read, the text the command reads; the components, each its name,
   whether it is a structure, its type or concept, a constant's annotation text or
   none and its `where` entries, each the path and the term; the axioms, each its
   name, the proposition as the file writes it, its `for_any` variables with their
@@ -31,12 +33,13 @@ type component = string * bool * string * string option * (string * string) list
 type axiom =
   string * string * (string * string option) list * string * (bool * string option) * (string * string) list
     * (string * string) list
-type declaration =
-  bool * (string * string option) list * string * string option * component list * axiom list * bool
+type 'parent header_data =
+  bool * (string * string option) list * string * 'parent * component list * axiom list * bool
+type declaration = string option header_data
 
 val unpack_declaration =
   unpackTuple7 (unpackBool, unpackList (unpackPair (unpackString, unpackOption unpackString)), unpackString,
-    unpackOption unpackString,
+    unpackOption (unpackPair (unpackString, unpackOption (unpackPair (unpackString, unpackOption unpackString)))),
     unpackList (unpackTuple5 (unpackString, unpackBool, unpackString, unpackOption unpackString,
       unpackList (unpackPair (unpackString, unpackString)))),
     unpackList (unpackTuple7 (unpackString, unpackString,
@@ -47,20 +50,23 @@ val unpack_declaration =
 
 (*the answer (§6): the messages; with none, the records -- whether each axiom's
   conclusion is written in parentheses, the attribute text TAT added to each or
-  none -- and the notice: whether the concept has a type of its own, its type, the
+  none --, the notice: whether the concept has a type of its own, its type, the
   type it reuses or none, the predicate's name and type, the constants, each its
-  name, its type and the short way of writing it or none*)
+  name, its type and the short way of writing it or none --, and whether a bare
+  parent was applied*)
 type records = bool list * string option list
 type notice = bool * string * string option * (string * string) * (string * string * string option) list
 
 val pack_result =
-  packTuple3 (packList packString,
+  packTuple4 (packList packString,
     packOption (packPair (packList packBool, packList (packOption packString))),
     packOption (packTuple5 (packBool, packString, packOption packString, packPair (packString, packString),
-      packList (packTuple3 (packString, packString, packOption packString)))))
+      packList (packTuple3 (packString, packString, packOption packString)))),
+    packBool)
 
-fun result (Accepted ((records, notice) : records * notice)) = ([], SOME records, SOME notice)
-  | result (Refused messages) = (messages, NONE, NONE)
+fun result (Accepted ((records, notice, applied) : records * notice * bool)) =
+      ([], SOME records, SOME notice, applied)
+  | result (Refused messages) = (messages, NONE, NONE, false)
 
 val quoted = TAT_Theorem.quoted
 
@@ -228,21 +234,35 @@ fun opened ((_, _, _, _, components, axioms, not_defining) : declaration) (name,
     | messages => Refused messages)
   end
 
-(*the beginning: step 1 -- the components' types, then the axioms' premises'
-  `concept` fields (TAT_Theorem.concept_messages) --, then the transition, then the
-  steps after it*)
-fun open_block (declaration as (_, _, _, _, _, axioms, _) : declaration) st =
+(*a bare parent read as Record's is, against the concepts' types, a count that
+  differs read as written (§6)*)
+val parent_reading =
+  TAT_Parent.reading {noun = NONE,
+    arity = fn ctxt => Option.map (length o #args) o Concept_Type.get_info (Proof_Context.theory_of ctxt)}
+
+(*the beginning: the parent's reading; step 1 -- the components' types, then the
+  axioms' premises' `concept` fields (TAT_Theorem.concept_messages) --, then the
+  transition, then the steps after it; the answer says whether the parent was
+  applied*)
+fun open_block ((no_type_reuse, args, name, sent, components, axioms, not_defining)
+    : (string * (string * string option) option) option header_data) st =
   let val ctxt = Proof_Context.init_global (Toplevel.theory_of st) in
-    (case component_messages ctxt declaration @ TAT_Theorem.concept_messages ctxt (maps #7 axioms) of
-      [] =>
-        let
-          val told = Unsynchronized.ref NONE
-          val added = Unsynchronized.ref []
-        in
-          TAT_Framework.apply_transition (declaration_transition (header ctxt declaration) (ask axioms added) told) st
-          |> TAT_Framework.bind_answer (fn st' => opened declaration (the (! told)) (! added) st')
-        end
-    | messages => Refused messages)
+    parent_reading ctxt (length args, name) sent
+    |> TAT_Framework.bind_answer (fn (parent, applied) =>
+      let val declaration = (no_type_reuse, args, name, parent, components, axioms, not_defining) in
+        (case component_messages ctxt declaration @ TAT_Theorem.concept_messages ctxt (maps #7 axioms) of
+          [] =>
+            let
+              val told = Unsynchronized.ref NONE
+              val added = Unsynchronized.ref []
+            in
+              TAT_Framework.apply_transition
+                (declaration_transition (header ctxt declaration) (ask axioms added) told) st
+              |> TAT_Framework.bind_answer (fn st' => opened declaration (the (! told)) (! added) st')
+              |> TAT_Framework.map_answer (fn (st', (records, notice)) => (st', (records, notice, applied)))
+            end
+        | messages => Refused messages)
+      end)
   end
 
 

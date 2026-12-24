@@ -19,9 +19,9 @@ from ..model import INDENT, JSON_Schema, Ready, StdBlock, Theory, emit_lines, pr
 from ..plugin import TAT_node
 from .common import (
     CONSTANT_DEFS, MIXFIX_DEFS, MOVE_IT_OUT, TYPE_PARAMETER_DEFS, Type_Parameter, TypeParameter_RawAST,
-    Variable_With_Syntax, VariableWithSyntax_RawAST, check_dotted_name, check_identifier,
-    check_type_parameters, check_type_parameters_used, english_cartouche, fixes_text, mixfix_wire, normalised,
-    require_id_name, text_line, type_parameters_of, type_parameters_text, type_parameters_wire)
+    Variable_With_Syntax, VariableWithSyntax_RawAST, applied_parent, check_dotted_name, check_identifier,
+    check_type_parameters, check_type_parameters_used, english_cartouche, fixes_text, is_bare_parent, mixfix_wire,
+    normalised, parent_wire, require_id_name, text_line, type_parameters_of, type_parameters_text, type_parameters_wire)
 from .lift_definition import LiftDefinition
 from .lifting_context import LiftingContext
 from .quotient_type import QuotientType
@@ -450,11 +450,14 @@ class Concept(Concept_Block):
                          for a in raw.get("assumes", [])))
 
     def check_fields(self):
-        """§4's field check in its order."""
+        """§4's field check in its order; every type parameter used in
+        `parent` or a component, the evaluation's to judge while `parent`
+        is bare (§6)."""
         check_type_parameters(self.type_parameters, ".name")
-        types = [self.parent_concept,
-                 *(c.type if isinstance(c, Variable_With_Syntax) else c.concept for c in self.components)]
-        check_type_parameters_used(self.type_parameters, [t for t in types if t is not None])
+        parent = self.parent_concept
+        if parent is None or not is_bare_parent(parent):
+            check_type_parameters_used(self.type_parameters, [*([parent] if parent is not None else []),
+                                                              *self._component_types()])
         for n, c in enumerate(self.components):
             check_identifier(c.name, f"components[{n}].name", [x.name for x in self.components[:n]], in_term=True)
         for n, c in enumerate(self.components):
@@ -531,10 +534,15 @@ class Concept(Concept_Block):
         true where it decides."""
         return self.defining_type and self.may_reuse_type()
 
+    def _component_types(self) -> list[IsaTerm]:
+        """The components' types and concepts, a blank type left out."""
+        types = [c.type if isinstance(c, Variable_With_Syntax) else c.concept for c in self.components]
+        return [t for t in types if t is not None]
+
     def declaration_wire(self) -> Any:
         """§6: the header as `TAT.Concept.open` reads it — whether it carries
         `(no_type_reuse)`; the type parameters, each its name and sort or
-        None; the name; the parent or None; the components, each its name,
+        None; the name; `parent` (`parent_wire`); the components, each its name,
         whether it is a structure, its type or concept, its annotation's text
         or None and its `where` entries, each the path and the term; the axioms, each its name, the
         proposition as the file writes it, its `for` variables, the form
@@ -549,7 +557,8 @@ class Concept(Concept_Block):
                 return (c.name.ascii, False, c.type.ascii if c.type is not None else "", mixfix_wire(c.syntax), [])
             return (c.name.ascii, True, c.concept.ascii, None, [(w.component.ascii, w.term.ascii) for w in c.where])
         return (self.no_type_reuse(), type_parameters_wire(self.type_parameters), self.name,
-                self.parent_concept.ascii if self.parent_concept is not None else None, [component(c) for c in self.components],
+                parent_wire(self.parent_concept, self.type_parameters, self._component_types()),
+                [component(c) for c in self.components],
                 [(a.name.ascii, ascii_of_unicode(proposition_text(a.statement, self.name, True)),
                   [v.wire() for v in a.statement.for_any],
                   ascii_of_unicode(proposition_text(a.statement, self.name, False)), a.marks_wire(),
@@ -562,14 +571,20 @@ class Concept(Concept_Block):
         """`TAT.Concept.open` with the beginning's two slots and the header
         (§6): its messages make the beginning an obstacle, the records
         untouched; none records `parenthesised_conclusions` and
-        `rule_attributes`, the latter in the `unicode` spelling, and the
-        status is `Ready` with the notice of the declaration."""
+        `rule_attributes`, the latter in the `unicode` spelling, corrects a
+        bare `parent` the command took applied to that form, every agent
+        shown the node anew, and the status is `Ready` with the notice of
+        the declaration."""
         input_slot, resulting_slot = self.operation_slots("beginning")
-        messages, records, notice = await isabelle_driver.call(
+        messages, records, notice, applied = await isabelle_driver.call(
             self.forest().conversation, "TAT.Concept.open",
             (input_slot.to_msgpack(), resulting_slot.to_msgpack(), self.declaration_wire()))
         if messages:
             return status_of_errors(messages)
+        if applied:
+            assert self.parent_concept is not None
+            self.parent_concept = applied_parent(self.parent_concept, self.type_parameters)
+            self.forest().conversation.forget_node(self.identity)
         parenthesised, rule_attributes = records
         self.parenthesised_conclusions = tuple(parenthesised)
         self.rule_attributes = tuple(IsaTerm.from_isabelle(t).unicode if t is not None else None

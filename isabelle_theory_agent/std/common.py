@@ -334,6 +334,22 @@ def applied_parent(parent: IsaTerm, parameters: Sequence[Type_Parameter]) -> Isa
     return IsaTerm.from_agent(arguments + parent.unicode)
 
 
+def parent_wire(parent: IsaTerm | None, parameters: Sequence[Type_Parameter], texts: Iterable[IsaTerm]) -> Any:
+    """§4: `parent` as `TAT_Parent.reading` takes it: None, or its text and,
+    when it is bare, its applied form with the sentence for the first type
+    parameter `texts` leave unused, or None, every text in `ascii`."""
+    if parent is None:
+        return None
+    if not is_bare_parent(parent):
+        return (parent.ascii, None)
+    try:
+        check_type_parameters_used(parameters, texts)
+        unused = None
+    except InvalidField as e:
+        unused = ascii_of_unicode(str(e))
+    return (parent.ascii, (applied_parent(parent, parameters).ascii, unused))
+
+
 def _type_variables(ascii: str) -> set[str]:
     """The type-variable tokens of a piece of Isabelle text in `ascii`: each
     maximal run of identifier symbols — a letter or letter symbol, a

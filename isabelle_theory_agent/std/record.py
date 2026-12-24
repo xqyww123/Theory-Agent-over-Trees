@@ -10,16 +10,15 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal, NotRequired, TypedDict
 
-from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
+from Isabelle_RPC_Host.unicode import IsaTerm
 
 from .. import isabelle_driver
-from ..exceptions import InvalidField
 from ..model import NON_EMPTY, Leaf, Theory, emit_lines, print_name, status_of_errors
 from ..plugin import TAT_node
 from .common import (
     TYPE_PARAMETER_DEFS, Type_Definition, Type_Parameter, TypeParameter_RawAST, applied_parent, check_identifier,
-    check_type_parameters, check_type_parameters_used, is_bare_parent, normalised, require_id_name, text_line,
-    type_head_text, type_parameters_of, type_parameters_wire)
+    check_type_parameters, check_type_parameters_used, is_bare_parent, normalised, parent_wire, require_id_name,
+    text_line, type_head_text, type_parameters_of, type_parameters_wire)
 
 KINDS = ("record",)
 
@@ -137,23 +136,11 @@ class Record(Leaf, Type_Definition):
         holds it and, when it is bare, its applied form with the sentence
         refusing a type parameter the fields leave unused, if any, and the
         fields with their types — each piece of Isabelle text in its
-        `ascii`."""
-        parent = self.parent_record
+        `ascii` (`parent_wire`)."""
         return (type_parameters_wire(self.type_parameters),
                 self.name,
-                None if parent is None
-                else (parent.ascii, (applied_parent(parent, self.type_parameters).ascii, self._unused_by_fields())
-                                    if is_bare_parent(parent) else None),
+                parent_wire(self.parent_record, self.type_parameters, [f.type for f in self.fields]),
                 [(f.name.ascii, f.type.ascii) for f in self.fields])
-
-    def _unused_by_fields(self) -> str | None:
-        """COMMON.md §4's sentence for the first type parameter no field's
-        type uses, in `ascii`; None when every one is used."""
-        try:
-            check_type_parameters_used(self.type_parameters, [f.type for f in self.fields])
-        except InvalidField as e:
-            return ascii_of_unicode(str(e))
-        return None
 
     async def _eval_opr(self):
         """One transition, the command on the input slot's state into the

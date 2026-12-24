@@ -852,16 +852,20 @@ parameters, the name through `write`, and `mixfix_text`'s
 annotation in parentheses when a syntax is given — `'a fset`, `('a, 'b)
 t (infixr "+" 10)`. And, for a `parent` written bare (RECORD.md §2),
 `is_bare_parent(parent)`, a name without arguments, `point` or
-`l.point`, and `applied_parent(parent, parameters)`, that name applied
-to the parameters in their order, `('a, 'b) point`; their ML half,
+`l.point`, `applied_parent(parent, parameters)`, that name applied
+to the parameters in their order, `('a, 'b) point`, and
+`parent_wire(parent, parameters, texts)`, `parent` as the ML half takes
+it — its text and, when it is bare, its applied form with the sentence
+for the first parameter `texts` leave unused, or none; their ML half,
 `TAT_Parent.reading` (`Isabelle_Std/ML/TAT_Parent.ML`), reads such a
-parent at evaluation (RECORD.md §6). And the check that every declared type parameter is
+parent at evaluation (RECORD.md §6, CONCEPT.md §6). And the check that every declared type parameter is
 used, for every class that declares type parameters (`Datatype`,
-`Record`, `Typedef`, `QuotientType`): a lexical scan of the class's
+`Record`, `Typedef`, `QuotientType`, `Concept`): a lexical scan of the class's
 Isabelle text in `ascii` — a datatype's constructor argument types, a
-record's field types and its `parent` (the whole check, while `parent`
-is bare, the evaluation's: RECORD.md §6), a typedef's set, a quotient type's
-`representation_type` — for type-variable tokens, the first parameter
+record's field types and its `parent`, a concept's `parent` and its
+components' types and concepts (for both, the whole check, while
+`parent` is bare, the evaluation's: RECORD.md §6, CONCEPT.md §6), a
+typedef's set, a quotient type's `representation_type` — for type-variable tokens, the first parameter
 not found refused on its path with the one `InvalidField` sentence,
 pinned here:
 

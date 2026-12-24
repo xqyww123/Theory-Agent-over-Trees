@@ -52,7 +52,7 @@ One kind, `concept`, which heads the id component:
 | `english` | what is defined, `str` | authored |
 | `name` | `str`, the concept's name and the node's, in the id grammar without hyphens (MCP_SPECIFICATION §2); one outside it is refused with the grammar's own sentence | authored |
 | `type_parameters` | the shared `TypeParameter`s (COMMON.md §4), each a type variable and an optional sort; empty when there are none | authored |
-| `parent` | an `IsaTerm`, the concept this one extends, written as a type, `'a group`; none when left out | authored |
+| `parent` | an `IsaTerm`, the concept this one extends, written as a type, `'a group`; none when left out; an evaluation corrects one held bare to the applied form it ran (§6) | authored |
 | `defining_type` | `bool`, whether the concept has a type of its own (§2) | authored |
 | `components` | what the concept adds, in the order written, each a `Constant` (COMMON.md §4) or a structure of another concept (§2); empty when there are none | authored |
 | `assumes` | the axioms, each a name, a `Statement` and its marks, the `Attributes` a lemma carries (THEOREM.md §2), of which `simp` and `cong_rule` act on an axiom and `concept_rule` is ignored; empty when there are none | authored |
@@ -107,7 +107,12 @@ components, its axioms, and its block:
 `kind`, `english`, `name` and `defining_type` are required;
 `type_parameters`, `parent`, `components` and `assumes` are optional,
 the lists empty when left out, and an empty `parent` no parent, as in
-`Record` (RECORD.md §2); `children` is optional, as for every nesting
+`Record` (RECORD.md §2). A bare name as `parent` — a concept's name
+without arguments, `group` or `l.group` — is read by what the parent
+concept takes: applied to the concept's type parameters in their order,
+`'a group`, when it takes as many; as written otherwise. The evaluation finds which, and one that goes through with
+the applied form corrects `parent` to it (§6); the schema says nothing
+of it. `children` is optional, as for every nesting
 class (PLUGIN_SYSTEM §3). `gen` normalises every piece of
 Isabelle text and `english` once, when the construct is accepted:
 newlines become spaces and runs of whitespace one space; printing,
@@ -343,7 +348,8 @@ below),
 and reads the rest normalised (§2). The field check (PLUGIN_SYSTEM §2) refuses, before
 the node's first own operation, in this order: the type parameters by
 the shared check, each used in `parent` or in a component's `type` or
-`concept` (COMMON.md §4); each component's `name` an Isabelle
+`concept` (COMMON.md §4), the evaluation's to judge while `parent` is
+bare (§6); each component's `name` an Isabelle
 identifier not ending with an underscore, no two the same; a
 `Constant`'s `type` not blank; a structure's `concept` not blank,
 each `where` path identifiers joined by dots (`check_dotted_name` under
@@ -472,8 +478,10 @@ through the ML interfaces, each as one operation (MODULE_STRUCTURE
 `TAT.Concept.open` the beginning's two slots and the header as data
 (`declaration_wire`): whether the command carries `(no_type_reuse)`
 (§5); the type parameters, each its name and its sort or none; the
-name; the parent or none; the components, each its name, whether it is
-a structure — what step 1 judges against —, its type or concept, a
+name; the parent or none, as held and, when it is bare (§2), with its
+applied form and COMMON.md §4's sentence for the first type parameter no
+component's `type` or `concept` uses, or none; the components, each its
+name, whether it is a structure — what step 1 judges against —, its type or concept, a
 constant's annotation as `mixfix_wire` sends it or none, and its `where`
 entries, each its path and its term; the axioms, each its
 name, its proposition as the file writes it (§5), its `for_any`
@@ -488,6 +496,15 @@ left out; and whether `defining_type` is false
 — every text in `ascii`. The ML writes no text of the declaration. The
 callback runs one operation:
 
+0. A `parent` held bare is read by the plugin's shared reading
+   (`TAT_Parent.reading`, COMMON.md §4; RECORD.md §6), the concept
+   under its head found by `Concept_Type.get_info`: the applied form
+   when that concept takes as many type parameters as the concept
+   declares; otherwise as written, refused first with the sentence the
+   header carries, if any, and else left to Isabelle, which refuses a
+   concept given the wrong number of arguments (step 1). Unlike
+   `Record`'s, the reading has no sentence of its own. The steps below
+   read the text it chose.
 1. Each component's type is read as the command reads a `+` item, with
    `Type.mode_abbrev`, and told a concept's type or not by
    `Concept_Package.dest_written`, the command's own test: a
@@ -575,6 +592,11 @@ The field `components[1].concept` must be a concept with its type arguments, suc
 The field `defining_type` must be true: `where` does not specify every component of `add`.
 The field `assumes[0].statement.premises[0].concept` must be a concept with its type arguments, such as `'a group`: `'a list` is not one.
 ```
+
+When the beginning went through with a bare `parent` applied (step 0),
+the callback says so, and `_eval_beginning_opr` corrects `parent` to the
+applied form and removes every key of the node from every agent's seen
+set, as `Record` does (RECORD.md §6).
 
 **The notice of a declaration.** When the beginning went through, its
 `Ready` carries one message, the notice of what the concept defined,

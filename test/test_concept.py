@@ -15,7 +15,8 @@ import pytest
 from baselines import DOCS, fenced_blocks, fenced_lines
 from harness import text_of
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
-from isabelle_theory_agent import compile as C, model as M
+from isabelle_theory_agent import compile as C, isabelle_driver, model as M
+from isabelle_theory_agent.store import Forest_Store
 from ml_process import read_back
 from test_theorem import lemma
 from isabelle_theory_agent.exceptions import InvalidName
@@ -23,8 +24,9 @@ from isabelle_theory_agent.std import common, concept, statement
 from isabelle_theory_agent.std.concept import Component_Spec, Concept, Structure_Spec
 import stand_ins
 import test_session_theory as ts
-from std_forest import assert_a_missing_row_is_refused_at_start, field_check, forest, inv, refused, reloaded
+from std_forest import KINDS, assert_a_missing_row_is_refused_at_start, field_check, forest, insert, inv, refused, reloaded
 from test_descriptions import descriptions
+from test_model import run
 
 table = ts.table                    # the fake state slot table and the fake wire, per test
 CO = DOCS / "node_classes" / "CONCEPT.md"
@@ -142,11 +144,59 @@ def test_the_declaration_wire_tells_a_constant_from_a_structure():
     c, d = x.sub_nodes
     assert c.declaration_wire()[4] == [("ord", False, "'a order", None, [])]
     assert d.declaration_wire()[4] == [("ord", True, "'a order", None, [])]
-    assert c.declaration_wire()[:4] == (False, [("'a", None)], "ordered_group", "'a group")
+    assert c.declaration_wire()[:4] == (False, [("'a", None)], "ordered_group", ("'a group", None))
     nothing = fenced_blocks(CO, "4.")[1][1]
     bare = {k: v for k, v in ORDERED_GROUP.items() if k not in ("parent", "components", "assumes", "type_parameters")}
     (e,) = forest({**bare, "parent": " "})[1].sub_nodes
     assert e.parent_concept is None and str(field_check(*forest(), [{**bare, "parent": " "}])) == nothing
+
+
+def test_a_bare_parent_is_left_to_the_evaluation_and_sent_with_its_applied_form():
+    """§2, §4, §6: a bare `parent`, dotted or not, leaves the used-parameter
+    check to the evaluation, and is sent with its applied form and the
+    sentence for a type parameter no component uses; one with its
+    arguments is sent alone."""
+    _, x = forest(with_(parent="group", assumes=[]),
+                  with_(name="g2", parent="l.group", components=[{"name": "n", "type": "nat"}], assumes=[]),
+                  with_(name="g3", assumes=[]))
+    c, d, e = x.sub_nodes
+    d.check_fields()                                                            # `'a` unused, judged at evaluation
+    assert c.declaration_wire()[3] == ("group", ("'a group", None))
+    assert d.declaration_wire()[3] == (
+        "l.group", ("'a l.group", "The field `type_parameters[0]` declares `'a`, but it is not used."))
+    assert e.declaration_wire()[3] == ("'a group", None)
+
+def test_an_evaluation_that_applies_a_bare_parent_corrects_it(monkeypatch, tmp_path):
+    """§6: a beginning that went through with a bare `parent` applied
+    corrects it to that form, stored and loaded back, every key of the node
+    gone from every agent's seen set; one that took it as written, or was
+    refused, leaves it and the keys."""
+    path = tmp_path / "TAT.sqlite"
+    f = ts.Forest_Under_Test(store=Forest_Store(path, ts.stand_ins.log()), kinds=KINDS)
+    (s,) = insert(f, f, 0, [ts.session("Arith", ts.theory("X", kind="fake_theory") | {"children": [
+        declared("ap", "Applied", parent="group"), declared("kp", "Kept", parent="label"),
+        declared("bad", "Refused", parent="group")]})])
+    (x,) = s.sub_nodes
+    p, q, r = x.sub_nodes
+    me, other = stand_ins.agent(f.conversation), stand_ins.agent(f.conversation, "helper", False)
+    for agent in (me, other):
+        agent.seen.update({(n.identity, key) for n in (p, q, r) for key in ("fields", "quickview")})
+    notice = (True, "'a t", None, ("t", "'a t => bool"), [])
+    answers = {"ap": ([], ([], []), notice, True), "kp": ([], ([], []), notice, False),
+               "bad": (["Isabelle's refusal"], None, None, False)}
+
+    async def call(conversation, name, args):
+        return [] if name == "TAT.Concept.close" else answers[args[2][2]]
+    monkeypatch.setattr(isabelle_driver, "call", call)
+    run(x.evaluate_to(None, False))
+    assert [n.parent_concept for n in (p, q, r)] == [IsaTerm.from_agent(t) for t in ("'a group", "label", "group")]
+    for agent in (me, other):
+        assert not any(k[0] == p.identity for k in agent.seen)
+        assert all((n.identity, key) in agent.seen for n in (q, r) for key in ("fields", "quickview"))
+    f.store.close()
+    f2 = ts.Forest_Under_Test(store=Forest_Store(path, ts.stand_ins.log()), kinds=KINDS)
+    assert [n.parent_concept for n in f2.sub_nodes[0].sub_nodes[0].sub_nodes] == [n.parent_concept for n in (p, q, r)]
+    f2.store.close()
 
 
 # --- the place (§6) --------------------------------------------------------------
@@ -389,7 +439,7 @@ CCOMM_GROUP = declared(
     assumes=[axiom("comm", "mult x y = mult y x", "Multiplication commutes", ("x", "y"), IN_CARRIER)],
     children=[lemma("swap", "mult y x = mult x y", "Multiplication commutes the other way",
                     for_any=({"name": "x"}, {"name": "y"}), premises=tuple({"term": p} for p in IN_CARRIER))])
-CGROUP2 = declared("cgroup2", "A group with a type of its own", parent="'a cgroup",
+CGROUP2 = declared("cgroup2", "A group with a type of its own", parent="cgroup",                # bare (§2)
                    assumes=[axiom("inv_closed", "?i ∈ carrier", "The inverse stays in the carrier", ("x",),
                                   IN_CARRIER[:1])])
 CGROUP2["assumes"][0]["statement"]["abbrevs"] = [{"name": "?i", "term": "inv x"}]     # the clause's `where` (§5)
@@ -415,8 +465,8 @@ async def test_concepts_are_declared_with_their_notices_and_the_file_is_read_bac
     `(no_type_reuse)`; a lemma in a reused type's block admitted, and
     after the concepts one with a marked premise of the second form and
     abbreviations and one with an unmarked one; an axiom's abbreviations
-    as its clause's `where`; the file written as §5 has it and read back
-    whole by Isabelle."""
+    as its clause's `where`; a bare `parent` applied and corrected; the
+    file written as §5 has it and read back whole by Isabelle."""
     forest = std_conversation.forest
     async with std_conversation.client() as session:
         result = await session.call_tool("edit", {
@@ -456,6 +506,7 @@ async def test_concepts_are_declared_with_their_notices_and_the_file_is_read_bac
     assert notice(ccomm_group) == [
         "Reused type `'a cgroup`, abbreviated as `'a ccomm_group`, and defined predicate"
         " `ccomm_group :: 'a cgroup ⇒ bool`."]
+    assert cgroup2.parent_concept.unicode == "'a cgroup"                       # the bare parent corrected (§6)
     assert notice(cgroup2) == [
         "Defined type `'a cgroup2` and predicate `cgroup2 :: 'a cgroup2 ⇒ bool`.",
         "Defined constants:",
@@ -528,7 +579,11 @@ async def test_the_evaluation_refuses_as_section_6_says(std_conversation):
     declaration; `defining_type` false where a structure's `where` leaves
     a component unspecified; a concept fact inside a conjunction, refused
     in strict mode; an axiom's premise whose `concept` is not a concept,
-    before the declaration.  Each an obstacle with no records, the ending
+    before the declaration; a bare `parent` whose concept takes fewer type
+    arguments than the concept declares, read as written and refused by
+    Isabelle, and one whose concept takes none beside a type parameter no
+    component uses, before the declaration.
+    Each an obstacle with no records, the ending
     `Ready` by the copy; no such theory written."""
     [_, variables, own] = fenced_blocks(CO, "6.")[:3]
     unused = "The field `assumes[1].statement.for_any` declares `z`, but it is not used."
@@ -560,7 +615,16 @@ async def test_the_evaluation_refuses_as_section_6_says(std_conversation):
                                  assumes=[{"name": "lst", "statement": {
                                      "english": "A list premise", "for_any": [{"name": "L"}],
                                      "premises": [{"structure": "L", "concept": "'a list", "use_syntax": False}],
-                                     "conclusion": "carrier = carrier"}}])], [own[3]])}
+                                     "conclusion": "carrier = carrier"}}])], [own[3]]),
+        "TAT_Std_CB": ([{**CMONOID, "name": "bmonoid"},
+                        {**declared("cb", "A monoid with a map to another type", parent="bmonoid",
+                                    components=[constant("f", "'a ⇒ 'b")]),
+                         "type_parameters": [{"name": "'a"}, {"name": "'b"}]}],
+                       ['Bad number of arguments for type constructor: "TAT_Std_CB.bmonoid"']),
+        "TAT_Std_CN": ([{"kind": "concept", "english": "A point", "name": "npoint", "defining_type": True,
+                         "components": [constant("pt", "nat")]},
+                        declared("cn", "A point with a type parameter it does not use", parent="npoint")],
+                       ["The field `type_parameters[0]` declares `'a`, but it is not used."])}
     forest = std_conversation.forest
     async with std_conversation.client() as session:
         result = await session.call_tool("edit", {
