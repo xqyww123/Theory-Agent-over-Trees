@@ -725,11 +725,7 @@ def test_a_compile_writes_section_5_s_text_and_the_hook_removes_the_proof_stores
         lemma("rev_length"), lemma("unchecked"), lemma("unproven")]}, theory("Y", kind="fake_theory"))])
     x, y = s.sub_nodes
     p, q, r = x.sub_nodes
-
-    async def evaluate(conversation, name, args):
-        assert name == "TAT.Theorem.evaluate"
-        return [[], [[None, None, None], None]]
-    monkeypatch.setattr(isabelle_driver, "call", evaluate)
+    stand_ins.callbacks(monkeypatch, {"TAT.Theorem.evaluate": lambda args: [[], [[None, None, None], None]]})
     run(x.evaluate_to(None, False))                                          # `Y` stays unevaluated: not written
     with_proof(p, M.READY_CLEAN, PROVED, PASSED)
     with_proof(q, M.READY_CLEAN, PROVED, None)
@@ -774,10 +770,7 @@ def test_the_store_mirror_catches_a_proof_text_read_off_an_instant_status(monkey
     (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [lemma("p")]})])
     (x,) = s.sub_nodes
     (p,) = x.sub_nodes
-
-    async def evaluate(conversation, name, args):
-        return [[], [[None, None, None], None]]
-    monkeypatch.setattr(isabelle_driver, "call", evaluate)
+    stand_ins.callbacks(monkeypatch, {"TAT.Theorem.evaluate": lambda args: [[], [[None, None, None], None]]})
     run(x.evaluate_to(None, False))
     with_proof(p, M.READY_CLEAN, PROVED, PASSED)
     p._store_alone()                                                         # as a settlement stores it

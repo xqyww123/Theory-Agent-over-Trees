@@ -33,7 +33,7 @@ from isabelle_theory_agent.std.lifting_context import LiftingContext
 from isabelle_theory_agent.store import Forest_Store
 from ml_process import read_back
 from std_forest import (
-    KINDS, assert_a_missing_row_is_refused_at_start, field_check, forest, insert, inv, refused, reloaded)
+    CLEAN, KINDS, assert_a_missing_row_is_refused_at_start, field_check, forest, insert, inv, refused, reloaded)
 from test_descriptions import descriptions
 from test_lift_definition import definition as lift
 from test_model import locked, run
@@ -205,23 +205,11 @@ def test_a_block_with_a_bad_field_is_stored_and_loads_as_it_was(tmp_path):
 # --- the beginning and the recorded `opened`, the ending (§6), the mark (§7) ------
 
 def fake_wire(monkeypatch, beginning):
-    """The fake wire for a theory of the plugin's classes: `beginning`
+    """The callbacks of a theory of the plugin's classes: `beginning`
     answers `TAT.LiftingContext.open` from the names sent — the messages
-    and the opened names —; a child's callback and the ending's answer
-    clean; every call kept."""
-    calls = []
-
-    async def call(conversation, name, args):
-        calls.append((name, args))
-        if name == "TAT.LiftingContext.open":
-            return beginning(args[2])
-        if name == "TAT.LiftingContext.close":
-            return []
-        if name == "TAT.Theorem.evaluate":
-            return [[], [[None, None, None], None]]
-        return [[], [False, None]] if name == "TAT.LiftDefinition.evaluate" else [[], [None, None]]
-    monkeypatch.setattr(isabelle_driver, "call", call)
-    return calls
+    and the opened names —; a child's and the ending's answer clean."""
+    return stand_ins.callbacks(monkeypatch, {
+        **CLEAN, "TAT.LiftingContext.open": lambda args: beginning(args[2]), "TAT.LiftingContext.close": lambda args: []})
 
 
 def test_eval_beginning_opr_sends_the_types_in_ascii_and_records_opened(monkeypatch):
@@ -286,10 +274,7 @@ def test_the_ending_calls_close_with_the_slot_after_the_last_child_the_resulting
                        (both._state_before_ending.to_msgpack(), both.resulting_state().to_msgpack(), ["int"])]
     assert p.operation_slots("ending") == (p._state_before_ending, p.resulting_state())
     assert p.evaluation_status_ending == M.READY_CLEAN and both.evaluation_status_ending == M.READY_CLEAN
-
-    async def refusing(conversation, name, args):
-        return ["Interrupt"] if name == "TAT.LiftingContext.close" else [[], []]
-    monkeypatch.setattr(isabelle_driver, "call", refusing)
+    stand_ins.callbacks(monkeypatch, {"TAT.LiftingContext.close": lambda args: ["Interrupt"]})
     status = run(both._eval_ending_opr())
     assert isinstance(status, M.CannotEvaluate) and [m.unicode for m in status.messages] == ["Interrupt"]
     out = io.StringIO()

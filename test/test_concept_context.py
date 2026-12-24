@@ -22,13 +22,13 @@ import test_session_theory as ts
 from baselines import DOCS, fenced_blocks, table_rows
 from harness import text_of
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
-from isabelle_theory_agent import compile as C, edit, isabelle_driver, mcp, model as M, plugin
+from isabelle_theory_agent import compile as C, edit, mcp, model as M, plugin
 from isabelle_theory_agent.exceptions import InvalidField
 from isabelle_theory_agent.jobs import PASSED
 from isabelle_theory_agent.std import common, concept_context, concept_syntax
 from isabelle_theory_agent.std.concept import Concept, Concept_Block
 from isabelle_theory_agent.std.concept_context import ConceptContext
-from std_forest import KINDS, assert_a_missing_row_is_refused_at_start, forest, insert, inv, refused, reloaded
+from std_forest import CLEAN, KINDS, assert_a_missing_row_is_refused_at_start, forest, insert, inv, refused, reloaded
 from ml_process import AFTER, ROOT, ml_process, ml_string, read_back
 from test_concept import CGROUP, CMONOID, IN_CARRIER, ORDERED_GROUP
 from test_concept_instance import C_NORMAL, instance
@@ -180,20 +180,11 @@ def test_the_notice_is_section_6_s():
 
 
 def fake_wire(monkeypatch, answer):
-    """The fake wire: `answer` answers `TAT.ConceptContext.open` from the
-    target sent; a child's callback and the ending's answer clean; every
-    call kept."""
-    calls = []
-
-    async def call(conversation, name, args):
-        calls.append((name, args))
-        if name == "TAT.ConceptContext.open":
-            return answer(args[2])
-        if name == "TAT.Concept.close":
-            return []
-        return [[], [[None, None, None], None]]                     # `TAT.Theorem.evaluate`
-    monkeypatch.setattr(isabelle_driver, "call", call)
-    return calls
+    """The callbacks of a theory of contexts: `answer` answers
+    `TAT.ConceptContext.open` from the target sent; a child's and the
+    ending's answer clean."""
+    return stand_ins.callbacks(monkeypatch, {
+        **CLEAN, "TAT.ConceptContext.open": lambda args: answer(args[2]), "TAT.Concept.close": lambda args: []})
 
 
 def test_the_beginning_sends_the_target_in_ascii_and_records_the_kind(monkeypatch):
@@ -243,11 +234,7 @@ def test_the_tool_s_listing_leaves_the_notice_s_syntax_lines_out(monkeypatch):
     (p,) = x.sub_nodes
     header, structures, syntax = wire_notice(NOTICES[0])
     fake_wire(monkeypatch, lambda _: [[], [True, [header, structures, syntax]]])
-    opened = isabelle_driver.call
-
-    async def call(conversation, name, args):
-        return [None, syntax, []] if name == "TAT.Concept_Syntax.list" else await opened(conversation, name, args)
-    monkeypatch.setattr(isabelle_driver, "call", call)
+    stand_ins.callbacks(monkeypatch, {"TAT.Concept_Syntax.list": lambda args: [None, syntax, []]})
     run(x.evaluate_to(None, False))
     [tool] = [t for _, t, _ in plugin.tools if t.name == concept_syntax.NAME]
     built = mcp._plugin_tool(f, tool, concept_syntax.SCHEMA, M.Isar_State_Slot.assign(f.conversation), 500)

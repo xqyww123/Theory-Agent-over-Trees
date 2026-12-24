@@ -18,7 +18,7 @@ import test_session_theory as ts
 from baselines import DOCS, fenced_blocks, fenced_lines
 from harness import text_of
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
-from isabelle_theory_agent import compile as C, edit, isabelle_driver, model as M
+from isabelle_theory_agent import compile as C, edit, model as M
 from isabelle_theory_agent.exceptions import DuplicateName, InvalidField, InvalidName, RawASTError
 from isabelle_theory_agent.std import common, record
 from isabelle_theory_agent.std.common import Type_Parameter
@@ -226,14 +226,10 @@ def test_eval_opr_sends_the_definition_and_reads_the_messages(monkeypatch):
         definition(), CPOINT, PAIR]})])                       # a fake theory: its header runs no call
     (x,) = s.sub_nodes
     p, q, r = x.sub_nodes
-    calls = []
     [_, _, failed, _] = fenced_blocks(RD, "8.")
     refusal = "\n".join(line.strip() for line in failed[4:])          # Isabelle's one message of two lines (§8)
-
-    async def call(conversation, name, args):
-        calls.append((name, args))
-        return ([refusal], None) if args[2][1] == "pair" else ([], False)
-    monkeypatch.setattr(isabelle_driver, "call", call)
+    calls = stand_ins.callbacks(monkeypatch, {
+        "TAT.Record.evaluate": lambda args: ([refusal], None) if args[2][1] == "pair" else ([], False)})
     run(x.evaluate_to(None, False))
     assert [name for name, _ in calls] == ["TAT.Record.evaluate"] * 3
     assert [args[:2] for _, args in calls] == [(n.state.to_msgpack(), n.resulting_state().to_msgpack()) for n in (p, q, r)]
@@ -274,10 +270,7 @@ def test_an_evaluation_that_applies_a_bare_parent_corrects_it(monkeypatch, tmp_p
     for agent in (me, other):
         agent.seen.update({(n.identity, key) for n in (p, q, r) for key in ("fields", "quickview")})
     answers = {"cp": ([], True), "lb": ([], False), "bad": (["Isabelle's refusal"], None)}
-
-    async def call(conversation, name, args):
-        return answers[args[2][1]]
-    monkeypatch.setattr(isabelle_driver, "call", call)
+    stand_ins.callbacks(monkeypatch, {"TAT.Record.evaluate": lambda args: answers[args[2][1]]})
     run(x.evaluate_to(None, False))
     assert isinstance(p._status, M.Ready) and isinstance(q._status, M.Ready) and isinstance(r._status, M.CannotEvaluate)
     assert [n.parent_record for n in (p, q, r)] == [IsaTerm.from_agent(t) for t in ("('a, 'b) point", "label", "point")]

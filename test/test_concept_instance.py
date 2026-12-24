@@ -21,7 +21,7 @@ import test_session_theory as ts
 from baselines import DOCS, fenced_blocks, table_rows
 from harness import text_of
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
-from isabelle_theory_agent import compile as C, edit, isabelle_driver, model as M, plugin
+from isabelle_theory_agent import compile as C, edit, model as M, plugin
 from isabelle_theory_agent.exceptions import InvalidField, InvalidName
 from isabelle_theory_agent.jobs import NOT_STARTED, PASSED, Failed, Succeeded
 from isabelle_theory_agent.std import common, concept, concept_instance, statement
@@ -259,15 +259,11 @@ def test_the_notices_are_section_6_s(monkeypatch):
     answers = {"normal": [[], [[], ["group.sub", own, None]]],
                "int": [[], [["p", "q"], ["int.group", None, ["comm_group", "group", "int.group"]]]],
                "no": [["Isabelle's words"], None]}
-
-    async def call(conversation, name, args):
-        assert name == "TAT.ConceptInstance.evaluate"
-        return answers[args[3][0][0]]
     f = Forest_Under_Test(kinds=KINDS)
     (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [
         NORMAL, instance(), instance("no")]})])
     (x,) = s.sub_nodes
-    monkeypatch.setattr(isabelle_driver, "call", call)
+    stand_ins.callbacks(monkeypatch, {"TAT.ConceptInstance.evaluate": lambda args: answers[args[3][0][0]]})
     run(x.evaluate_to(None, False))
     p, q, no = x.sub_nodes
     assert [m.unicode for m in p._status.messages] == ["\n".join(OWN)] and p.full_name == "group.sub"
@@ -374,12 +370,8 @@ def test_the_family_s_evaluation_is_one_transition(monkeypatch):
     (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [
         FAMILY, FAMILY | {"name": "no"}]})])
     (x,) = s.sub_nodes
-    calls = []
-
-    async def call(conversation, name, args):
-        calls.append((name, args))
-        return ["Isabelle's words"] if args[2] == "no" else []
-    monkeypatch.setattr(isabelle_driver, "call", call)
+    calls = stand_ins.callbacks(monkeypatch, {
+        "TAT.ConceptFamily.evaluate": lambda args: ["Isabelle's words"] if args[2] == "no" else []})
     run(x.evaluate_to(None, False))
     family, no = x.sub_nodes
     assert calls == [("TAT.ConceptFamily.evaluate", (n.state.to_msgpack(), n.resulting_state().to_msgpack(), n.name))

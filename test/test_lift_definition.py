@@ -219,17 +219,15 @@ def test_eval_opr_sends_the_definition_and_records_what_the_steps_yielded(monkey
     (x,) = s.sub_nodes
     rev, cons, tl_opt, wrap, suc = x.sub_nodes
     [_, quot_thm, _, _, _] = fenced_blocks(LD, "6.")
-    calls = []
 
-    async def call(conversation, name, args):
-        calls.append((name, args))
+    def evaluate(args):
         (function, *_), recorded = args[3]
         if function == "dl_suc":                    # refused at the open goal, the same with the option: §6's second block
             return [["\n".join(quot_thm)], None]
         # under a recorded value that value; under None the decision: dl_rev and dl_cons, `code_dt` false, without the
         # option; dl_tl_opt undecided and its trial passing; dl_wrap without effect
         return [[], [recorded if recorded is not None else function == "dl_tl_opt", None]]
-    monkeypatch.setattr(isabelle_driver, "call", call)
+    calls = stand_ins.callbacks(monkeypatch, {"TAT.LiftDefinition.evaluate": evaluate})
     suc.with_code_dt = True                                 # as an earlier evaluation recorded it (COMMON §5)
     run(x.evaluate_to(None, False))
     assert [name for name, _ in calls] == ["TAT.LiftDefinition.evaluate"] * 5
@@ -266,10 +264,8 @@ def test_the_recorded_field_reaches_the_store_and_the_option_is_emitted_from_it_
     (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [DL_CONS, DL_TL_OPT, DL_WRAP]})])
     (x,) = s.sub_nodes
     cons, tl_opt, wrap = x.sub_nodes
-
-    async def call(conversation, name, args):
-        return [[], [args[3][0][0] == "dl_tl_opt", None]]
-    monkeypatch.setattr(isabelle_driver, "call", call)
+    stand_ins.callbacks(monkeypatch, {
+        "TAT.LiftDefinition.evaluate": lambda args: [[], [args[3][0][0] == "dl_tl_opt", None]]})
     run(x.evaluate_to(None, False))
     rows = {n.name: f.store.fields(n.identity) for n in (cons, tl_opt, wrap)}
     assert [rows[n]["with_code_dt"] for n in ("dl_cons", "dl_tl_opt", "dl_wrap")] == [False, True, False]

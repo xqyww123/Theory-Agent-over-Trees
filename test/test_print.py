@@ -13,7 +13,7 @@ import pytest
 
 import stand_ins
 from baselines import DOCS, fenced_blocks
-from isabelle_theory_agent import isabelle_driver, jobs, model as M
+from isabelle_theory_agent import jobs, model as M
 from isabelle_theory_agent.exceptions import TAT_InternalError
 from isabelle_theory_agent.model import (
     BRIEFING, NOT_EVALUATED, OUT_FOCUS, RECALL, Isar_State_Slot,
@@ -751,10 +751,10 @@ def test_a_rerun_of_the_ending_shows_its_error_again(monkeypatch):
     assert (x.identity, "ending") in agent(f).seen
     inside = []
 
-    async def fails_the_same_way(conversation, name, arg):
+    def fails_the_same_way(args):
         inside.append(render(f, x, RECALL)[-4:])      # a recall inside the round trip
         return ["end broke"]
-    monkeypatch.setattr(isabelle_driver, "call", fails_the_same_way)
+    stand_ins.callbacks(monkeypatch, {"TAT.Theory.end": fails_the_same_way})
     rerun(x, "ending")
     assert inside == [["  Error:", "    end broke", "  declarations:", empty("theory_X", 2)]]   # the previous run's, still standing
     assert (x.identity, "ending") not in agent(f).seen
@@ -765,10 +765,7 @@ def test_a_rerun_shows_an_error_again_though_it_is_the_same(monkeypatch):
     f, a, x = failing_theory()
     render(f, f, focus(x))
     assert (x.identity, "beginning") in agent(f).seen
-
-    async def fails_the_same_way(conversation, name, arg):
-        return (["header broke"], [], [])             # `TAT.Theory.begin`: the messages, nothing recorded
-    monkeypatch.setattr(isabelle_driver, "call", fails_the_same_way)
+    stand_ins.callbacks(monkeypatch, {"TAT.Theory.begin": lambda args: (["header broke"], [], [])})   # nothing recorded
     rerun(x, "beginning")
     assert (x.identity, "beginning") not in agent(f).seen and x.keywords is None   # recorded on a pass alone
     assert render(f, f, focus(x))[-4:] == ["  Error:", "    header broke", "  declarations:", empty("theory_X", 2)]
@@ -783,10 +780,10 @@ def test_a_rendering_inside_the_rerun_reads_the_previous_run_s_messages(monkeypa
     render(f, f, focus(x))
     inside = []
 
-    async def fails_anew(conversation, name, arg):
+    def fails_anew(args):
         inside.append(render(f, x, RECALL))
-        return (["header broke anew"], [], [])        # `TAT.Theory.begin`: the messages, nothing recorded
-    monkeypatch.setattr(isabelle_driver, "call", fails_anew)
+        return (["header broke anew"], [], [])        # the messages, nothing recorded
+    stand_ins.callbacks(monkeypatch, {"TAT.Theory.begin": fails_anew})
     rerun(x, "beginning")
     assert inside == [["- theory_X (failed)", "  imports: Main", "  Error:", "    header broke",   # a recall: depth 0
                        "  declarations:", empty("theory_X", 2)]]

@@ -337,17 +337,15 @@ def test_eval_opr_sends_the_definition_and_records_the_form_and_the_methods(monk
         FIB, SUM_UPTO, TWICE, EVEN_ODD, definition("bad", (eq("bad (n + 1) = Suc (bad (n div 2))", n="nat"),), "Refused")]})])
     (x,) = s.sub_nodes
     fib, sum_upto, twice, even_odd, bad = x.sub_nodes
-    calls = []
     answers = {"fib": [*FUN, [None]], "sum_upto": [SEQUENTIAL, "pat_completeness auto", None, ["sum_upto\\<^bsub>\\<S>\\<^esub>"]],
                "twice": ["definition", None, None, [None]], "even": [*FUN, [None, None]]}
 
-    async def call(conversation, name, args):
-        calls.append((name, args))
+    def evaluate(args):
         first = args[4][0][0][0]
         if first == "bad":
             return [["Malformed definition:\nNon-constructor pattern not allowed in sequential mode.\n\\<And>n. bad (n + 1) = Suc (bad (n div 2))"], None]
         return [[], answers[first]]
-    monkeypatch.setattr(isabelle_driver, "call", call)
+    calls = stand_ins.callbacks(monkeypatch, {"TAT.Define.evaluate": evaluate})
     evaluated(bad, *FUN, M.NOT_EVALUATED)                                      # an earlier run's records
     run(x.evaluate_to(None, False))
     assert [name for name, _ in calls] == ["TAT.Define.evaluate"] * 5
@@ -391,10 +389,8 @@ def test_the_recorded_fields_reach_the_store_and_the_mirror_catches_an_emit_off_
     (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [FIB, SUM_UPTO]})])
     (x,) = s.sub_nodes
     fib, sum_upto = x.sub_nodes
-
-    async def call(conversation, name, args):
-        return [[], [*FUN, [None]] if args[4][0][0][0] == "fib" else [SEQUENTIAL, "pat_completeness auto", None, [None]]]
-    monkeypatch.setattr(isabelle_driver, "call", call)
+    stand_ins.callbacks(monkeypatch, {"TAT.Define.evaluate": lambda args: [
+        [], [*FUN, [None]] if args[4][0][0][0] == "fib" else [SEQUENTIAL, "pat_completeness auto", None, [None]]]})
     run(x.evaluate_to(None, False))
     rows = {n.name: f.store.fields(n.identity) for n in (fib, sum_upto)}
     assert (rows["fib"]["form"], rows["fib"]["termination_method"], rows["sum_upto"]["form"], rows["sum_upto"]["termination_method"]) == (
@@ -472,11 +468,7 @@ def test_the_check_replays_every_open_obligation_s_stored_proof_in_one_call(monk
     f, x = forest(SUM_UPTO)
     (p,) = x.sub_nodes
     evaluated(p, SEQUENTIAL, "pat_completeness auto", None)
-    calls = []
-
-    async def call(conversation, name, args):
-        calls.append((name, args))
-    monkeypatch.setattr(isabelle_driver, "call", call)
+    calls = stand_ins.callbacks(monkeypatch, {"TAT.Proof_Obligation.check": lambda args: None})
     job = p.job()
     job.outcome = Succeeded({PATTERN_COMPLETENESS: {"text": "by pat_completeness auto", "thread_cpu": 1, "wall": 2},
                              TERMINATION: {"text": "by (relation \"measure id\") auto", "thread_cpu": 3, "wall": 5}})
@@ -513,13 +505,9 @@ def test_other_methods_after_a_restart_clear_the_check(tmp_path, monkeypatch):
         x = s.sub_nodes[0]
         (p,) = x.sub_nodes
         answer = {"methods": old}
-        calls = []
-
-        async def call(conversation, name, args):
-            calls.append((name, args))
-            if name == "TAT.Define.evaluate":
-                return [[], [SEQUENTIAL, *answer["methods"], [None]]]
-        monkeypatch.setattr(isabelle_driver, "call", call)
+        calls = stand_ins.callbacks(monkeypatch, {
+            "TAT.Define.evaluate": lambda args: [[], [SEQUENTIAL, *answer["methods"], [None]]],
+            "TAT.Proof_Obligation.check": lambda args: None})
         run(x.evaluate_to(None, False))
         p.job().outcome, p._check_outcome = Succeeded({proved: proof}), PASSED
         with f.store.transaction():

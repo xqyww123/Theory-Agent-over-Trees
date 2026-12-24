@@ -56,6 +56,25 @@ class Table:
         (store.py, `transaction`)."""
         assert not self.open_stores, "a store transaction is open across an await"
 
+    # The two callbacks of the stand-in classes, here and in
+    # test_session_theory; `write` below calls them.
+    def write(self, args):
+        """One operation: answers what its input slot holds, None for
+        nothing, and writes the value into its resulting slot; a failing
+        run, whose value is None, writes nothing."""
+        self._no_transaction_open()
+        input_slot, resulting_slot, value = args
+        held = self.values.get(input_slot)
+        if value is not None:
+            self.values[resulting_slot] = value
+        return held
+
+    def end_theory(self, args):
+        """The same, and the theory's qualified name into the theory table."""
+        *operation, qualified_name = args
+        self.theories.add(qualified_name)
+        return self.write(operation)
+
     def install(self, monkeypatch):
         async def state_delete(conversation, names):
             self._no_transaction_open()
@@ -79,6 +98,7 @@ class Table:
             self.values[name] = "the plugins' theories"
         for f in (state_delete, state_exists, state_copy, theory_delete, plugins_state):
             monkeypatch.setattr(isabelle_driver, f.__name__, f)
+        stand_ins.callbacks(monkeypatch, {"stand_in.write": self.write, "stand_in.end_theory": self.end_theory})
         # Wrap the store itself, so every store is watched whoever made it.
         transaction, put, delete_node = (
             Forest_Store.transaction, Forest_Store.put, Forest_Store.delete_node)
@@ -101,6 +121,14 @@ class Table:
 
 
 # --- concrete node classes ------------------------------------------------------
+
+async def write(node, operation, value):
+    """One operation of a stand-in, `value` written into its resulting slot,
+    or None for a failing run; answers what its input slot held."""
+    input_slot, resulting_slot = node.operation_slots(operation)
+    return await isabelle_driver.call(node.forest().conversation, "stand_in.write",
+                                      (input_slot.name, resulting_slot.name, value))
+
 
 class T_RawAST(TypedDict):
     name: str
@@ -133,13 +161,12 @@ class T(M.Leaf):                    # a leaf whose operation succeeds unless tol
     def from_store(cls, config, rows):
         return cls(config.parent, config.state, rows.get("name"), rows.get("fail"))
     async def _eval_opr(self):
+        got = await write(self, None, None if self.fail else f"after {self.name}" + run_tag(self.runs + 1))
         self.runs += 1
-        got = TABLE.values.get(self.state.name)
         if self.fail:
             self.consumed, self.copied = NOT_RUN, got
             return CANNOT_EVALUATE
         self.consumed = got
-        TABLE.values[self.resulting_state().name] = f"after {self.name}" + run_tag(self.runs)
         return READY
     def on_invalidated(self, operation): self.consumed = NOT_RUN
     def emit(self, indent, out):
@@ -171,21 +198,19 @@ class Block(M.StdBlock):
                    fail_beginning=rows.get("fail_beginning"),
                    fail_ending=rows.get("fail_ending"))
     async def _eval_beginning_opr(self):
+        got = await write(self, "beginning", None if self.fail_beginning
+                          else f"begin {self.name}" + run_tag(self.begin_runs + 1))
         self.begin_runs += 1
-        self.consumed_begin = (NOT_RUN if self.fail_beginning
-                               else TABLE.values.get(self.state.name))
-        if self.fail_beginning: return CANNOT_EVALUATE
-        TABLE.values[self._state_after_beginning().name] = \
-            f"begin {self.name}" + run_tag(self.begin_runs)
-        return READY
+        self.consumed_begin = NOT_RUN if self.fail_beginning else got
+        return CANNOT_EVALUATE if self.fail_beginning else READY
     async def _eval_ending_opr(self):
+        got = await write(self, "ending", None if self.fail_ending
+                          else f"end {self.name}" + run_tag(self.end_runs + 1))
         self.end_runs += 1
-        got = TABLE.values.get(self._state_before_ending.name)
         if self.fail_ending:
             self.consumed_end, self.copied_end = NOT_RUN, got
             return CANNOT_EVALUATE
         self.consumed_end = got
-        TABLE.values[self.resulting_state().name] = f"end {self.name}" + run_tag(self.end_runs)
         return READY
     def on_invalidated(self, operation):
         if operation == "beginning": self.consumed_begin = NOT_RUN

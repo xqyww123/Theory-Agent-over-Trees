@@ -1,19 +1,22 @@
 """What a case that runs without Isabelle builds in place of the product's
 start: a `Log` and an `Ending` on the case's temporary directory, and a
-`Conversation` on them; a `Recorder` in place of the RPC connection, and
-the RPC host's cancellation of a task.  `conftest.py`'s autouse fixture
-sets `directory` for every case, so no `Log` ever writes into the
-repository.  `records` reads a log back, the case's or a conversation's."""
+`Conversation` on them; `callbacks` in place of the ML side; a `Recorder`
+in place of the RPC connection, and the RPC host's cancellation of a task.
+`conftest.py`'s autouse fixture sets `directory` for every case, so no
+`Log` ever writes into the repository.  `records` reads a log back, the
+case's or a conversation's."""
 
 import asyncio
 import json
 import logging
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from isabelle_theory_agent import isabelle_driver
 from isabelle_theory_agent.jobs import Agent
 from isabelle_theory_agent.log import Log
 from isabelle_theory_agent.mcp_server import Ending
@@ -32,6 +35,24 @@ def log() -> Log:
 
 def ending() -> Ending:
     return Ending(log())
+
+
+def callbacks(monkeypatch, table: Mapping[str, Callable[[Any], Any]]) -> list[tuple[str, Any]]:
+    """The ML side as a table of callbacks by name, each a function from its
+    arguments to its answer: from here on `isabelle_driver.call` runs the
+    one of its name.  A name the table does not hold is looked up in the
+    one given before.  Returns the calls made to this table, `(name,
+    arguments)` in order, each entered before its callback runs."""
+    calls: list[tuple[str, Any]] = []
+    before = isabelle_driver.call
+
+    async def call(conversation, name, args):
+        if name not in table:
+            return await before(conversation, name, args)
+        calls.append((name, args))
+        return table[name](args)
+    monkeypatch.setattr(isabelle_driver, "call", call)
+    return calls
 
 
 class Recorder:

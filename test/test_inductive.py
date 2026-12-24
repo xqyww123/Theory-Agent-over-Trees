@@ -28,7 +28,7 @@ from Isabelle_RPC_Host import rpc
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
 from IsaMini.AoA.model import Role_Major, Role_Worker
 from IsaMini.AoA.task import TASK_REGISTRY
-from isabelle_theory_agent import compile as C, edit, isabelle_driver, model as M
+from isabelle_theory_agent import compile as C, edit, model as M
 from isabelle_theory_agent.configuration import Configuration
 from isabelle_theory_agent.exceptions import InvalidField, InvalidName, RawASTError, ordinal
 from isabelle_theory_agent.jobs import NOT_STARTED, PASSED, RUNNING, Failed, Succeeded
@@ -330,20 +330,18 @@ def test_eval_opr_sends_the_definition_and_records_the_parameters(monkeypatch):
             constants=({"name": "two", "type": "'a ⇒ 'a ⇒ 'r ⇒ 's ⇒ bool"},)), STAR]})])
     (x,) = s.sub_nodes
     last, even_odd, two, star = x.sub_nodes
-    calls = []
     answers = {"walk": [[], ["r"]], "two": [[], ["r", "s"]], "even": [[], ["n"]], "star": [["r"], []]}
     refused = {"star"}
     [refused_by_isabelle] = [b for b in fenced_blocks(DI, "8.") if "    Ill-formed introduction rule \"step\"" in b]
     refusal = "\n".join(line.strip() for line in refused_by_isabelle[refused_by_isabelle.index("  Error:") + 1:])   # `⟦…⟧` in it
 
-    async def call(conversation, name, args):
-        calls.append((name, args))
+    def evaluate(args):
         constants = args[2][2]
         if constants[0][0] in refused:
             return [[ascii_of_unicode(refusal)], None]                        # Isabelle's spelling
         parameters, variables = answers[constants[0][0]]
         return [[], [parameters, variables, NO_MONOS, [None for _ in constants]]]
-    monkeypatch.setattr(isabelle_driver, "call", call)
+    calls = stand_ins.callbacks(monkeypatch, {"TAT.Inductive.evaluate": evaluate})
     star.fixed_parameters, star.monos = (term("x"),), Monos((), ())            # an earlier run's record
     sent = star.message()
     run(x.evaluate_to(None, False))
@@ -436,11 +434,8 @@ def test_the_two_spellings_are_kept_apart(monkeypatch):
                                                             " \\<Rightarrow> '\\<alpha> \\<Rightarrow> '\\<alpha> \\<Rightarrow> bool", None)],
                            [("star \\<rho> x x", [], [("\\<rho>", "'\\<alpha> \\<Rightarrow> '\\<alpha> \\<Rightarrow> bool"),
                                                     ("x", None)], [])], None, [])
-
-    async def call(conversation, name, args):
-        return [[], [["\\<rho>"], ["\\<sigma>"], [["myor_def"], [MYORF_LEMMA.wire()]],
-                     ["star\\<^bsub>\\<S>\\<^esub>"]]]
-    monkeypatch.setattr(isabelle_driver, "call", call)
+    stand_ins.callbacks(monkeypatch, {"TAT.Inductive.evaluate": lambda args: [
+        [], [["\\<rho>"], ["\\<sigma>"], [["myor_def"], [MYORF_LEMMA.wire()]], ["star\\<^bsub>\\<S>\\<^esub>"]]]})
     run(x.evaluate_to(None, False))
     assert p.fixed_parameters is not None and p.fixed_parameters[0].unicode == "ρ"
     assert [m.unicode for m in p._status.messages] == [inductive.notice([term("σ")], [term("star")])]
@@ -823,15 +818,11 @@ def test_a_record_decided_again_keeps_a_lemma_by_its_goal_not_its_name(monkeypat
     assert p.job().failure_header(p.job().outcome) == header
     evaluated(p, Monos((), (myor,)))                          # the failed lemma gone, its name another's
     assert p.job().failure_header(p.job().outcome) is None
-    calls = []
-
-    async def call(conversation, name, args):
-        calls.append(args)
-    monkeypatch.setattr(isabelle_driver, "call", call)
+    calls = stand_ins.callbacks(monkeypatch, {"TAT.Inductive.check": lambda args: None})
     p.job().outcome = Succeeded({myimpf.goal(): PROOF})      # proved under the name `ev_mono_`
     evaluated(p, Monos((), (myor, renamed)))
     run(inductive.Inductive_Proof_Check(p, None)._start())
-    [((_, _, proofs), _)] = calls
+    [(_, ((_, _, proofs), _))] = calls
     assert proofs == [None, ("by (auto simp: le_fun_def)", 1, 2)]
     # row K: one statement at two type instances, two goals
     at_nat = replace(myimpf, variables=tuple(Variable(v.name, term("nat ⇒ bool")) for v in myimpf.variables))
@@ -854,13 +845,9 @@ def test_a_record_decided_again_after_a_restart_clears_the_check(tmp_path, monke
         x = s.sub_nodes[0]
         (p,) = x.sub_nodes
         answer = {"monos": Monos((), (MYORF_LEMMA,))}
-        calls = []
-
-        async def call(conversation, name, args):
-            calls.append((name, args))
-            if name == "TAT.Inductive.evaluate":
-                return [], ([], [], answer["monos"].wire(), [None])
-        monkeypatch.setattr(isabelle_driver, "call", call)
+        calls = stand_ins.callbacks(monkeypatch, {
+            "TAT.Inductive.evaluate": lambda args: ([], ([], [], answer["monos"].wire(), [None])),
+            "TAT.Inductive.check": lambda args: None})
         run(x.evaluate_to(None, False))
         p.job().outcome, p._check_outcome = PROVED_EV, PASSED
         with f.store.transaction():
@@ -893,11 +880,7 @@ def test_the_check_replays_every_lemma_s_stored_proof_in_one_call(monkeypatch):
     (p,) = x.sub_nodes
     monos = Monos((), (MYORF_LEMMA, CHOOSE))
     evaluated(p, monos)
-    calls = []
-
-    async def call(conversation, name, args):
-        calls.append((name, args))
-    monkeypatch.setattr(isabelle_driver, "call", call)
+    calls = stand_ins.callbacks(monkeypatch, {"TAT.Inductive.check": lambda args: None})
     p.job().outcome = Succeeded({CHOOSE.goal(): PROOF})
     check = inductive.Inductive_Proof_Check(p, None)
     run(check._start())

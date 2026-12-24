@@ -36,7 +36,7 @@ from isabelle_theory_agent.std.typedef import LIFTING_NOTICE, OWING_LINE, Typede
 from isabelle_theory_agent.store import Forest_Store
 from ml_process import read_back
 from std_forest import (
-    KINDS, assert_a_missing_row_is_refused_at_start, field_check, forest, insert, inv, refused, reloaded)
+    CLEAN, KINDS, assert_a_missing_row_is_refused_at_start, field_check, forest, insert, inv, refused, reloaded)
 from test_descriptions import descriptions
 from test_model import locked, run
 from test_session_theory import Forest_Under_Test, session, theory
@@ -287,20 +287,10 @@ def test_a_definition_with_a_bad_field_is_stored_and_loads_as_it_was(tmp_path):
 # --- the message and the status (§6), the ending (§6), the block refusing children (§6), the mark (§7) ---
 
 def fake_wire(monkeypatch, beginning):
-    """The fake wire for a theory of the plugin's classes: `beginning`
-    answers `TAT.Typedef.evaluate` from the message; a child's callback and
-    the ending's answer clean; every call kept."""
-    calls = []
-
-    async def call(conversation, name, args):
-        calls.append((name, args))
-        if name == "TAT.Typedef.evaluate":
-            return beginning(args[3])
-        if name == "TAT.Lifting_Closing.close":
-            return []
-        return [[], [False, None]] if name == "TAT.LiftDefinition.evaluate" else [[], [None, None]]
-    monkeypatch.setattr(isabelle_driver, "call", call)
-    return calls
+    """The callbacks of a theory of the plugin's classes: `beginning`
+    answers `TAT.Typedef.evaluate` from the message; a child's and the
+    ending's answer clean."""
+    return stand_ins.callbacks(monkeypatch, {**CLEAN, "TAT.Typedef.evaluate": lambda args: beginning(args[3])})
 
 
 def test_eval_beginning_opr_sends_the_definition_and_records_what_the_steps_yielded(monkeypatch):

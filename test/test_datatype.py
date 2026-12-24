@@ -21,7 +21,7 @@ from baselines import DOCS, fenced_blocks, fenced_lines
 from harness import text_of
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
 from invariants import assert_invariants, assert_store_mirrors
-from isabelle_theory_agent import compile as C, isabelle_driver, model as M
+from isabelle_theory_agent import compile as C, model as M
 from isabelle_theory_agent.exceptions import DuplicateName, InvalidField, InvalidName, RawASTError
 from isabelle_theory_agent.std import common, datatype
 from isabelle_theory_agent.std.common import Binder, Infix, Template, Type_Parameter
@@ -255,12 +255,8 @@ def test_eval_opr_sends_the_definition_and_reads_the_messages(monkeypatch):
         definition(LIST), definition(STREAM, english="An infinite sequence")]})])      # a fake theory: its header runs no call
     (x,) = s.sub_nodes
     p, q = x.sub_nodes
-    calls = []
-
-    async def call(conversation, name, args):
-        calls.append((name, args))
-        return ['Cannot define empty datatype "stream"'] if args[2][2][0][0] == "stream" else []
-    monkeypatch.setattr(isabelle_driver, "call", call)
+    calls = stand_ins.callbacks(monkeypatch, {"TAT.Datatype.evaluate": lambda args:
+        ['Cannot define empty datatype "stream"'] if args[2][2][0][0] == "stream" else []})
     run(x.evaluate_to(None, False))
     assert [name for name, _ in calls] == ["TAT.Datatype.evaluate"] * 2
     assert [args[:2] for _, args in calls] == [(n.state.to_msgpack(), n.resulting_state().to_msgpack()) for n in (p, q)]

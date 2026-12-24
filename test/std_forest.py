@@ -2,8 +2,9 @@
 slot table (not a pytest module): the kind table of the fake framework
 classes and every class the plugin registers, and the seven helpers the
 plugin's test modules share — `insert`, `forest`, `inv`, `refused`,
-`field_check`, `reloaded`, `assert_a_missing_row_is_refused_at_start`.
-A new class of the plugin adds its kinds here."""
+`field_check`, `reloaded`, `assert_a_missing_row_is_refused_at_start`;
+and `CLEAN`, the callbacks of a case's bystanders.  A new class of the
+plugin adds its kinds here."""
 
 import pytest
 
@@ -35,6 +36,11 @@ KINDS = {**ts.KINDS,
          **{kind: concept_context.ConceptContext for kind in concept_context.KINDS},
          **{kind: concept_instance.ConceptInstance for kind in concept_instance.KINDS},
          **{kind: concept_instance.ConceptFamily for kind in concept_instance.FAMILY_KINDS}}
+
+# What `stand_ins.callbacks` is given for the nodes a case is not about: each answers clean, with nothing to record
+CLEAN = {"TAT.Theorem.evaluate": lambda args: [[], [[None, None, None], None]],
+         "TAT.LiftDefinition.evaluate": lambda args: [[], [False, None]],
+         "TAT.Lifting_Closing.close": lambda args: []}
 
 
 def insert(f, parent, index, raws):

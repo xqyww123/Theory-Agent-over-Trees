@@ -1231,15 +1231,19 @@ async def holds_soon(holds) -> None:
     assert holds()
 
 
-def forking_driver(monkeypatch, calls: list):
-    """The driver's `call` as the forking cases see it: each call recorded
-    with whether its id was in the table already — a report for an id the
-    table does not hold is nobody's —; the args `broken` fail the call."""
-    async def call(conversation, name, args):
-        calls.append((name, args, args[1] in jobs._forked_jobs))
+def forking_callback(monkeypatch) -> list:
+    """`TAT_test.construct` as the forking cases see it: each call's
+    arguments recorded with whether its id was in the table already — a
+    report for an id the table does not hold is nobody's —; the args
+    `broken` fail the call."""
+    calls: list = []
+
+    def construct(args):
+        calls.append((args, args[1] in jobs._forked_jobs))
         if args[0] == "broken":
             raise RuntimeError("the callback failed")
-    monkeypatch.setattr(isabelle_driver, "call", call)
+    stand_ins.callbacks(monkeypatch, {"TAT_test.construct": construct})
+    return calls
 
 
 def test_a_run_forks_its_work_and_takes_the_reports_product(monkeypatch):
@@ -1249,8 +1253,7 @@ def test_a_run_forks_its_work_and_takes_the_reports_product(monkeypatch):
     ...]` as a failure; a cancellation meanwhile takes the id out of the
     table and cancels the work; a call that fails does the same for its
     own fork, and is the run's bug."""
-    calls: list = []
-    forking_driver(monkeypatch, calls)
+    calls = forking_callback(monkeypatch)
 
     async def scenario():
         f, thy, t1, p, q = build(Forking_Lemma)
@@ -1260,8 +1263,8 @@ def test_a_run_forks_its_work_and_takes_the_reports_product(monkeypatch):
             node.job().start(me)
         await holds_soon(lambda: len(calls) == 3)
         ids = {}
-        for name, (args, id), registered in calls:
-            assert name == "TAT_test.construct" and args == "the slot" and registered and id in jobs._forked_jobs
+        for (args, id), registered in calls:
+            assert args == "the slot" and registered and id in jobs._forked_jobs
             ids[id] = id
         (id_p, id_q, id_r) = ids
         await jobs.job_finished((id_p, ["ok", ["by simp", 3, 5]]), None)    # type: ignore[arg-type]
@@ -1275,7 +1278,7 @@ def test_a_run_forks_its_work_and_takes_the_reports_product(monkeypatch):
         s = add(thy, Broken_Lemma(thy, slot(), "S"), "lemma")
         s.job().start(me)
         await holds_soon(lambda: f.conversation.ending.entered)   # the run's exception: a bug the ending takes
-        (_, (_, id_s), registered) = calls[-1]
+        ((_, id_s), registered) = calls[-1]
         assert registered and id_s not in jobs._forked_jobs       # its fork discarded; `TAT.reset` cancels the works
     run(scenario())
 
@@ -1284,15 +1287,14 @@ def test_a_fork_from_a_task_of_the_run_is_cancelled_with_the_run(monkeypatch):
     """`cancel` takes the run's forks out of the table and cancels their
     works, whichever task of the run waits for them, and the waiting task
     unwinds."""
-    calls: list = []
-    forking_driver(monkeypatch, calls)
+    calls = forking_callback(monkeypatch)
 
     async def scenario():
         f, thy, t1, p, q = build(Spawning_Lemma)
         me = stand_ins.agent(f.conversation)
         p.job().start(me)
         await holds_soon(lambda: len(calls) == 1)
-        (_, (_, id), registered) = calls[0]
+        ((_, id), registered) = calls[0]
         assert registered and id in jobs._forked_jobs
         p.job().cancel(None)
         await holds_soon(lambda: CANCELS == [[id]])

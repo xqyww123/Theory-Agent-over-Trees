@@ -19,10 +19,11 @@ import re
 import jsoncomment
 import pytest
 
+import stand_ins
 import test_model as tm
 import test_session_theory as ts
 from baselines import DOCS, composed_refusal, fenced_blocks, fenced_lines, table_rows
-from isabelle_theory_agent import edit, isabelle_driver, model as M, plugin
+from isabelle_theory_agent import edit, model as M, plugin
 from isabelle_theory_agent.exceptions import GRAMMARS, InvalidField, InvalidName
 from isabelle_theory_agent.std import (
     common, concept, concept_context, concept_instance, datatype, define, inductive, lift_definition, lifting_context, quotient_type,
@@ -257,12 +258,8 @@ def test_proof_obligation_reads_the_class_s_own_words_callback_message_and_recor
         lemma("p"), lemma("q")]})])))
     (x,) = s.sub_nodes
     p, q = x.sub_nodes
-    calls = []
-
-    async def call(conversation, name, args):
-        calls.append((name, args))
-        return [["no"], None] if args[3] == q.message() else [[], ["opened", "admitted"]]
-    monkeypatch.setattr(isabelle_driver, "call", call)
+    calls = stand_ins.callbacks(monkeypatch, {"TAT.Stand_In.evaluate": lambda args:
+                                              [["no"], None] if args[3] == q.message() else [[], ["opened", "admitted"]]})
     run(x.evaluate_to(None, False))
     assert [name for name, _ in calls] == ["TAT.Stand_In.evaluate"] * 2
     assert [args[:3] for _, args in calls] == [
@@ -316,16 +313,12 @@ def block_forest(children=1):
 def goal_call(monkeypatch):
     """The fake wire's answer to the stand-in's callback: the goal opened and
     admitted, nothing recorded; every call kept."""
-    calls = []
-
-    async def call(conversation, name, args):
-        calls.append((name, args))
+    def evaluate(args):
         _, goal, result, _ = args
         tm.TABLE.values[goal] = "goal"
         tm.TABLE.values[result] = "admitted"
         return [[], [None, None]]
-    monkeypatch.setattr(isabelle_driver, "call", call)
-    return calls
+    return stand_ins.callbacks(monkeypatch, {"TAT.Block_Stand_In.evaluate": evaluate})
 
 
 def test_beginning_proof_obligation_opens_the_goal_on_the_beginning_s_two_slots(monkeypatch):
@@ -793,7 +786,7 @@ def test_proof_mark_reads_the_three_words_of_a_class_that_defines():
 
 # --- `Lifting_Closing`'s two sentences and its hook (§6)
 
-def test_lifting_closing_s_sentences_are_section_6_s_and_a_base_whose_setup_is_not_made_refuses_children():
+def test_lifting_closing_s_sentences_are_section_6_s_and_a_base_whose_setup_is_not_made_refuses_children(monkeypatch):
     """§6: the refusal sentence, the `children` description and the children
     header, the one home of each, verbatim §6's three blocks, the
     description taken by both classes' schemas, the header `Lifting_Block`'s
@@ -827,15 +820,9 @@ def test_lifting_closing_s_sentences_are_section_6_s_and_a_base_whose_setup_is_n
     assert made.cannot_hold(p, 1) is None and made.cannot_hold(lst, 2) == common.MOVE_IT_OUT
     assert unmade.is_lifting_setup_made() is False and unmade.refuses_children() is True
     assert unmade.cannot_hold(p, 1) == common.LIFTING_REFUSAL and unmade.cannot_hold(lst, 1) == common.MOVE_IT_OUT
-    calls = []
-
-    async def call(conversation, name, args):
-        calls.append((name, args))
-        return [] if name == "TAT.Lifting_Closing.close" else [[], [None, None]]
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(isabelle_driver, "call", call)
-        assert run(made._eval_ending_opr()) == M.READY_CLEAN and run(unmade._eval_ending_opr()) == M.READY_CLEAN
-    assert [args[2] for name, args in calls if name == "TAT.Lifting_Closing.close"] == ["fset"]
+    calls = stand_ins.callbacks(monkeypatch, {"TAT.Lifting_Closing.close": lambda args: []})
+    assert run(made._eval_ending_opr()) == M.READY_CLEAN and run(unmade._eval_ending_opr()) == M.READY_CLEAN
+    assert [args[2] for _, args in calls] == ["fset"]
     assert ("copy", unmade._state_before_ending.name, unmade.resulting_state().name) in tm.TABLE.calls
     out = io.StringIO()
     assert made.emit_ending(1, out) == 1 and out.getvalue() == "\n  lifting_update fset.lifting\n  lifting_forget fset.lifting\n"

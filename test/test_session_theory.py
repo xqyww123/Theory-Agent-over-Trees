@@ -45,12 +45,13 @@ class Fake_Theory(Theory):
     slot, the ending writes the owned resulting slot and the fake theory
     table, as the real one does through `end_theory`."""
     async def _eval_beginning_opr(self):
-        tm.TABLE.values[self._state_after_beginning().name] = f"begin {self.name}"
+        await tm.write(self, "beginning", f"begin {self.name}")
         self.keywords = frozenset()                          # recorded as the real run records them
         return READY
     async def _eval_ending_opr(self):
-        tm.TABLE.values[self._state_after_ending.name] = f"end {self.name}"
-        tm.TABLE.theories.add(self.qualified_name())
+        input_slot, resulting_slot = self.operation_slots("ending")
+        await isabelle_driver.call(self.forest().conversation, "stand_in.end_theory",
+                                   (input_slot.name, resulting_slot.name, f"end {self.name}", self.qualified_name()))
         return READY
 
 class Failing_Header_Theory(Fake_Theory):
@@ -58,12 +59,14 @@ class Failing_Header_Theory(Fake_Theory):
     `CannotEvaluate` with the message, as the real one does on a bad
     import."""
     async def _eval_beginning_opr(self):
+        await tm.write(self, "beginning", None)
         return M.CannotEvaluate((IsaTerm.from_isabelle("No such file: TAT_Nowhere.thy"),))
 
 class Failing_End_Theory(Fake_Theory):
     """`end` fails: the ending writes nothing and answers a `CannotEvaluate`;
     the framework copies the open theory's state through."""
     async def _eval_ending_opr(self):
+        await tm.write(self, "ending", None)
         return M.CannotEvaluate((IsaTerm.from_isabelle("Bad theory ending"),))
 
 
@@ -337,11 +340,8 @@ class Real_Theories:
     class's two callbacks faked, both passing; `refused` is a tree whose
     beginning cannot make its `Session`'s folder."""
     def __init__(self, tmp_path, monkeypatch, *sessions):
-        self.calls = []
-        async def call(conversation, name, args):
-            self.calls.append((name, args))
-            return ([], ["HOL"], ["and", "lemma"]) if name == "TAT.Theory.begin" else []
-        monkeypatch.setattr(isabelle_driver, "call", call)
+        self.calls = stand_ins.callbacks(monkeypatch, {
+            "TAT.Theory.begin": lambda args: ([], ["HOL"], ["and", "lemma"]), "TAT.Theory.end": lambda args: []})
         self.directory = tmp_path / "work"
         self.directory.mkdir()
         log = stand_ins.log()
