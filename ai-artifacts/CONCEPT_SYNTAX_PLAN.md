@@ -158,7 +158,7 @@ one way, and the framework's part is one for all of them (QUERY_FRAMEWORK_PLAN.m
   the location, so the tool is not advertised read-only.
 - `show_short_names` is required, as `evaluate` is (D5): no description says a default, and an
   agent sees at every call that the short names are a choice.
-- `additional_structures` and `only` may be left out or be empty; both mean none.
+- Leaving out `additional_structures` or `only` is the same as passing `[]` (§3.8).
 
 A call, at the level of a theory, after the concept `group`:
 
@@ -176,9 +176,11 @@ premises, in their written order, without `for_any` or a conclusion (§3.5). Ear
 supply syntax to later ones. Type inference works across all entries: given `F G :: nat group`
 then `G :: nat group`, the second entry constrains the argument of `F` in the first.
 
-- The location gives the implicit structures of the block it is in: in a `concept` node's block
-  `𝒮`; at the level of a theory none. A location carries no statement, so no mark that a lemma
-  makes for itself (F3).
+- The location gives the implicit structures of the block it is in
+  (`Concept_Notation.block_structures`): in a `concept` node's block, or a `ConceptContext`
+  reopening a concept, `𝒮`; in a `ConceptContext` reopening an instance, the instance's term,
+  then, for an instance in a concept, `𝒮`; at the level of a theory none. A location carries no
+  statement, so no mark that a lemma makes for itself (F3).
 - An entry is assumed, as the premise is, in a context the call throws away; the list looks at
   no fact.
 - A name in a `structure` that the location does not fix is a variable, and the agent declares

@@ -7,10 +7,13 @@ possible type. For example, to check both occurrences of `*` in `f (x * y) = f x
 where `f :: 'a ⇒ 'b`, look up `*` at `'a ⇒ 'a ⇒ 'a` and at `'b ⇒ 'b ⇒ 'b` (§3).
 
 An *implicit structure* supplies the operations and components whose subscripts may be
-left out. Inside a `concept` block the block's structure `𝒮` is implicit. At theory level
-there is none. Neither side of a lemma includes the structures its premises introduce
-for that lemma. To ask about its statement, pass its premises whose `use_syntax` is true
-as `additional_structures`, without their names and `use_syntax`, in statement order.
+left out. Inside a `concept` block, or a [`ConceptContext`](node_classes/CONCEPT_CONTEXT.md)
+reopening a concept, the block's structure `𝒮` is implicit. Inside a `ConceptContext`
+reopening an instance, the instance's term is implicit, followed by `𝒮` for an instance in
+a concept. At theory level there is none. Neither side of a lemma includes the structures
+its premises introduce for that lemma. To ask about its statement, pass its premises whose
+`use_syntax` is true as `additional_structures`, without their names and `use_syntax`, in
+statement order.
 
 Entries are read together like a lemma's [structure premises](node_classes/THEOREM.md).
 A later entry can constrain a variable's type in an earlier one. Earlier entries supply
