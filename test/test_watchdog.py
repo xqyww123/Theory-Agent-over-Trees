@@ -395,8 +395,8 @@ async def test_an_order_ends_the_major_for_good(machine):
 # -- the watchdog's own end --------------------------------------------------------
 
 async def test_the_call_answered_lets_the_workers_end_by_themselves(machine):
-    """Its connection stays open meanwhile; no end is reported, and a
-    servant that waits to be started again is not."""
+    """Its connection stays open meanwhile, and their ends are reported; a
+    servant is not started again, nor is one that waits for it."""
     run = await machine.run(machine.worker(1, "wait_for_release()\nnote(ended=True)", major=True),
                             machine.worker(2, "wait_for_release()\nnote(ended=True)\nsys.exit(2)"),
                             machine.worker(3, "sys.exit(3)"), restart_backoff=[0.1, 1000])
@@ -409,7 +409,8 @@ async def test_the_call_answered_lets_the_workers_end_by_themselves(machine):
     machine.release()
     assert await run.exited() == 0
     assert len(machine.notes("ended")) == 2 and len(machine.notes("started")) == 4
-    assert run.reports == [ended(machine, 3, 3)] * 2 and run.left_at_close == []
+    assert run.reports[:2] == [ended(machine, 3, 3)] * 2 and run.left_at_close == []
+    assert sorted(run.reports[2:], key=str) == [ended(machine, 1, 0), ended(machine, 2, 2)]
 
 
 async def test_a_worker_that_does_not_end_by_itself_is_killed(machine):
@@ -420,7 +421,8 @@ async def test_a_worker_that_does_not_end_by_itself_is_killed(machine):
     await run.answer()
     assert await run.exited() == 0
     assert time.monotonic() - before >= 0.5
-    assert run.left_at_close == [] and not any(map(running, pids)) and run.reports == []
+    assert run.left_at_close == [] and not any(map(running, pids))
+    assert sorted(run.reports, key=str) == [ended(machine, 1, 137), ended(machine, 2, 137)]
 
 
 HOST = """

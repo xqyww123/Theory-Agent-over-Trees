@@ -219,6 +219,7 @@ class Watchdog:
         self.connection = connection
         self.restart_backoff: list[float] = launch["restart_backoff"]
         self.workers = [Worker(worker) for worker in launch["workers"]]
+        self.ending = asyncio.Event()           # no worker is started again
 
     async def run(self) -> None:
         workers = asyncio.gather(*map(self._keep, self.workers))
@@ -226,32 +227,31 @@ class Watchdog:
         await asyncio.wait((workers, orders), return_when=asyncio.FIRST_COMPLETED)
         if not orders.done():
             log.info("No worker runs, and none waits to be started again")
-        workers.cancel()
+        self.ending.set()
         orders.cancel()
+        await asyncio.wait((workers,), timeout=UNWIND)
+        for worker in self.workers:
+            await worker.sweep()
         for outcome in await asyncio.gather(workers, orders, return_exceptions=True):
             if isinstance(outcome, Exception):
                 log.error("Ended by an error", exc_info=outcome)
-        with suppress(TimeoutError):
-            async with asyncio.timeout(UNWIND):
-                for worker in self.workers:
-                    if worker.process is not None:
-                        await worker.process.wait()
-        for worker in self.workers:
-            await worker.sweep()
         log.info("No process is left")
 
     async def _keep(self, worker: Worker) -> None:
         """Runs the worker and reports its end; a servant again and again,
         each time after the next wait of `restart_backoff`, the last one
-        repeated, until it exits 0: it was dismissed."""
+        repeated, until it exits 0: it was dismissed.  Once the watchdog is
+        ending, no worker is started again."""
         for wait in itertools.chain(self.restart_backoff, itertools.repeat(self.restart_backoff[-1])):
             code, failed = await worker.run()
             log.info("Ended %s, return code %d%s", worker.place, code, "".join(f"\n{line}" for line in failed))
             await self.connection.report({"ended": {"place": worker.place, "return_code": code, "failed": failed}})
-            if worker.major or code == 0:
+            if worker.major or code == 0 or self.ending.is_set():
                 return
             log.info("Starting %s again in %g s", worker.place, wait)
-            await asyncio.sleep(wait)
+            with suppress(TimeoutError):
+                await asyncio.wait_for(self.ending.wait(), wait)
+                return
 
     async def _take_orders(self) -> None:
         """Carries out the RPC host's orders until the call is answered or the

@@ -377,3 +377,6 @@ class _Cluster(_Category):
 
     @_event("info")
     def worker_released(self, *, id: int) -> None: ...
+
+    @_event("info")
+    def worker_ended(self, *, id: int, return_code: int, failed: list[str]) -> None: ...

@@ -174,6 +174,7 @@ class Cluster_Driver(Job_Driver[C]):
             case {"ended": {"place": place, "return_code": rc, "failed": failed}}:
                 for worker in machine.workers:
                     if self._place_of(worker) == place:
+                        self.conversation.log.cluster.worker_ended(id=worker.id, return_code=rc, failed=failed)
                         self._lost(worker, cannot_be_started("\n".join(failed) or terminated(rc))
                                    if worker.state is Worker_State.STARTING else CONNECTION_CLOSED)
 

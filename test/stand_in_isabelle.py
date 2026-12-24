@@ -8,13 +8,14 @@ makes the tool; from its environment:
 - `STAND_IN_PACKAGES`: the Python packages the worker reports, a JSON list;
 - `STAND_IN_FAULT`: what goes otherwise than well, one of
   `watchdog ends`, `watchdog never dials`, `worker never dials`,
-  `worker fails`, `worker dies`.
+  `worker fails`, `worker dies`, `worker outlives its Poly/ML`.
 """
 
 import asyncio
 import json
 import os
 import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -25,6 +26,7 @@ import msgpack
 WATCHDOG = Path(__file__).resolve().parent.parent / "isabelle_theory_agent" / "cluster" / "watchdog.py"
 FAULT = os.environ.get("STAND_IN_FAULT")
 FAILED = ['Bad theory "My_Nodes.Locale_Node"', 'At command "ML_file"']      # of a worker that fails
+KILLED = ["Isabelle process terminated: return code 137 (KILL SIGNAL)"]     # of one whose Poly/ML was killed
 STDERR = [f"line {n}" for n in range(1, 31)]                                # of a watchdog that ends
 
 
@@ -108,6 +110,11 @@ async def worker() -> None:
         os.kill(os.getpid(), signal.SIGKILL)
     if FAULT == "worker never dials":
         time.sleep(3600)
+    if FAULT == "worker outlives its Poly/ML":      # the child, which the connection is of
+        subprocess.run([sys.executable, *sys.argv], env={**os.environ, "STAND_IN_FAULT": ""})
+        time.sleep(0.5)
+        print(json.dumps({"failed": KILLED}))
+        sys.exit(2)
     wire = await Wire.dialled(os.environ["RPC_Host"])
     await wire.send(0, ["launch_TAT_worker", [place, json.loads(os.environ["STAND_IN_PACKAGES"]), 4]])
     try:

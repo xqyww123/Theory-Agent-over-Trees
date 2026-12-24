@@ -29,8 +29,11 @@ from isabelle_theory_agent.mcp_server import HOST, STOPPED_BY_USER, stopped_for
 ROOT = Path(__file__).resolve().parent.parent
 MACHINE = socket.gethostname()
 
-# A plugin whose tools ask the major; importing it prints, which the channel must not carry
+# A plugin whose tools ask the major, and a procedure that leaves a child running; importing it
+# prints, which the channel must not carry
 PLUGIN = """
+import asyncio, json, os
+from Isabelle_RPC_Host import isabelle_remote_procedure
 from isabelle_theory_agent import isabelle_driver, plugin
 
 print("a line of the plugin's own")
@@ -44,6 +47,20 @@ def ask(name):
 
 ask("answers")
 ask("hangs")
+
+def record(event, pid):
+    with open(os.environ["STAND_IN_RECORDS"], "a") as file:
+        file.write(json.dumps({"event": event, "pid": pid}) + "\\n")
+
+@isabelle_remote_procedure("another_request")
+async def another_request(arg, connection):
+    child = await asyncio.create_subprocess_exec("sleep", "3600")
+    record("another request", child.pid)
+    try:
+        await asyncio.Event().wait()
+    finally:
+        await asyncio.sleep(0.1)
+        record("cleaned up", child.pid)
 """
 # One whose import never ends, and which says that it began
 BLOCKING = """
@@ -60,11 +77,11 @@ def run(scenario):
 class Host:
     """An RPC host and the launcher's two ends of its channel."""
 
-    def __init__(self, process: asyncio.subprocess.Process, directory: Path):
+    def __init__(self, process: asyncio.subprocess.Process, directory: Path, log: Path):
         self.process = process
         self.directory = directory              # the conversation's working directory
+        self.log = log                          # the host's own
         self.records_path = directory.parent / "records"
-        self.home = directory.parent / "home"
         assert process.stdin is not None and process.stdout is not None
         self.stdin, self._stdout = process.stdin, process.stdout
 
@@ -106,12 +123,16 @@ class Host:
         return found()[0]
 
     async def ended(self, *messages: str) -> None:
-        """The end: the launcher told so by `ending` and nothing more, the
-        host's exit with 0, and what must hold after every end."""
+        """The end: the launcher told so by `ending` and nothing more, and
+        the host's exit."""
         assert await self.told() == {"ending": {"code": 2, "messages": list(messages)}}
         assert await self.told() is None
-        assert await self.process.wait() == 0, self.stderr()
-        assert self.stderr() == ""
+        await self.exited()
+
+    async def exited(self) -> None:
+        """Its exit with 0, and what must hold after every end."""
+        assert await self.process.wait() == 0, self.log.read_text()
+        assert "Traceback" not in self.log.read_text()
         await self.left_nothing()
 
     async def left_nothing(self) -> None:
@@ -119,9 +140,6 @@ class Host:
         await until(lambda: not any(running(record["pid"]) for record in self.records()), "the stand-ins' end")
         with toplevel._held(self.directory):
             pass
-
-    def stderr(self) -> str:
-        return (self.directory.parent / "stderr").read_text()
 
 
 @asynccontextmanager
@@ -140,16 +158,18 @@ async def host(tmp_path: Path, fault: str | None = None, packages: list[str] | N
               "plugins": ["My_Nodes.Locale_Node"]}
     inherited = {name: value for name, value in os.environ.items() if not name.startswith("TAT_")}
     python_path = os.pathsep.join([str(ROOT), str(plugins), *filter(None, [os.environ.get("PYTHONPATH")])])
-    with open(tmp_path / "stderr", "wb") as stderr:
+    log = tmp_path / "home" / "log" / f"TAT_host_{os.getpid()}_2026-12-24T00-00-00.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "ab") as stderr:
         process = await asyncio.create_subprocess_exec(
-            sys.executable, *(["-m", "isabelle_theory_agent.host"] if code is None else ["-c", code]),
+            sys.executable, "-u", *(["-m", "isabelle_theory_agent.host"] if code is None else ["-c", code]), str(log),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=stderr,
             env={**inherited, "PYTHONPATH": python_path, "ISABELLE_TOOL": str(stand_in_isabelle.isabelle(tmp_path)),
                  "ISABELLE_HOME_USER": str(tmp_path / "home"), "TAT_LAUNCH": json.dumps(launch),
                  "STAND_IN_RECORDS": str(tmp_path / "records"), "STAND_IN_PACKAGES": json.dumps(packages or []),
                  "STAND_IN_IMPORTING": str(tmp_path / "importing"),
                  **({"STAND_IN_FAULT": fault} if fault else {}), **environment})
-    launched = Host(process, directory)
+    launched = Host(process, directory, log)
     try:
         yield launched
     finally:
@@ -219,7 +239,7 @@ def test_the_whole_start_a_call_served_and_the_users_end(tmp_path, end):
             assert [(r["event"], r["data"]) for r in stand_ins.records("cluster", log_directory)] == [
                 ("worker_starting", {"id": 0, "place": f"{place}/1", "machine": MACHINE}),
                 ("worker_connected", {"id": 0, "cores": 4})]
-            [rpc_log] = (h.home / "log").glob("TAT_host_*.log")
+            assert "a line of the plugin's own\n" in h.log.read_text()
 
             async with client(serving["url"], "2026-07-28") as session:
                 assert text_of(await session.call_tool("answers", {"what": "this"})) == "answered this"
@@ -230,10 +250,27 @@ def test_the_whole_start_a_call_served_and_the_users_end(tmp_path, end):
                 assert result.is_error and text_of(result) == STOPPED_BY_USER
             await h.ended("Interrupt")
             assert h.events()[-1] == "dismissed"
-            assert [r["event"] for r in stand_ins.records("cluster", log_directory)][2:] == ["worker_released"]
+            assert [(r["event"], r["data"]) for r in stand_ins.records("cluster", log_directory)][2:] == [
+                ("worker_released", {"id": 0}), ("worker_ended", {"id": 0, "return_code": 0, "failed": []})]
             [ending, ended] = stand_ins.records("conversation", log_directory)[-2:]
             assert (ending["data"]["class"], ended["event"]) == ("TAT_Interrupt", "ended")
-            assert "Traceback" not in rpc_log.read_text()
+    run(scenario)
+
+
+def test_the_majors_other_requests_clean_up_before_the_host_exits(tmp_path):
+    """AoA's among them; and a child that one left running is ended."""
+    async def scenario():
+        async with host(tmp_path, packages=["asking_pkg"]) as h:
+            await h.serving()
+            major = await h.recorded("worker")
+            wire = await stand_in_isabelle.Wire.dialled(major["RPC_Host"])
+            await wire.send(0, ["another_request", None])
+            child = await h.recorded("another request")
+            h.stdin.close()
+            await h.recorded("dismissed")
+            wire.close()                            # as the major's process does by its end
+            await h.ended("Interrupt")
+            assert h.records()[-1] == {"event": "cleaned up", "pid": child["pid"]}
     run(scenario)
 
 
@@ -290,9 +327,7 @@ def test_a_launcher_that_is_gone_stops_nothing_of_the_ending(tmp_path):
             await h.serving()
             h._stdout._transport.close()            # type: ignore[attr-defined]
             h.stdin.close()
-            assert await h.process.wait() == 0
-            assert h.stderr() == ""
-            await h.left_nothing()
+            await h.exited()
             assert h.events()[-1] == "dismissed"
     run(scenario)
 
@@ -354,6 +389,21 @@ def test_a_major_lost_while_tat_serves(tmp_path, called):
             else:
                 os.kill(major["pid"], signal.SIGKILL)
             await h.ended(lost("was lost: connection closed"))
+    run(scenario)
+
+
+def test_how_a_lost_major_ended_is_in_the_log(tmp_path):
+    """The connection is Poly/ML's, a child of the major's Isabelle: it
+    closes before the Isabelle ends, which says why."""
+    async def scenario():
+        async with host(tmp_path, "worker outlives its Poly/ML") as h:
+            log_directory = await h.base_heap()
+            assert "serving" in (await h.told() or {})
+            os.kill((await h.recorded("callback"))["pid"], signal.SIGKILL)
+            await h.ended(lost("was lost: connection closed"))
+            [_, _, lost_record, ended_record] = stand_ins.records("cluster", log_directory)
+            assert (lost_record["event"], ended_record["event"], ended_record["data"]) == (
+                "worker_lost", "worker_ended", {"id": 0, "return_code": 2, "failed": stand_in_isabelle.KILLED})
     run(scenario)
 
 
@@ -430,6 +480,6 @@ host.main()
             assert await h.told() == {"ending": {"code": 2, "messages": ["Interrupt"]}}
             assert await h.told() is None
             assert await h.process.wait() == 1
-            assert h.stderr().endswith("RuntimeError: close-bug\n")
+            assert h.log.read_text().endswith("RuntimeError: close-bug\n")
             await h.left_nothing()
     run(scenario)
