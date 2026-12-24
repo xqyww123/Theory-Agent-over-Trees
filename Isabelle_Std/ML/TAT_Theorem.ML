@@ -390,7 +390,7 @@ fun open_goal statement = run (K []) statement no_attributes #> TAT_Framework.ma
 (*the statement parsed as its transition parses it, the marks in it; none where
   it does not parse*)
 fun statement_parse ctxt ((_, _, for_any, premises, conclusion, abbrevs) : statement) =
-  try (the_single o Specification.parse_multi_specs_abbrevs []
+  try (snd o the_single o Specification.parse_multi_specs_abbrevs []
     [((Binding.empty_atts, conclusion), map (fn (_, prop, m) => marked (prop, m)) premises, fixes_of for_any)]
     [abbrevs_of abbrevs]) ctxt
 

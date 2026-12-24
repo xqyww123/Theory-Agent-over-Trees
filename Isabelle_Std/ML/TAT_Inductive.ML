@@ -110,7 +110,7 @@ fun args ctxt ((_, constants, rules, _, _) : definition) params : args =
 (*each rule's conclusion and premises parsed, never checked, as the command parses
   them, the constants and the parameters the command's variables*)
 fun parsed ctxt ((cnames_syn, pnames_syn, specs, abbrevss) : args) =
-  Specification.parse_multi_specs_abbrevs (cnames_syn @ pnames_syn) specs abbrevss ctxt
+  map snd (Specification.parse_multi_specs_abbrevs (cnames_syn @ pnames_syn) specs abbrevss ctxt)
 
 (*** step 1 (§6) ***)
 
