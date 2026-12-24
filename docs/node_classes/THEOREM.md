@@ -46,8 +46,7 @@ heads the id component: `lemma_P`.
 What the last evaluation reported is no field of the class: the
 messages travel on the status the answer hook returns —
 `CannotEvaluate(messages)` when the statement failed, `Ready` when it
-went through, with the notice and the hint of §6 as its messages where
-there are any — and the framework stores and prints
+went through, with §6's messages where there are any — and the framework stores and prints
 them (COMPILATION.md §4, PRINT.md §3).
 
 Three things more are recorded on the node by the framework, not by
@@ -365,7 +364,8 @@ the `abbrevs` element, empty where there are none. The callback is built by
 `open_goal`, the `lemma` command's transition with the fact's
 attributes and, on the open goal, the two checks below, the attributes
 decided as the last part of this section says, yielding the two
-attributes and the notice of a covered rule; `after_admission`, the
+attributes, the notice of a covered rule and the messages on what no
+structure reads; `after_admission`, the
 hint of that part.
 Between the two the callback applies the half of `sorry` that ends a
 toplevel goal (`Isar_Cmd.global_skip_proof`):
@@ -423,14 +423,58 @@ is one.
 
 Otherwise `_opr_answer` returns `Ready`: `Theorem`'s
 `record_from_evaluation` records the two attributes `open_goal`
-yielded, and answers the notice and the hint, where there are any, as
+yielded, and answers the messages on what no structure reads (below),
+the notice and the hint, where there are any, as
 the `Ready`'s messages, which the framework prints as a `Notice:`
 block (PRINT.md §3). The proof check
 and the proof construction, with their callbacks
 `TAT.Proof_Obligation.check` and `TAT.Proof_Obligation.construct`, are
 `Proof_Obligation`'s (COMMON.md §3).
 
-**The symbols no structure reads.** When Isabelle refuses to read a
+**What no structure reads.** A symbol or a name that a concept provides
+is read as a structure's only where the structure is an implicit
+structure: beside a plain `group G`, a bare `*` is Isabelle's own
+multiplication and a bare `carrier` a constant or a free variable, with
+no word from Isabelle. TAT tells the agent in one of two forms, at most
+one for a statement.
+
+The first names the structure. `TAT_Theorem.structure_messages` hands
+each statement — its fields, each its path and its parses, in the
+context its clause was parsed in — to the concept package's
+`Concept_Notation.unmarked_structures`. That finds each concept fact
+`C K` the statement writes without a structure mark — a premise of the
+second form with `use_syntax` false carries none — together with the
+places, written without a subscript and without `⇩∅`, whose symbols or
+names `C` provides, that no structure reads as the statement stands and
+that read as `K`'s, well typed. A message for each such `K` names the
+fields that write them and their keys, each once, joined by `series`:
+
+```
+In the field `statement`, `*` is not read as `G`'s. If you mean `G`'s, give `group G` as the premise `{"structure": "G", "concept": "'a group", "use_syntax": true}`.
+In the field `statement`, `*` and `carrier` are not read as `G`'s. If you mean `G`'s, give `group G` as the premise `{"structure": "G", "concept": "'a group", "use_syntax": true}`.
+```
+
+The object's `concept` is `C` at the type arguments under which its type
+is `K`'s, `...` where they are not determined. Where a binder of the
+statement binds a variable of `K`, or the statement takes no premise, as
+a concept's `where` term (CONCEPT.md §6), the remedy is the subscript:
+
+```
+In the field `components[1].where[0].term`, `*` is not read as `G`'s. If you mean `G`'s, write `*⇘G⇙`.
+In the field `components[1].where[0].term`, `*` and `carrier` are not read as `G`'s. If you mean `G`'s, write `*⇘G⇙` and `carrier⇘G⇙`.
+```
+
+These messages come first in the `Ready`, and the framework shows such a
+notice once until the node changes (PRINT.md §4). They also follow the
+messages of the undeclared-variable and the unused-variable check, where
+a name read as a free variable shows.
+
+The second form follows a refused reading where the first has nothing
+for the statement: `TAT_Theorem.refusal_messages` gives, statement by
+statement, the first form's messages or else this sentence. A refusal
+after the statement step, of an attribute or of the covering check,
+carries neither. A `ConceptInstance` gives the second form alone
+(CONCEPT_INSTANCE.md §6). When Isabelle refuses to read a
 statement — `Theorem`'s `lemma` transition, `Inductive`'s rules
 (INDUCTIVE.md §6) —, or refuses the command of a `ConceptInstance` for
 any reason, a sentence follows its messages for each statement whose

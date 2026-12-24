@@ -108,9 +108,10 @@ fun args ctxt ((_, constants, rules, _, _) : definition) params : args =
 (*** the parse (§6) ***)
 
 (*each rule's conclusion and premises parsed, never checked, as the command parses
-  them, the constants and the parameters the command's variables*)
+  them, the constants and the parameters the command's variables; with the
+  context of the rule's clause*)
 fun parsed ctxt ((cnames_syn, pnames_syn, specs, abbrevss) : args) =
-  map snd (Specification.parse_multi_specs_abbrevs (cnames_syn @ pnames_syn) specs abbrevss ctxt)
+  Specification.parse_multi_specs_abbrevs (cnames_syn @ pnames_syn) specs abbrevss ctxt
 
 (*** step 1 (§6) ***)
 
@@ -396,23 +397,30 @@ fun decide define ctxt reading st =
         else (case with_record define record st of Accepted r => Accepted r | Refused _ => Refused messages)
       end)
 
-(*THEOREM.md §6's sentences on the symbols no structure reads, after a refused
-  step 1: each rule's under `inductive_rules[i].statement`, the node naming a
+(*the rules as THEOREM.md §6's sentences take the statements: each rule's
+  parses in its clause's context, under `inductive_rules[i].statement`*)
+fun statements clauses =
+  map_index (fn (i, (clause_ctxt, (concl, prems))) =>
+    (clause_ctxt, [("inductive_rules[" ^ string_of_int i ^ "].statement", prems @ [concl])])) clauses
+
+val nouns = {whole = "statement", part = SOME "premise", named = false}
+
+(*THEOREM.md §6's sentences after a refused step 1, the evidence the node naming a
   concept's type in a premise's `concept`, a constant's type or a `for_any` type*)
-fun symbol_messages ctxt ((_, constants, rules, _, concepts) : definition) parses =
-  TAT_Theorem.symbol_messages ctxt
-    (not (null concepts) orelse
+fun refusal_messages ctxt ((_, constants, rules, _, concepts) : definition) clauses =
+  TAT_Theorem.refusal_messages ctxt
+    (fn () => not (null concepts) orelse
       TAT_Theorem.names_a_concept ctxt (map_filter #2 constants @ maps (map_filter #2 o #4) rules))
-    {whole = "statement", part = "premise"}
-    (map_index (fn (i, (concl, prems)) =>
-      [("inductive_rules[" ^ string_of_int i ^ "].statement", prems @ [concl])]) parses)
+    nouns (statements clauses)
 
 (*from the input state to the state after the definition, with the parameters
-  run, the notice's variables, the `monos` record and the constants' subscript
-  syntaxes: the premises' `concept` fields checked first (THEOREM.md §6), whose
+  run, the notice's variables, the `monos` record, the constants' subscript
+  syntaxes and the rules' `TAT_Theorem.structure_messages`: the premises'
+  `concept` fields checked first (THEOREM.md §6), whose
   messages refuse the definition; the rules parsed and read, step 1, for no
-  parameters, a refused read followed by `symbol_messages`; the two variable
-  checks, whose messages refuse the definition; the detection, whose run is the
+  parameters, a refused read followed by `refusal_messages`; the two variable
+  checks, whose messages refuse the definition, followed by
+  `TAT_Theorem.structure_messages`; the detection, whose run is the
   parameters; the definition under the
   recorded `monos` while it works, decided otherwise -- under NONE, or a record
   that no longer works, its run refused; an empty record is step 2 itself*)
@@ -422,7 +430,9 @@ fun run (definition as (kind, constants, rules, monos, concepts) : definition) s
     fun checked () =
       let
         val unfixed = args ctxt definition []
-        val parses = parsed ctxt unfixed
+        val clauses = parsed ctxt unfixed
+        val parses = map #2 clauses
+        fun structures () = TAT_Theorem.structure_messages nouns (statements clauses)
         fun judged reading =
           (case TAT_Theorem.variable_messages {field = "inductive_rules", noun = "rule", for_any = "statement.for_any"}
               (map #4 rules) (#2 reading, parses) of
@@ -439,14 +449,15 @@ fun run (definition as (kind, constants, rules, monos, concepts) : definition) s
                     else (case with_record define record st of Accepted r => Accepted r | Refused _ => decided ())
                 | NONE => decided ())
                 |> TAT_Framework.map_answer (fn (st', record) =>
-                    (st', (params, notice, record, TAT_Subscript_Syntax.of_state (map #1 constants) st')))
+                    (st', (params, notice, record, TAT_Subscript_Syntax.of_state (map #1 constants) st',
+                      structures ())))
               end
-          | messages => Refused messages)
+          | messages => Refused (messages @ structures ()))
       in
         (case Exn.result (read ctxt) unfixed of
           Exn.Res reading => judged reading
         | Exn.Exn (exn as ERROR _) =>
-            Refused (TAT_Framework.messages_of_errors (Runtime.exn_messages exn) @ symbol_messages ctxt definition parses)
+            Refused (TAT_Framework.messages_of_errors (Runtime.exn_messages exn) @ refusal_messages ctxt definition clauses)
         | Exn.Exn exn => Exn.reraise exn)
       end
   in (case TAT_Theorem.concept_messages ctxt concepts of [] => checked () | messages => Refused messages) end
@@ -458,8 +469,10 @@ val _ = Theory.setup (TAT_Framework.register_callback {python_packages = [\<^unc
    on_interrupt = Remote_Procedure_Calling.Reraise,
    arg_schema = unpackTuple3 (#slot_unpacker env, #slot_unpacker env, unpack_definition),
    ret_schema = TAT_Framework.pack_answer
-     (packTuple4 (packList packString, packList packString, pack_monos, packList (packOption packString))),
-         (*the parameters run, the notice's variables, the record, each constant's subscript syntax*)
+     (packTuple5 (packList packString, packList packString, pack_monos, packList (packOption packString),
+       packList packString)),
+         (*the parameters run, the notice's variables, the record, each constant's subscript syntax,
+           the messages on what no structure reads*)
    function = fn (input, result, definition) =>
      TAT_Common_Nodes.operation' result (fn () => run definition (#get input ())),
    timeout = NONE}))

@@ -318,10 +318,11 @@ def test_the_operation_sends_the_definition_and_records_the_parameters(monkeypat
     message, in the order pinned, the same whether parameters are recorded
     or not; a clean answer records the parameters run — `[]` as `[]` —,
     `monos` and the subscript syntaxes, the status carrying the notice its
-    variables call for; Isabelle's messages an obstacle, the records
-    untouched; the next clean answer replaces the parameters recorded; the
-    mark's words; an amend's node, its goal structure kept, sends the
-    `monos` it carried."""
+    variables call for, after the messages on what no structure reads,
+    which alone make a `Ready` too; Isabelle's messages an obstacle, the
+    records untouched; the next clean answer replaces the parameters
+    recorded; the mark's words; an amend's node, its goal structure kept,
+    sends the `monos` it carried."""
     f = Forest_Under_Test(kinds=KINDS)
     (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [
         renamed(STAR_LAST, "walk"), EVEN_ODD, definition(
@@ -331,6 +332,7 @@ def test_the_operation_sends_the_definition_and_records_the_parameters(monkeypat
     (x,) = s.sub_nodes
     last, even_odd, two, star = x.sub_nodes
     answers = {"walk": [[], ["r"]], "two": [[], ["r", "s"]], "even": [[], ["n"]], "star": [["r"], []]}
+    structures = {"later": ["`\\<otimes>` is not read"]}
     refused = {"star"}
     [refused_by_isabelle] = [b for b in fenced_blocks(DI, "8.") if "    Ill-formed introduction rule \"step\"" in b]
     refusal = "\n".join(line.strip() for line in refused_by_isabelle[refused_by_isabelle.index("  Error:") + 1:])   # `⟦…⟧` in it
@@ -340,7 +342,7 @@ def test_the_operation_sends_the_definition_and_records_the_parameters(monkeypat
         if constants[0][0] in refused:
             return [[ascii_of_unicode(refusal)], None]                        # Isabelle's spelling
         parameters, variables = answers[constants[0][0]]
-        return [[], [parameters, variables, NO_MONOS, [None for _ in constants]]]
+        return [[], [parameters, variables, NO_MONOS, [None for _ in constants], structures.get(constants[0][0], [])]]
     calls = stand_ins.callbacks(monkeypatch, {"TAT.Inductive.evaluate": evaluate})
     star.fixed_parameters, star.monos = (term("x"),), Monos((), ())            # an earlier run's record
     sent = star.message()
@@ -376,6 +378,7 @@ def test_the_operation_sends_the_definition_and_records_the_parameters(monkeypat
     run(x.evaluate_to(None, False))
     assert [args[2] for _, args in calls if args[2][2][0][0] == "star"] == [sent]
     assert star.fixed_parameters == (term("r"),) and star._status == M.READY_CLEAN
+    assert isinstance(t._status, M.Ready) and [m.unicode for m in t._status.messages] == ["`⊗` is not read"]
     assert f.store.fields(star.identity)["fixed_parameters"] == ["r"]
     (star2,) = run(locked(f, edit.amend(star, [STAR])))
     assert star2.fixed_parameters is None and star2.message() == sent
@@ -423,7 +426,8 @@ def test_the_notice_s_three_forms():
 def test_the_two_spellings_are_kept_apart(monkeypatch):
     """The message in Isabelle ASCII; the answer read from it; the stored
     rows, the records — `monos`'s lemma text and the subscript syntax too
-    —, the notice and the recall line in Unicode."""
+    —, the notice, after the messages on what no structure reads, and the
+    recall line in Unicode."""
     greek = definition(rule("refl", "star ρ x x", for_any=({"name": "ρ", "type": "'α ⇒ 'α ⇒ bool"}, "x")),
                        constants=({"name": "star", "type": "('α ⇒ 'α ⇒ bool) ⇒ 'α ⇒ 'α ⇒ bool"},))
     f = Forest_Under_Test(kinds=KINDS)
@@ -435,11 +439,12 @@ def test_the_two_spellings_are_kept_apart(monkeypatch):
                            [("star \\<rho> x x", [], [("\\<rho>", "'\\<alpha> \\<Rightarrow> '\\<alpha> \\<Rightarrow> bool"),
                                                     ("x", None)], [])], None, [])
     stand_ins.callbacks(monkeypatch, {"TAT.Inductive.evaluate": lambda args: [
-        [], [["\\<rho>"], ["\\<sigma>"], [["myor_def"], [MYORF_LEMMA.wire()]], ["star\\<^bsub>\\<S>\\<^esub>"]]]})
+        [], [["\\<rho>"], ["\\<sigma>"], [["myor_def"], [MYORF_LEMMA.wire()]], ["star\\<^bsub>\\<S>\\<^esub>"],
+             ["`\\<otimes>` is not read"]]]})
     run(x.evaluate_to(None, False))
     assert p.fixed_parameters is not None and p.fixed_parameters[0].unicode == "ρ"
-    assert [m.unicode for m in p._status.messages] == [inductive.notice([term("σ")], [term("star")])]
-    assert "`σ`" in p._status.messages[0].unicode
+    assert [m.unicode for m in p._status.messages] == ["`⊗` is not read", inductive.notice([term("σ")], [term("star")])]
+    assert "`σ`" in p._status.messages[1].unicode
     assert p.subscript_syntaxes == (term("star⇘𝒮⇙"),) and p.subscript_syntaxes[0].unicode == "star⇘𝒮⇙"
     assert f.store.fields(p.identity)["subscript_syntaxes"] == ["star⇘𝒮⇙"]
     assert f.store.fields(p.identity)["fixed_parameters"] == ["ρ"]
@@ -848,7 +853,7 @@ def test_a_record_decided_again_after_a_restart_clears_the_check(tmp_path, monke
         (p,) = x.sub_nodes
         answer = {"monos": Monos((), (MYORF_LEMMA,))}
         calls = stand_ins.callbacks(monkeypatch, {
-            "TAT.Inductive.evaluate": lambda args: ([], ([], [], answer["monos"].wire(), [None])),
+            "TAT.Inductive.evaluate": lambda args: ([], ([], [], answer["monos"].wire(), [None], [])),
             "TAT.Inductive.check": lambda args: None})
         run(x.evaluate_to(None, False))
         p.job().outcome, p._check_outcome = PROVED_EV, PASSED
@@ -1028,7 +1033,7 @@ DETECT_CASES = r"""
   fun detected label ctxt constants rules =
     let val definition = ("inductive", map (fn (n, T) => (n, SOME T, NONE)) constants, rules, NONE, [])
         val args = TAT_Inductive.args ctxt definition []
-        val (run, notice) = TAT_Inductive.detect (TAT_Inductive.read ctxt args) (TAT_Inductive.parsed ctxt args)
+        val (run, notice) = TAT_Inductive.detect (TAT_Inductive.read ctxt args) (map #2 (TAT_Inductive.parsed ctxt args))
     in writeln (label ^ ": [" ^ commas run ^ "] [" ^ commas notice ^ "]") end;
   fun case_ label ctxt constants rules = detected label ctxt constants (marked_rules [] rules);
   val starT = "('a \<Rightarrow> 'a \<Rightarrow> bool) \<Rightarrow> 'a \<Rightarrow> 'a \<Rightarrow> bool";
@@ -1095,7 +1100,7 @@ RUN_CASES = r"""
     let val definition = ("inductive", map (fn (n, T) => (n, SOME T, NONE)) constants, rules, NONE, [])
     in writeln (label ^ ": " ^
       ((case TAT_Inductive.run definition st of
-         TAT_Framework.Accepted (_, (run, notice, _, _)) => "Accepted [" ^ commas run ^ "] [" ^ commas notice ^ "]"
+         TAT_Framework.Accepted (_, (run, notice, _, _, _)) => "Accepted [" ^ commas run ^ "] [" ^ commas notice ^ "]"
        | TAT_Framework.Refused messages => "Refused " ^ space_implode " | " messages)
        handle ERROR m => "ERROR " ^ m))
     end;
@@ -1213,7 +1218,7 @@ MONOS_CASES = r"""
     let val ctxt = Toplevel.context_of st
         val d = definition kind cs rules NONE
         val args0 = TAT_Inductive.args ctxt d []
-        val (found, _) = TAT_Inductive.detect (TAT_Inductive.read ctxt args0) (TAT_Inductive.parsed ctxt args0)
+        val (found, _) = TAT_Inductive.detect (TAT_Inductive.read ctxt args0) (map #2 (TAT_Inductive.parsed ctxt args0))
     in TAT_Framework.apply_transition (TAT_Inductive.definition_transition (kind = "coinductive")
          (TAT_Inductive.args ctxt d found) []) st end;
   fun lemma_line ({name, statement, variables, head, positions, typ} : TAT_Inductive.lemma) =
@@ -1222,7 +1227,7 @@ MONOS_CASES = r"""
     (case typ of SOME T => " :: " ^ T | NONE => "");
   fun show label kind (a as (cs, rules)) monos st =
     (case TAT_Inductive.run (definition kind cs rules monos) st of
-      TAT_Framework.Accepted (_, (_, _, (eqs, lemmas), _)) =>
+      TAT_Framework.Accepted (_, (_, _, (eqs, lemmas), _, _)) =>
         writeln (cat_lines ((label ^ ": Accepted [" ^ commas eqs ^ "]") :: map lemma_line lemmas))
     | TAT_Framework.Refused messages =>
         writeln (label ^ ": Refused, " ^
@@ -1270,7 +1275,7 @@ MONOS_CASES = r"""
   val _ = show "W" "inductive" (one "myorf (ev n) (ev n)") (SOME ([], [lemma_about "myorg"])) st1;
   val _ = show "X" "inductive" (one "myor (ev n) False") (SOME ([], [lemma_about "myor"])) st1;
   val _ = show "Y" "inductive" (one "myor (ev n) False") (SOME ([], [])) st1;
-  val TAT_Framework.Accepted (_, (_, _, (_, K_lemmas), _)) =
+  val TAT_Framework.Accepted (_, (_, _, (_, K_lemmas), _, _)) =
     TAT_Inductive.run (let val (cs, rules) = two "myall (\<lambda>m. ev m) [n]" "myall (\<lambda>b. b \<and> ev n) [True]"
                        in definition "inductive" cs rules NONE end) st1;
   val TAT_Framework.Accepted (K_goals, _) = TAT_Inductive.open_lemmas K_lemmas st1;
@@ -1394,7 +1399,7 @@ CONCEPT_CASES = r"""
     "  " ^ name ^ ": " ^ statement ^ " | " ^ head ^ " at " ^ commas (map string_of_int positions);
   fun tried label st d =
     ((case TAT_Inductive.run d st of
-       TAT_Framework.Accepted (st', (params, notice, (equations, lemmas), syntaxes)) =>
+       TAT_Framework.Accepted (st', (params, notice, (equations, lemmas), syntaxes, _)) =>
          (writeln (cat_lines ((label ^ ": Accepted [" ^ commas params ^ "] [" ^ commas notice ^ "] [" ^
             commas equations ^ "]") :: map lemma_line lemmas @ [syntax_line syntaxes]));
           SOME (st', (params, (equations, lemmas))))
@@ -1469,7 +1474,8 @@ CONCEPT_CASES = r"""
   (*the symbols no structure reads (THEOREM.md §6): the sentences after a refused read*)
   fun hinted label st d =
     (case TAT_Inductive.run d st of
-      TAT_Framework.Accepted _ => writeln (label ^ ": Accepted")
+      TAT_Framework.Accepted (_, (_, _, _, _, notices)) =>
+        writeln (cat_lines ((label ^ ": Accepted") :: map (prefix "  notice ") notices))
     | TAT_Framework.Refused (message :: sentences) =>
         writeln (cat_lines ((label ^ ": Refused " ^ hd (split_lines message)) :: map (prefix "  sentence ") sentences))
     | TAT_Framework.Refused [] => writeln (label ^ ": Refused nothing"))
@@ -1477,6 +1483,10 @@ CONCEPT_CASES = r"""
   val _ = hinted "a rule without a structure" st0 (definition [("rel", relT, NONE)] [group_G]
     [rel_rule ("a", [group_G]), rel_rule ("b", [])] NONE);
   val _ = hinted "its premise unmarked" st0 (definition [("rel", relT, NONE)] [] [rel_rule ("a", [group_G])] NONE);
+  val _ = hinted "its premise unmarked, accepted" st0 (definition [("pi", "int group \<Rightarrow> int \<Rightarrow> bool", NONE)] []
+    [("a", "pi G (x * x)", ["group (G :: int group)"], vars ["G", "x"])] NONE);
+  val _ = hinted "its premise unmarked, a bare name" st0 (definition [("gen", genT, NONE)] []
+    [("base", "gen G A x", [group_G, "x \<in> carrier"], vars ["G", "A", "x"])] NONE);
   val _ = hinted "no structure in any rule" st0 (definition [("gen", genT, NONE)] [] (gen [] "x * y") NONE);
   val _ = hinted "marked, refused" st0 (definition [("rel", relT, NONE)] [group_G]
     [("a", "rel G H (x * True)", [group_G], vars ["G", "H", "x"])] NONE);
@@ -1579,7 +1589,11 @@ each rule its structure: Accepted [G, H] [] []
 a rule without a structure: Refused Type unification failed: Variable 'a::type not of sort times
   sentence In the field `inductive_rules[1].statement`, `*` is not read as a structure's: the statement has no premise with `use_syntax` true. If you mean a structure's, give it such a premise, or write the subscript, e.g. `*\<^bsub>...\<^esub>`.
 its premise unmarked: Refused Type unification failed: Variable 'a::type not of sort times
-  sentence In the field `inductive_rules[0].statement`, `*` is not read as a structure's: the statement has no premise with `use_syntax` true. If you mean a structure's, give it such a premise, or write the subscript, e.g. `*\<^bsub>...\<^esub>`.
+  sentence In the field `inductive_rules[0].statement`, `*` is not read as `G`'s. If you mean `G`'s, give `Probe.group G` as the premise `{"structure": "G", "concept": "'a group", "use_syntax": true}`.
+its premise unmarked, accepted: Accepted
+  notice In the field `inductive_rules[0].statement`, `*` is not read as `G`'s. If you mean `G`'s, give `Probe.group G` as the premise `{"structure": "G", "concept": "int group", "use_syntax": true}`.
+its premise unmarked, a bare name: Refused Undeclared variable `carrier` in `inductive_rules[0]`: if it is a variable, declare it in that rule's `for_any`.
+  sentence In the field `inductive_rules[0].statement`, `carrier` is not read as `G`'s. If you mean `G`'s, give `Probe.group G` as the premise `{"structure": "G", "concept": "'a group", "use_syntax": true}`.
 no structure in any rule: Refused Type unification failed: Variable 'a::type not of sort times
   sentence In the field `inductive_rules[1].statement`, `*` is not read as a structure's: the statement has no premise with `use_syntax` true. If you mean a structure's, give it such a premise, or write the subscript, e.g. `*\<^bsub>...\<^esub>`.
 marked, refused: Refused Type unification failed
@@ -1653,17 +1667,20 @@ async def test_structures_and_a_concept_s_block_answer_the_table(std_harness, tm
     component; a structure premise inside a block.  The context of an
     instance with a condition: a lemma cited in its local form, which bare
     would leave `concept (capped n)` as an open premise.  After a refused
-    read, THEOREM.md §6's sentence on the symbols no structure reads, as
-    §6 shows it: for a rule without a structure, one whose premise is not
-    marked, a definition with no structure, two symbols and three; none
-    for a marked rule, an annotation, a subscript, a predicate over `nat`
-    or inside a block."""
+    read, THEOREM.md §6's messages on what no structure reads: the form
+    naming the structure for a rule whose premise is not marked, `group`
+    written long beside HOL's locale of that name, also as the notice of
+    one that goes through and after the undeclared-variable message on a
+    name read as a free variable; the other, as §6 shows
+    it, for a rule without a structure, a definition with no structure,
+    two symbols and three; none for a marked rule, an annotation, a
+    subscript, a predicate over `nat` or inside a block."""
     lines = await cases_output(std_harness, tmp_path, CONCEPT_CASES, "CONCEPT DONE")
     labels = {line.split(": ", 1)[0] for line in CONCEPT_TABLE}
-    rows = [line for line in lines if line.split(": ", 1)[0] in labels or line.startswith(("  syntax ", "  sentence "))]
+    rows = [line for line in lines if line.split(": ", 1)[0] in labels or line.startswith(("  syntax ", "  sentence ", "  notice "))]
     assert rows == CONCEPT_TABLE, rows
     [[sentence]] = [b for b in fenced_blocks(DI, "6.") if b[0].startswith("In the field")]
-    [[template]] = [b for b in fenced_blocks(DOCS / "node_classes" / "THEOREM.md", "6.") if b[0].startswith("In the field")]
+    [[template]] = [b for b in fenced_blocks(DOCS / "node_classes" / "THEOREM.md", "6.") if "a structure's:" in b[0]]
     assert sentence == template.replace("`statement`,", "`inductive_rules[1].statement`,", 1)
     assert "  sentence " + ascii_of_unicode(sentence) in rows
 

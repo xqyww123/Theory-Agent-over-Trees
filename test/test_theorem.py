@@ -356,14 +356,16 @@ def test_the_marks_are_read_stored_and_sent(tmp_path):
 
 def test_the_evaluation_records_the_attributes_and_answers_the_notice_and_the_hint():
     """§6: `record_from_evaluation` records what `open_goal` yielded and
-    answers its notice, then `after_admission`'s hint, each where there is
-    one, in the `unicode` spelling."""
+    answers its messages on what a concept provides and no structure reads,
+    then its notice, then `after_admission`'s hint, each where there is one,
+    in the `unicode` spelling."""
     f, x = forest(MARKED)
     (p,) = x.sub_nodes
-    notices = p.record_from_evaluation([["concept_intro!", 'cong "\\<lambda>x y. x = y"', "A \\<Longrightarrow> B"], "hint"])
-    assert [m.unicode for m in notices] == ["A ⟹ B", "hint"]
+    notices = p.record_from_evaluation([["concept_intro!", 'cong "\\<lambda>x y. x = y"', "A \\<Longrightarrow> B",
+                                         ["`\\<otimes>` 1", "`\\<otimes>` 2"]], "hint"])
+    assert [m.unicode for m in notices] == ["`⊗` 1", "`⊗` 2", "A ⟹ B", "hint"]
     assert (p.concept_rule_attribute.unicode, p.cong_rule_attribute.unicode) == ("concept_intro!", 'cong "λx y. x = y"')
-    assert p.record_from_evaluation([[None, None, None], None]) == ()
+    assert p.record_from_evaluation([[None, None, None, []], None]) == ()
     assert (p.concept_rule_attribute, p.cong_rule_attribute) == (None, None)
 
 
@@ -378,7 +380,7 @@ def test_the_attributes_follow_the_name_in_the_command():
         'lemma p [simp, rule_format, cong "λx y. x = y"]:'
     f, x = forest(MARKED)
     (p,) = x.sub_nodes
-    p.record_from_evaluation([["concept_intro", None, None], None])
+    p.record_from_evaluation([["concept_intro", None, None, []], None])
     out = io.StringIO()
     p.emit(0, out)
     assert "lemma eqm_add [simp, concept_intro]:" in out.getvalue().splitlines()
@@ -731,7 +733,7 @@ def test_a_compile_writes_section_5_s_text_and_the_hook_removes_the_proof_stores
         lemma("rev_length"), lemma("unchecked"), lemma("unproven")]}, theory("Y", kind="fake_theory"))])
     x, y = s.sub_nodes
     p, q, r = x.sub_nodes
-    stand_ins.callbacks(monkeypatch, {"TAT.Theorem.evaluate": lambda args: [[], [[None, None, None], None]]})
+    stand_ins.callbacks(monkeypatch, {"TAT.Theorem.evaluate": lambda args: [[], [[None, None, None, []], None]]})
     run(x.evaluate_to(None, False))                                          # `Y` stays unevaluated: not written
     with_proof(p, M.READY_CLEAN, PROVED, PASSED)
     with_proof(q, M.READY_CLEAN, PROVED, None)
@@ -776,7 +778,7 @@ def test_the_store_mirror_catches_a_proof_text_read_off_an_instant_status(monkey
     (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [lemma("p")]})])
     (x,) = s.sub_nodes
     (p,) = x.sub_nodes
-    stand_ins.callbacks(monkeypatch, {"TAT.Theorem.evaluate": lambda args: [[], [[None, None, None], None]]})
+    stand_ins.callbacks(monkeypatch, {"TAT.Theorem.evaluate": lambda args: [[], [[None, None, None, []], None]]})
     run(x.evaluate_to(None, False))
     with_proof(p, M.READY_CLEAN, PROVED, PASSED)
     p._store_alone()                                                         # as a settlement stores it
@@ -862,7 +864,7 @@ async def test_a_statement_is_admitted_and_a_bad_one_is_an_obstacle(std_conversa
     messages, what = await isabelle_driver.call(                             # `[[], [a, b]]`: no attribute, no notice, no hint
         forest.conversation, "TAT.Theorem.evaluate",
         (p.state.to_msgpack(), p.goal_state.to_msgpack(), p.resulting_state().to_msgpack(), p.message()))
-    assert (messages, what) == ([], [[None, None, None], None]) and await p.goal_state.is_initialized()
+    assert (messages, what) == ([], [[None, None, None, []], None]) and await p.goal_state.is_initialized()
     messages, what = await isabelle_driver.call(                             # the second operation refused: `rev_length` is
         forest.conversation, "TAT.Theorem.evaluate",                         # a fact of the input state already, which only
         (p.resulting_state().to_msgpack(), p.goal_state.to_msgpack(),        # the admission records (COMMON §3: a failure
@@ -924,12 +926,21 @@ async def test_an_undeclared_or_unused_variable_is_refused(std_conversation):
 
 
 async def test_a_refused_statement_names_the_symbols_no_structure_reads(std_conversation):
-    """§6: after a concept with a symbol, a refused statement that names a
-    concept's type, in a premise's `concept` or in a `for_any` type, and has
-    no premise setting `use_syntax` gets §6's sentence after Isabelle's
-    messages; with the premise setting it the statement goes through; one
-    naming no concept's type gets none."""
-    [template] = [line for line in fenced_lines(TH, "6.") if line.startswith("In the field `statement`")]
+    """§6: after a concept with a symbol, a refused statement that has no
+    premise setting `use_syntax` gets one of §6's two forms after Isabelle's
+    messages: the one naming the structure where it writes the structure's
+    concept fact, the other where only a `for_any` type names the concept;
+    with the premise setting it the statement goes through; one naming no
+    concept's type gets none.  The first form is the notice of a statement
+    that goes through, follows the undeclared-variable message on a name
+    read as a free variable, and tells a structure bound in the statement
+    to write the subscript; two keys are joined in number, and a concept's
+    type that the structure does not determine is `...`."""
+    [named, named_two] = [line for line in fenced_lines(TH, "6.")
+                          if line.startswith("In the field `statement`, `*`") and "If you mean `G`'s, give" in line]
+    [subscript, subscript_two] = [line for line in fenced_lines(TH, "6.")
+                                  if line.startswith("In the field `components[1].where[0].term`, `*`")]
+    [template] = [line for line in fenced_lines(TH, "6.") if "not read as a structure's" in line]
     tmon = {"kind": "concept", "english": "A carrier with a multiplication", "name": "tmon",
             "type_parameters": [{"name": "'a"}], "defining_type": True,
             "components": [{"name": "carrier", "type": "'a set"},
@@ -950,20 +961,46 @@ async def test_a_refused_statement_names_the_symbols_no_structure_reads(std_conv
                       premises=({"term": "x ∈ carrier⇘G⇙"},), conclusion="x * x ∈ carrier⇘G⇙",
                       english="Squares stay, the concept named in a type"),
                 lemma("plain", for_any=({"name": "x", "type": "'a"},), premises=(), conclusion="x * x = x",
-                      english="No concept"))]})
+                      english="No concept"),
+                lemma("ready", for_any=({"name": "G"}, {"name": "x", "type": "int"}), english="Squares on int",
+                      premises=({"structure": "G", "concept": "int tmon", "use_syntax": False},),
+                      conclusion="x * x = x * x"),
+                lemma("names", for_any=({"name": "G"}, {"name": "x", "type": "'a"}), english="In the carrier",
+                      premises=({"structure": "G", "concept": "'a tmon", "use_syntax": False},),
+                      conclusion="x ∈ carrier"),
+                lemma("bound", for_any=({"name": "x", "type": "'a"},), premises=(), english="Bound",
+                      conclusion="∀G::'a tmon. tmon G ⟶ x * x = x"),
+                lemma("two", for_any=({"name": "G"}, {"name": "x", "type": "'a"}), english="Two keys",
+                      premises=({"structure": "G", "concept": "'a tmon", "use_syntax": False},),
+                      conclusion="x * x ∈ carrier"),
+                lemma("bound_two", for_any=({"name": "x", "type": "'a"},), premises=(), english="Two keys, bound",
+                      conclusion="∀G::'a tmon. tmon G ⟶ x * x ∈ carrier"),
+                lemma("untyped", for_any=({"name": "G"}, {"name": "x", "type": "int"}), english="An untyped structure",
+                      premises=({"term": "tmon G"},), conclusion="x * x = x * x"))]})
         assert not result.is_error, text_of(result)
         result = await session.call_tool("evaluate_to", {"node_id": "theory_TAT_Std_A", "ignore_error": True})
         assert not result.is_error, text_of(result)
     (s,) = forest.sub_nodes
     (x,) = s.sub_nodes
-    _, unmarked, marked_, typed, plain = x.sub_nodes
-    for refused in (unmarked, typed):
+    _, unmarked, marked_, typed, plain, ready, names, bound, two, bound_two, untyped = x.sub_nodes
+    named, named_two = (line.replace("group", "tmon") for line in (named, named_two))
+    subscript, subscript_two = (line.replace("components[1].where[0].term", "statement")
+                                for line in (subscript, subscript_two))
+    for refused, sentence in ((unmarked, named), (typed, template), (bound, subscript), (two, named_two),
+                              (bound_two, subscript_two)):
         assert isinstance(refused._status, M.CannotEvaluate)
         messages = [m.unicode for m in refused._status.messages]
-        assert len(messages) > 1 and messages[-1] == template, messages
+        assert len(messages) > 1 and messages[-1] == sentence, messages
     assert isinstance(marked_._status, M.Ready), marked_._status
     assert isinstance(plain._status, M.CannotEvaluate)
     assert not any("structure's" in m.unicode for m in plain._status.messages), plain._status.messages
+    assert isinstance(ready._status, M.Ready), ready._status
+    assert [m.unicode for m in ready._status.messages] == [named.replace("'a tmon", "int tmon")]
+    assert isinstance(names._status, M.CannotEvaluate)
+    assert [m.unicode for m in names._status.messages] == [
+        "Undeclared variable `carrier`: declare it in `for_any`.", named.replace("`*`", "`carrier`")]
+    assert isinstance(untyped._status, M.Ready), untyped._status
+    assert [m.unicode for m in untyped._status.messages] == [named.replace('"\'a tmon"', "...")]
 
 
 def marked(name, conclusion, attributes, for_any=(), premises=(), english="A marked fact"):
@@ -1069,9 +1106,9 @@ async def test_the_marks_are_written_as_isabelle_attributes(std_conversation):
             forest.conversation, "TAT.Theorem.evaluate",
             (p.state.to_msgpack(), p.goal_state.to_msgpack(), p.resulting_state().to_msgpack(),
              (statement_part, (*marks[:3], record, None), concepts)))
-    assert await under("concept_intro!") == [[], [["concept_intro!", None, None], None]]
-    assert await under("concept_intro") == [[], [["concept_intro", None, None], None]]       # run as recorded
-    assert await under("concept_extraction") == [[], [["concept_intro!", None, None], None]]  # refused: decided again
+    assert await under("concept_intro!") == [[], [["concept_intro!", None, None, []], None]]
+    assert await under("concept_intro") == [[], [["concept_intro", None, None, []], None]]       # run as recorded
+    assert await under("concept_extraction") == [[], [["concept_intro!", None, None, []], None]]  # refused: decided again
     async with std_conversation.client() as session:
         recalled = text_of(await session.call_tool("recall", {"node_id": "lemma_la_rev"}))
     assert recalled.startswith('- lemma_la_rev [cong_rule "list_all2 R"] ('), recalled

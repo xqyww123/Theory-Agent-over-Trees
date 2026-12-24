@@ -74,7 +74,7 @@ An axiom is called an axiom in every text for the agent; its key stays
 The node has two operations, the beginning and the ending
 (MODULE_STRUCTURE §4.1). What the beginning's last evaluation reported
 travels on its status (COMPILATION.md §4): `CannotEvaluate (messages)`
-when the declaration was refused, `Ready` with the notice of §6 when it
+when the declaration was refused, `Ready` with the messages of §6 when it
 went through; the ending's likewise.
 
 ## 2. The declaration
@@ -535,7 +535,14 @@ callback runs one operation:
    means something else —; a `for_any` variable that occurs in no part of
    its axiom (`unused_for`) is refused as unused (COMMON.md §4). The
    undeclared ones are told first. A `_` is no undeclared variable: the
-   command reads it as a variable without a name, for every value.
+   command reads it as a variable without a name, for every value. THEOREM.md
+   §6's messages on what no structure reads follow, from
+   `TAT_Concept.structure_messages`: each axiom parsed in the block as the
+   package parses its clause, under `assumes[i].statement`, then each
+   component's `where` term on its own, under
+   `components[i].where[j].term`, held to the type
+   `Concept_Type.clause_type` gives its path unless that is a concept's
+   type, a statement that takes no premise.
 5. `defining_type: false` where the concept the command declared has a
    type of its own, `#owner (Concept_Type.the_info thy name) = name`:
    refused by the last of the evaluation's sentences below, once for each
@@ -599,7 +606,9 @@ applied form and removes every key of the node from every agent's seen
 set, as `Record` does (RECORD.md §6).
 
 **The notice of a declaration.** When the beginning went through, its
-`Ready` carries one message, the notice of what the concept defined,
+`Ready` carries THEOREM.md §6's messages on what no structure reads,
+from `TAT_Concept.structure_messages` as in step 4, then the notice of
+what the concept defined,
 which `notice_lines` writes from the callback's answer: whether the
 concept has a type of its own; its type, and the type it reuses; the
 predicate's name and type; the constants the command lists after the

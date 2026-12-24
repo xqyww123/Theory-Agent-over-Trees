@@ -578,9 +578,10 @@ class Concept(Concept_Block):
         untouched; none records `parenthesised_conclusions` and
         `rule_attributes`, the latter in the `unicode` spelling, corrects a
         bare `parent` the command took applied to that form, every agent
-        shown the node anew, and the status is `Ready` with the notice of
-        the declaration."""
-        messages, records, notice, applied = answer
+        shown the node anew, and the status is `Ready` with the messages on
+        what no structure reads (THEOREM.md §6), then the notice of the
+        declaration."""
+        messages, records, notice, applied, structures = answer
         if messages:
             return status_of_errors(messages)
         if applied:
@@ -591,7 +592,7 @@ class Concept(Concept_Block):
         self.parenthesised_conclusions = tuple(parenthesised)
         self.rule_attributes = tuple(IsaTerm.from_isabelle(t).unicode if t is not None else None
                                      for t in rule_attributes)
-        return Ready((IsaTerm.from_agent(notice_lines(notice)),))
+        return Ready((*(IsaTerm.from_isabelle(m) for m in structures), IsaTerm.from_agent(notice_lines(notice))))
 
     # --- what it prints (§8)
 

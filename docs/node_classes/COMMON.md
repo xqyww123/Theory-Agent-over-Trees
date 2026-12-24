@@ -323,9 +323,10 @@ nothing and answers `()`; `Typedef`'s sets `lifting` and answers its
 notice exactly when it sets it to false (TYPEDEF.md §6). `Theorem`'s
 `open_goal` is the `lemma` transition with the fact's attributes, the
 undeclared-variable check and the unused-variable check (§4), yielding
-the attributes decided and a notice; its `after_admission` a hint, and
-its `record_from_evaluation` records the attributes and answers the two
-(THEOREM.md §6).
+the attributes decided, a notice and the messages on what no structure
+reads; its `after_admission` a hint, and its `record_from_evaluation`
+records the attributes and answers those messages, the notice and the
+hint (THEOREM.md §6).
 
 **The jobs.** `Proof_Job` and `Proof_Check` are
 `With_Proof_Obligations`'s `construction_job_class` and

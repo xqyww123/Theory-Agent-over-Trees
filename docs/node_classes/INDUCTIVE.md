@@ -51,7 +51,7 @@ cites them (§5), in record order, the equations first.
 What the last evaluation reported travels on the status the evaluation
 hook returns, as for every class (COMPILATION.md §4): `CannotEvaluate
 (messages)` when the definition failed, `Ready` when it went through,
-with §6's notice when there is one.
+with §6's messages when there are any.
 
 The class owns no slot beyond the resulting one: a lemma's goal is
 opened again from the input slot in each job's callback (§7). Its jobs
@@ -390,9 +390,12 @@ own reading (`inductive.ML`,
 every rule, each closed over its own variables (`specification.ML`,
 `close_form`). A read that fails is the definition's failure, with
 Isabelle's messages; it fails exactly where the file's command fails.
-THEOREM.md §6's sentence on the symbols no structure reads follows them,
-for each rule it concerns, in the rules' order, the path
-`inductive_rules[i].statement`, the node naming a concept's type in a
+THEOREM.md §6's messages on what no structure reads follow them
+(`TAT_Theorem.refusal_messages`), for each rule they concern, in the
+rules' order, the path `inductive_rules[i].statement`, each rule's
+parses in the context of its clause, which
+`Specification.parse_multi_specs_abbrevs` returns beside them; the
+second form comes only when the node names a concept's type in a
 premise's `concept`, a constant's `type` or a `for_any` variable's
 `type`:
 
@@ -401,7 +404,8 @@ In the field `inductive_rules[1].statement`, `*` is not read as a structure's: t
 ```
 
 **The variable checks**, before the detection, refuse the definition
-with the messages of both, the undeclared variables' first.
+with the messages of both, the undeclared variables' first, followed by
+THEOREM.md §6's first form (`TAT_Theorem.structure_messages`).
 
 Isabelle closes every free name of a rule, so a misspelt name, or a
 concept's name without its structure premise, would become a universally
@@ -619,10 +623,12 @@ with them: the node is an obstacle, and its `fixed_parameters` and
 `monos` stay what the last evaluation that went through recorded.
 Otherwise the callback answers no messages, the parameters it ran, the
 notice's variables, the `monos` record, the same or one
-decided again, and each constant's subscript syntax or none, read from
-the state after the definition (COMMON.md §4); `_opr_answer` stores the
-parameters, the record and the syntaxes and returns `Ready` with the
-notice when there are variables for it. A record other than the stored
+decided again, each constant's subscript syntax or none, read from
+the state after the definition (COMMON.md §4), and THEOREM.md §6's
+messages on what no structure reads; `_opr_answer` stores the
+parameters, the record and the syntaxes and returns `Ready` with those
+messages, then the notice when there are variables for it,
+`READY_CLEAN` when there is neither. A record other than the stored
 one clears the stored check, which answered for other lemmas (COMMON.md
 §3), so that §7's check runs on the new record. At theory level these
 are the steps the hand-written text takes; inside a `Context` or a concept's block the definition is made in

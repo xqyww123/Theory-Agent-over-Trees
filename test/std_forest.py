@@ -38,7 +38,7 @@ KINDS = {**ts.KINDS,
          **{kind: concept_instance.ConceptFamily for kind in concept_instance.FAMILY_KINDS}}
 
 # What `stand_ins.callbacks` is given for the nodes a case is not about: each answers clean, with nothing to record
-CLEAN = {"TAT.Theorem.evaluate": lambda args: [[], [[None, None, None], None]],
+CLEAN = {"TAT.Theorem.evaluate": lambda args: [[], [[None, None, None, []], None]],
          "TAT.LiftDefinition.evaluate": lambda args: [[], [False, None]],
          "TAT.Lifting_Closing.close": lambda args: []}
 

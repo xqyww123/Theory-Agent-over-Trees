@@ -5,8 +5,9 @@ docs/node_classes/CONCEPT.md §6): the beginning -- a bare parent read by
 `TAT_Parent.reading`, the answer saying whether it was applied; each component's
 type and each axiom's premises' `concept` fields judged, then the declaration by
 `Concept_Package.declare'` and the block as one transition, then, in the state it
-leaves, the axioms' variables, `defining_type`, each conclusion's parentheses and
-the notice --, and the ending, `end`.  The concept package (contrib/concept)
+leaves, the axioms' variables, `defining_type`, each conclusion's parentheses, the
+notice and the messages on what no structure reads (THEOREM.md §6) --, and the
+ending, `end`.  The concept package (contrib/concept)
 supplies the command's functions named here.
 *)
 
@@ -52,21 +53,21 @@ val unpack_declaration =
   conclusion is written in parentheses, the attribute text TAT added to each or
   none --, the notice: whether the concept has a type of its own, its type, the
   type it reuses or none, the predicate's name and type, the constants, each its
-  name, its type and the short way of writing it or none --, and whether a bare
-  parent was applied*)
+  name, its type and the short way of writing it or none --, whether a bare
+  parent was applied, and the messages on what no structure reads*)
 type records = bool list * string option list
 type notice = bool * string * string option * (string * string) * (string * string * string option) list
 
 val pack_result =
-  packTuple4 (packList packString,
+  packTuple5 (packList packString,
     packOption (packPair (packList packBool, packList (packOption packString))),
     packOption (packTuple5 (packBool, packString, packOption packString, packPair (packString, packString),
       packList (packTuple3 (packString, packString, packOption packString)))),
-    packBool)
+    packBool, packList packString)
 
-fun result (Accepted ((records, notice, applied) : records * notice * bool)) =
-      ([], SOME records, SOME notice, applied)
-  | result (Refused messages) = (messages, NONE, NONE, false)
+fun result (Accepted ((records, notice, structures, applied) : records * notice * string list * bool)) =
+      ([], SOME records, SOME notice, applied, structures)
+  | result (Refused messages) = (messages, NONE, NONE, false, [])
 
 val quoted = TAT_Theorem.quoted
 
@@ -221,16 +222,61 @@ fun notice thy name (components : component list) : notice =
        constants)
   end
 
-(*steps 4 and 5 refuse the run, their messages joined; else step 6, the texts
-  `ask` added, and the notice*)
-fun opened ((_, _, _, _, components, axioms, not_defining) : declaration) (name, read) added st =
+(*the axioms as THEOREM.md §6's sentences take the statements: parsed in the
+  block `lthy` as the package parses its clauses -- an axiom's `for_any`
+  variables the clause's `for`, its abbreviations the clause's `where` --, each
+  under `assumes[i].statement`; none where they do not parse*)
+fun axiom_statements lthy (axioms : axiom list) =
+  try (Specification.parse_multi_specs_abbrevs []
+    (map (fn (_, declared, for_any, _, _, _, _) => ((Binding.empty_atts, declared), [], TAT_Theorem.fixes_of for_any)) axioms)
+    (map (fn (_, _, _, _, _, abbrevs, _) => TAT_Theorem.abbrevs_of abbrevs) axioms)) lthy
+  |> these
+  |> map_index (fn (i, (clause_ctxt, (concl, _))) => (clause_ctxt, [("assumes[" ^ string_of_int i ^ "].statement", [concl])]))
+
+(*each `where` term of a component as a statement of its own, read in the block
+  `lthy` against the type `Concept_Type.clause_type` gives its path, but for the
+  type of a structure, for which a structure of a more special concept may be
+  given; one that does not read left out*)
+fun where_statements lthy (components : component list) =
+  let
+    val thy = Proof_Context.theory_of lthy
+    fun statement p i j (path, t) =
+      let
+        val T = Concept_Type.clause_type thy p (TAT_Mixfix.read_text Concept_Package.path "where path" lthy path)
+        val constrain = if is_some (Concept_Package.dest_written thy T) then I else Type.constraint T
+      in
+        (lthy, [("components[" ^ string_of_int i ^ "].where[" ^ string_of_int j ^ "].term",
+          [constrain (Syntax.parse_term lthy t)])])
+      end
+    fun statements (i, (_, _, typ, _, entries) : component) =
+      (case try (Concept_Package.dest_written thy o Syntax.read_typ (Type.set_mode Type.mode_abbrev lthy)) typ of
+        SOME (SOME p) => map_filter (try (fn (j, entry) => statement p i j entry)) (map_index I entries)
+      | _ => [])
+  in maps statements (map_index I components) end
+
+(*THEOREM.md §6's notice on what a concept provides and no structure reads, for
+  the axioms, then the `where` terms, whose remedy is the subscript*)
+fun structure_messages lthy ((_, _, _, _, components, axioms, _) : declaration) =
+  TAT_Theorem.structure_messages {whole = "statement", part = SOME "premise", named = false}
+    (axiom_statements lthy axioms) @
+  TAT_Theorem.structure_messages {whole = "statement", part = NONE, named = false}
+    (where_statements lthy components)
+
+(*steps 4 and 5 refuse the run, their messages joined, step 4's followed by
+  `structure_messages`; else step 6, the texts `ask` added, the notice and
+  `structure_messages`*)
+fun opened (declaration as (_, _, _, _, components, axioms, not_defining) : declaration) (name, read) added st =
   let
     val lthy = Toplevel.context_of st
     val thy = Proof_Context.theory_of lthy
     val rule_attributes = map (fn (a, _, _, _, _, _, _) => AList.lookup (op =) added a) axioms
+    val variables =
+      (case variable_messages axioms read of [] => [] | messages => messages @ structure_messages lthy declaration)
   in
-    (case variable_messages axioms read @ type_messages not_defining thy name of
-      [] => Accepted (st, ((map (parenthesised lthy) axioms, rule_attributes), notice thy name components))
+    (case variables @ type_messages not_defining thy name of
+      [] =>
+        Accepted (st, ((map (parenthesised lthy) axioms, rule_attributes), notice thy name components,
+          structure_messages lthy declaration))
     | messages => Refused messages)
   end
 
@@ -259,7 +305,8 @@ fun open_block ((no_type_reuse, args, name, sent, components, axioms, not_defini
               TAT_Framework.apply_transition
                 (declaration_transition (header ctxt declaration) (ask axioms added) told) st
               |> TAT_Framework.bind_answer (fn st' => opened declaration (the (! told)) (! added) st')
-              |> TAT_Framework.map_answer (fn (st', (records, notice)) => (st', (records, notice, applied)))
+              |> TAT_Framework.map_answer (fn (st', (records, notice, structures)) =>
+                  (st', (records, notice, structures, applied)))
             end
         | messages => Refused messages)
       end)

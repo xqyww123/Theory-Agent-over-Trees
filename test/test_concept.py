@@ -166,6 +166,22 @@ def test_a_bare_parent_is_left_to_the_evaluation_and_sent_with_its_applied_form(
         "l.group", ("'a l.group", "The field `type_parameters[0]` declares `'a`, but it is not used."))
     assert e.declaration_wire()[3] == ("'a group", None)
 
+def test_the_messages_on_what_no_structure_reads_come_before_the_notice(monkeypatch):
+    """§6: the messages on what no structure reads that `TAT.Concept.open`
+    answers are the beginning's first, in the `unicode` spelling, then the
+    declaration's notice."""
+    f = ts.Forest_Under_Test(kinds=KINDS)
+    (s,) = insert(f, f, 0, [ts.session("Arith", ts.theory("X", kind="fake_theory") | {"children": [
+        declared("t", "A carrier", components=[{"name": "carrier", "type": "'a set"}])]})])
+    (x,) = s.sub_nodes
+    (p,) = x.sub_nodes
+    notice = (True, "'a t", None, ("t", "'a t => bool"), [])
+    stand_ins.callbacks(monkeypatch, {"TAT.Concept.open": lambda args: ([], ([], []), notice, False, ["`\\<otimes>` 1"]),
+                                      "TAT.Concept.close": lambda args: []})
+    run(x.evaluate_to(None, False))
+    assert [m.unicode for m in p.evaluation_status_beginning.messages] == ["`⊗` 1", concept.notice_lines(notice)]
+
+
 def test_an_evaluation_that_applies_a_bare_parent_corrects_it(monkeypatch, tmp_path):
     """§6: a beginning that went through with a bare `parent` applied
     corrects it to that form, stored and loaded back, every key of the node
@@ -182,8 +198,8 @@ def test_an_evaluation_that_applies_a_bare_parent_corrects_it(monkeypatch, tmp_p
     for agent in (me, other):
         agent.seen.update({(n.identity, key) for n in (p, q, r) for key in ("fields", "quickview")})
     notice = (True, "'a t", None, ("t", "'a t => bool"), [])
-    answers = {"ap": ([], ([], []), notice, True), "kp": ([], ([], []), notice, False),
-               "bad": (["Isabelle's refusal"], None, None, False)}
+    answers = {"ap": ([], ([], []), notice, True, []), "kp": ([], ([], []), notice, False, []),
+               "bad": (["Isabelle's refusal"], None, None, False, [])}
     stand_ins.callbacks(monkeypatch, {"TAT.Concept.open": lambda args: answers[args[2][2]],
                                       "TAT.Concept.close": lambda args: []})
     run(x.evaluate_to(None, False))
@@ -567,6 +583,62 @@ async def test_an_axiom_s_marks_are_declared_and_the_file_is_read_back(std_conve
                  "  + assumes act_pt [simp]: ", '  + assumes eqm_equiv [rule_format, simplifier_relation "eqm p"]: '):
         assert head in file, file
     await read_back(std_harness, file, tmp_path)
+
+
+def unmarked_axiom(name, conclusion, concept, variables=({"name": "H"},)):
+    """An axiom on `H` whose premise of the second form does not set `use_syntax`."""
+    return {"name": name, "statement": {"english": "An axiom on another structure", "for_any": list(variables),
+                                        "premises": [{"structure": "H", "concept": concept, "use_syntax": False}],
+                                        "conclusion": conclusion}}
+
+
+@pytest.mark.isabelle(deadline=600)
+async def test_an_axiom_tells_what_no_structure_reads(std_conversation):
+    """§6, THEOREM.md §6's messages on what no structure reads, for an axiom
+    whose premise on another structure does not set `use_syntax`: after
+    step 4's undeclared-variable message, a name read as a free variable;
+    first in the `Ready`, a symbol read as Isabelle's own; in a component's
+    `where` term, the subscript, its structure bound there."""
+    [named] = [line for line in fenced_lines(DOCS / "node_classes" / "THEOREM.md", "6.")
+               if line.startswith("In the field `statement`, `*` is not read as `G`'s.")]
+    [subscript] = [line for line in fenced_lines(DOCS / "node_classes" / "THEOREM.md", "6.")
+                   if line.startswith("In the field `components[1].where[0].term`, `*` is")]
+    [_, variables, _] = fenced_blocks(CO, "6.")[:3]
+    emon = declared("emon", "A carrier with a multiplication",
+                    components=[constant("carrier", "'a set"),
+                                {**constant("mult", "'a ⇒ 'a ⇒ 'a"),
+                                 "syntax": {"form": "infixl", "symbol": "*", "priority": 70}}])
+    point = [constant("pt", "'a")]
+    forest = std_conversation.forest
+    async with std_conversation.client() as session:
+        result = await session.call_tool("edit", {
+            "action": "append", "target_id": "Sessions", "evaluate": True,
+            "constructs": [ts.session("TAT_Suite", ts.theory("TAT_Std_CD") | {"children": [
+                emon, declared("cd", "A point outside", components=point,
+                               assumes=[unmarked_axiom("inn", "pt ∈ carrier", "'a emon")])]},
+                ts.theory("TAT_Std_CE") | {"children": [
+                    emon, declared("ce", "A point beside squares", components=point,
+                                   assumes=[unmarked_axiom("sq", "x * x = x * x", "int emon",
+                                                           ({"name": "H"}, {"name": "x", "type": "int"}))])]},
+                ts.theory("TAT_Std_CF") | {"children": [
+                    emon, {**CORDER, "name": "forder"},
+                    declared("cf", "A point and an order on everything", components=[
+                        *point, {"name": "ord", "concept": "'a forder", "where": [{
+                            "component": "carrier",
+                            "term": "{x. ∀H::int emon. emon H ⟶ (1::int) * 1 = 1}"}]}])]})]})
+        assert not result.is_error, text_of(result)
+    (s,) = forest.sub_nodes
+    cd, ce, cf = (t.sub_nodes[-1] for t in s.sub_nodes)
+    on_h = (named.replace("`statement`", "`assumes[0].statement`").replace("`G`", "`H`").replace("group G", "emon H")
+            .replace('"G"', '"H"'))
+    assert isinstance(cd.evaluation_status_beginning, M.CannotEvaluate)
+    assert [m.unicode for m in cd.evaluation_status_beginning.messages] == [
+        variables[0].replace("`m`", "`carrier`").replace("`pos`", "`inn`"),
+        on_h.replace("`*`", "`carrier`").replace("'a group", "'a emon")]
+    assert isinstance(ce.evaluation_status_beginning, M.Ready), ce.evaluation_status_beginning
+    assert [m.unicode for m in ce.evaluation_status_beginning.messages][0] == on_h.replace("'a group", "int emon")
+    assert isinstance(cf.evaluation_status_beginning, M.Ready), cf.evaluation_status_beginning
+    assert [m.unicode for m in cf.evaluation_status_beginning.messages][0] == subscript.replace("G", "H")
 
 
 @pytest.mark.isabelle(deadline=600)

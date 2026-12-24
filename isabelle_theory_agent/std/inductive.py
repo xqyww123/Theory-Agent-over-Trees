@@ -383,24 +383,25 @@ class Inductive(Defining_Constants, Leaf):
     def _opr_answer(self, answer):
         """The messages make the node an obstacle, the records untouched;
         none records the parameters run, `monos` and the constants'
-        subscript syntaxes, and the status is `Ready` with the notice when
-        there are variables for it.  A `monos` other than the stored one
-        clears the stored check, which answered for other lemmas (COMMON.md
-        §3)."""
+        subscript syntaxes, and the status is `Ready` with the messages on
+        what no structure reads (THEOREM.md §6), then the notice when there
+        are variables for it.  A `monos` other than the stored one clears
+        the stored check, which answered for other lemmas (COMMON.md §3)."""
         messages, what = answer
         if messages:
             return status_of_errors(messages)
-        parameters, variables, monos, syntaxes = what
+        parameters, variables, monos, syntaxes, structures = what
         record = Monos.of_wire(monos)
         if record != self.monos:
             self._clear_check()
         self.fixed_parameters = tuple(IsaTerm.from_isabelle(p) for p in parameters)
         self.monos = record
         self.subscript_syntaxes = tuple(IsaTerm.from_isabelle(s) if s is not None else None for s in syntaxes)
-        if not variables:
-            return READY_CLEAN
-        return Ready((IsaTerm.from_agent(notice([IsaTerm.from_isabelle(v) for v in variables],
-                                                [c.name for c in self.constants])),))
+        notices = [IsaTerm.from_isabelle(m) for m in structures]
+        if variables:
+            notices.append(IsaTerm.from_agent(notice([IsaTerm.from_isabelle(v) for v in variables],
+                                                     [c.name for c in self.constants])))
+        return Ready(tuple(notices)) if notices else READY_CLEAN
 
     # --- what it prints (§8) and emission (§5)
 

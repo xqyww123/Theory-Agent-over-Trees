@@ -105,13 +105,14 @@ class Theorem(Proof_Obligation, Leaf):
                 concept_fields(self.statement.premises, "statement.premises"))
 
     def record_from_evaluation(self, what):
-        """§6: the two attributes `open_goal` yielded, recorded; the notice of
-        a rule that others cover, which it yielded too, and the hint
+        """§6: the two attributes `open_goal` yielded, recorded; the
+        messages on what a concept provides and no structure reads, then the
+        notice of a rule that others cover, which it yielded too, and the hint
         `after_admission` yielded, each where there is one."""
-        (concept_rule, cong_rule, notice), hint = what
+        (concept_rule, cong_rule, notice, structures), hint = what
         self.concept_rule_attribute = IsaTerm.from_isabelle(concept_rule) if concept_rule is not None else None
         self.cong_rule_attribute = IsaTerm.from_isabelle(cong_rule) if cong_rule is not None else None
-        return tuple(IsaTerm.from_isabelle(m) for m in (notice, hint) if m is not None)
+        return tuple(IsaTerm.from_isabelle(m) for m in (*structures, notice, hint) if m is not None)
 
     def refutation_sentence(self, shown_id):
         """§7: what the failure block and the notification say when the
