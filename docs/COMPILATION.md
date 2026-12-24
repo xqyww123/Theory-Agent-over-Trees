@@ -63,7 +63,7 @@ holding one entry per `Session`; and one folder per `Session`, named
 after it, holding one `<short name>.thy` per tree written. A tree's file
 path, `<Session name>/<short name>.thy`, is one method of `Theory` (§7
 for its name), which also gives the `master_dir` its header is evaluated
-under (model.py, `Theory._eval_beginning_opr`), so that AoA's store, the
+under (model.py, `Theory._beginning_opr_call`), so that AoA's store, the
 compile and the compile hooks name the same file. The forest stores no
 path; it moves machines by being compiled on another directory.
 
@@ -368,7 +368,7 @@ class StdBlock(NonLeaf_Node):
 loader (PLUGIN_SYSTEM §5) holds the contract in three rules: a `StdBlock`
 class does not override `emit` — the children are the framework's to
 place, and a class that forgot them would write a file silently missing
-half its content; it overrides `_eval_ending_opr` exactly when it
+half its content; it overrides `_ending_opr_call` exactly when it
 overrides `emit_ending`, since both say whether the class has an ending
 command, and one without the other leaves a theory open in the file; and
 an override is a coroutine function exactly when the method it overrides
@@ -943,7 +943,7 @@ on `Node`, `_last_evaluation_statuses: list[EvaluationStatus]`, one entry
 per own operation in `_own_statuses()`'s order *(decided)*. `Node`'s
 constructor makes one `not_evaluated` entry per name in
 `_operation_names()` — the operations' names in the same order, what
-`on_invalidated` is told and the seen set's keys carry — which each of
+`on_invalidated` is told — which each of
 the three base classes answers, a `Leaf` one, a `StdBlock` two, an
 `Unchained_Node` none; no class sets the list *(decided)*. A class has no operations of its
 own beyond these: the loader refuses an override of `_own_statuses`,
@@ -970,10 +970,10 @@ exactly one form: there is no module-level `READY` or
 `CANNOT_EVALUATE`, a status's kind is tested with `isinstance`, and
 `==` compares the messages too *(decided)*. A module-level `Ready()`
 instance may be reused for clean runs, as a value and never by
-identity *(decided)*. Its name is §7's. The evaluation hooks return the status the run leaves —
-`_eval_opr`, `_eval_beginning_opr` and `_eval_ending_opr` return a
-`Ready` or a `CannotEvaluate` *(decided)*. They raise nothing: a
-`TAT_Error` escaping one of them is the class's bug, turned into a
+identity *(decided)*. Its name is §7's. An operation's answer hook returns
+the status the run leaves, a
+`Ready` or a `CannotEvaluate` *(decided)*. It raises nothing, nor does
+the call hook: a `TAT_Error` escaping one of them is the class's bug, turned into a
 `TAT_InternalError` once in `Forest._run`, and anything else that
 escapes ends the conversation as it is (EXCEPTIONS §1) *(decided)*. So the messages shown, stored
 and reported are those of the run, or the refusal, whose status stands: an invalidation
@@ -1012,7 +1012,7 @@ the seen set's key for the operation's messages when they are to show
 again (PRINT.md §4), and adds the node to
 the set of nodes the walk stores at the tree's end (below)
 *(decided)*. It also writes the operation's `evaluation` log record,
-given how long the evaluation hook ran, or `None` when none ran
+given how long the operation ran, or `None` when it did not
 (LOGGING.md §3; MODULE_STRUCTURE §4.1). Given `not_evaluated` for an
 operation whose stored status is already `not_evaluated`, the setter
 does nothing, so a repeated marking stores and logs nothing again.
@@ -1071,7 +1071,7 @@ is cleared exactly when the stored status of an operation the node's
 jobs depend on (CONSTRUCT_INTERACTION §3.1) leaves `Ready`, and
 when a construction job starts on the node — which stores the node,
 below — or another evaluation job is attached in its place, or the
-node's class clears it in its evaluation hook, the hook having recorded
+node's class clears it in an answer hook that has recorded
 other obligations (node_classes/COMMON.md §3); a rerun
 that confirms a `Ready` over a `Ready` does not clear it by itself,
 whatever its messages, nor does the conversation's ending, nor a write of an
@@ -1137,7 +1137,7 @@ jobs it dropped, emptying each, while the nodes it passed accumulate
 for `blocking` to wait on (CONSTRUCT_INTERACTION §5) — the importers a
 cascade invalidated among them,
 and `_store_node` writes the whole node *(decided)*. So a field an
-evaluation hook recorded — `keywords`, `import_sessions` — rides
+answer hook recorded — `keywords`, `import_sessions` — rides
 with the status that run left. Each synchronous step of a job that
 changes the job or the check on its node — a construction `start`, a
 run's settlement, an evaluation job's `finished` report, an attach, a
@@ -1356,13 +1356,13 @@ passage it replaces by section, quoted as it stands.
    Retires `emit_isar`: ARCHITECTURE §4 and §6's contract table;
    MODULE_STRUCTURE §4.1's contract listing; PLUGIN_SYSTEM §5: a
    `StdBlock` class does not override `emit`, overrides
-   `_eval_ending_opr` exactly when `emit_ending`, the coroutine rule for
+   `_ending_opr_call` exactly when `emit_ending`, the coroutine rule for
    every override, `_own_statuses` not overridden (strike "—
    `_own_statuses` is (MODULE_STRUCTURE §4.1)" and change plugin.py's
    refusal message with it), `typing.final` on the never-overridden
    methods; what `can_emit`, `emit` and a hook may read; EXCEPTIONS §1:
    `can_emit`, `emit` and a compile hook join what node classes raise, a
-   bug ending the compile with `2`; the three evaluation hooks raise
+   bug ending the compile with `2`; an operation's hooks raise
    nothing, a `TAT_Error` escaping one being the class's bug, a
    `TAT_InternalError` raised in `Forest._run`, and anything else
    ending the conversation as it is.

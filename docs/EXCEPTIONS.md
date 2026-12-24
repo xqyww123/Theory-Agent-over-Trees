@@ -122,7 +122,7 @@ The same line sorts what node classes raise:
   check's two answers and the field check (PLUGIN_SYSTEM §2) — are
   asked inside the evaluating walk: the `InvalidField` of `check_fields`
   is the one `TAT_Error` the walk handles (above); any other `TAT_Error`
-  one of the three raises is its class's bug, as an evaluation hook's
+  one of the three raises is its class's bug, as an operation's hook's
   is;
 - a construction job's `_run` has no tool call on the stack: it reports
   through the messages of CONSTRUCT_INTERACTION §3.4 and, while its run is
@@ -140,8 +140,8 @@ The same line sorts what node classes raise:
   run under no tool call, on a forest loaded for a compile: anything
   they raise is the class's bug, and the compile ends with exit `2`
   (COMPILATION.md §5).
-- `_eval_opr`, `_eval_beginning_opr` and `_eval_ending_opr` raise
-  nothing: they answer the operation's status, a failure included
+- an operation's call hook and answer hook raise nothing: the answer
+  hook answers the operation's status, a failure included
   (COMPILATION.md §4). A `TAT_Error` escaping one of them is the
   class's bug: `Forest._run` raises `TAT_InternalError` from it, so that
   it is never rendered to the agent. Anything else that escapes ends

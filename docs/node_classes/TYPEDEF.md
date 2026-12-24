@@ -368,7 +368,7 @@ setup, or runs nothing when none was set up; neither runs a proof
 (ARCHITECTURE §3.6) nor the `text` command. Both go through the ML
 interfaces.
 
-**The beginning.** `Beginning_Proof_Obligation`'s `_eval_beginning_opr`
+**The beginning.** `Beginning_Proof_Obligation`'s `_beginning_opr_call`
 (COMMON.md §3) sends the class's callback — `evaluation_callback`,
 `TAT.Typedef.evaluate` — the beginning's input slot, `goal_state`, the
 beginning's resulting slot — the first child's input, or the slot before
@@ -383,7 +383,7 @@ callback is built by `TAT_Proof_Obligation` (COMMON.md §3) from
 `Typedef`'s two steps: `open_goal`, the `typedef` command's transition,
 yielding nothing; `after_admission`, the `setup_lifting` transition
 under the recorded `lifting`, yielding `lifting`. What the two steps
-yield `_eval_beginning_opr` hands the class's `record_from_evaluation`
+yield `_beginning_opr_answer` hands the class's `record_from_evaluation`
 (COMMON.md §3).
 
 `Typedef`'s `open_goal` builds the `typedef` command's transition and
@@ -496,7 +496,7 @@ ending, never the beginning, so the goal, `goal_state`, the proof and
 the recorded `lifting` stand (CONSTRUCT_INTERACTION §3.1); an edit of
 the node's own fields invalidates the block whole.
 
-**The ending.** `Lifting_Closing`'s `_eval_ending_opr` (COMMON.md §6)
+**The ending.** `Lifting_Closing`'s `_ending_opr_call` (COMMON.md §6)
 runs, from the slot after the last child into the block's resulting
 slot, the two transitions `lifting_update dlist.lifting` and
 `lifting_forget dlist.lifting` make while `is_lifting_setup_made()`

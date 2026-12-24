@@ -664,8 +664,8 @@ Role = Insertion | Amendment
 class NodeConfig(NamedTuple):
     state: Isar_State_Slot   # the state before the node. A name: the slot may
                              # hold nothing, and gen neither reads nor writes
-                             # through it — only evaluation hooks may assume a
-                             # slot holds a state (see Events)
+                             # through it — only an operation's run may assume
+                             # a slot holds a state (see Events)
     parent: NonLeaf_Node     # never None: the forest root is not made this way.
                              # Its sub_nodes are the children before the call;
                              # during an edit the parent may itself be a node not
@@ -738,7 +738,7 @@ class only ever speaks for its own node. The tense is the contract:
 
 | hook | tense | fires |
 | --- | --- | --- |
-| `on_invalidated(operation)` | completed | an operation's status truly left `ready` — not on the walk re-marking a `not_evaluated` node (ARCHITECTURE §3.5). `operation` says which: a `StdBlock` passes `beginning` or `ending`, a `Leaf` passes `None`. For a class that keeps something derived from its evaluation and must discard it then; a running construction job is told of a changed context by `_on_context_change` (CONSTRUCT_INTERACTION §3.2), not here. No shipped class overrides it |
+| `on_invalidated(operation)` | completed | an operation's status truly left `ready` — not on the walk re-marking a `not_evaluated` node (ARCHITECTURE §3.5). `operation` says which, an `Operation_Name`. For a class that keeps something derived from its evaluation and must discard it then; a running construction job is told of a changed context by `_on_context_change` (CONSTRUCT_INTERACTION §3.2), not here. No shipped class overrides it |
 | `on_deleting(reason)` | gate | the node is to leave for good; `reason` is `delete` (whole subtree, children first) or `amend` (the replaced node alone) |
 | `on_deleted(reason)` | completed | it left; the Python object is still whole — cancel running work here |
 | `on_inserted()` | completed | linked in, children and all |
@@ -773,15 +773,14 @@ its class's bug (EXCEPTIONS.md §1). Its default cancels the job
 (CONSTRUCT_INTERACTION §3.2).
 
 No hook fires on an aborted call. In any hook, as in `gen`, a state slot
-may hold nothing; the only code that may assume its slot holds a state is
-an evaluation hook — `_eval_opr`, `_eval_beginning_opr`,
-`_eval_ending_opr` — because the recursion runs a node only from the
+may hold nothing; only the ML call of an operation may assume that its
+input slot holds a state, because the recursion runs a node only from the
 input its predecessor wrote (ARCHITECTURE §3.4, §3.5). The one exception is
 a `Theory` root's own `state`, which nothing ever writes
 (ai-artifacts/FIRST_END_TO_END_RUN_PLAN.md §6).
 Everything that needs the prover — fetching facts, checking terms,
-recording results — therefore belongs in the evaluation hooks, not in
-`gen` and not in events.
+recording results — therefore belongs in an operation's call and answer
+hooks, not in `gen` and not in events.
 
 **States.** `Isar_State_Slot` is a name in the ML side's state slot table
 (§2.1) together with the `Conversation`, which holds the connection and
@@ -811,8 +810,8 @@ public, answers an operation's input slot and resulting slot — a
 `Leaf`'s `state` and `resulting_state()`; a `StdBlock`'s beginning's
 `state` and the first child's `state`, or the slot after all children
 when there is none, its ending's that slot and `resulting_state()`; an
-`Unchained_Node` runs none —: what the operation's evaluation hook runs
-from and into, and what a class reads for the operation its hook runs
+`Unchained_Node` runs none —: what the operation runs from and into, and
+what a class's call hook reads for its own operation
 (node_classes/COMMON.md §3); the framework releases the resulting slot
 with the operation, and on a `CannotEvaluate` of a `Leaf`'s operation
 or a `StdBlock`'s ending copies the input slot into the resulting slot
@@ -859,8 +858,12 @@ what each operation's last run, or its refusal, left, which no other
 write changes and which is never stored; it adds the
 node to the walk's `stored` (below), and writes the `evaluation` log
 event `operation` (LOGGING.md §4) — for which it takes one argument
-besides the status: how long the evaluation hook ran, or `None` when no
-hook ran, so that every write says whether a run produced it. Given
+besides the status: how long the operation ran, or `None` when it did
+not run, so that every write says whether a run produced it. It also keeps
+two values per operation, in memory only: `versions`, one more at every
+write, and `longest_run_times`, the longest run in seconds — the longest,
+because a `Theory`'s beginning may load its imports the first time and find
+them loaded afterwards. Given
 `not_evaluated` for an operation whose stored status is already
 `not_evaluated`, the setter does nothing, so a repeated marking stores
 and logs nothing again. When the operation is one the node's jobs
@@ -889,25 +892,26 @@ the same `Evaluation` (the invalidation functions, below).
 **Hierarchy**, following AoA's (`class Leaf` :5333, `class NonLeaf_Node`
 :5449, `class StdBlock` :5836):
 
-- `Leaf(Node)` — a class overrides `_eval_opr() -> Ready |
-  CannotEvaluate`: run the node from `state` into `resulting_state()`,
-  returning the status the run leaves, its messages on it; and `emit`
-  (COMPILATION.md §3). Its `job_operation` is `None`, its one
-  operation (CONSTRUCT_INTERACTION §3.1).
+- `Leaf(Node)` — one operation, from `state` into `resulting_state()`,
+  named `Operation_Name.THE_OPERATION`, which is its `job_operation`
+  (CONSTRUCT_INTERACTION §3.1). A class overrides its call hook `_opr_call`,
+  its answer hook `_opr_answer` where it records something, and `emit`
+  (COMPILATION.md §3).
 - `NonLeaf_Node(Node)` — `sub_nodes`, which its constructor starts empty —
   the framework places every child (§4.2) —, `_resulting_state_of_child`,
   and the children loop of the recursion.
 - `StdBlock(NonLeaf_Node)` — keeps `_state_before_ending`, the slot after all
   its children, which its constructor mints; a class overrides
-  `_eval_beginning_opr() -> Ready | CannotEvaluate` (from `state` into the
-  first child's `state`) and, if it has an ending command,
-  `_eval_ending_opr() -> Ready | CannotEvaluate` (from
-  `_state_before_ending` into `resulting_state()`);
-  the default ending copies. Its `emit` is the framework's, `final`; a
-  class overrides `emit_beginning` and, exactly when `_eval_ending_opr`,
-  `emit_ending` (COMPILATION.md §3). Its `job_operation` is `"ending"`,
-  so the jobs depend on both operations, unless the class declares
-  `"beginning"` (CONSTRUCT_INTERACTION §3.1); the walk passes it at that
+  `_beginning_opr_call` (from `state` into the first child's `state`) and,
+  if it has an ending command, `_ending_opr_call` (from
+  `_state_before_ending` into `resulting_state()`), each with its answer
+  hook, `_beginning_opr_answer` and `_ending_opr_answer`, where it records
+  something; the default ending copies. Its `emit` is the framework's,
+  `final`; a class overrides `emit_beginning` and, exactly when
+  `_ending_opr_call`, `emit_ending` (COMPILATION.md §3). Its
+  `job_operation` is `Operation_Name.ENDING`, so the jobs depend on both
+  operations, unless the class declares `Operation_Name.BEGINNING`
+  (CONSTRUCT_INTERACTION §3.1); the walk passes it at that
   operation: at its ending, or right after its beginning, before its
   children, when that is its `job_operation`.
 - `Unchained_Node(NonLeaf_Node)` — a container whose children are not
@@ -962,18 +966,27 @@ identity the client gives them (CONSTRUCT_INTERACTION §4), which the
 server creates and whose seen sets `forget` and `forget_node` reach (§4.1). A node
 reaches it through `forest().conversation` (PLUGIN_SYSTEM §2).
 
-An evaluation hook runs the class's own ML callback (§2.5) itself, through
-`isabelle_driver.call` (§4.3) — once per hook: `_eval_opr` once,
-`_eval_beginning_opr` and `_eval_ending_opr` once each — so that one
-operation is one round trip and the ML side completes the whole operation
-inside that one call; it records what it likes
-on the node, and the framework reads only the status it returns,
+**An operation is one ML call.** Its call hook answers an
+`Operation_Call(callback, arguments)`, the class's own ML callback (§2.5)
+and what it is given, or `None` when the operation is only the copy of its
+input slot into its resulting slot (`Text`, `Section`'s beginning, a block
+without an ending command). The framework makes the call, through
+`isabelle_driver.call` (§4.3), so that one operation is one round trip and
+the ML side completes the whole operation inside it; or it makes the copy,
+and the status is `Ready`. The answer hook reads the callback's answer into
+the status and records on the node what the class keeps of it. Both hooks
+are plain methods, reached through the final dispatchers
+`operation_call(name)` and `operation_answer(name, answer)`; what a call
+hook may read is PLUGIN_SYSTEM §2's.
+
+The framework reads only the status,
 copying the operation's input into its resulting state itself on a
 `CannotEvaluate` — for a beginning, the node's input into the node's
 resulting slot, as the ending's write and only when the walk goes on
 after the block (below; ARCHITECTURE §6.2). The answer of a callback
 that gives its operation's messages alone, by `operation`'s rule (§2.5),
-becomes that status through model.py's `status_of_errors`:
+becomes that status through model.py's `status_of_errors`, which is what
+an answer hook does by default:
 `CannotEvaluate` with the messages, a clean `Ready` with none. The jobs
 are exempt from the cadence: a construction job's `_run`
 and an evaluation job's `_start` design their own use of the wire, still
@@ -1314,8 +1327,8 @@ the test harness hands out, and called by nothing else: no case receives
 a conversation once the Isabelle-backed part of the run has ended, and a
 case that ends while a task it started is still inside a shielded round
 trip is harmless, because the ML side's dispatch serves one callback at a
-time. A node class's own callback (§2.5) is not here: the class calls
-it itself, through `call`, from its evaluation hooks (§4.1), the shape
+time. A node class's own callback (§2.5) is not here: the class's call
+hook names it and the framework calls it, through `call` (§4.1), the shape
 being between the class and its own ML half (ARCHITECTURE §6.2). `call`
 raises `TAT_IsabelleError` from an exception the callback let escape, or
 from a failure of the wire contract such as no callback registered under

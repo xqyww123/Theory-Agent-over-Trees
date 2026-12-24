@@ -272,7 +272,7 @@ lift_definition dl_length :: "'a dlist ⇒ nat" is length by aoa
 
 The evaluator runs the definition and admits its goal; it never runs a
 proof (ARCHITECTURE §3.6) and never the `text` command. It goes through
-the ML interfaces. `Proof_Obligation`'s `_eval_opr` (COMMON.md §3)
+the ML interfaces. `Proof_Obligation`'s `_opr_call` (COMMON.md §3)
 sends the class's callback — `evaluation_callback`,
 `TAT.LiftDefinition.evaluate` — the input slot, `goal_state`, the
 resulting slot, and its `message()`: the definition — `name`, the
@@ -541,11 +541,11 @@ definition is made in that context, like a `definition`.
 
 A failure anywhere is `Proof_Obligation`'s (COMMON.md §3): `goal_state`
 is emptied and no state is written into the resulting slot, the
-callback answers the messages and nothing to record, and `_eval_opr`
+callback answers the messages and nothing to record, and `_opr_answer`
 returns `CannotEvaluate` with them: the node is an obstacle, and
 `with_code_dt` stays what the last evaluation that went through
 recorded — none, if none has —, which `can_emit` keeps out of a file
-(ARCHITECTURE §6.1). Otherwise `_eval_opr` returns `Ready` with no
+(ARCHITECTURE §6.1). Otherwise `_opr_answer` returns `Ready` with no
 messages: `LiftDefinition`'s `record_from_evaluation` sets
 `with_code_dt` to what `open_goal` yielded — the option the command ran
 with, as decided or as recorded (COMMON.md §5) — and answers no message

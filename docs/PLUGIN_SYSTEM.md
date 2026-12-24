@@ -232,7 +232,7 @@ Besides its hooks a class declares, as class attributes:
 | `id_head`, optional | what heads the node's id component in place of its kind, `None` by default: the kind (MCP_SPECIFICATION §2) |
 | `namespace`, optional | the forest-wide namespace the node's name lives in, which the framework checks against the forest and the call (MODULE_STRUCTURE §4.2), and the `BadEdit` to raise when the name is taken — `Theory`'s short names, `DuplicateTheoryShortName` |
 | `construction_job_class`, `evaluation_job_class`, optional | the class's job classes, `None` by default: the `Construction_Job` subclass `construct` starts on the node, the `Evaluation_Job` subclass an evaluation starts on it (CONSTRUCT_INTERACTION §3) |
-| `job_operation`, optional | the operation that writes what the node's jobs read, named as `_operation_names()` names it — `None` for a `Leaf`'s one operation, `"beginning"` or `"ending"` for a `StdBlock`'s; the jobs depend on it and on every own operation before it (CONSTRUCT_INTERACTION §3.1). The base's default is its last operation, so a class that declares nothing has jobs depending on every operation; a `StdBlock` class whose jobs read what its beginning wrote declares `"beginning"`, as the plugin's `Beginning_Proof_Obligation` does (node_classes/COMMON.md §3) |
+| `job_operation`, optional | the operation that writes what the node's jobs read, an `Operation_Name`: `THE_OPERATION` for a `Leaf`'s one, `BEGINNING` or `ENDING` for a `StdBlock`'s; the jobs depend on it and on every own operation before it (CONSTRUCT_INTERACTION §3.1). The base's default is its last operation, so a class that declares nothing has jobs depending on every operation; a `StdBlock` class whose jobs read what its beginning wrote declares `Operation_Name.BEGINNING`, as the plugin's `Beginning_Proof_Obligation` does (node_classes/COMMON.md §3) |
 | `caption_joiner`, optional | what the framework writes between the id and the caption (`caption`) on the node's line, `: ` by default (PRINT.md §1) |
 | `shows_every_field`, optional | whether, at a quickview's focus, the node's line and what `print_fields` writes there hold every authored field an amend must resend, so that the print counts as reading the node; false by default (PRINT.md §3, §4) |
 | `children_header`, optional | the phrase over the children where a keyed line stands under the node's line, `None` by default (PRINT.md §2) |
@@ -311,15 +311,32 @@ piece of Isabelle text its file carries: against the stored `keywords`,
 the formal comments inside the text translated
 (node_classes/SESSION_AND_THEORY.md §2; COMPILATION.md §3), its own
 `operation_slots(operation)` — an operation's input slot and resulting
-slot, what the operation's evaluation hook runs from and into
+slot, what it runs from and into
 (MODULE_STRUCTURE §4.1, "States") — and `job_operation_status()`, the
 one status the node's jobs see (CONSTRUCT_INTERACTION §3.1), and
 nothing with a leading underscore, except the hooks it is
 meant to override: `_unfinished` and `_carries_job_from` on the node, `_states_inside` and
 `_slots_written_by` for a slot the class owns, and on its job classes
 `_run`, `_check`, `_on_context_change`, `_start` and `_finished`
-(CONSTRUCT_INTERACTION §3.2, §3.3), as the evaluation hooks `_eval_opr`,
-`_eval_beginning_opr` and `_eval_ending_opr` already are.
+(CONSTRUCT_INTERACTION §3.2, §3.3), as the operations' hooks already are:
+`_opr_call` and `_opr_answer` on a `Leaf`, `_beginning_opr_call`,
+`_beginning_opr_answer`, `_ending_opr_call` and `_ending_opr_answer` on a
+`StdBlock`.
+
+**What an operation may do.** A class's operation may be run again on
+another Isabelle, from the call its call hook answers at that time. So:
+
+- A call hook reads only what invalidates the operation when it changes:
+  the node's authored fields, the slots, and what an answer hook recorded on
+  the node, from an earlier operation or from this operation's own last run.
+  It reads no job's state, no check and nothing of an agent's.
+- The ML callback is registered by `register_callback` (MODULE_STRUCTURE
+  §2.5) and calls no remote procedure. Its result and the slots it writes
+  are determined by its arguments, the slots it reads and the loaded
+  theories; its only effects on the process are the slot table, the theory
+  table and the loader's cache.
+
+These are conventions; nothing checks them.
 
 ## 3. The construct schema
 
@@ -462,7 +479,7 @@ registration, per class:
   overrides neither `_report` nor `dropped_for` (§3.3);
 - a `Leaf` or `StdBlock` class's `job_operation` is among its
   `_operation_names()` (§2; CONSTRUCT_INTERACTION §3.1): the plugin's
-  `Proof_Obligation` bare on a block, whose `job_operation` is `None`,
+  `Proof_Obligation` bare on a block, whose `job_operation` is a leaf's,
   is refused, and so is `Beginning_Proof_Obligation` on a leaf;
 - a plugin's class — every class but the framework's `Session` and
   `Theory` — does not derive from `Unchained_Node` and does not override
@@ -477,14 +494,15 @@ registration, per class:
   type checker says it before the loader does;
 - a `StdBlock` class does not override `emit` — the children are the
   framework's to place (COMPILATION.md §3) — and it overrides
-  `_eval_ending_opr` exactly when it overrides `emit_ending`, since both
+  `_ending_opr_call` exactly when it overrides `emit_ending`, since both
   say whether the class has an ending command;
 - an override is a coroutine function exactly when the method it
   overrides is — the framework's, or one of the plugin's own base
   classes: `print_fields`, `owing_line`, `mark` and `caption` are plain, as rendering is
   synchronous (PRINT.md), and so are `can_emit`, `emit`, `emit_beginning`
   and `emit_ending`, and `cannot_hold`, `cannot_stand_under`,
-  `refuses_children` and `check_fields` (§2); the evaluation hooks are coroutines;
+  `refuses_children` and `check_fields` (§2), and an operation's call and
+  answer hooks; `gen` is a coroutine;
 - the class defines neither `__eq__` nor `__hash__`: a node is equal to,
   and hashed as, itself alone, since nodes live in sets (PRINT.md §2);
 - the class overrides `gen`, `to_store` and `from_store`: the framework's

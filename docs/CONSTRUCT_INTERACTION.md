@@ -124,9 +124,9 @@ names a job class of either kind.
 one of its own operations wrote — a `Theorem`'s proof construction and
 proof check the goal its one operation opened, a `QuotientType`'s the
 goal its beginning opened (node_classes/COMMON.md §3). The class names
-that operation in the class attribute `job_operation`, as
-`_operation_names()` names it (PLUGIN_SYSTEM §2): `None` for a `Leaf`'s
-one operation, `"beginning"` or `"ending"` for a `StdBlock`'s; the
+that operation in the class attribute `job_operation`, an
+`Operation_Name` (PLUGIN_SYSTEM §2): `THE_OPERATION` for a `Leaf`'s
+one, `BEGINNING` or `ENDING` for a `StdBlock`'s; the
 base's default is its last operation. The jobs depend on
 `job_operation` and on every own operation before it: these are **the
 operations the node's jobs depend on**. A write of one of them drops the
@@ -202,7 +202,7 @@ value otherwise.
 `Unfinished` is an abstract base; `Unfinished_Construction` carries the
 job, the other two the evaluation job class, whose title the summary of
 §6 groups by. So after a restart a node whose stored check is `PASSED`
-is finished once rerun, unless its class's evaluation hook clears the
+is finished once rerun, unless its class's answer hook clears the
 check (§3.3), and one whose stored check is `FAILED` can be
 constructed again. A class may override `_unfinished`; `Theorem` does
 not.

@@ -401,7 +401,7 @@ the theory the plugin has every theory of the forest import
 The evaluator makes the definition, closing each obligation Isabelle's
 `fun` would close by itself and admitting the rest; it never searches
 (ARCHITECTURE §3.6) and never runs the `text` command. It goes through
-the ML interfaces: `Define`'s `_eval_opr` sends its callback,
+the ML interfaces: `Define`'s `_opr_call` sends its callback,
 `TAT.Define.evaluate`, the input slot, the two goal slots
 `completeness_state` and `termination_state`, the resulting slot, and
 its `message()`: the constants — each name, its type or none, its syntax
@@ -538,12 +538,12 @@ context, as in a hand-written theory.
 
 **The answer.** A failure anywhere empties both slots and writes no
 state into the resulting slot; the callback answers the messages and
-nothing to record, and `_eval_opr` returns `CannotEvaluate` with them:
+nothing to record, and `_opr_answer` returns `CannotEvaluate` with them:
 the node is an obstacle, and its records stay what
 the last successful evaluation recorded, which `can_emit` keeps out of a
 file (ARCHITECTURE §6.1). Otherwise the callback answers no messages
 and the four records — the form, the two methods, and each constant's
-subscript syntax or none (COMMON.md §4) —, `_eval_opr` stores them and
+subscript syntax or none (COMMON.md §4) —, `_opr_answer` stores them and
 returns `Ready` with no messages: an open obligation is no notice; the
 mark and the owing line under it say what the node owes (§7). Methods
 other than the stored ones clear the stored check, which answered for

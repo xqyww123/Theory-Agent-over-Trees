@@ -346,7 +346,7 @@ inductive path :: "('a × 'a) set ⇒ 'a list ⇒ bool" for E where
 
 The evaluator makes the definition and never runs the `text` command.
 It goes through the ML interfaces, never a command string:
-`Inductive._eval_opr` sends the class's callback `TAT.Inductive.evaluate`
+`Inductive._opr_call` sends the class's callback `TAT.Inductive.evaluate`
 the input slot, the resulting slot, and its `message()`: `kind`, the
 rule names, `goal_structure()` (§4), the recorded `monos`, then the
 `concept` of each premise of the second form, its path and its text, by
@@ -615,13 +615,13 @@ exception to COMMON.md §5's "never a switch".
   in a kept argument no abbreviation absorbs read the same texts in §7.
 
 **The answer.** A failure writes no state into the resulting slot; the
-callback answers the messages, and `_eval_opr` returns `CannotEvaluate`
+callback answers the messages, and `_opr_answer` returns `CannotEvaluate`
 with them: the node is an obstacle, and its `fixed_parameters` and
 `monos` stay what the last evaluation that went through recorded.
 Otherwise the callback answers no messages, the parameters it ran, the
 notice's variables, the `monos` record, the same or one
 decided again, and each constant's subscript syntax or none, read from
-the state after the definition (COMMON.md §4); `_eval_opr` stores the
+the state after the definition (COMMON.md §4); `_opr_answer` stores the
 parameters, the record and the syntaxes and returns `Ready` with the
 notice when there are variables for it. A record other than the stored
 one clears the stored check, which answered for other lemmas (COMMON.md

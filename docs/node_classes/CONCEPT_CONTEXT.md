@@ -205,7 +205,7 @@ A `concept_context` cannot stand under `session_S.theory_T.concept_group`. Move 
 A `concept_instance` cannot stand under `session_S.theory_T.concept_context_group_sub`. `group.sub` is a concept instance. Move it to theory level or into the context of a concept.
 ```
 
-**The beginning.** `_eval_beginning_opr` sends the callback
+**The beginning.** `_beginning_opr_call` sends the callback
 `TAT.ConceptContext.open` the beginning's two slots and `target` in its
 `ascii`. In the input state's theory the callback asks the hook that
 Isabelle's `context` asks before a locale or a class,

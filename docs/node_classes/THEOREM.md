@@ -44,7 +44,7 @@ heads the id component: `lemma_P`.
 | `cong_rule_attribute` | the Isabelle attribute `cong_rule` is written as, `cong "eqm p"`, `simplifier_relation "eqm p"`: computed at every evaluation, recorded for the file (§6); None without the mark and until an evaluation went through | recorded |
 
 What the last evaluation reported is no field of the class: the
-messages travel on the status the evaluation hook returns —
+messages travel on the status the answer hook returns —
 `CannotEvaluate(messages)` when the statement failed, `Ready` when it
 went through, with the notice and the hint of §6 as its messages where
 there are any — and the framework stores and prints
@@ -347,7 +347,7 @@ lemma comm:
 
 The evaluator runs the statement and admits it, never a proof
 (ARCHITECTURE §3.6), and never runs the `text` command. It goes through
-the ML interfaces. `Proof_Obligation`'s `_eval_opr` (COMMON.md §3)
+the ML interfaces. `Proof_Obligation`'s `_opr_call` (COMMON.md §3)
 sends the class's callback — `evaluation_callback`,
 `TAT.Theorem.evaluate` — the input slot, `goal_state`, the resulting
 slot, and its `message()`: `kind`, `name` and `goal_structure()` — the
@@ -421,7 +421,7 @@ the statement with COMMON.md §4's one message, its path
 `statement.for_any`, after the undeclared-variable message when there
 is one.
 
-Otherwise `_eval_opr` returns `Ready`: `Theorem`'s
+Otherwise `_opr_answer` returns `Ready`: `Theorem`'s
 `record_from_evaluation` records the two attributes `open_goal`
 yielded, and answers the notice and the hint, where there are any, as
 the `Ready`'s messages, which the framework prints as a `Notice:`

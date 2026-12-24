@@ -474,7 +474,7 @@ closes the block; neither runs a proof (ARCHITECTURE §3.6). Both go
 through the ML interfaces, each as one operation (MODULE_STRUCTURE
 §2.5).
 
-**The beginning.** `_eval_beginning_opr` sends the callback
+**The beginning.** `_beginning_opr_call` sends the callback
 `TAT.Concept.open` the beginning's two slots and the header as data
 (`declaration_wire`): whether the command carries `(no_type_reuse)`
 (§5); the type parameters, each its name and its sort or none; the
@@ -632,7 +632,7 @@ those whose `concept` is `C`, each by its full constant name `const`
 and its `symbols`. TAT writes each line unbroken and without markup
 (`Pretty.unformatted_string_of`).
 
-**The ending.** `_eval_ending_opr` sends `TAT.Concept.close` the
+**The ending.** `_ending_opr_call` sends `TAT.Concept.close` the
 ending's two slots: the `end` transition, back at the theory's top
 level; its messages make the ending an obstacle, none is `Ready`.
 

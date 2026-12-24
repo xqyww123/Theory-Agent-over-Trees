@@ -141,7 +141,7 @@ putting the theory value into the theory table through `end_theory`
 
 Its construct declares `children`, `items` being `#/$defs/Construct`. What
 the header's and the `end`'s runs reported is no field: it lives on the
-status values the evaluation hooks return, which the framework stores and
+status values the answer hooks return, which the framework stores and
 prints (COMPILATION.md §4; PRINT.md §3).
 
 `name`:

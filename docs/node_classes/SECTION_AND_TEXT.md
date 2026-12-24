@@ -20,8 +20,8 @@ Evaluation runs no command for either: a `Section`'s beginning and a
 `Text`'s one operation pass the state through (§6), so the two classes
 have no ML half. `Section` is a `StdBlock` of the plugin `Isabelle_Std`
 with a beginning command and no ending one — `class Section(StdBlock)`,
-defining of a block's four hooks the beginning's two, `emit_beginning`
-and `_eval_beginning_opr` (PLUGIN_SYSTEM §5; COMPILATION.md §3) —;
+defining `emit_beginning` and `_beginning_opr_call` and nothing for the
+ending (PLUGIN_SYSTEM §5; COMPILATION.md §3) —;
 `Text` is a `Leaf`, `class Text(Leaf)`. Their Python halves are
 `isabelle_theory_agent/std/section.py` and
 `isabelle_theory_agent/std/text.py`. Their agent-facing wording lives
@@ -328,11 +328,10 @@ obstacle: its children have no context and are `not_evaluated`, and the
 ending is `Ready` by the framework's copy of the heading's input to its
 result when the walk goes on past it (ARCHITECTURE §3.3).
 
-**`Section`'s beginning.** `_eval_beginning_opr` copies its input slot
-into its resulting slot — `operation_slots("beginning")`: the input slot
-and the first child's input, or the slot before the ending when there
-is no child (MODULE_STRUCTURE §4.1) — through `Isar_State_Slot.copy_to`,
-and is a clean `Ready`.
+**`Section`'s beginning.** `_beginning_opr_call` answers `None`: the
+framework copies the beginning's input slot into its resulting slot, the
+first child's input, or the slot before the ending when there
+is no child (MODULE_STRUCTURE §4.1), and the status is a clean `Ready`.
 
 **Inside the heading.** The children run in order from the beginning's
 resulting slot, each in the state the one before it left (ARCHITECTURE
@@ -346,8 +345,8 @@ invalidates it whole.
 child copied into the heading's resulting slot, a clean `Ready`
 (COMPILATION.md §3).
 
-**`Text`.** `_eval_opr` copies the input slot into the resulting slot
-and is a clean `Ready`.
+**`Text`.** `_opr_call` answers `None`: the input slot is copied into the
+resulting slot, a clean `Ready`.
 
 ## 7. The mark
 

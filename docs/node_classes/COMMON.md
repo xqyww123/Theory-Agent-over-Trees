@@ -158,19 +158,19 @@ runs `setup_lifting` as its recorded `lifting` says, TYPEDEF.md §6;
 identity). That operation is
 the class's `job_operation`, the operation that writes what the node's
 jobs read (CONSTRUCT_INTERACTION §3.1), in two shapes: a `Leaf`'s one
-operation — `Proof_Obligation` itself sets `job_operation = None` — and
+operation, which `Proof_Obligation` itself sets, and
 a `StdBlock`'s beginning, through the subclass
-`Beginning_Proof_Obligation`, which sets `"beginning"`, so that the
+`Beginning_Proof_Obligation`, which sets it, so that the
 node's jobs depend on the beginning alone. A class of either shape whose
 command opens a proof obligation (INDEX.md) derives from the class that
 sets its `job_operation`, before its framework base — `class
 Theorem(Proof_Obligation, Leaf)`, `class
 QuotientType(Beginning_Proof_Obligation, Lifting_Closing)`,
 `Lifting_Closing` being the plugin's `StdBlock` (§6) — and takes its
-goal's evaluation hook from that class: `_eval_opr` from
-`Proof_Obligation`, `_eval_beginning_opr` from
-`Beginning_Proof_Obligation`, each `final` and each running `_eval_goal`
-(the evaluation, below); the plugin's test over every registered class
+goal's two hooks from that class: `_opr_call` and `_opr_answer` from
+`Proof_Obligation`, `_beginning_opr_call` and `_beginning_opr_answer`
+from `Beginning_Proof_Obligation`, each `final`, the calls answering
+`_goal_call` and the answers `_goal_answer` (the evaluation, below); the plugin's test over every registered class
 pins the rule, and the loader refuses `Proof_Obligation` bare on a
 block, `None` being no operation of a block, as it refuses
 `Beginning_Proof_Obligation` on a leaf (PLUGIN_SYSTEM §5).
@@ -257,10 +257,9 @@ empties it itself when a run fails: the framework releases it only when
 the operation goes from written to unwritten, which a failed run, a
 leaf's or a beginning's, is not.
 
-**The evaluation.** `Proof_Obligation`'s `_eval_goal`, `final`, run by
-the hook of the class that sets `job_operation` — `_eval_opr` on
-`Proof_Obligation`, `_eval_beginning_opr` on
-`Beginning_Proof_Obligation` —, calls the class's own callback, named
+**The evaluation.** `Proof_Obligation`'s `_goal_call`, `final`, which the
+call hook of the class that sets `job_operation` answers, is a call of
+the class's own callback, named
 by its class attribute `evaluation_callback` — `TAT.Theorem.evaluate`
 for `Theorem` — with `job_operation`'s input slot, `goal_state`, its
 resulting slot (`operation_slots`, MODULE_STRUCTURE §4.1) and the
@@ -314,7 +313,7 @@ empties `goal_state`, and the resulting slot is written only when
 everything passed. The answer is `Refused` with the messages or
 `Accepted (a, b)`, packed by `TAT_Framework.pack_answer` — on the wire
 `[[msgs], nil]` or `[[], [a, b]]`: the messages, and when there are
-none the pair of what the two steps yielded. `_eval_goal` returns
+none the pair of what the two steps yielded. `_goal_answer` returns
 `CannotEvaluate(messages)` when there are messages — the operation is
 an obstacle — and `Ready(self.record_from_evaluation(what))` otherwise.
 `record_from_evaluation(what)`, a member beside `evaluation_callback`
@@ -1140,7 +1139,7 @@ after which a `lift_definition` on the type is refused
 takes it as its framework base, after the class that sets its
 `job_operation`: `class QuotientType(Beginning_Proof_Obligation,
 Lifting_Closing)`; listed before that
-class, it puts `StdBlock`'s abstract `_eval_beginning_opr` first, and
+class, it puts `StdBlock`'s abstract `_beginning_opr_call` first, and
 the class cannot be instantiated.
 
 Whether the beginning made the setup is the base's hook
@@ -1192,19 +1191,19 @@ one empty line when the block has children. `Typedef` extends
 `_command_lines` with `setup_lifting` (TYPEDEF.md §5). A class on the
 base writes neither `print_fields` nor `emit_beginning`.
 
-`Lifting_Closing` defines the ending's two hooks together, as
-PLUGIN_SYSTEM §5 requires: `_eval_ending_opr` and `emit_ending`; a
+`Lifting_Closing` defines the ending's call and its text together, as
+PLUGIN_SYSTEM §5 requires: `_ending_opr_call` and `emit_ending`; a
 class on it writes neither. The two commands' transitions and their two lines are one
 function each of its two halves, which `LiftingContext`'s ending — `end`,
 then the two commands for each type it opened — runs and writes too
 (LIFTING_CONTEXT.md §5, §6).
 
 **The evaluation.** While `is_lifting_setup_made()` answers false,
-`_eval_ending_opr` runs nothing: the slot after the last child is copied
+the ending has no call: the slot after the last child is copied
 into the block's resulting slot and the ending is `Ready` with no
 messages, `StdBlock`'s default (MODULE_STRUCTURE §4.1). Otherwise it
 calls the callback `TAT.Lifting_Closing.close` with the ending's two slots —
-`operation_slots("ending")`, the slot after the last child and the
+its `operation_slots`, the slot after the last child and the
 block's resulting slot (MODULE_STRUCTURE §4.1) — and the type's name.
 The callback runs, as one operation into the resulting slot
 (`TAT_Common_Nodes.operation`, MODULE_STRUCTURE §2.5), the two

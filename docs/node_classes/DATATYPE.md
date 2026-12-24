@@ -292,7 +292,7 @@ and bexp =
 ## 6. Evaluation
 
 The evaluator runs the definition and never the `text` command. It goes
-through the ML interfaces. `Datatype._eval_opr` sends the class's
+through the ML interfaces. `Datatype._opr_call` sends the class's
 callback `TAT.Datatype.evaluate` the input slot, the resulting slot, and
 the definition as structure — `kind`, the type parameters with their
 sorts, the types each with its name, its syntax and its constructors
@@ -326,8 +326,8 @@ result is written into the resulting
 slot: at theory level the same steps as a hand-written definition, and
 inside a `Context` or a concept's block the definition is made in that context.
 An error is the definition's: no state is written, the callback answers the messages,
-and `_eval_opr` returns `CannotEvaluate` with them — the node is an
-obstacle. Otherwise `_eval_opr` returns `Ready` with no messages.
+and `_opr_answer` returns `CannotEvaluate` with them — the node is an
+obstacle. Otherwise `_opr_answer` returns `Ready` with no messages.
 
 ## 7. The mark
 

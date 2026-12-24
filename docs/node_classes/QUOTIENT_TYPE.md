@@ -412,7 +412,7 @@ The beginning runs the definition and admits its goal; the ending
 closes the type's Lifting setup; neither runs a proof (ARCHITECTURE
 §3.6) nor the `text` command. Both go through the ML interfaces.
 
-**The beginning.** `Beginning_Proof_Obligation`'s `_eval_beginning_opr`
+**The beginning.** `Beginning_Proof_Obligation`'s `_beginning_opr_call`
 (COMMON.md §3) sends the class's callback — `evaluation_callback`,
 `TAT.QuotientType.evaluate` — the beginning's input slot, `goal_state`,
 the beginning's resulting slot — the first child's input, or the slot
@@ -515,7 +515,7 @@ follows it in the block and the ending, never the beginning, so the
 goal, `goal_state` and the proof stand (CONSTRUCT_INTERACTION §3.1); an
 edit of the node's own fields invalidates the block whole.
 
-**The ending.** `Lifting_Closing`'s `_eval_ending_opr` (COMMON.md §6)
+**The ending.** `Lifting_Closing`'s `_ending_opr_call` (COMMON.md §6)
 runs, from the slot after the last child into the block's resulting
 slot, the two transitions `lifting_update fset.lifting` and
 `lifting_forget fset.lifting` make; what they do to the setup and to

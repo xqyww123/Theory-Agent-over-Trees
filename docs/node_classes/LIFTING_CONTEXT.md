@@ -301,9 +301,9 @@ through the ML interfaces, each as one operation
 (`TAT_Common_Nodes.operation'` for the beginning, which yields
 `opened`, `operation` for the ending; MODULE_STRUCTURE §2.5).
 
-**The beginning.** `_eval_beginning_opr` sends the class's callback
+**The beginning.** `_beginning_opr_call` sends the class's callback
 `TAT.LiftingContext.open` the beginning's two slots —
-`operation_slots("beginning")`: the input slot and the beginning's
+its `operation_slots`: the input slot and the beginning's
 resulting slot, the first child's input or the slot before the ending
 when there is no child (MODULE_STRUCTURE §4.1) — and `types`, each
 entry as its `ascii`. The callback, in the input state's context
@@ -375,9 +375,9 @@ it. A child inserted, amended or deleted invalidates what follows it in
 the block and the ending, never the beginning (CONSTRUCT_INTERACTION
 §3.1); an edit of the node's own fields invalidates the block whole.
 
-**The ending.** `_eval_ending_opr` sends the callback
+**The ending.** `_ending_opr_call` sends the callback
 `TAT.LiftingContext.close` the ending's two slots —
-`operation_slots("ending")`: the slot after the last child and the
+its `operation_slots`: the slot after the last child and the
 block's resulting slot — and `opened`, each entry as its `ascii`. The
 callback runs, as
 one operation into the resulting slot, first the `end` transition,

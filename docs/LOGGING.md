@@ -237,7 +237,7 @@ conversation goes through, and which writes `round_trip` from the trip's
 completion callback, so whether or not its caller still waits;
 the status setters of `model.py`, which
 every write of an evaluation status goes through, and which are handed
-the duration of the hook that ran, or none — none for the placement
+the duration of the operation's run, or none — none for the placement
 check's or the field check's refusal, whose status is written without a
 run; `Forest_Store.transaction`;
 the edit's commit block; the ending object; a job's `start`, settlement,

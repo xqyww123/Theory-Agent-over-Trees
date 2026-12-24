@@ -241,7 +241,7 @@ record 'a cpoint = "'a point" +
 ## 6. Evaluation
 
 The evaluator runs the definition and never the `text` command. It goes
-through the ML interfaces. `Record._eval_opr` sends the class's
+through the ML interfaces. `Record._opr_call` sends the class's
 callback `TAT.Record.evaluate` the input slot, the resulting slot, and
 the definition as structure — the type parameters with their sorts,
 the type's name, `parent` as the node holds it and, when it is bare
@@ -292,10 +292,10 @@ The result is written into the resulting slot: at theory level the
 same steps as a hand-written definition, and inside a `Context` or a
 concept's block the definition is made in that context. An error is the
 definition's: no state is written, the callback answers the messages,
-and `_eval_opr` returns `CannotEvaluate` with them — the node is an
+and `_opr_answer` returns `CannotEvaluate` with them — the node is an
 obstacle. Otherwise the callback answers whether the command took the
-applied form, and `_eval_opr` returns `Ready` with no messages. When it
-took the applied form, `_eval_opr` first corrects `parent` to it and
+applied form, and `_opr_answer` returns `Ready` with no messages. When it
+took the applied form, `_opr_answer` first corrects `parent` to it and
 removes every key of the node from every agent's seen set
 (`Conversation.forget_node`; ARCHITECTURE §6.1, PRINT.md §4): the node
 is stored with the corrected text, and its fields are shown again to

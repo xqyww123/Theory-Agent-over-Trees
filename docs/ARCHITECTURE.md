@@ -649,8 +649,8 @@ row `["PASSED"]` or `["FAILED", message, kind]`, `RUNNING` as none — kept on t
 the stored check, cleared when the stored status of an operation the
 node's jobs depend on (CONSTRUCT_INTERACTION §3.1) leaves
 `Ready`, when a construction job starts on it or another evaluation job
-takes its place, when its class clears it in its evaluation hook, the
-hook having recorded other obligations (node_classes/COMMON.md §3), and
+takes its place, when its class clears it in an answer hook that has
+recorded other obligations (node_classes/COMMON.md §3), and
 by nothing else; each synchronous step of a job
 that changes the job or the check on its node — a construction's start,
 a run's settlement, an evaluation job's report, an attach, a tool
@@ -742,11 +742,14 @@ state slot name off the wire into a handle carrying `get` and `put` on the
 conversation's state slot table, and beyond that is given only the
 conversation's `begin_theory` and `end_theory` (MODULE_STRUCTURE §2.5); what it takes and
 what it returns are between it and its own Python half. On the Python
-side the class's evaluation hook (MODULE_STRUCTURE §4.1) runs that callback
-itself, records on the node whatever
-it wants recorded — which commands it ran and how each of them fared included
-—, corrects an authored field where its class's document says so (§6.1),
-and answers the framework with the operation's status: a `Ready`,
+side an operation is two hooks of the class (MODULE_STRUCTURE §4.1). The
+call hook names that callback and its arguments, or answers that the
+operation is only the copy of its input state into its resulting state; the
+framework makes the call or the copy. The answer hook reads what the
+callback returned: it records on the node whatever
+the class wants recorded — which commands ran and how each of them fared
+included —, corrects an authored field where the class's document says so
+(§6.1), and answers the operation's status: a `Ready`,
 carrying the run's messages, or a `CannotEvaluate`, carrying the reason it
 failed (§3.2). On a `CannotEvaluate`, the framework copies the operation's
 input state into its resulting state, so that `ignore_error` has something
