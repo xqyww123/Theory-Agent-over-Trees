@@ -257,15 +257,15 @@ val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn
       end,
     timeout = NONE}))
 
-(*one stored proof replayed on its goal through the function AoA exports: a
-  theorem out is true; no theorem -- or no proof -- false, the replay saying only
-  that it failed; an interrupt is re-raised for fork_job to read
-  (MODULE_STRUCTURE §2.4);
-  anything else the replay raises is a bug, AoA's own classification of it, and
-  ends the conversation*)
+(*one stored proof replayed on its goal by auto_sledgehammer's replay_record, as
+  AoA and `stored_proof` replay one: a goal state out is true; none -- or no
+  proof -- false, the replay saying only that it failed; an interrupt is
+  re-raised for fork_job to read (MODULE_STRUCTURE §2.4);
+  anything else the replay raises is a bug, logged by replay_record at its site
+  "store replay", and ends the conversation*)
 fun replays ((ctxt, sequent), SOME (text, cpu, wall)) =
       (case Exn.capture_body (fn () =>
-              Proof_Store_AoA.replay_record (ctxt, sequent) (Phi_Proof_Store.times_of_ms (cpu, wall), text)) of
+              Phi_Sledgehammer_Solver.replay_record (ctxt, sequent) (Phi_Proof_Store.times_of_ms (cpu, wall), text)) of
         Exn.Res replayed => is_some replayed
       | Exn.Exn exn =>
           if TAT_Framework.interrupted exn then Exn.reraise exn

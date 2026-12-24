@@ -480,13 +480,12 @@ on the node (CONSTRUCT_INTERACTION §3.3). Its work, the Future task the
 callback forks, is the check loop: each goal is `Proof.goal` of the
 `Proof.state` its slot holds
 — the goal the construction worked on; no Toplevel transition — and its
-proof, the text with its times, is replayed on it through a
-function exported from AoA: the part of
-`Proof_Store_AoA.store_hit_replay`
-(`contrib/Isa-Mini/Agent/proof_store_AoA.ML`) that takes one record,
-derives the replay limits from its times
-(`Phi_Proof_Store.replay_limits`) and evaluates its text as a method on
-the goal (`Phi_Sledgehammer_Solver.eval_prf_str`). TAT writes no limit
+proof, the text with its times, is replayed on it by
+auto_sledgehammer's `Phi_Sledgehammer_Solver.replay_record`, the replay
+AoA and the method `stored_proof` use: it derives the replay limits
+from the times (`Phi_Proof_Store.replay_limits`) and evaluates the text
+as a method on every subgoal (`Phi_Sledgehammer_Solver.eval_prf_str`),
+in a concept cache table of its own. TAT writes no limit
 of its own; the check reads nothing from AoA's proof store, which only
 the construction's AoA call reads and writes (`Proof_Job` above). A
 proof of the form `aoa_replay "<b64>"` is itself a method that

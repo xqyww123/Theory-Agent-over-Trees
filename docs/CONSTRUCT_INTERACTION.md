@@ -377,7 +377,7 @@ construction's, AoA's search and its store's write-back, forks Future
 tasks under the job's group alone, every call inside it synchronous
 (node_classes/COMMON.md §3) — and a library load beside it touches none
 of it (EVALUATOR_DESIGN §6), so no lock orders the jobs against a load. `Proof_Check`'s work replays the stored product on the goal
-`goal_state` holds, through the function AoA exports (node_classes/COMMON.md §3).
+`goal_state` holds, by auto_sledgehammer's `replay_record` (node_classes/COMMON.md §3).
 
 **The report.** `finished` answers at once. Its body is synchronous and
 takes no lock; the table from a job's id to the job is the process's —
