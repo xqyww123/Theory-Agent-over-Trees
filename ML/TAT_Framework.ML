@@ -340,7 +340,7 @@ structure Loader = struct
   record names the load that added the theory.*)
 val lock = Synchronized.var \<^unchecked_name>\<open>TAT.thy_load\<close> ()
 
-(*A theory loaded from source through the launcher's PIDE document
+(*A theory loaded from source through the session's PIDE document
   (PIDE_Loader), one per call by signature: it is loaded only if it and
   every import of it check cleanly, forks included; a failing load raises
   with the nodes' errors.  The record `theory_loaded` (LOGGING.md §4), one
@@ -419,8 +419,9 @@ fun fetch_named name =
   (docs/COMPILATION.md §2): the Scala function TAT.reserved_name of
   lib/tat.jar answers the words of those that hold -- `file`
   (Path.is_reserved), `theory` (Sessions.illegal_theory), `session`
-  (Sessions.illegal_session).  The launcher's process answers the call
-  through its protocol loop (MODULE_STRUCTURE §2.6).*)
+  (Sessions.illegal_session).  The process of the tool that started this
+  Isabelle answers the call through its protocol loop (MODULE_STRUCTURE
+  §2.6).*)
 fun reserved kinds name =
   exists (member (op =) kinds) (space_explode " " (\<^scala>\<open>TAT.reserved_name\<close> name))
 
