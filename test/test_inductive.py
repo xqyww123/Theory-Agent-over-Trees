@@ -2004,11 +2004,11 @@ async def test_a_false_second_lemma_fails_under_a_scripted_agent(std_conversatio
                                    rule("suc", "ev (Suc n)", premises=("myorf (ev n) (ev n)", "myimpf (ev n) False"),
                                         for_any=("n",))]}
     forest = std_conversation.forest
-    flags: list = []                                  # each AoA call's memory flags, in AoA's order (write, read)
+    flags: list = []                                  # each AoA call's memory flags, the first two of its switches (write, read)
     aoa = rpc.Remote_Procedures["IsaMini.AoA"]
 
     async def recording(data, connection):
-        flags.append(list(data[9]))
+        flags.append(list(data[9][:2]))
         return await aoa(data, connection)
     monkeypatch.setitem(rpc.Remote_Procedures, "IsaMini.AoA", recording)
     monkeypatch.setattr(forest.conversation, "configuration",
