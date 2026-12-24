@@ -9,10 +9,6 @@ with the corrections written in here. Of §17's steps, 1 and 2 are implemented.
 - CLUSTER_PLAN_2.md is the record of the owner's decisions of 2026-10-27 to
   2026-12-23. Where it and this plan differ, this plan holds; §18 lists
   where this plan departs from an approved decision.
-- Servants on other machines need PROOF_TEXT_IMPLEMENTATION_PLAN.md first:
-  until AoA's proof store is off at construction, a construction reads and
-  writes a file in the working directory, which another machine does not
-  have.
 
 ## 1. What it does
 
@@ -167,9 +163,6 @@ Checked on every class on 2026-12-23:
 | `Typedef`'s and `QuotientType`'s endings (`Lifting_Closing`) | `lifting`, recorded by the beginning |
 | `Theorem`, `Define`, `LiftDefinition`, `Typedef`, `Inductive`, `Record`, `Concept`'s beginning | fields, slots, what their own last run recorded (`concept_rule_attribute` and `cong_rule_attribute`, `form`, `with_code_dt`, `lifting`, `monos`, `parent_record`, `parent_concept`) |
 | `Section`, `Text` | no call |
-
-`Theory`'s beginning also makes a folder today (`make_session_folder`), its
-one effect outside ML; PROOF_TEXT_IMPLEMENTATION_PLAN.md removes it.
 
 The table is checked again when this section is implemented, and
 PLUGIN_SYSTEM §2 states the rule for later classes.

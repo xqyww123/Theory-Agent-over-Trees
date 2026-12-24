@@ -962,10 +962,11 @@ Usage: isabelle TAT_compile [OPTIONS] WORKING_DIRECTORY
       "for TAT's cluster only: run one of a TAT conversation's Isabelle processes",
       Scala_Project.here,
       { args =>
-        // the one line of the standard output, which the watchdog reads; the
-        // messages go to the standard error too, which is its log
-        def failed(messages: List[String]): Unit =
-          Output.output(JSON.Format(JSON.Object("failed" -> messages)), stdout = true)
+        // the watchdog reads the standard output, one JSON object a line; the
+        // messages of a failure go to the standard error too, which is its log
+        def tell(entry: JSON.Object.Entry): Unit =
+          Output.output(JSON.Format(JSON.Object(entry)), stdout = true)
+        def failed(messages: List[String]): Unit = tell("failed" -> messages)
 
         val base = new Base_Heap
         val plugins = new mutable.ListBuffer[String]
@@ -996,6 +997,7 @@ Usage: isabelle TAT_worker [OPTIONS]
             error("TAT_worker requires the base heap " + base.logic +
               ", built and up to date on this machine; build it there first")
           }
+          tell("timeout_scale" -> base.options.real("timeout_scale"))
           exit(TAT_Process.worker(base, plugins.toList, failed))
         }
         catch { case exn: Throwable => failed(List(Exn.message(exn))); throw exn }

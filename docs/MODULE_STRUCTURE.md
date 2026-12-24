@@ -2115,11 +2115,15 @@ its machine's place and host name. The call stays open for the
 conversation's life, and carries JSON texts:
 
 - first, from the RPC host, the launch: the keepalive's times, the
-  restarts' waits, and each worker's place, command and environment. The RPC
-  host accepts one watchdog per launch, at the place it awaits; until then a
-  watchdog touches nothing;
-- from the watchdog, `{"ended": {"place", "return_code", "failed"}}` at every
-  end of a worker, `failed` being what the worker said of its failure;
+  restarts' waits, the limits on provers and memory below, and each worker's
+  place, command and environment. The RPC host accepts one watchdog per
+  launch, at the place it awaits; until then a watchdog touches nothing;
+- from the watchdog, `{"ended": {"place", "return_code", "failed",
+  "killed_for_memory"}}` at every end of a worker: what the worker said of its
+  failure, and, when the watchdog killed it to free memory, the GiB in use,
+  the limit, and the GiB the worker used;
+- from the watchdog, `{"memory_running_out": …}`, the same figures for the
+  major, when nothing is left to kill (below);
 - from the RPC host, the order `{"end": <place>}`, and at last the call's
   answer: the machine is no longer needed. The procedure writes the answer
   itself and goes on reading, since a report that crossed the RPC library's
@@ -2127,19 +2131,60 @@ conversation's life, and carries JSON texts:
 
 Once accepted, the watchdog kills whatever an earlier run left at its
 machine's place, then starts the workers, each in a session of its own. When
-one ends, it kills every process that carries the worker's place and reports;
-a servant that was not dismissed it starts again. It ends when its call is
-answered, when its connection is gone, or when no worker runs and none waits
-to be started again. Workers that still run have 5 s to end by themselves,
-then it kills what is left; it reports these ends too, as long as the
-connection is there. Its connection closes only
-when it exits, so the close says that the machine is clean. It kills by
-SIGKILL, and finds the processes of a place by reading the initial
-environments under `/proc`; where there is no `/proc` it kills the worker's
-process group. Its log is
+one ends, it kills every process that carries the worker's place and reports.
+A servant that was not dismissed it starts again, after the next wait of
+`Cluster_Settings.restart_backoff` — 10 s, 60 s, then 300 s each time — and
+once memory is not low (below). It ends when its call is answered, when its
+connection is gone, or when no worker runs and none waits to be started
+again. Workers that still run have 5 s to end by themselves, then it kills
+what is left; it reports these ends too, as long as the connection is there.
+Its connection closes only when it exits, so the close says that the machine
+is clean. It kills by SIGKILL, and finds the processes of a place by reading
+the initial environments under `/proc`; where there is no `/proc` it kills
+the worker's process group. Its log is
 `$ISABELLE_HOME_USER/log/TAT_watchdog_<pid>_<time>.log`, which takes its
 workers' standard error too. A later start removes such a log, or an RPC
 host's, once its process is gone and nothing was written to it for 7 days.
+
+Every 0.5 s the watchdog looks at its workers' external provers and at the
+machine's memory. Its limits are fields of `Cluster_Settings`, named here
+with their defaults.
+
+- **A prover** is a process at a worker's place whose executable is named in
+  `prover_executables`: `eprover`, `vampire`, `SPASS`, `zipperposition`,
+  `cvc5-bin`, `z3`, `veriT`. It is killed when it uses more than
+  `prover_memory_limit`, 8 GiB, or has run for longer than
+  `prover_time_limit`, 600 s, times the `timeout_scale` of its worker's
+  Isabelle, which the worker prints (§5). This is the second guard: Isabelle
+  and the tools that call provers have time limits of their own, and a prover
+  they lose track of ends here.
+- **The memory** is that of the nearest cgroup, from the watchdog's own up,
+  that sets a limit, such as a Slurm job's: its use, less what the kernel can
+  take back (the file cache and, on cgroup v2, reclaimable slab), against
+  that limit, on v2 the lower of `memory.high` and `memory.max`. With no such
+  limit it is the whole machine's, other users' use included: `MemTotal` less
+  `MemAvailable`, against `MemTotal`.
+- **Memory is low** when `memory_prover_kill_at`, 0.90 of the limit, is in
+  use, or all but 2 GiB where that is less. The watchdog then kills provers,
+  the largest first, until less is in use. When all of them are not enough to
+  bring it below `memory_restart_at`, 0.95 or again all but 2 GiB, it also
+  kills one servant, the one that uses most with the processes it started.
+- After a kill it kills nothing more until the processes killed are gone:
+  the kernel takes seconds to free the memory of a large one. A prover's kill
+  is written in the watchdog's log, with the reason, and nowhere else.
+- To free memory it never kills the major, nor any process outside its
+  workers' places, such as the RPC host. On the major's machine, with memory
+  still at `memory_restart_at` and neither a prover nor a servant left, it
+  tells the RPC host, which writes a `memory_running_out` warning (LOGGING.md
+  §4). It does so again only after the use has been 2 GiB below what counts
+  as low.
+- When memory runs out before the watchdog acts, the kernel chooses whom to
+  kill: `oom_score_adj` is 1000 for a prover and 900 for a servant, so that
+  they go first, and left as it is for the major. In a systemd scope whose
+  `OOMPolicy` is `stop`, as a terminal window's or a tmux pane's usually is,
+  systemd answers such a kill by ending the whole scope, the major included.
+
+Where there is no `/proc` it watches neither.
 
 **The major** is `isabelle TAT_worker` (§5), which calls the remote procedure
 `launch_TAT_worker` with its place, its plugins' Python packages and its
@@ -2411,8 +2456,9 @@ out, which takes over a second; the RPC host gives it on its own machine,
 where the launcher has just built the base heap or found it up to date.
 `TAT_worker` sends `TAT.worker` with the `-P` names,
 and exits `0` when the RPC host dismissed it, else `2`. Its standard output
-is the watchdog's: one JSON line, `{"failed": [<messages>]}`, on any
-failure.
+is the watchdog's, one JSON object a line: `{"timeout_scale": <n>}`, the
+Isabelle option's value, before the Isabelle process starts, and
+`{"failed": [<messages>]}` on any failure.
 
 `TAT_compile [-l BASE] [-d DIR]... [-o OPTION]... WORKING_DIRECTORY`
 (COMPILATION.md) does `TAT_mcp`'s steps 1 to 3, builds the base heap as step

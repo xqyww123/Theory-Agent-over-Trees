@@ -1,8 +1,8 @@
 # How a conversation starts, where the major runs, and the watchdog: plan
 
-Status: revision 3, 2026-12-23. Of §11, phase A is implemented. Reviewed twice; the
-second review (Workflow `wf_3c9d7a99-be0`) accepts it with the fixes
-written in here, which a further reader has checked. It carries out
+Status: revision 3, 2026-12-23. Of §11, phases A and B are implemented.
+Reviewed twice; the second review (Workflow `wf_3c9d7a99-be0`) accepts it with
+the fixes written in here, which a further reader has checked. It carries out
 CLUSTER_PLAN_2.md §10.0 item 7. §13 lists where it departs from an earlier
 decision. Nothing in it waits for the owner.
 
@@ -447,19 +447,27 @@ A worker's end:
 ### 7.3 Memory
 
 - What is watched is the user's own quota and use: the nearest cgroup up
-  from the watchdog's that sets a memory limit, its use less the
-  reclaimable `inactive_file`; with no limit on any level, the machine's
-  `MemAvailable` against `MemTotal`. Read every 0.5 s.
+  from the watchdog's that sets a memory limit, its use less what the kernel
+  can take back; with no limit on any level, the machine's `MemAvailable`
+  against `MemTotal`. Read every 0.5 s.
+  - On cgroup v2 the limit is the lower of `memory.high` and `memory.max`,
+    and `active_file`, `inactive_file` and `slab_reclaimable` can be taken
+    back; on v1 it is `memory.limit_in_bytes`, and `total_active_file` and
+    `total_inactive_file` can be.
 - Two thresholds, each the lower of its fraction and the limit less
   2 GiB. Kills are by SIGKILL.
-  - `memory_prover_kill_at`, 0.90: the listed provers, largest first.
-  - `memory_restart_at`, 0.95: the servant using most, with its children;
-    one at each reading while the use stays there.
+  - `memory_prover_kill_at`, 0.90: the listed provers, largest first, until
+    the use without them is below it.
+  - `memory_restart_at`, 0.95: when the use without the provers killed is
+    still there, the servant using most, with its children; one at each
+    reading.
+- No reading is taken while a process that the last one killed is still
+  ending: its memory comes back only then.
 - The major is never killed, nor anything the watchdog did not start.
 - On the major's machine, at or above `memory_restart_at` with neither a
   listed prover nor a servant left, it reports once, and again only after
-  the use has been below `memory_prover_kill_at`.
-- `oom_score_adj`: provers 1000, servants 900, the major 0.
+  the use has been 2 GiB below `memory_prover_kill_at`.
+- `oom_score_adj`: provers 1000, servants 900, the major's left as it is.
 
 ### 7.4 Provers
 
@@ -641,7 +649,10 @@ with `Cluster_Driver` and `Local_Driver` reduced to the start of workers;
 the watchdog without §7.3 and §7.4; the ending. After it `isabelle TAT`
 does what it does today.
 
-**B. The watchdog's memory and prover watch.**
+**B. The watchdog's memory and prover watch.** What the RPC host says of a
+servant killed for memory (§7.2: item 11's warning, §12's `<reason>`) comes
+with C; the watchdog reports it already, and the log's `worker_ended` holds
+the figures.
 
 **C. Servants**, with CLUSTER_PLAN.md: local ones, §8's wait, SSH, Slurm,
 the clouds.
@@ -784,3 +795,24 @@ decided by a Fable agent on the owner's order, item 9 by the owner (all
    `--no-kill`, and a watchdog that cannot start tells the driver why at
    once. Costs: the clusters §10 does not serve; the nodes must reach
    `srun`'s ports on the login node.
+
+Items 10 to 12 come from phase B's implementation and its review (Workflow
+`wf_df150239-41b`).
+
+10. **What counts as memory in use, and as a limit** (§7.3).
+    CLUSTER_PLAN_2.md §10.0 item 7 takes back `inactive_file` alone and knows
+    `memory.max` alone.
+    - The kernel takes back the active file cache too, and `MemAvailable`
+      already counts it as free. A mapped file of 0.4 GiB, read three times in
+      a cgroup of 0.9 GiB, was counted as in use; TAT's vector store is a
+      mapped file of over 20 GiB.
+    - At `memory.high` the kernel kills nothing but slows every process of the
+      cgroup nearly to a stop. The whole machine's memory was read instead.
+11. **After a kill, no reading until the processes killed are gone** (§7.3),
+    in place of one servant at each reading. A process of 12 GiB gave nothing
+    back for 0.3 s after its SIGKILL, and all of it after 1.2 s, so that the
+    next reading would have killed a second servant without need.
+12. **Memory running out is reported again only after the use has been 2 GiB
+    below `memory_prover_kill_at`** (§7.3), in place of below it. Under a
+    limit of 20 GiB both thresholds are the limit less 2 GiB, and a use that
+    wavered there was reported twice within a second.

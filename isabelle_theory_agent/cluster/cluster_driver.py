@@ -145,7 +145,9 @@ class Cluster_Driver(Job_Driver[C]):
         launches = [(worker, *self._worker_launch(worker)) for worker in machine.workers]
         launch = {
             "keepalive": {"interval": self.settings.heartbeat_interval, "timeout": self.settings.heartbeat_timeout},
-            "restart_backoff": self.settings.restart_backoff,
+            **{name: getattr(self.settings, name) for name in (
+                "restart_backoff", "memory_prover_kill_at", "memory_restart_at",
+                "prover_executables", "prover_memory_limit", "prover_time_limit")},
             "workers": [{"place": worker.place, "command": command, "environment": environment,
                          "major": worker is self.major} for worker, command, environment in launches]}
 
@@ -159,10 +161,17 @@ class Cluster_Driver(Job_Driver[C]):
 
     def _reported(self, machine: Machine, report: dict[str, Any]) -> None:
         match report:
-            case {"ended": {"place": place, "return_code": rc, "failed": failed}}:
+            case {"memory_running_out": {"used": used, "limit": limit, "by_worker": by_major}}:
+                self.conversation.log.cluster.memory_running_out(
+                    machine=machine.label, used=used, limit=limit, by_major=by_major, message=(
+                        f"Memory is running out on machine {machine.label}: {used:.1f} of {limit:.1f} GiB in use, "
+                        f"{by_major:.1f} GiB by TAT's major Isabelle process, and no prover or servant is left to "
+                        "kill. If it runs out, the system may kill the major, which ends the conversation."))
+            case {"ended": {"place": place, "return_code": rc, "failed": failed, "killed_for_memory": killed}}:
                 for worker in machine.workers:
                     if worker.place == place:
-                        self.conversation.log.cluster.worker_ended(id=worker.id, return_code=rc, failed=failed)
+                        self.conversation.log.cluster.worker_ended(
+                            id=worker.id, return_code=rc, failed=failed, killed_for_memory=killed)
                         if worker.state is Worker_State.STARTING:
                             self._lost(worker, "\n".join(failed) or terminated(rc))
                         else:       # this report came before the end of its connection

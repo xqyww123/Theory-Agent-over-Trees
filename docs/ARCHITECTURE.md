@@ -33,7 +33,7 @@ language. A concept that needs a name gets one here first.
 | **compile** | turning the forest into `.thy` files and a ROOT on disk, by `isabelle TAT_compile` (§4, §9) |
 | **RPC host** | the Python process a conversation runs in (§9) |
 | **major** | the Isabelle process that holds the conversation's states and runs its evaluations and its jobs' work (§9) |
-| **watchdog** | the program that starts the major and ends whatever it leaves running (§9) |
+| **watchdog** | the program that starts the major, watches its external provers and the machine's memory, and ends whatever the major leaves running (§9) |
 | **conversation** | one run of TAT on a working directory, from the taking of the directory's lock to its release; it ends when its user ends it, when the major is lost, or when a bug, a `TAT_DisasterError` or a `TAT_StartupError` refusing the client (§9) ends it from inside; one per working directory (§9); a compile (§4) is not one |
 | **launcher** | the Isabelle tools of `tat.scala` a user runs: `TAT_new`, which makes a working directory; `TAT` and `TAT_mcp`, which start the RPC host — `TAT` making the working directory first when needed, and starting the agent client once the conversation is served; and `TAT_compile`, which starts an Isabelle process (§9) |
 | **boot** | the loading of TAT's own theory into an Isabelle process, through its session's PIDE document, before it is sent `TAT.worker` or `TAT.compile` (MODULE_STRUCTURE §5) |
@@ -845,8 +845,10 @@ isabelle TAT, the launcher
 that another is gone when the pipe or the connection between them closes, so
 nothing outlives the RPC host for long: the RPC host ends the conversation
 when the launcher or the major is gone, and the watchdog, a separate program,
-ends every process the major started, provers included, when the RPC host is
-gone.
+ends every process the major started, external provers included, when the RPC
+host is gone. While the major runs, the watchdog also kills an external prover
+that uses too much memory or runs for too long, and external provers, the
+largest first, when memory is low (MODULE_STRUCTURE §4.7).
 
 The major connects to the RPC host over `contrib/Isabelle_RPC` and calls the
 Python procedure `launch_TAT_worker`; Python drives Isabelle through that

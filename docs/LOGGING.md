@@ -199,7 +199,8 @@ The conversation's Isabelle processes (MODULE_STRUCTURE §4.7).
 | `worker_connected` | info | the id, and the number of threads its Isabelle runs |
 | `worker_lost` | error | the major is lost: the id, the reason, `message`; the `TAT_MajorError` follows in `conversation` |
 | `worker_released` | info | the id |
-| `worker_ended` | info | the id, the return code and what the worker said of its failure; may follow `worker_lost` or `worker_released` |
+| `worker_ended` | info | the id, the return code and what the worker said of its failure; when the watchdog killed it to free memory, `killed_for_memory`: the GiB in use on its machine, the limit, and the GiB the worker used; may follow `worker_lost` or `worker_released` |
+| `memory_running_out` | warning | the major's machine, the GiB in use there, the limit, the GiB the major uses, `message`: `Memory is running out on machine <machine>: <used> of <limit> GiB in use, <the major's use> GiB by TAT's major Isabelle process, and no prover or servant is left to kill. If it runs out, the system may kill the major, which ends the conversation.` |
 
 ### `isabelle`
 

@@ -399,7 +399,7 @@ async def sigkill_of_the_launcher(c: Case):
 
 @case
 async def a_worker_without_its_base_heap(c: Case):
-    """`TAT_worker` builds nothing: the refusal is the one line of its
+    """`TAT_worker` builds nothing: the refusal is all that it says on its
     standard output, for the watchdog, and an error on the standard error."""
     (c.directory / "ROOT").write_text("session TAT_No_Heap = Pure +\n")
     text = ("TAT_worker requires the base heap TAT_No_Heap, built and up to date on this machine;"
@@ -413,11 +413,15 @@ async def a_worker_without_its_base_heap(c: Case):
 @case
 async def a_worker_told_not_to_check_its_base_heap(c: Case):
     """With `-n` the check of the same heap refuses nothing: what fails is
-    the start of the Isabelle process, on a heap that is not there."""
+    the start of the Isabelle process, on a heap that is not there.  The
+    watchdog is told the process's `timeout_scale` before that."""
     (c.directory / "ROOT").write_text("session TAT_No_Heap = Pure +\n")
-    async with c.start(["TAT_worker", "-n", "-l", "TAT_No_Heap", "-d", str(c.directory)], []) as h:
+    async with c.start(["TAT_worker", "-n", "-l", "TAT_No_Heap", "-d", str(c.directory),
+                        "-o", "timeout_scale=2.5"], []) as h:
         assert await h.exited == 2
-    (text,) = json.loads(h.stdout)["failed"]
+    first, second = map(json.loads, h.stdout.splitlines())
+    assert first == {"timeout_scale": 2.5}
+    (text,) = second["failed"]
     assert "heap" in text and "TAT_worker requires" not in text, text
 
 

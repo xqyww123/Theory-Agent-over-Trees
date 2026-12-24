@@ -2,8 +2,9 @@
 it, against a stand-in RPC host — the RPC library's own server, with a
 `launch_TAT_watchdog` that does what the case says — and stand-in workers,
 small Python scripts: its acceptance, what an earlier run left, the workers'
-starts, ends and restarts, the orders, its own end, its log; the tool.  Runs
-no Isabelle.  It finds processes through `/proc`, so it needs one.
+starts, ends and restarts, the orders, the watch on provers and memory, its
+own end, its log; the tool.  Runs no Isabelle.  It finds processes through
+`/proc`, so it needs one; what memory the machine has the case makes up.
 Run: python -m pytest test/test_watchdog.py
 """
 
@@ -11,6 +12,7 @@ import asyncio
 import json
 import logging
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -28,6 +30,7 @@ from Isabelle_RPC_Host.rpc import Remote_Procedures
 
 from harness import running, until
 from isabelle_theory_agent.cluster import watchdog as W
+from isabelle_theory_agent.cluster.settings import Cluster_Settings
 
 pytestmark = [pytest.mark.anyio,
               pytest.mark.skipif(not Path("/proc/self/environ").exists(), reason="needs /proc")]
@@ -36,6 +39,36 @@ COMPONENT = Path(__file__).resolve().parent.parent
 PROGRAM = [sys.executable, "-I", str(COMPONENT / "isabelle_theory_agent" / "cluster" / "watchdog.py")]
 TOOL = COMPONENT / "lib" / "Tools" / "TAT_watchdog"
 WAIT = 60.0                            # the bound on every wait, in seconds: a failure's, never a passing case's
+WATCH = {name: getattr(Cluster_Settings(), name) for name in (
+    "memory_prover_kill_at", "memory_restart_at", "prover_executables", "prover_memory_limit", "prover_time_limit")}
+MIB, GIB = 2**20, 2**30
+
+# The watchdog on a machine of 100 GiB.  In use is what the case says, with
+# what the workers' processes have.  It reads often, and notes each reading.
+WATCHED = """
+import asyncio, os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import watchdog
+
+def note():
+    with Path(os.environ["ISABELLE_HOME_USER"], "readings").open("a") as file:
+        file.write(".")
+
+class Memory:
+    def read(self):
+        note()
+        directory = Path(os.environ["ISABELLE_HOME_USER"])
+        workers = sum(map(watchdog._resident, watchdog._processes(os.environ["TAT_WORKER_PLACE"])))
+        return watchdog.Memory_Use(int((directory / "in use").read_text()) + workers, 100 << 30)
+
+watchdog.Memory = Memory
+watchdog.READ_EVERY = 0.05
+if sys.argv[2:] == ["nothing ends"]:
+    watchdog._has_ended = lambda pid: note()            # None: it has not
+sys.exit(asyncio.run(watchdog.main()))
+"""
+MADE_UP = [sys.executable, "-I", "-c", WATCHED, str(Path(PROGRAM[-1]).parent)]
 
 # What every stand-in worker begins with.  `note` appends to the case's notes.
 WORKER = """
@@ -49,7 +82,18 @@ def child(**how):                                       # a process that outlive
 def wait_for_release():
     while not os.path.exists(notes + ".release"):
         time.sleep(0.01)
+def use(mebibytes):                                     # so much memory from here on
+    global held
+    held = b"x" * (mebibytes << 20)
+def prover(name, mebibytes):                            # one of the fixture `provers`, which uses so much
+    process = subprocess.Popen(
+        [os.path.join(os.environ["PROVERS"], name), "-S", "-c",
+         f"import time; held = b'x' * ({mebibytes} << 20); print(flush=True); time.sleep(600)"],
+        env={**os.environ, "PYTHONHOME": sys.base_prefix}, stdout=subprocess.PIPE)
+    process.stdout.readline()
+    note(prover=process.pid)
 note(started=os.getpid())
+print(json.dumps({"timeout_scale": 1}), flush=True)     # as `TAT_worker` does
 with open(notes) as file:
     life = sum(1 for line in map(json.loads, file) if line["place"] == place and "started" in line)
 """
@@ -79,6 +123,18 @@ class Machine:
         self.place = f"{self.conversation}/local"
         self.children: list[subprocess.Popen[bytes]] = []
         self.runs: list[Run] = []
+        self.memory_in_use(0)
+
+    def memory_in_use(self, size: int) -> None:
+        """What `WATCHED` finds in use of 100 GiB, besides the workers'."""
+        (self.directory / "in use.new").write_text(str(size))
+        (self.directory / "in use.new").rename(self.directory / "in use")
+
+    async def readings(self, count: int) -> None:
+        """So many more readings of the memory by `WATCHED`."""
+        path = self.directory / "readings"
+        already = path.stat().st_size if path.exists() else 0
+        await until(lambda: path.exists() and path.stat().st_size >= already + count, "a reading", WAIT)
 
     def worker(self, index: int, code: str, *arguments: str, major: bool = False,
                environment: dict[str, str] | None = None) -> dict[str, Any]:
@@ -101,13 +157,14 @@ class Machine:
         """A process at the place that no watchdog of the case started."""
         return self.start(["sleep", "600"], place).pid
 
-    async def run(self, *workers: dict[str, Any], program: list[str] = PROGRAM, refused: bool = False,
-                  restart_backoff: Sequence[float] = (1000,), unwind: float = WAIT, **environment: str) -> "Run":
+    async def run(self, *workers: dict[str, Any], program: list[str] = MADE_UP, refused: bool = False,
+                  restart_backoff: Sequence[float] = (1000,), unwind: float = WAIT,
+                  watch: dict[str, Any] = {}, **environment: str) -> "Run":
         """A watchdog of the machine started on an RPC host of its own, which
         gives it the workers or refuses it."""
         run = Run(self, None if refused else {
             "keepalive": {"interval": 300, "timeout": 60}, "restart_backoff": restart_backoff,
-            "workers": list(workers), "a key it does not know": "x" * 70000})
+            **WATCH, **watch, "workers": list(workers), "a key it does not know": "x" * 70000})
         self.runs.append(run)
         await run.server.start()
         run.process = self.start(program, self.place, RPC_Host=run.server.addr,
@@ -229,7 +286,8 @@ async def machine(tmp_path, monkeypatch):
 
 
 def ended(machine: Machine, index: int, return_code: int, *failed: str) -> dict[str, Any]:
-    return {"ended": {"place": f"{machine.place}/{index}", "return_code": return_code, "failed": list(failed)}}
+    return {"ended": {"place": f"{machine.place}/{index}", "return_code": return_code, "failed": list(failed),
+                      "killed_for_memory": None}}
 
 
 # -- the acceptance ----------------------------------------------------------------
@@ -280,7 +338,7 @@ async def test_what_an_earlier_run_left_is_killed(machine):
     neighbours = [machine.left(place) for place in (
         f"{machine.place}2", f"{machine.place}2/1", f"{machine.conversation}", f"{machine.conversation}0/local/1")]
     second = await machine.run(machine.worker(1, "note(second=True)\nwait_for_release()"),
-                               program=["sh", "-c", '"$@"; exit $?', "sh", *PROGRAM])
+                               program=["sh", "-c", '"$@"; exit $?', "sh", *MADE_UP])
     await machine.noted("second")
     assert [pid for pid in left if running(pid)] == []
     assert all(map(running, neighbours))
@@ -392,6 +450,126 @@ async def test_an_order_ends_the_major_for_good(machine):
     assert run.reports == [ended(machine, 1, 137)] and len(machine.notes("started")) == 1
 
 
+# -- the watch on provers and memory ------------------------------------------------
+
+@pytest.fixture(scope="module")
+def provers(tmp_path_factory):
+    """The directory of stand-in provers: Python by other names, `other` not
+    a prover's."""
+    directory = tmp_path_factory.mktemp("provers")
+    shutil.copy(os.path.realpath(sys.executable), directory / "other")
+    for name in ("eprover", "z3"):
+        os.link(directory / "other", directory / name)
+    return str(directory)
+
+
+async def test_a_prover_over_its_memory_is_killed(machine, provers):
+    """The major's, as a servant's; its worker lives on."""
+    run = await machine.run(
+        machine.worker(1, "prover('z3', 0)\nprover('other', 300)\nprover('z3', 300)\n" + FOREVER, major=True),
+        machine.worker(2, "prover('eprover', 300)\n" + FOREVER), program=MADE_UP,
+        watch={"prover_memory_limit": 0.25}, PROVERS=provers)
+    small, other, large = await machine.noted("prover", 3, index=1)
+    [servants] = await machine.noted("prover", index=2)
+    await until(lambda: not running(large) and not running(servants), "the kills", WAIT)
+    await machine.readings(3)
+    assert running(small) and running(other) and all(map(running, machine.notes("started"))) and run.reports == []
+
+
+async def test_a_prover_over_its_time_is_killed(machine, provers):
+    """The time limit times what each worker's Isabelle has for
+    `timeout_scale`; a process at no worker's place is not looked at."""
+    scale = "print(json.dumps({'timeout_scale': %g}), flush=True)\nprover('z3', 0)\n" + FOREVER
+    neighbour = machine.start([str(Path(provers, "z3")), "-S", "-c", "import time; time.sleep(600)"],
+                              f"{machine.conversation}/other/1", PYTHONHOME=sys.base_prefix)
+    run = await machine.run(machine.worker(1, scale % 2), machine.worker(2, scale % 1000),
+                            program=MADE_UP, watch={"prover_time_limit": 0.5}, PROVERS=provers)
+    [short], [long] = await machine.noted("prover", index=1), await machine.noted("prover", index=2)
+    before = time.monotonic()
+    await until(lambda: not running(short), "the kill", WAIT)
+    assert time.monotonic() - before > 0.5
+    await machine.readings(3)
+    assert running(long) and running(neighbour.pid) and run.reports == []
+
+
+async def test_whom_the_kernel_kills_first(machine, provers):
+    """A prover, then a servant, then the major, whose value stays."""
+    def value(pid: int | str) -> int:
+        return int(Path(f"/proc/{pid}/oom_score_adj").read_text())
+    await machine.run(machine.worker(1, "prover('z3', 0)\nprover('other', 0)\n" + FOREVER, major=True),
+                      machine.worker(2, FOREVER), PROVERS=provers)
+    prover, other = await machine.noted("prover", 2)
+    [major], [servant] = machine.notes("started", 1), await machine.noted("started", index=2)
+    await until(lambda: value(prover) == 1000, "the prover's value", WAIT)
+    assert value(servant) == 900 and value(major) == value(other) == value("self")
+
+
+async def test_low_memory_ends_the_largest_provers(machine, provers):
+    """Until enough of it is free."""
+    machine.memory_in_use(90 * GIB - 250 * MIB)
+    run = await machine.run(
+        machine.worker(1, "prover('z3', 0)\nprover('other', 100)\nprover('eprover', 200)\n" + FOREVER, major=True),
+        machine.worker(2, FOREVER), program=MADE_UP, PROVERS=provers)
+    small, other, large = await machine.noted("prover", 3)
+    await until(lambda: not running(large), "the kill", WAIT)
+    await machine.readings(3)
+    assert running(small) and running(other) and all(map(running, machine.notes("started"))) and run.reports == []
+
+
+async def test_memory_lower_still_ends_the_largest_servant(machine, provers):
+    """The provers first; then one servant, which is started again once
+    memory is not low."""
+    machine.memory_in_use(95 * GIB - 250 * MIB)
+    run = await machine.run(
+        machine.worker(1, "use(400)\n" + FOREVER, major=True),
+        machine.worker(2, "use(100)\nnote(used=True)\n" + FOREVER),
+        machine.worker(3, "wait_for_release()\nprover('z3', 0)\nuse(300 if life == 1 else 0)\n" + FOREVER),
+        program=MADE_UP, restart_backoff=[0], watch={"memory_restart_at": 0.9548}, PROVERS=provers)
+    await machine.noted("used")
+    machine.release()
+    [report] = await run.reported(1)
+    figures = report["ended"].pop("killed_for_memory")
+    assert report == {"ended": {"place": f"{machine.place}/3", "return_code": 137, "failed": []}}
+    assert figures["limit"] == 100 and 95.5 <= figures["used"] <= 95.9 and 0.2 <= figures["by_worker"] <= 0.4
+    assert not any(map(running, machine.notes("prover")))
+    await machine.logged("waits until memory is not low")
+    await machine.readings(3)
+    assert len(machine.notes("started")) == 3 and running(*machine.notes("started", 1))
+    machine.memory_in_use(0)
+    await machine.noted("started", 2, index=3)
+    assert len(run.reports) == 1 and len(machine.notes("started")) == 4
+
+
+@pytest.mark.parametrize("arguments, kills", [([], 2), (["nothing ends"], 1)], ids=["ended", "still ending"])
+async def test_one_servant_after_another_ends_while_memory_stays_low(machine, arguments, kills):
+    """The next one only once the last has ended: until then its memory is
+    not free yet.  None is on the major's machine, so nothing is told."""
+    machine.memory_in_use(96 * GIB)
+    run = await machine.run(machine.worker(1, FOREVER), machine.worker(2, FOREVER), program=MADE_UP + arguments,
+                            restart_backoff=[0])
+    await run.reported(kills)
+    await machine.readings(5)
+    assert len(run.reports) == kills and all(report["ended"]["killed_for_memory"] for report in run.reports)
+    assert len(machine.notes("started")) == 2
+
+
+async def test_memory_running_out_with_nothing_left_to_kill_is_told_once(machine, provers):
+    """And again only once the use was 2 GiB below what counts as low, not
+    when it wavers there."""
+    machine.memory_in_use(96 * GIB)
+    run = await machine.run(machine.worker(1, "use(200)\nprover('z3', 0)\n" + FOREVER, major=True), program=MADE_UP,
+                            PROVERS=provers)
+    [report] = await run.reported(1)
+    figures = report["memory_running_out"]
+    assert figures["limit"] == 100 and 96 <= figures["used"] <= 96.4 and 0 <= figures["by_worker"] <= 0.4
+    for size, reports in (92, 1), (89, 1), (96, 1), (87, 1), (96, 2):
+        machine.memory_in_use(size * GIB)
+        await machine.readings(3)
+        assert len(run.reports) == reports
+    [prover] = await machine.noted("prover")
+    assert running(*machine.notes("started")) and not running(prover)
+
+
 # -- the watchdog's own end --------------------------------------------------------
 
 async def test_the_call_answered_lets_the_workers_end_by_themselves(machine):
@@ -448,14 +626,14 @@ asyncio.run(main())
     ("wait_for_release()\nnote(ended=True)", WAIT, [True]), (FOREVER, 0.5, [])], ids=["ends", "killed"])
 async def test_the_rpc_host_killed_the_machine_is_cleaned(machine, code, unwind, by_itself):
     """As when the call is answered."""
-    launch = {"keepalive": {"interval": 300, "timeout": 60}, "restart_backoff": [0],
+    launch = {"keepalive": {"interval": 300, "timeout": 60}, "restart_backoff": [0], **WATCH,
               "workers": [machine.worker(1, "child(start_new_session=True)\n" + code)]}
     host = await asyncio.create_subprocess_exec(sys.executable, "-c", HOST, json.dumps(launch),
                                                 stdout=asyncio.subprocess.PIPE)
     try:
         assert host.stdout is not None
         address = (await asyncio.wait_for(host.stdout.readline(), WAIT)).decode().strip()
-        watchdog = machine.start(PROGRAM, machine.place, RPC_Host=address, TAT_WATCHDOG_UNWIND_SECONDS=str(unwind))
+        watchdog = machine.start(MADE_UP, machine.place, RPC_Host=address, TAT_WATCHDOG_UNWIND_SECONDS=str(unwind))
         pids = await machine.noted("child") + machine.notes("started")
     finally:
         host.kill()
@@ -497,6 +675,89 @@ sys.exit(asyncio.run(watchdog.main()))
 
 
 # -- the pieces --------------------------------------------------------------------
+
+NONE_V1 = 9223372036854771712           # what cgroup v1 says when nothing is set
+# The files of the limits and of the use, and the lines of `memory.stat` that the kernel can take back
+V1 = ["memory.limit_in_bytes"], "memory.usage_in_bytes", ["total_active_file", "total_inactive_file"]
+V2 = ["memory.high", "memory.max"], "memory.current", ["active_file", "inactive_file", "slab_reclaimable"]
+
+
+@pytest.mark.parametrize("cgroup, mounts, files, found", [
+    # systemd's, the limit two levels up; the root of a hierarchy has no such files
+    ("0::/user.slice/user-1.slice/run.scope", "/ {}/c - cgroup2 cgroup2 rw", {
+        "c/user.slice/user-1.slice/run.scope": (V2, ("max", "max"), 5, 1),
+        "c/user.slice/user-1.slice": (V2, ("max", "max"), 7, 2),
+        "c/user.slice": (V2, ("max", 40), 30, 5)}, (15, 40)),
+    # the nearest of two; a mount with no name for its source before it
+    ("0::/a/b", "/ {}/tmp - tmpfs  rw\n/ {}/c - cgroup2 cgroup2 rw", {
+        "c/a/b": (V2, ("max", 50), 30, 0), "c/a": (V2, ("max", 40), 30, 0)}, (30, 50)),
+    # a container that sees its own part of the hierarchy, and one that sees its own as the whole
+    ("0::/docker/x/job", "/docker/x {}/c - cgroup2 cgroup2 rw", {"c/job": (V2, ("max", 40), 30, 0)}, (30, 40)),
+    ("0::/", "/ {}/c - cgroup2 cgroup2 rw", {"c": (V2, ("max", 40), 30, 5)}, (15, 40)),
+    # Slurm's on cgroup v1, beside a v2 hierarchy without controllers
+    ("0::/system.slice\n4:cpuset:/\n9:memory:/slurm/uid_1/job_2/step_0",
+     "/ {}/u - cgroup2 cgroup2 rw\n/ {}/cpu - cgroup cgroup rw,cpuset\n/ {}/m - cgroup cgroup rw,memory", {
+         "u/system.slice": (V2, ("max", 10), 10, 0), "cpu/slurm": (V1, (10,), 10, 0),
+         "m/slurm/uid_1/job_2/step_0": (V1, (NONE_V1,), 5, 1), "m/slurm/uid_1/job_2": (V1, (40,), 30, 5),
+         "m": (V1, (NONE_V1,), 90, 0)}, (20, 40)),
+    # `memory.high` holds too, alone or as the lower
+    ("0::/a", "/ {}/c - cgroup2 cgroup2 rw", {"c/a": (V2, (40, "max"), 30, 0)}, (30, 40)),
+    ("0::/a", "/ {}/c - cgroup2 cgroup2 rw", {"c/a": (V2, (40, 50), 30, 0)}, (30, 40)),
+    # no limit below the machine's memory
+    ("0::/a", "/ {}/c - cgroup2 cgroup2 rw", {"c/a": (V2, ("max", 200), 30, 0)}, (75, 100)),
+    ("0::/a", "/ {}/c - cgroup2 cgroup2 rw", {}, (75, 100)),
+    (None, None, {}, (75, 100)),
+], ids=["v2", "nearest", "container", "namespace", "v1", "high alone", "high below max", "above the machine",
+        "no memory controller", "no cgroups"])
+def test_the_memory_watched(tmp_path, monkeypatch, cgroup, mounts, files, found):
+    """Its use and its limit, in GiB, on a machine of 100 GiB with 25
+    available; each part of a cgroup's use that the kernel can take back is of
+    the size given last."""
+    proc = tmp_path / "proc"
+    (proc / "self").mkdir(parents=True)
+    (proc / "meminfo").write_text(f"MemTotal:  {100 << 20} kB\nMemFree:  1 kB\nMemAvailable:  {25 << 20} kB\n"
+                                  "HugePages_Total:       0\n")
+    if cgroup is not None:
+        (proc / "self" / "cgroup").write_text(cgroup + "\n")
+        (proc / "self" / "mountinfo").write_text("".join(
+            f"30 28 0:32 {line}\n".replace(" - ", " rw,nosuid shared:10 - ").replace("{}", str(tmp_path))
+            for line in mounts.splitlines()))
+    for directory, ((limit_files, use_file, parts), limits, use, reclaimable) in files.items():
+        (tmp_path / directory).mkdir(parents=True, exist_ok=True)
+        for name, limit in zip(limit_files, limits, strict=True):
+            (tmp_path / directory / name).write_text(f"{limit if limit in ('max', NONE_V1) else limit * GIB}\n")
+        (tmp_path / directory / use_file).write_text(f"{use * GIB}\n")
+        (tmp_path / directory / "memory.stat").write_text(
+            f"anon 1\nfile {use * GIB}\n" + "".join(f"{part} {reclaimable * GIB}\n" for part in parts))
+    monkeypatch.setattr(W, "PROC", proc)
+    used, limit = W.Memory().read()
+    assert (used / GIB, limit / GIB) == found
+
+
+def test_the_memory_of_this_machine():
+    used, limit = W.Memory().read()
+    assert 0 < used < limit
+
+
+@pytest.mark.parametrize("limit, fraction, at", [(100, 0.9, 90), (100, 0.95, 95), (16, 0.9, 14), (16, 0.95, 14)])
+def test_memory_is_low_at_a_fraction_or_two_gib_from_the_limit(limit, fraction, at):
+    assert W.Memory_Use(round(at * GIB), limit * GIB).reaches(fraction)
+    assert not W.Memory_Use(round(at * GIB) - 1, limit * GIB).reaches(fraction)
+
+
+@pytest.mark.parametrize("stat, over", [
+    ("7 (z3) R 1 7 7 0 -1 4194304 1 0 0 0 5 1 0 0 39 19 1 0 55 0", False),
+    ("7 (a) Z (b) Z 1 7 7 0 -1 4194304 1 0 0 0 5 1 0 0 39 19 1 0 55 0", True),
+    # its first thread over, and others ending still
+    ("7 (poly) Z 1 7 7 0 -1 4194304 1 0 0 0 5 1 0 0 39 19 9 0 55 0", False),
+    (None, True)], ids=["runs", "zombie", "threads left", "gone"])
+def test_a_process_is_over_once_its_memory_is_free(tmp_path, monkeypatch, stat, over):
+    monkeypatch.setattr(W, "PROC", tmp_path)
+    if stat is not None:
+        (tmp_path / "7").mkdir()
+        (tmp_path / "7" / "stat").write_text(stat + "\n")
+    assert W._has_ended(7) is over
+
 
 async def test_the_log_replaces_logs_a_week_old(machine):
     directory = machine.directory / "log"
@@ -568,4 +829,4 @@ async def test_the_tool_runs_the_watchdog(machine):
     run = await machine.run(machine.worker(1, "sys.exit(2)", major=True), program=[str(TOOL)],
                             TAT_HOME=str(COMPONENT), ISABELLE_RPC_PYTHON=sys.executable)
     assert await run.exited() == 0
-    assert run.reports == [ended(machine, 1, 2)]
+    assert ended(machine, 1, 2) in run.reports

@@ -90,6 +90,9 @@ class Case:
         wire = await self.call("launch_TAT_watchdog", self.place, "a host name")
         assert json.loads((await wire.receive())[1]) == {
             "keepalive": {"interval": 300, "timeout": 60}, "restart_backoff": [10, 60, 300],
+            "memory_prover_kill_at": 0.9, "memory_restart_at": 0.95,
+            "prover_executables": ["eprover", "vampire", "SPASS", "zipperposition", "cvc5-bin", "z3", "veriT"],
+            "prover_memory_limit": 8, "prover_time_limit": 600,
             "workers": [{"place": f"{self.place}/1", "environment": {"RPC_Host": self.server.addr}, "major": True,
                          "command": [str(self.records.parent / "isabelle"), "TAT_worker",
                                      "-n", "-l", "HOL", "-d", "/d", "-o", "o=1", "-P", "S.T"]}]}
@@ -103,6 +106,11 @@ class Case:
         await wire.send(callback[0], [None, None])
         await until(lambda: self.conversation is not None, "TAT serving")
         return wire
+
+    def ended_report(self, return_code: int, killed_for_memory: dict[str, float] | None = None) -> dict[str, Any]:
+        """The watchdog's report of the major's end."""
+        return {"ended": {"place": f"{self.place}/1", "return_code": return_code, "failed": [],
+                          "killed_for_memory": killed_for_memory}}
 
     async def refused(self, procedure: str, place: str, *arguments: Any) -> str:
         """The last line of the refusal of a call."""
@@ -195,8 +203,7 @@ def test_a_report_that_crosses_the_answer_closes_nothing(tmp_path, monkeypatch):
             c.conversation.ending.end(TAT_Interrupt("SIGTERM"))
             assert await major.receive() == [0, None] == await watchdog.receive()
             for _ in range(2):
-                await watchdog.send(0, json.dumps(
-                    {"ended": {"place": f"{c.place}/1", "return_code": 0, "failed": []}, "later": 1}))
+                await watchdog.send(0, json.dumps({**c.ended_report(0), "later": 1}))
                 await read.wait()
                 read.clear()
             assert not c.task.done()
@@ -271,8 +278,7 @@ def test_a_connected_major_is_lost_once_whatever_tells_first(tmp_path, monkeypat
             watchdog, major = await c.watchdog(), await c.major()
             assert c.conversation is not None
             if first == "report":
-                await watchdog.send(0, json.dumps(
-                    {"ended": {"place": f"{c.place}/1", "return_code": 137, "failed": []}}))
+                await watchdog.send(0, json.dumps(c.ended_report(137)))
                 assert await major.receive() is None        # its connection is closed, not answered
             elif first == "connection":
                 major.close()
@@ -307,7 +313,7 @@ def test_the_user_ends_a_conversation_whose_major_has_not_connected(tmp_path, mo
             [driver] = cluster_driver._drivers
             driver.conversation.ending.end(TAT_Interrupt("SIGTERM"))
             assert await watchdog.receive() == [0, json.dumps({"end": f"{c.place}/1"})]
-            await watchdog.send(0, json.dumps({"ended": {"place": f"{c.place}/1", "return_code": -9, "failed": []}}))
+            await watchdog.send(0, json.dumps(c.ended_report(-9)))
             assert await watchdog.receive() == [0, None]
             watchdog.close()
             assert isinstance(await c.ended(), TAT_Interrupt)
@@ -351,6 +357,42 @@ def test_a_drivers_task_that_fails_ends_the_conversation(tmp_path, monkeypatch):
             assert await watchdog.receive() == [0, None]
             watchdog.close()
             assert str(await c.ended()) == "driver-bug"
+    run(scenario)
+
+
+# -- memory ------------------------------------------------------------------------
+
+def test_the_user_is_told_that_memory_runs_out(tmp_path, monkeypatch, caplog):
+    """The log's record and its warning; the conversation goes on."""
+    async def scenario():
+        async with case(tmp_path, monkeypatch) as c:
+            await c.start()
+            watchdog = await c.watchdog()
+            await c.major()
+            await watchdog.send(0, json.dumps({"memory_running_out": {"used": 61.0, "limit": 62.5, "by_worker": 48.3}}))
+            await until(lambda: "memory_running_out" in dict(c.cluster()), "the record")
+            text = (f"Memory is running out on machine {MACHINE}: 61.0 of 62.5 GiB in use, 48.3 GiB by TAT's major "
+                    "Isabelle process, and no prover or servant is left to kill. If it runs out, the system may kill "
+                    "the major, which ends the conversation.")
+            assert dict(c.cluster())["memory_running_out"] == {
+                "machine": MACHINE, "used": 61.0, "limit": 62.5, "by_major": 48.3, "message": text}
+            assert [r.message for r in caplog.records if r.levelname == "WARNING"] == [text]
+            assert c.conversation is not None and not c.conversation.ending.entered
+    run(scenario)
+
+
+def test_a_kill_for_memory_is_in_the_record_of_a_workers_end(tmp_path, monkeypatch):
+    async def scenario():
+        async with case(tmp_path, monkeypatch) as c:
+            await c.start()
+            watchdog = await c.watchdog()
+            figures = {"used": 61.0, "limit": 62.5, "by_worker": 48.3}
+            await watchdog.send(0, json.dumps(c.ended_report(137, figures)))
+            assert await watchdog.receive() == [0, None]
+            watchdog.close()
+            await c.ended()
+            assert dict(c.cluster())["worker_ended"] == {
+                "id": 0, "return_code": 137, "failed": [], "killed_for_memory": figures}
     run(scenario)
 
 
