@@ -2138,8 +2138,9 @@ watchdog not accepted within 300 s. A plugin may take as long as it needs to
 load.
 
 **The ending's last part** (`toplevel.with_major()`'s exit, §4.6): the
-launcher is told `ending`; the major's call is answered, then the
-watchdog's; the RPC host waits for the watchdog's connection to close, and
+launcher is told `ending`; the major's call is answered, or its end is
+ordered when it has not connected yet, then the watchdog's call is
+answered; the RPC host waits for the watchdog's connection to close, and
 kills the watchdog when it was never accepted. There is no bound on the
 wait under `isabelle TAT` and `TAT_mcp`, and 30 s for a conversation that an
 Isabelle began, whose RPC host outlives it by no more.

@@ -180,13 +180,18 @@ class Cluster_Driver(Job_Driver[C]):
     # -- the ending --------------------------------------------------------------
 
     async def _end(self) -> None:
-        """The cluster's part of the ending: every worker's call answered,
-        then every watchdog's; once the watchdogs' connections are closed,
+        """The cluster's part of the ending: every worker's call answered, or
+        its end ordered when it has not called yet, then every watchdog's
+        answered; once the watchdogs' connections are closed,
         which says that their machines are clean, what the driver launched is
         ended."""
         _drivers.discard(self)
         for worker in self.workers:
+            starting, watchdog = worker.state is Worker_State.STARTING, worker.machine._watchdog
             self._release(worker)
+            if starting and watchdog is not None:
+                with suppress(ConnectionError):
+                    await watchdog.write(json.dumps({"end": self._place_of(worker)}))
         accepted = [(machine, machine._watchdog) for machine in self.machines if machine._watchdog is not None]
         for _, watchdog in accepted:
             with suppress(ConnectionError):

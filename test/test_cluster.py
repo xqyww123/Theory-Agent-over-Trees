@@ -300,6 +300,22 @@ def test_a_watchdog_gone_before_the_major_connected(tmp_path, monkeypatch):
     run(scenario)
 
 
+def test_the_user_ends_a_conversation_whose_major_has_not_connected(tmp_path, monkeypatch):
+    """The major's end is ordered: it has no call that could be answered."""
+    async def scenario():
+        async with case(tmp_path, monkeypatch) as c:
+            await c.start()
+            watchdog = await c.watchdog()
+            [driver] = cluster_driver._drivers
+            driver.conversation.ending.end(TAT_Interrupt("SIGTERM"))
+            assert await watchdog.receive() == [0, json.dumps({"end": f"{c.place}/1"})]
+            await watchdog.send(0, json.dumps({"ended": {"place": f"{c.place}/1", "return_code": -9, "failed": []}}))
+            assert await watchdog.receive() == [0, None]
+            watchdog.close()
+            assert isinstance(await c.ended(), TAT_Interrupt)
+    run(scenario)
+
+
 @pytest.mark.parametrize("answer", ["a line", "nothing", "never"])
 def test_the_driver_explains_the_loss_of_the_major(tmp_path, monkeypatch, answer):
     """Its line stands in place of the framework's; it has a bound."""
