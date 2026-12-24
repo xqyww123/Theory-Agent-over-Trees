@@ -9,7 +9,9 @@ the open list that followed. Every item is the owner's unless marked
 defaults, implementation details, and §7.4 "in the owner's spirit").
 §10.0 lists what is still open; the rest of §10 records, item by item,
 what was decided where. The framework (§10.2) and the drivers (§10.3)
-are settled. Not implemented; no code changed.
+are settled. Since 2026-12-23 this file is the record of the decisions
+alone: the plan is CLUSTER_PLAN.md, revision 2, which holds where the two
+differ (its §18).
 
 Related plans: ai-artifacts/PROOF_TEXT_PLAN.md (the first phase; its §5,
 the owner's `stored_proof` and the proof-replay refactoring across
@@ -57,9 +59,8 @@ This file supersedes, in ai-artifacts/CLUSTER_PLAN.md:
   `TAT_WORKER_PLACE`, the place a worker presents (§5.3; the owner,
   2026-10-30 and 31).
 
-CLUSTER_PLAN.md is rewritten from this file and the review's A1–A20 now
-that §10's design items are settled; the decisions' texts there are the
-author's to word (the owner, 2026-10-27), the design being this file's.
+CLUSTER_PLAN.md is rewritten from this file and the review's A1–A20
+(revision 2, 2026-12-23); the sections named above are its revision 1's.
 
 ## Trust: rules on plugins and drivers are conventions (the owner)
 

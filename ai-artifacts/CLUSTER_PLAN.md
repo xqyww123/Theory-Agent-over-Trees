@@ -1,620 +1,1396 @@
 # Jobs on a cluster: plan
 
-Status: revision 1 (2026-10-26), the owner's decisions of 2026-10-24 to
-2026-10-26; decision 11 and §8 as revised the same day (a placement's
-failure ends in a `TAT_ClusterError`, nothing reported to the agent).
-Not implemented. Three phases in order: the compiled theory
-carries its proofs (ai-artifacts/PROOF_TEXT_PLAN.md), then §2 (every
-operation declares its one call), then §3 to §6 (workers, the job driver,
-the cluster, the servant). §2 changes no behaviour; §3 onward does nothing
-until a cluster is configured.
+Status: revision 2, 2026-12-24. Not implemented. Reviewed twice; the second
+review accepts it with the corrections written in here.
 
-## 0. Today
+- TAT_STARTUP_PLAN.md ("the start-up plan") is the other half: how a
+  conversation starts, where the major runs, the watchdog, the ending. This
+  plan points to it instead of repeating it.
+- CLUSTER_PLAN_2.md is the record of the owner's decisions of 2026-10-27 to
+  2026-12-23. Where it and this plan differ, this plan holds; §18 lists
+  where this plan departs from an approved decision.
+- Servants on other machines need PROOF_TEXT_IMPLEMENTATION_PLAN.md first:
+  until AoA's proof store is off at construction, a construction reads and
+  writes a file in the working directory, which another machine does not
+  have.
 
-One conversation is one Python process and one Isabelle process
-(ARCHITECTURE §9). The Python side holds the forest; every node owns state
-slots, names in the Isabelle side's slot table (§3.1); a node class's
-evaluation hook composes a message from the node's fields, calls its ML
-callback through `isabelle_driver.call` with the slots' names, and reads
-the answer into a status (MODULE_STRUCTURE §4.1, §4.3). A construction
-job's `_run` calls `forked`, which calls the class's callback with a fresh
-id; the callback reads its slot and forks the work as a Future task in the
-Isabelle process; the work reports through the remote procedure
-`job_finished`, found by id in a process-wide table (jobs.py). An
-evaluation job's `_start` makes the same kind of call. A proof
-construction's work is AoA: `hammer_or_AoA'` in the Isabelle process,
-which calls the remote procedure `IsaMini.AoA` — the LLM client, the
-semantic retrieval, the MCP server the model talks to — served by the
-Python process the Isabelle process is connected to. The bound
-`TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS` is a semaphore around `_run`
-(CONSTRUCT_DECISIONS §15).
+## 1. What it does
 
-Measured on 2026-10-24 (ai-artifacts/probes/cluster/, the scratch
-measurements' copies): one AoA run with the ClaudeCode driver costs the
-Python process's main thread 8% of a core on average and 41 to 46 CPU
-seconds per proof whatever the proof's length, in bursts of 10 to 19
-seconds at 60 to 78%; the Isabelle side 5.3 times as much. 80% of the
-main thread's time is one path, AoA's `query` tool fetching the whole
-theorem table of the context (121,436 entries for MathBench_Prover, 22 to
-40 MB) once per rendered entity. A simulation of that load on cslh19
-saturated one main thread between 10 and 20 concurrent runs: at 20, a
-query took ten times as long and half the offered work was not done.
-Reducing that path is Isabelle_RPC's and Semantic_Embedding's, outside
-this plan (§13).
+TAT runs two kinds of job on the Isabelle side: **construction jobs** (an AoA
+run that proves a node's obligations) and **evaluation jobs** (a proof check:
+a stored proof replayed). Today both run in the conversation's one Isabelle.
+With this plan they run on any number of Isabelle processes, on this machine,
+on other machines, or on machines started for the purpose.
 
-## 1. Decisions (the owner)
+- The Isabelle that holds every node's state, the major, stays the only one
+  that evaluates nodes. Editing and evaluating do not change.
+- A job sent to another Isabelle needs the node's state there. TAT replays on
+  it the ML calls the evaluation of the nodes before it made (§5).
+- The language model, the semantic retrieval and AoA's own Python half stay
+  in the RPC host. The other machines run Isabelle and its provers alone.
+- Without a configuration file, one Isabelle runs everything, as today.
 
-1. (2026-10-24) One Python RPC host on the master node serves every
-   Isabelle instance: the major's and the servants'. No compute node
-   reaches the language model; AoA's Python half runs on the master.
-2. (2026-10-24) The unit of distribution is a job's run, construction job
-   and evaluation job alike.
-3. (2026-10-24) One forest. A **worker** is one Isabelle instance in the
-   Python process's view; the major is one. A servant's worker holds
-   states, never opinions: it reproduces what the major's statuses say
-   happened, up to and including the job's operation, by replaying the ML
-   calls the major made — never by running node-class code (2026-10-26).
-   The node classes cannot choose or learn which Isabelle instance runs
-   their calls or their jobs (2026-10-26).
-4. (2026-10-26) Every operation of a node is one ML call declared by the
-   class, made by the framework: `operation_call` gives the callback and
-   its arguments, `operation_answer` reads the answer. The three operation
-   names become `Operation_Name`. `isabelle_driver.call` is the
-   framework's alone.
-5. (2026-10-26) Evaluation callbacks (the ML side of an operation) call
-   no remote procedure; their result and the slots they write are
-   determined by their arguments, the slots they read and the loaded
-   theories; their only effects on the process are the slot table, the
-   theory table and the theory loader's cache. Written into ARCHITECTURE
-   §6.3 and PLUGIN_SYSTEM; replaces the earlier wording "hook
-   replayable".
-6. (2026-10-26) Every operation on the major carries a `Version`,
-   incremented each time its result changes; a worker's bookkeeping is
-   by version.
-7. (2026-10-26) The proof store is not used: PROOF_TEXT_PLAN.md first.
-8. (2026-10-26) The dispatch layer is `Job_Driver`; the adapter to a kind
-   of cluster is `Cluster`, with `Local_Cluster`, `SSH_Cluster`,
-   `Slurm_Cluster`, `EC2_Cluster` built in and user-defined subclasses
-   loaded from a named module. `Servant_Handle` is a dedicated type;
-   `size_limit` answers an `int`.
-9. (2026-10-26) The connection to a servant is one long remote-procedure
-   call; its end is one signal of loss, a heartbeat every five minutes the
-   other.
-10. (2026-10-26) A worker runs several jobs at once, up to a capacity; a
-    job's stay on a worker is a `Placement`; `acquire`/`release` are the
-    `Placement`'s `async with`.
-11. (2026-10-26) A lost servant is restarted under a backoff with a cap
-    per hour. A job whose placement failed — the servant lost, or its
-    Isabelle refusing a replayed step — is started again on another
-    worker, up to `redispatch` times (default 8); past that the
-    conversation ends with a `TAT_ClusterError`, as it does when no
-    servant is left and none can be started while the major takes no
-    jobs. Nothing of this is reported to the agent but the stopped line
-    (§8, T1′): an agent can do nothing about it.
-12. (2026-10-26) Configuration: the Isabelle environment variable
-    `TAT_CLUSTER` names a TOML file; unset or empty, the file
-    `$ISABELLE_HOME_USER/etc/TAT_cluster.toml` when it exists;
-    `TAT_CLUSTER=none` means no cluster whatever the default file.
-13. (2026-10-26) `TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS` goes; capacities
-    are `[pool] major_capacity` (0 when a file is read, unbounded when
-    none is) and `[pool] servant_capacity`; a capacity counts placements
-    of both kinds of job.
-14. (2026-10-26) The RPC host is unauthenticated on the cluster's network;
-    `Launch_Id` pairs a connection with a launch and is no secret.
-15. (2026-10-26) The placement policy, the dispatch point, the defaults of
-    the pool's numbers, the order of the built-in clusters, the documents
-    and the tests are the author's; every sentence an agent reads, and
-    every line the launcher or the servant tool prints, is approved by
-    the owner one by one (§8).
-16. (2026-10-26) The ML side's batched replay is the framework callback
-    `TAT.replay`, applying callbacks by name from TAT's own table of
-    byte-level appliers built in `make_callback`; the servant's tool is
-    `isabelle TAT_servant`; its environment carries `TAT_SERVANT_LAUNCH`.
+## 2. Trust
 
-## 2. Every operation declares its one call (`model.py`, `std/`)
+These are conventions, written down and checked when the code is written;
+nothing enforces them at run time.
 
-Verified 2026-10-26 on every evaluation hook of the framework and the
-plugin: each operation is one call whose arguments come from the node's
-fields and the operation's slots, followed by what the class records from
-the answer; a passed-over operation is the framework's one `state_copy`.
-No operation makes two calls, none decides a second call from a first
-answer (`decide` is inside ML). The one effect outside ML,
-`make_session_folder` in `Theory`'s beginning, goes with
-PROOF_TEXT_PLAN.md.
+- Node classes, job classes, plugins and drivers are trusted. That one of
+  them *could* break a convention is no defect of this plan.
+- The cluster's network is trusted. The RPC host listens for workers without
+  a credential or encryption.
+
+The conventions:
+
+- A node class or a job class does not act on which Isabelle runs its calls
+  or its jobs, although `Job.worker` can be read.
+- An evaluation callback (the ML side of an operation) is registered by
+  `register_callback`, through which a servant can replay it (§5.3), and
+  calls no remote procedure. Its result and the slots it writes are
+  determined by its arguments, the slots it reads and the loaded theories;
+  its only effects on the process are the slot table, the theory table and
+  the loader's cache.
+- `operation_call` reads only what §4.3 allows.
+- A node class or a job class makes no ML call of its own; only a plugin's
+  tool does, always to the major. A call from a job would reach the major
+  although the job runs elsewhere. A test fails when a class under
+  `isabelle_theory_agent/std/` calls `isabelle_driver.call`.
+- A subclass that extends `__init__` of a driver, `Machine` or `Worker` calls
+  `super().__init__`; a driver keeps to its hooks' contracts (§8.2).
+
+## 3. Terms
+
+- **RPC host**: the Python process the conversation runs in.
+- **major**: the Isabelle holding every node's state. **servant**: any other
+  Isabelle that runs jobs. **worker**: the major or a servant.
+- **worker id**: 0 for the major, from 1 for servants in the order they are
+  made, never used again. A restarted servant is a new worker.
+- **place**: which conversation, machine and worker of the machine
+  (`tat-3f2a9c/cn-05/1`), the same across restarts (start-up plan §5.3).
+- **machine**: a computer workers run on; what a driver starts, stops and
+  pays for. `node` alone always means a node of the forest.
+- **watchdog**: one program per machine, the parent of its workers (start-up
+  plan §7).
+- **driver**: an instance of a `Job_Driver` subclass (§8). It decides which
+  workers to start, which to release, and which worker runs each job.
+- **short job**: an evaluation job. **long job**: a construction job.
+- **run id**: the number of one sending of a job's work, carried by every
+  message about it.
+- **operation**, **resulting slot**, **input slot**, **walk**: ARCHITECTURE
+  §1 and §3.
+
+## 4. Every operation declares its one call
+
+Each evaluation hook today composes a message, makes one ML call and reads
+the answer into a status and the class's records. A replay needs the call
+alone, so the hook splits in two. No behaviour changes.
+
+### 4.1 The pair
 
 ```python
-class Operation_Name(Enum):
-    THE_OPERATION = auto()      # a Leaf's one operation
-    BEGINNING = auto()          # a StdBlock's opening
-    ENDING = auto()             # a StdBlock's closing
+class Operation_Name(Enum):         # the values are LOGGING.md's words
+    THE_OPERATION = "own"           # a Leaf's one operation
+    BEGINNING = "beginning"
+    ENDING = "ending"
 
 Operation = tuple[Node, Operation_Name]
-Version = int                   # +1 each time the operation's result changes
+Version = int
 
 @dataclass(frozen=True)
 class Operation_Call:
-    callback: str               # the class's own callback, or a framework one
-    arguments: Any              # MessagePack-representable; the slots by name inside
+    callback: str
+    arguments: Any                  # MessagePack-representable; slots by name
 
-@dataclass(frozen=True)
-class Operation_Record:         # on the node, one per operation that ran; dropped when the version moves
-    version: Version
-    call: Operation_Call | None # None: the framework's copy-through
-    answer: Any                 # the major's answer: what a replay must get too
-    accepted: bool              # the status was Ready; false: a refusal, the result the copy-through
-    result_slot: str            # the resulting slot's name when the operation ran
+class Node:
+    @final
+    def operation_call(self, name: Operation_Name) -> Operation_Call | None: ...
+    @final
+    def operation_answer(self, name: Operation_Name, answer: Any) -> Ready | CannotEvaluate: ...
 ```
 
-- `_operation_names()` answers `Operation_Name`s; `operation_slots`,
-  `job_operation`, `_slots_written_by` take and hold them. The three
-  literals `None`, `"beginning"`, `"ending"` are gone from the framework
-  and the plugin.
-- `Node.operation_call(name) -> Operation_Call | None`, pure: the call
-  this operation is, or `None` for a copy-through (`StdBlock`'s default
-  ending, `Section`'s beginning, `Text`). `Node.operation_answer(name,
-  answer) -> EvaluationStatus`: the status, and whatever the class
-  records on the node from the answer (`Theory`'s `import_sessions` and
-  `keywords`, `Define`'s form and methods, `LiftingContext`'s `opened`,
-  `Locale`'s annotations, `Proof_Obligation`'s
-  `record_from_evaluation`). The base classes carry both: `Leaf`,
-  `StdBlock`, `Proof_Obligation` (`_eval_goal` becomes the pair, its
-  `message()` and `record_from_evaluation` as today),
-  `Beginning_Proof_Obligation`, `Lifting_Closing`; `Theory` in model.py;
-  the plugin classes with hooks of their own (`Datatype`, `Define`,
-  `Record`, `LiftingContext`, `Locale`, `Section`, `Text`) give their
-  pair. `_eval_opr`, `_eval_beginning_opr`, `_eval_ending_opr` go.
+- The two are dispatchers. Behind them stands one pair of hooks per
+  operation, in place of today's one: `_opr_call` and `_opr_answer` for
+  `_eval_opr`; `_beginning_opr_call` and `_beginning_opr_answer` for
+  `_eval_beginning_opr`; `_ending_opr_call` and `_ending_opr_answer` for
+  `_eval_ending_opr`. What is abstract today stays abstract, and a class can
+  still close one operation with `@final`, as `Beginning_Proof_Obligation`
+  and `Lifting_Closing` do.
+- A call hook answers `None` when the operation is only the copy of its input
+  slot into its resulting slot: `StdBlock`'s ending by default, `Section`'s
+  beginning, `Text`, `Lifting_Closing`'s ending when lifting is not set up.
+  The framework makes the copy and the status is `Ready`.
+- An answer hook answers the status and records on the node what the class
+  keeps of the answer. By default it reads a list of messages: none is
+  `Ready`, any is `CannotEvaluate`.
 - The walk (`Leaf._evaluate`, `StdBlock._evaluate`) runs an operation as:
-  `call = node.operation_call(name)`; the round trip, or the copy when
-  `call is None`; `status = node.operation_answer(name, answer)`; then
-  the status setter as today, which now also bumps the operation's
-  `Version` and stores the `Operation_Record` (version, call, answer, the
-  resulting slot's name, whether the status was `Ready`) beside the
-  statuses; invalidation bumps the version and drops the record. The
-  copy-through after a `CannotEvaluate` is part of the record (`call`
-  kept, `answer` the refusal, `accepted` false; the replay copies without
-  calling, §3.1). A `Session` and the root have no operations and no
-  records.
-- `isabelle_driver.call` becomes `_call`, used by the walk, the slots'
-  methods, the framework's own round trips, `Construction_Job.forked` and
-  the evaluation job's work. `Evaluation_Job._start` becomes
-  `work_call() -> Operation_Call`, the framework appending the job's id
-  and making the call (`Proof_Check`, `Define_Proof_Check`). The plugin
-  imports nothing from `isabelle_driver`; a baseline test asserts it over
-  every module under `isabelle_theory_agent/std/`.
-- Nothing else changes: the same calls at the same moments, the same
-  statuses, the same stores. Every existing test passes unchanged but for
-  the renamed hooks and literals.
+  the placement and field checks as today; the call hook; the round trip or
+  the copy; the answer hook; the setter. After a `CannotEvaluate` it copies
+  the input through as today.
+- `None`, `"beginning"` and `"ending"` as operation names are gone from the
+  framework and the plugins: `operation_slots`, `_slots_written_by`,
+  `job_operation` and `on_invalidated` take or hold `Operation_Name`s.
+- The loader's rule that `_eval_ending_opr` and `emit_ending` are overridden
+  together (plugin.py) reads the ending's call hook instead.
 
-## 3. Workers and the replay (`model.py`, `jobs.py`, `TAT_Framework.ML`)
+### 4.2 The version and the run time
 
-### 3.1 The worker
+`_written`, the end of the three status setters (model.py), keeps two values
+per operation, in memory only:
+
+- its **version**, one more at every write: a run's (`Ready` over `Ready`
+  included) and an invalidation's. A repeated `not_evaluated` marking writes
+  nothing and adds nothing;
+- the longest **run time** `_written` has received for it. The longest,
+  because a `Theory`'s beginning may load its imports the first time and find
+  them loaded afterwards.
+
+The replay reads the version; the scheduler reads the run time (§5.5).
+Nothing else is kept, no call and no answer.
+
+### 4.3 What `operation_call` may read
+
+It reads only what invalidates the operation when it changes: the node's
+authored fields, the slots, and what `operation_answer` recorded, from an
+earlier operation or from this operation's own last run (COMMON.md §5). It
+reads no job's state, no check, nothing of an agent's.
+
+Checked on every class on 2026-12-23:
+
+| operation | its call reads |
+| --- | --- |
+| `Theory`'s beginning | the header's fields and the imports the forest resolves, the session's name, the theory's folder, the slots |
+| `Theory`'s ending | the slots |
+| `ConceptInstance`, `Datatype`, `QuotientType`, `ConceptFamily` | fields, slots |
+| `LiftingContext`'s and `ConceptContext`'s beginnings | fields, slots |
+| the concept blocks' ending (`Concept_Block`) | the slots |
+| `LiftingContext`'s ending | `opened`, recorded by its beginning |
+| `Typedef`'s and `QuotientType`'s endings (`Lifting_Closing`) | `lifting`, recorded by the beginning |
+| `Theorem`, `Define`, `LiftDefinition`, `Typedef`, `Inductive`, `Record`, `Concept`'s beginning | fields, slots, what their own last run recorded (`concept_rule_attribute` and `cong_rule_attribute`, `form`, `with_code_dt`, `lifting`, `monos`, `parent_record`, `parent_concept`) |
+| `Section`, `Text` | no call |
+
+`Theory`'s beginning also makes a folder today (`make_session_folder`), its
+one effect outside ML; PROOF_TEXT_IMPLEMENTATION_PLAN.md removes it.
+
+The table is checked again when this section is implemented, and
+PLUGIN_SYSTEM §2 states the rule for later classes.
+
+## 5. The replay
+
+A servant holds states, never opinions: it reproduces what the major's
+statuses say happened, up to and including the operation the job reads, by
+making the calls the node classes declare for the forest as it stands. It
+never runs `operation_answer`.
+
+### 5.1 Which operations
+
+`Forest.operations_before(node)` enumerates the operations a job on `node`
+depends on, each with its input slot and its resulting slot, which the walk's
+order has at hand:
+
+- the trees its tree imports, directly or through others, each to its ending
+  and each after the trees it imports itself;
+- then its own tree, in the walk's order, up to and including the node's
+  `job_operation`.
+
+The imported trees are found by a memoised recursion over
+`Forest._resolved_imports`, as a compile finds them, not in tree order: after
+a `move` an import may stand after the tree that imports it while every
+status stays `Ready`.
+
+Each operation contributes one step, read from its status:
+
+| status | step |
+| --- | --- |
+| `Ready`, with a call | the call |
+| `Ready`, without a call | copy the operation's input slot into its resulting slot |
+| `CannotEvaluate`, a leaf's operation or an ending | the same copy; the callback is not called |
+| `CannotEvaluate`, a beginning | nothing, and the block's children are skipped |
+| an ending `Ready` while its beginning is `CannotEvaluate` | copy the block's input slot (`state`) into its resulting slot |
+
+This is what the walk wrote on the major. The call is asked of the class when
+the step is made, so it names the slots as they stand: a result that an edit
+moved into another slot is replayed into the slot that holds it now.
+
+No operation that gives a step is `not_evaluated`: the job's own is `Ready`,
+so the walk went through all those before it. Invalidation runs forward, so a
+change to one of them reaches the job's own and cancels the job (§6.7).
+
+### 5.2 The batch
+
+Each servant's `Worker` keeps one record, true once the batches sent to it
+have run and empty when it connects: `_holds: dict[str, tuple[Operation,
+Version]]`, the operation, at its version, whose result each slot holds.
+
+A batch is made from it and the forest, in one synchronous stretch:
+
+1. **Deletions**, which leave the record: every slot held for an operation
+   that the forest no longer has at that version in that slot. Its node left,
+   its version moved on, or an edit moved its result to another slot. The
+   slots the operations have now are read from §5.1's enumeration, over every
+   tree, once for the batch.
+2. **Steps**: for each operation of §5.1, in order, whose present resulting
+   slot is not held for it at its present version, its step. The operation
+   enters `_holds` for that slot and for the slots `_slots_written_by` names.
+
+- The version alone decides that a result is out of date: an operation after
+  a changed one has a new version of its own, since invalidation runs forward.
+- Edits and walks know nothing of servants. After an edit that moved a result
+  to another slot, the servant runs that one operation again.
+- A servant with no work keeps what the major has dropped until its next job.
+- A servant's theory table is never cleaned. Only a `Theory`'s beginning reads
+  it, and a servant runs one only when it is `Ready`: each import that is a
+  tree of the forest has its ending held at its present version or replayed
+  just before, which overwrites the entry, and no other import can bear the
+  name of a forest theory, past or present. The major still deletes a
+  vanished name, since a header that imports it must fail there.
+
+### 5.3 `TAT.replay`
+
+A framework callback. Its argument is an id and a list of steps:
+
+| step | what ML does |
+| --- | --- |
+| call: the callback's name, its packed arguments, the resulting slot | deletes the resulting slot, applies the callback, and finds the slot written |
+| copy: from, to | `Slots.copy` |
+| delete: slot names | `Slots.delete` |
+
+- It runs the steps on a plain Isabelle thread of their own, as the major's
+  operations run on the conversation's thread. On a Future worker Isabelle
+  would fork a command's internal proofs instead of checking them, and a
+  written slot would say less than it does on the major (EVALUATOR_DESIGN
+  §6).
+- The callback returns at once, so a heartbeat never waits behind a replay.
+  The batch reports through `job_finished` under its id.
+- A batch is not one of `Jobs`' futures: it is never cancelled, has no
+  priority and sends no `job_started`. While it runs, the servant has one
+  running thread more than `threads`.
+- A call is applied by name through a table TAT builds beside its callbacks:
+  for each callback registered by `register_callback`, a function from packed
+  arguments to packed answer, made from the same schemas. Callbacks
+  registered by `register_callbacks`, already packed, are not in it; they are
+  a tool's or a library's, never an operation's (§2).
+
+### 5.4 A step that fails
+
+`operation'` answers a refusal as messages and leaves the resulting slot
+unwritten. The major's operation went through, so a refusal of the same call
+on a servant is an accident of that Isabelle (an interrupt, a breakdown that
+came back in every run, a prover killed) or a different environment.
+
+- The batch stops at the first call that leaves its resulting slot empty, or
+  raises. It reports the step's index and the call's packed answer, or the
+  exception as `outcome_of` renders it.
+- The RPC host then declares the servant lost (§6.6), with the reason §14's
+  T5 gives. The log's record names the node, the operation and the answer.
+- A `TAT_Framework.Bug` ends the conversation, as it does for a job.
+
+No job meets the emptied slot: a job's callback reads its slots when it is
+called, and calls and batches take turns under the replay lock (§6.3).
+
+### 5.5 What a replay costs
+
+`_replay_cost(job, worker)` answers seconds: the sum of the run times (§4.2)
+of the calls the worker lacks for the job, copies and deletions counting 0,
+plus what remains of a batch in progress there. It is 0 on the major. It asks
+no class for a call. It ignores the worker's speed and the theories the major
+happened to have loaded already; it only orders workers.
+
+## 6. Jobs
+
+### 6.1 The base class
+
+`Job` becomes the base class of `Construction_Job` and `Evaluation_Job`, in
+place of today's union.
 
 ```python
+@dataclass(frozen=True)
+class Threads:
+    count: int
+
+@dataclass(frozen=True)
+class CPU_Share:
+    percent: float                       # of the cores of the worker the job runs on
+
+@dataclass(frozen=True)
+class Load:
+    cpu: Threads | CPU_Share
+    duration: float | Long               # seconds expected, or LONG: not known in advance
+
+class Job(ABC):
+    node: Node
+    urgency: int                         # larger first (§6.2)
+    @property
+    def worker(self) -> Worker | None: ...       # None before it is assigned and after it left
+    @property
+    def started_at: float | None                 # §6.5
+    @abstractmethod
+    def load(self) -> Load: ...
+    @final
+    async def _send(self, name: str, args: Any) -> tuple[list[str], Any]: ...   # §6.3
+```
+
+| job | its load |
+| --- | --- |
+| proof check | `Threads(1)`; the wall time of its proofs' replay, stored with them (the product's `wall`, summed over a `Define`'s or an `Inductive`'s) |
+| AoA construction | `CPU_Share(45)`, `LONG`. The 45 % is a first value, to be measured |
+
+An evaluation job always states seconds. They are a standard machine's: a
+duration ignores the speed of the worker, which is not chosen yet when
+`load()` is asked.
+
+An evaluation job ends itself, failed, when its own run goes far beyond them,
+timed from when its work starts; 2 × the expected time + 5 s is the
+reference, and the proof check's own limits (`replay_limits`) are below it
+where `timeout_scale` is 1. The scheduler takes a job past its expected end
+as ending at that reference, and one past the reference as never ending.
+
+### 6.2 Urgency
+
+| job | urgency | priority in Isabelle |
+| --- | --- | --- |
+| an evaluation job that an `evaluate_to` with `checks: "blocking"` waits for | 20 | 10 |
+| any other job, an evaluation or a construction | 10 | 0 |
+
+- A blocking walk raises its jobs where it passes a node
+  (`Node._jobs_of_passing`): an evaluation job it starts is made at 20, one
+  already on the node is raised to 20.
+- A job's work is forked at urgency − 10. Below 1000 an Isabelle priority
+  only orders its queue; it never adds threads. A raise after the fork does
+  not reach Isabelle, which cannot reorder a forked task.
+- A construction holds one thread from its start to its end, so its priority
+  decides only when it starts: at 0, after the jobs forked before it on its
+  worker and before those forked after it. Below the checks it would not
+  start while checks keep coming to that worker.
+
+### 6.3 Sending a job's work
+
+A job's work reaches ML through `Job._send` alone: `Construction_Job.forked`
+calls it, and an evaluation job's task does.
+
+```python
+async def _send(self, name, args):
+    try:
+        the driver's schedule(self), once
+        while True:
+            worker = the worker the driver assigns, waited for
+            entry = a fresh _Fork, its id the run id, in the table of reports
+            try:
+                await worker._run_job(self, entry.id, name, args)
+                return await entry.reported
+            except Worker_Lost:
+                if the entry holds its report:      # it came before the loss, the callback's answer did not
+                    return it
+                # else `_lost` has scheduled the job again (§6.6)
+    finally:
+        withdraw this sending (§6.7)                # nothing once it has ended
+```
+
+`Worker._run_job`, on a servant:
+
+1. takes the servant's `_replay_lock`;
+2. makes the job's batch (§5.2), sends it as one `TAT.replay` and waits for
+   its report; repeats, since the forest may have changed meanwhile, until
+   the batch is empty;
+3. calls the class's callback `name` with `(args, (id, priority))`, then
+   releases the lock.
+
+On the major it is step 3 alone.
+
+- **No forest lock.** A blocking walk holds the forest lock while it waits
+  for its checks, so a step that took it would never end. Making a batch
+  needs none: status writes, invalidation and an edit's commit are
+  synchronous, and a write of an operation the job depends on cancels the job
+  in the same stretch. So the operations before a job that is queued,
+  replayed for or sent again after a loss keep the versions they had at its
+  start.
+- **The arguments** are made once, before the first sending. They name only
+  the node's input slot and slots of the node's own, whose names never
+  change. The resulting slot's name does, when a node is inserted after it.
+- **On its worker.** A job is on a worker from its assignment until its
+  work's report arrives, the sending is withdrawn (§6.7), or the worker is
+  lost. It leaves in that same synchronous stretch, and `on_job_left_worker`
+  is called.
+- **A report that has arrived stands**, even when the worker is lost before
+  the callback's own answer has come: the job was no longer on it, so `_lost`
+  does not schedule it again, and `_send` returns the report.
+- **A run** may send several works, one after another, each scheduled like
+  the first; it has at most one sent at a time. While it waits in `ask` with
+  none sent it is on no worker and takes no room.
+- **A cancelled job** gives up its wait. A batch already sent runs to its
+  end, and the lock is released when it ends, so the servant's record stays
+  true.
+- **An evaluation job** gets a task of its own, spawned through the ending;
+  its class declares `work_call() -> tuple[str, Any]`, the callback and its
+  arguments, in place of `_start`. The walk attaches the job and goes on; it
+  never waits for the sending. The task runs the report's body when `_send`
+  returns, and a drop cancels the task.
+
+**The run on the ML side.** `type run = {id : int, priority : int}`. `env`
+gains `run_unpacker`; `fork_job` takes `{run, retry, work}`, and `Jobs.fork`
+forks at the run's priority. Each callback that forks a job reads the run
+where it reads the id today and hands it on.
+
+### 6.4 One call for all of a node's proofs
+
+`Define`'s construction makes one call per open obligation today;
+`Inductive`'s already makes one for all its lemmas. All classes with proof
+obligations take one path, one call each:
+
+- `TAT.Proof_Obligation.construct` takes a list of (slot, setup), in command
+  order, and runs `construct_each`; it reports one proof per goal, or the
+  index of the goal it failed on (`constructions_from_wire`). The report for
+  a single goal (`construction_from_wire`) goes.
+- A hook of `With_Proof_Obligations` answers the open obligations in order,
+  each its key and what the callback needs, or nothing while no evaluation
+  has gone through. `Proof_Obligation` answers one, its `goal_state`. A class
+  may name its own callbacks, as `Inductive` does, whose lemmas hold no slot
+  each.
+- `Proof_Job` sends the list, stores the proofs by key and records the failed
+  key as `failed_obligation`, `None` after a success or a failure naming none.
+  `Proof_Check` replays the list. The stale failure block (DEFINE.md §7) is
+  `Proof_Job.failure_header`'s.
+- `Define_Proof_Job`, `Define_Proof_Check`, `Inductive_Proof_Job` and
+  `Inductive_Proof_Check` go.
+
+### 6.5 The two reports
+
+A job's work may wait in its Isabelle's queue before a thread takes it. A
+second remote procedure beside `job_finished` says when it begins:
+`job_started(id)`.
+
+- ML calls it in `fork`'s task, right after the job moves from Pending to
+  Running, in the same uninterruptible stretch. It waits for the answer,
+  which comes at once, so a start always arrives before the same job's end.
+- Python sets `Job.started_at` to its own `time.monotonic()`. It is `None`
+  until the work sent last starts. An id the table no longer holds is
+  ignored.
+
+**A report is sent until it is answered.** Both reports go through one ML
+function. A call that fails, or is not answered within its timeout, is made
+again on another connection after 1 s, until it is answered or the worker's
+own call (`launch_TAT`, `launch_TAT_worker`) has ended, after which nobody
+waits for it. A second delivery does no harm: the table no longer holds the
+id. The log's `report_undelivered` is written once, at the first failure. So
+a network that stops for a while loses no job.
+
+### 6.6 Losing a worker
+
+`Job_Driver._lost(worker, reason)` is the one path of every loss and every
+failed start. It acts once per worker, in one synchronous stretch:
+
+1. the worker is LOST. When its connection still stands, its Isabelle may
+   live on (a heartbeat missed, a step refused, its watchdog gone). The
+   connection is closed without answering `launch_TAT_worker`, since an
+   answer would dismiss the worker, and its machine's watchdog, when
+   connected, is ordered to end it (start-up plan §7.2; the order is written
+   by a task). A call on the worker, in flight or begun later, raises
+   `Worker_Lost`;
+2. each job on it leaves it and counts one failure. A job's count starts at 0
+   when the job starts. Past `redispatch` the conversation ends with a
+   `TAT_ClusterError` (§14, T2′); otherwise `schedule(job)` is asked again;
+3. every entry of the table of reports sent to that worker, a job's or a
+   batch's, is discarded, its waiter failing with `Worker_Lost`. No cancel is
+   sent;
+4. T5 is written: the framework's words, then what `on_worker_lost` answers.
+
+Steps 2 to 4 are a servant's. When the major is lost or its start fails,
+`_lost` marks it LOST and does what the start-up plan's §6 says. Its jobs stay
+on it, their waiters unresolved, until the ending drops them.
+
+- Only the ML work starts again. A construction keeps its `_Run`, its task
+  and its questions, pending or answered. An evaluation job stays the same
+  object on its node, so a blocking evaluate goes on waiting for it.
+- The next sending has a new run id. A late message of the lost worker names
+  an id the table no longer holds, and is ignored as such messages are today.
+- Nothing of this is told to an agent.
+
+### 6.7 Cancelling
+
+A job is cancelled by today's mechanisms, with one simplification: a write of
+an operation a running construction job depends on always cancels it, with
+`CONTEXT_CHANGED`. The hook `_on_context_change`, which let a class carry on
+and which no class overrides, goes.
+
+- **Withdrawing a sending** is one synchronous step of `Job`. It acts on that
+  sending alone and does nothing when it has ended. Its entry leaves the
+  table and its waiter is cancelled.
+  - A job still queued in the driver leaves the queue (`on_job_withdrawn`),
+    and nothing is sent.
+  - A job on a worker leaves it (`on_job_left_worker`), and the step answers
+    the worker and the run id to cancel there. A walk or an edit collects
+    them for its one `cancel_jobs`; anyone else sends the cancel in a task.
+  - A construction's `cancel`, the drop of an evaluation job and the end of
+    `_send` all use it. Once the ending is entered, no hook is called and no
+    cancel is sent.
+- The cancel goes to that worker after the job's work on the same connection,
+  so it finds the work forked.
+- `cancel_jobs` groups the run ids by worker, one round trip each. The
+  major's is awaited, as today, so that it goes before the walk's next
+  operation. A servant's is a task spawned through the ending, so that no
+  edit and no walk waits for a servant.
+- A servant lost or released before the cancel is sent, or while it is on its
+  way, needs none; `Worker._cancel_jobs` takes the `Worker_Lost`.
+
+**An edit's copies.** A `move` makes two copies today, one after the other,
+and a job sent between them would read a table half changed. `TAT.state_copy`
+takes a list of pairs, applied in order in one change of the table;
+`_carry_forward` answers its pair instead of making the copy, and an edit
+makes all its copies in one round trip, its commit following on the answer. A
+job sent to the major meanwhile may read a slot the copies changed; the
+commit has cancelled it before its answer is read.
+
+## 7. Machines and workers
+
+```python
+class Machine:
+    def __init__(self, driver: Job_Driver) -> None: ...     # registers it with the driver
+    label: str                                              # the driver's short name for it, in the texts
+    @property
+    def workers(self) -> Sequence[Worker]: ...              # in the order they were made
+    @property
+    def cores(self) -> int: ...                             # the sum of its STARTING and CONNECTED workers' cores
+
 class Worker:
-    """One Isabelle instance: the major, or a connected servant."""
-    launch: Launch | None                   # None for the major
-    connection: Connection
-    capacity: int
-    placements: set[Placement]              # the jobs on it now
-    holds: dict[Operation, tuple[Version, str]]   # what this worker's slots hold: the operation's
-                                            # version, and the slot name holding its result
-    fast_forwarding: asyncio.Lock           # one replay at a time on a worker
-    last_heartbeat: float
+    def __init__(self, machine: Machine, cores: int) -> None: ...   # STARTING; its id minted
+    id: int
+    machine: Machine
+    state: Worker_State
+    cores: int                                              # its Isabelle's `threads`
+    @property
+    def jobs(self) -> frozenset[Job]: ...
 
-    def plan(self, node: Node) -> list[Replay_Step]:
-        """Synchronous; the caller holds the forest lock.  The operations the walk
-        ran to make `node`'s job operation ready, the job operation included, in
-        walk order — the trees it transitively imports to their `end` first —
-        against `holds`: for each, replay, copy, or nothing."""
-
-    async def replay(self, steps: list[Replay_Step]) -> None:
-        """Outside the lock, under `fast_forwarding`: the steps as TAT.replay on
-        this connection, in one or several round trips; `holds` updated per step
-        that went through.  Worker_Refused(messages) at the first step whose
-        answer differs from the record's; Worker_Lost when the connection ends."""
-
-@dataclass(frozen=True)
-class Replay_Step:
-    operation: Operation
-    record: Operation_Record
-    copy: tuple[str, str] | None   # (from, to): one state_copy instead of the call — a result held
-                                   # under another name, or a refused operation's copy-through
+    # the framework's own
+    _connection: Connection | None
+    _holds; _replay_lock                                    # §5.2, §6.3
+    async def _call(self, name, args) -> Any: ...
+    async def _run_job(self, job, id, name, args) -> None: ...      # §6.3
+    async def _cancel_jobs(self, ids: list[int]) -> None: ...       # §6.7
+    async def _hold_connection(self, connection, cores) -> None: ...
 ```
 
-- The major is a `Worker` whose `plan` is empty and whose `holds` is not
-  kept: it holds every current result by definition.
-- `plan` reads `Forest.operations_before(node)` — a synchronous
-  enumeration in the walk's order — and each operation's
-  `Operation_Record`. For an operation in `holds` at the record's version
-  whose `result_slot` equals the held slot name: nothing. Same version,
-  other name (an edit copied the result into another slot, ARCHITECTURE
-  §3.4): a copy from the held name to the current one. Otherwise: the
-  record replayed — its call with its expected answer when `accepted`;
-  when not, the copy from the operation's input slot to its resulting
-  slot alone, since a refused operation writes nothing and the state
-  after it is the copy. From the first operation replayed on, every
-  later operation is replayed too, its input having changed.
-- `holds` records the version from the plan, not the major's current
-  one, so a result the major changed meanwhile is replayed next time.
-- Released names: when the major's walk deletes released slots at a
-  tree's end (`_released`), the same `state_delete` goes to every
-  connected worker whose `holds` names them, best effort; a worker's
-  entry for a deleted node goes with the node.
+A driver may derive its own of either, adding what it needs (a host, a VM's
+id).
 
-### 3.2 The ML side: `TAT.replay`
+**States**
 
-A framework callback of the conversation, on every worker's connection:
-its argument a list of steps, each `["call", name, arguments, expected]`
-or `["copy", from, to]`; it applies each in order — a call through TAT's
-own table from a callback's name to its byte-level applier, a function
-from the packed argument to the packed answer that `make_callback` builds
-beside every callback it wraps (the typed `arg_schema`, `ret_schema` and
-`function` being in view there and nowhere else: Isabelle_RPC's
-`callback'` reads its argument from the connection's stream) — comparing
-each packed answer to `expected` byte for byte, and answers
-`["done"]` or `["differs", index, actual]`. Isabelle_RPC is unchanged.
+| from | to | by |
+| --- | --- | --- |
+| STARTING | CONNECTED | the worker connected; then `on_worker_connected` |
+| STARTING, CONNECTED | RELEASED | `_release`, by its contract with no job on it; then `on_worker_released`. Or the ending, with no hook |
+| STARTING, CONNECTED | LOST | `_lost` (§6.6); then, for a servant, `on_worker_lost` |
 
-### 3.3 The placement
+Nothing leaves RELEASED or LOST. The major is STARTING until it connects; its
+loss ends the conversation (start-up plan §6).
 
-```python
-class Placement:
-    """One job on one worker, from the choice to the job's settlement."""
-    job: Job
-    worker: Worker
-    replayed: bool
-    placed_at: float
+**Cores.** A worker's cores are its own. This is TAT's accounting: every
+worker is started with `threads` equal to its cores, and a machine's
+`cores_per_node` are split among its `workers_per_node` as evenly as possible
+(30 among 4 are 8, 8, 7, 7), the major first where it is there. The count a
+worker reports when it connects replaces the planned one. "Cores" are
+physical cores, as Isabelle counts them.
 
-    async def __aenter__(self): ...     # waits for a worker with free capacity (the driver's choice), registers
-    async def __aexit__(self, *exc): ...   # releases, whatever ended the block
-    async def prepare(self) -> None:
-        async with forest.lock:
-            steps = self.worker.plan(self.job.node)
-        async with self.worker.fast_forwarding:
-            await self.worker.replay(steps)
-        async with forest.lock:
-            self._check_versions(steps)     # a mismatch is a framework bug: the job should have been cancelled
+**`_call`** is one round trip on the worker's connection, recorded in the log
+with the worker's id. On a servant, the connection's end or an answered
+interrupt (`IsabelleInterrupt`) is its loss, raised as `Worker_Lost`; on the
+major, the start-up plan's §6 holds. `isabelle_driver.call` keeps its name
+and always reaches the major.
+
+**`_hold_connection`** is the body of `launch_TAT_worker` (start-up plan
+§5.2) for as long as the worker serves. On a servant it calls Isabelle_RPC's
+`isabelle_heartbeat` every `heartbeat_interval`; one unanswered within
+`heartbeat_timeout` is a loss, which finds an Isabelle that is alive but
+hung. A job's callback, `TAT.job_cancel` and `TAT.replay` return at once, so
+a heartbeat waits behind nothing. The major gets none.
+
+## 8. Drivers
+
+### 8.1 The classes
+
+```
+Job_Driver(ABC)                        the framework's services and the abstract hooks
+└── Cluster_Driver(ABC)                the queue and the placement (§9); starting and restarting workers
+    ├── Fixed_Cluster_Driver(ABC)      a preset: the servants all start at the beginning and stay
+    │   ├── Local_Driver               `local`, the default
+    │   ├── SSH_Driver                 `ssh`
+    │   └── Slurm_Driver               `slurm`
+    └── On_Demand_Cluster_Driver(ABC)  a preset: machines started and released as the work needs (§10)
+        └── Cloud_Driver(ABC)          VMs: created, stopped and reused, found by tag (§12.4)
+            ├── EC2_Driver             `ec2`
+            └── Azure_Driver           `azure`
 ```
 
-- The run wrapper (`Construction_Job._running`), in place of the
-  semaphore block:
+A user's driver derives from any of them, in a module the configuration names
+(§11).
 
-  ```python
-  async with driver.placing(self) as placement:
-      await placement.prepare()
-      result = await self._run()          # this task's calls reach placement.worker
-  ```
+The framework sends the work, replays, takes the reports and handles losses.
+A driver decides three things: which workers to start, which to release,
+which worker runs a job.
 
-  `Node.start_evaluation_job` attaches the job under the lock as today
-  and spawns `driver.run_evaluation(job)` through the ending: the same
-  three steps, then the job's `work_call()` with its id.
-- Which Isabelle a task talks to is a `contextvars.ContextVar` of the
-  framework's, default the major, set by the framework in two places
-  only — `Worker.replay` and the placement's block — and read in
-  `_call`, the slots' methods and `forked`. It has no public name; a node
-  class cannot set or read it. `job_finished` is unchanged: by id.
-- Consistency without a lock across the replay: a worker's slot is
-  rewritten only when the major's version changed; a change of any
-  operation a job depends on cancels the job synchronously in the status
-  setter (`_on_context_change`, as today), the replay running in the
-  job's task and cancelled with it; the ML work reads its state at the
-  fork. The version check after the replay is an assertion of that.
-- Cancellation routes by the fork, not by the task variable:
-  `_Fork` and an evaluation job record the worker their work was forked
-  on, and `cancel_jobs_at_once` sends `job_cancel` to that worker.
-- Failures of a placement: `Worker_Refused` (the worker's Isabelle
-  refused a step the major accepted) and `Worker_Lost` (the connection
-  ended, or the driver declared the worker lost) are caught by the run
-  wrapper and by `run_evaluation`, never reaching the class's code. Both
-  mean the worker is broken: the driver dismisses it (`cluster.stop`,
-  then the slot's restart under the backoff) and places the job again —
-  a construction job's run called anew, its forks discarded and its
-  questions withdrawn as at a cancellation, the run still the job's; an
-  evaluation job's work called again — counting one failure on the job;
-  a job failing `redispatch` times ends the conversation with a
-  `TAT_ClusterError` (decision 11), whose message is §8's T2′. `lost`
-  fails every pending `_Fork.reported` of the worker's placements with
-  `Worker_Lost`, which is how a run waiting in `forked` learns of it. A
-  job cancelled meanwhile is simply gone.
-- The major's own placements need no replay and no connection change;
-  `major_capacity` bounds them as the semaphore did.
-
-## 4. The job driver (`jobs.py`)
+### 8.2 `Job_Driver`
 
 ```python
-@dataclass(frozen=True)
-class Pool_Policy:
-    size: int                            # servants wanted alive
-    major_capacity: int | None           # None: unbounded (no file read)
-    servant_capacity: int
-    start_timeout: float                 # seconds from `start` to the connection
-    heartbeat_interval: float            # 300
-    heartbeat_timeout: float
-    restart_backoff: tuple[float, ...]   # waits before restarting one slot, the last repeated
-    restarts_per_hour: int
-    redispatch: int                      # 8: placements a job may lose before the conversation ends
+S = TypeVar("S", bound=Job_Driver_Settings)
 
-class Job_Driver:
-    def __init__(self, cluster: Cluster | None, policy: Pool_Policy, conversation: Conversation): ...
-    def placing(self, job: Job) -> Placement
-    async def supervise(self) -> None    # a task of the ending's
-    def connected(self, launch: Launch_Id, connection: Connection) -> Worker   # launch_TAT_servant's
-    def lost(self, worker: Worker, reason: str) -> None
-```
+class Job_Driver(ABC, Generic[S]):
+    cluster: ClassVar[str]                      # its name in the configuration
+    settings: S
+    machines: Sequence[Machine]                 # read-only views, live
+    workers: Sequence[Worker]                   # released and lost ones included
+    major: Worker
 
-- The choice (the author's): among the workers with free capacity, the
-  one whose `plan` for the job's node has the fewest replayed
-  operations; ties to the fewest placements; the major's plan is empty,
-  so the major is taken first whenever it has capacity. No free capacity:
-  the placement waits; the job shows as running (`proving`), as under
-  the bound today. A refinement left for later: weighting operations by
-  their last measured durations.
-- `supervise`: keeps `policy.size` launches alive — `cluster.start` for
-  each empty slot, the connection awaited within `start_timeout` (else
-  `cluster.stop` and the slot counts as lost), `cluster.state` polled
-  with the heartbeat, `isabelle_heartbeat` (Isabelle_RPC's own callback)
-  called on every worker every `heartbeat_interval` with
-  `heartbeat_timeout`; a missed heartbeat, an ended connection or `GONE`
-  is `lost`. A lost slot restarts after `restart_backoff[k]`, k the
-  restarts of that slot so far, the last value repeated; past
-  `restarts_per_hour` the slot stays empty and a `warning` record says
-  so. `size` beyond `cluster.size_limit()` is a `TAT_StartupError`.
-- `lost`: every placement on the worker fails as §3.3 says; the worker is
-  forgotten; the slot restarts. When every slot is past
-  `restarts_per_hour` and `major_capacity` is 0, no job can ever run: the
-  conversation ends with a `TAT_ClusterError` (decision 11, T2′'s third
-  message) rather than waiting.
-- The ending: every placement cancelled as the jobs are today, every
-  launch stopped through `cluster.stop`, the supervisor cancelled.
-- Without a cluster (no file, or `none`): `Job_Driver` with
-  `cluster=None` and the major alone; nothing else exists.
-
-## 5. The cluster (`cluster.py`)
-
-```python
-Launch_Id = NewType("Launch_Id", str)             # the pool's name for one start
-Servant_Handle = NewType("Servant_Handle", str)   # the cluster's own name for a servant; opaque to the pool
-
-@dataclass(frozen=True)
-class Servant_Command:
-    """How every servant of this conversation is run, fixed at its start:
-    `isabelle TAT_servant <launcher_arguments> <working_directory>` with RPC_Host
-    and TAT_SERVANT_LAUNCH in its environment."""
-    rpc_host: str                        # the master's reachable address, from the configuration
-    working_directory: str
-    launcher_arguments: tuple[str, ...]  # -l BASE, -d DIR..., -o OPTION..., as the master was started
-
-class Servant_State(Enum):
-    STARTING = auto()
-    RUNNING = auto()
-    GONE = auto()
-
-class Cluster(ABC):
-    kind: ClassVar[str]
-    kinds: ClassVar[dict[str, type[Cluster]]]        # filled by __init_subclass__; a kind twice is TAT_StartupError
-
+    # hooks, called by the framework
     @classmethod
+    async def check(cls, settings: S) -> None: ...            # the start's step 1; raises the refusal
+    async def provision(self) -> None: ...                    # starts what runs from the beginning
     @abstractmethod
-    def from_settings(cls, settings: Mapping[str, Any], command: Servant_Command) -> Self: ...
+    async def start_workers(self, workers: Sequence[Worker]) -> None: ...   # §8.3
     @abstractmethod
-    async def start(self, launch: Launch_Id) -> Servant_Handle: ...   # accepted, not yet connected; Servant_Start_Failed
+    def schedule(self, job: Job) -> Worker | None: ...
+        # the worker the job runs on now; None: the driver keeps the job and assigns it later
     @abstractmethod
-    async def state(self, handle: Servant_Handle) -> Servant_State: ...
-    @abstractmethod
-    async def stop(self, handle: Servant_Handle) -> None: ...          # idempotent
-    @abstractmethod
-    def size_limit(self) -> int: ...
+    def on_job_withdrawn(self, job: Job) -> None: ...         # a job the driver keeps was cancelled
+    def on_job_left_worker(self, job: Job, worker: Worker) -> None: ...
+    def on_worker_connected(self, worker: Worker) -> None: ...
+    def on_worker_lost(self, worker: Worker, reason: Loss) -> str: ...      # the end of T5
+    def on_worker_released(self, worker: Worker) -> None: ...
+    async def explain_loss(self, worker: Worker) -> str | None: ...         # start-up plan §6
+    async def close(self) -> None: ...                        # the ending: end what the driver launched
+    def summary(self) -> str: ...                             # for T4
 
-class Launch:
-    id: Launch_Id
-    handle: Servant_Handle
-    started_at: float
-    state: Servant_State
+    # services, called by drivers, final
+    def _assign(self, job: Job, worker: Worker) -> None: ...  # a job `schedule` kept
+    def _release(self, worker: Worker) -> None: ...           # a worker with no job
+    def _lost(self, worker: Worker, reason: Loss) -> None: ...              # §6.6
+    def _spawn(self, work: Coroutine[Any, Any, None]) -> asyncio.Task[None]: ...
+    def _replay_cost(self, job: Job, worker: Worker) -> float: ...          # §5.5
+    def _watchdog_launch(self, machine: Machine, toward: str) -> tuple[list[str], dict[str, str]]: ...
+    async def _start_local(self, machine: Machine, workers: Sequence[Worker]) -> None: ...
 ```
 
-- Built in: `Local_Cluster` (subprocesses on the master; `state` by pid;
-  for one machine and the tests), `SSH_Cluster` (`hosts`, one servant per
-  host; `ssh host env … isabelle TAT_servant …`; `state` by the remote
-  pid), `Slurm_Cluster` (`sbatch`; `state` from `squeue`/`sacct`; `stop`
-  is `scancel`), `EC2_Cluster` (run-instances with user data; `state`
-  from describe-instances; `stop` terminates). Order of implementation:
-  the first two, then Slurm, then EC2.
-- A user's cluster: a subclass in an importable module, named by
-  `[cluster] module`; registered by its `kind` at import, like a node
-  class by its `kind`. The interface above and `Servant_Command` are
-  documented in PLUGIN_SYSTEM; a baseline test keeps the built-in four
-  to it.
-- The configuration file, read with `tomllib`:
+- A hook has a plain name, a service begins with `_`.
+- The settings type is the generic argument a driver derives with
+  (`class EC2_Driver(Cloud_Driver[EC2_Settings])`), read from there at the
+  class's definition.
+- `schedule` and the event hooks never wait. What must wait goes to `_spawn`:
+  a task run through `Ending.spawn`, so cancelled when the ending is entered,
+  before `close()`; an exception escaping it ends the conversation. A
+  blocking library call goes through `asyncio.to_thread`.
+- `schedule` raises `TAT_ClusterError` when no worker can ever run the job.
+- Once the ending is entered, no hook is called but `close()`.
+- `Loss` is one of: the connection closed, a heartbeat missed, a step of a
+  replay that failed (§5.4), a start that failed with its reason, a machine
+  not up within `start_timeout`.
 
-  ```toml
-  [pool]
-  size = 4
-  major_capacity = 0
-  servant_capacity = 4
-  start_timeout = 600
-  heartbeat_interval = 300
-  heartbeat_timeout = 60
-  restart_backoff = [10, 60, 300]
-  restarts_per_hour = 6
-  redispatch = 8
+### 8.3 Starting workers
 
-  [cluster]
-  kind = "ssh"
-  module = "mycorp.tat_cluster"      # optional: imported first, for a user's kind
+`Cluster_Driver` owns what every cluster needs: the places, each machine's
+settings resolved from its entry (§11.3), the start, the restart, and the
+judgement that no worker can come any more (§9.4). How a start proceeds, when
+it has failed and who restarts what is the start-up plan's §5 to §8.
 
-  [cluster.ssh]
-  hosts = ["cn-05", "cn-06"]
-  isabelle = "/lustre/.../contrib/Isabelle2025-2/bin/isabelle"
-  rpc_host_address = "10.0.0.1:27182"
-  ```
+- `start_workers(workers)` launches one watchdog on each machine of the
+  workers given: every machine at once at the beginning, one machine at a
+  restart. It returns once they are launched and raises
+  `Worker_Start_Failed(<the platform's message>)` when they cannot be.
+- `_watchdog_launch(machine, toward)` answers the command
+  `<isabelle> TAT_watchdog` and the variables to give it: `RPC_Host`,
+  `TAT_WORKER_PLACE` and the machine's `environment`. The workers' own
+  commands reach the watchdog over its connection.
+- `toward` is an address of the machine, from which the RPC host's address on
+  the route to it is found (§11.4): the `hostname` that `ssh -G <host>`
+  prints; a VM's private address, read after its start; under Slurm, the
+  first node `sinfo -h -p <partition> -o %n` lists.
+- `_start_local` starts the watchdog of the RPC host's own machine. Every
+  driver with a worker there uses it.
 
-  `[pool]` is `Pool_Policy`, every key optional (defaults the author's)
-  but `size`, required with a `[cluster]` section and refused without
-  one; `[cluster.<kind>]` goes whole to `from_settings`. A file with
-  `[pool]` and no `[cluster]` bounds the major alone. Resolution of
-  the file: decision 12; a named file that does not exist, a file that
-  does not parse, or a setting refused by the pool or the cluster is a
-  `TAT_StartupError`, printed by the launcher, exit 2.
-- The ML side reads `TAT_CLUSTER` and `ISABELLE_HOME_USER` with `getenv`
-  and hands both texts to `launch_TAT`, as it hands the working
-  directory; the Python side resolves and reads.
+While a machine's watchdog stands, it starts a lost servant again, whatever
+the preset (start-up plan §7.7). The presets differ in what they start at the
+beginning, and in what follows when the watchdog is gone or did not come:
 
-## 6. The servant (`src/scala/tat.scala`, `TAT_Framework.ML`, `toplevel.py`)
+- **Fixed**: `provision` starts every machine; a lost machine is started
+  again under `restart_backoff` and `restarts_per_hour`; none is released.
+- **On demand**: `provision` starts the major and `min_machines`; a lost
+  machine is replaced only below `min_machines`, under the same two keys.
+  After a machine's failed start the driver starts no machine, for this
+  reason or for §10.3's, until a wait of `restart_backoff` has passed: the
+  first, then the next at each further failure, the first again once a
+  machine has connected. Starts that fail while a wait runs are one failed
+  start with the one that began it, for the wait and for §9.4's count.
 
-- `isabelle TAT_servant [-l BASE] [-d DIR]... [-o OPTION]... WORKING_DIRECTORY`:
-  `RPC_Host` and `TAT_SERVANT_LAUNCH` must be set, else exit 2 with a
-  message; `WORKING_DIRECTORY` is the master's path as a string and is
-  not looked at locally; the base heap, the `-d` directories and the
-  options are as the master's (`Servant_Command.launcher_arguments`);
-  `launch`'s directory and `TAT.sqlite` checks are skipped, the rest of
-  steps 2 to 5 of MODULE_STRUCTURE §5 as they are, the protocol command
-  `TAT.servant`. Exit 0 when the master dismissed it (the call returned),
-  2 otherwise, as the other tools.
-- `TAT.servant`'s entry: the remote procedure `TAT_servant_plugins
-  (working_directory)` answers the plugins' theory names of the
-  conversation serving that directory — the Python process keeps a table
-  of its conversations by working directory —, loaded with
-  `Loader.fetch_named` before `start' "launch_TAT_servant"` (the
-  callbacks are fixed per call); the same `env`, slots, theories and
-  jobs tables as a conversation's; `TAT.replay` among the framework
-  callbacks of every conversation and servant alike.
-- `launch_TAT_servant(working_directory, launch_id)`: finds the
-  conversation, hands the connection to `driver.connected`; an unknown
-  directory or launch id ends the call with a `TAT_StartupError`; the
-  call returns when the conversation ends or the driver dismisses the
-  worker, and raises when the connection ends first (the driver's `lost`
-  already ran).
-- Nothing of a servant's is stored; a servant's Isabelle holds no forest
-  and writes no file under any working directory.
+## 9. The queue and the placement
 
-## 7. Removed
+`Cluster_Driver` implements `schedule` and the job hooks:
 
-`TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS` and its parsing
-(`_max_concurrent_construction_jobs`, the `start'` text, the launcher's
-mention, `Conversation.max_concurrent_construction_jobs`,
-`Forest._construction_slots`, `construction_slot`), replaced by
-`major_capacity`; the three operation literals; `_eval_opr`,
-`_eval_beginning_opr`, `_eval_ending_opr`; `Evaluation_Job._start`;
-`isabelle_driver.call` as a public name.
+```python
+class Cluster_Driver(Job_Driver[CS]):
+    queue: Mapping[Job, float]                       # each waiting job, and when it was queued
+    def capacity(self, worker: Worker) -> float: ...            # `worker.cores`
+    def fit(self, job: Job) -> Worker | None: ...               # §9.1; None: none can take it now
+    def priority_of(self, job: Job) -> tuple[int, float]: ...   # §9.3; larger first
+    def on_resource_arrived(self) -> None: ...                  # §9.3
+```
 
-## 8. Texts to approve
+A user who wants another placement overrides `capacity`, `fit` or
+`priority_of`.
 
-Every line approved by the owner on 2026-10-26. Where they show: under
-`isabelle TAT` the client holds the terminal, so T4 is printed before
-the client starts (with the `Log:` and URL lines), T5 goes to the log
-alone (the launcher echoes warnings only without a client,
-`Log_Follower(progress, warnings = client.isEmpty)`), and T2′ is printed
-after the client has been ended and the terminal restored; under
-`TAT_mcp` all of them are on the tool's output. No status word is new:
-a job waiting for a placement shows `proving`, as one waiting under the
-bound did.
+### 9.1 Which worker
 
-- T1′ (approved), the stopped line of RENDER_BASELINES §4 for a
-  `TAT_ClusterError`, what every tool call is answered while the
-  conversation ends: `TAT has stopped: the servants running its proofs
-  failed; this is a critical error, and this call did not complete. Stop
-  now and call TAT no more. If another agent started you, tell it to stop
-  as well; otherwise tell the user that TAT has stopped.`
-- T2′ (approved), the `TAT_ClusterError`'s message, printed by the
-  launcher before it exits 2: `The proof construction on <node> was lost
-  with its servant <n> times; TAT stops.` / `The proof construction on
-  <node> could not be reproduced on <n> servants (last: <the refused
-  step's messages>); TAT stops.` / `No servant is left and none can be
-  started (<restarts_per_hour> restarts in the last hour); TAT stops.` A
-  proof check reads `The proof check of <node>` in place of `The proof
-  construction on <node>`.
-- T4 (approved), the launcher at start, one line on its own output —
-  stderr under `isabelle TAT`, where the `Log:` and `TAT is serving on`
-  lines go; `TAT_mcp`'s output otherwise: `Cluster: <kind>, <size>
-  servants wanted (<file>)`, or `No cluster configured`.
-- T5 (approved), `warning` records of the conversation's log
-  (`.tat/log/<start>/`), which the launcher echoes on the same output as
-  T4 as it echoes every warning (LOGGING §7): `Servant <launch id>
-  (<handle>) was lost: <reason>; restarting in <n> seconds`, the reason
-  one of `heartbeat missed`, `connection closed`, `reported gone by the
-  cluster`; `Servant <launch id> did not connect within <start_timeout>
-  seconds; restarting in <n> seconds`; `Servant <launch id> is not
-  restarted: <restarts_per_hour> restarts in the last hour`.
-- T6 (approved), `isabelle TAT_servant`'s own lines: `Serving <working
-  directory> for <rpc host> as servant <launch id>` once connected;
-  `Dismissed by the master` at a normal end (exit 0); any other end's
-  messages as the other tools print them (exit 2).
-- T7 (approved), refusals at start, each a `TAT_StartupError` the
-  launcher prints before exiting 2: `TAT_servant requires RPC_Host to be set`;
-  `TAT_servant requires TAT_SERVANT_LAUNCH to be set`; `TAT_CLUSTER names
-  <path>, which does not exist`; `TAT cannot read the cluster
-  configuration <path>: <reason>`; `The cluster configuration names the
-  kind <kind>, which no module registers`; `The cluster configuration
-  asks for <n> servants, but the cluster runs at most <m>`; and, ending
-  a servant's call, `No TAT conversation serves <working directory>` and
-  `Launch <id> is not one this conversation started`.
+A worker's **room** is its capacity less the loads of the jobs on it, in
+cores: `Threads(n)` is n, `CPU_Share(p)` is p % of the worker's cores. For a
+long job only the long jobs on the worker count: a short job gives its core
+back within seconds, a long one holds its cores until it ends. The major's
+capacity is 0 when `major.jobs` is `none`; under `short_only` no long job
+goes there.
 
-## 9. Logging (LOGGING.md)
+`fit(job)` looks at the CONNECTED workers in two passes:
 
-New records, the author's names: `servant.started` (launch id, handle),
-`servant.connected`, `servant.lost` (reason), `servant.restarted`,
-`servant.heartbeat_missed`; `placement.placed` (job, worker, steps to
-replay), `placement.replayed` (steps, duration), `placement.refused`
-(step, messages), `placement.lost`; every round trip's record gains the
-worker it went to. A servant's Isabelle writes its own `isabelle.jsonl`
-beside the conversation's, named by the launch id.
+1. Those whose room takes the job. A short job tries the major first, a long
+   job the servants first and the major last. Among several, `prefer` picks:
+   `idlest` the most room, `tightest` the least that is enough, `nearest` the
+   least `_replay_cost`; then the lower `_replay_cost`.
+2. Only when there is none, those whose room takes it within `overload`, or
+   within `short_overload` for a short job. Room counts there as capacity ×
+   (1 + the overload). A short job goes to the one that will start it
+   soonest: the later of its expected wait there (§9.2) and the worker's
+   `_replay_cost`. A long job, and a short one where that leaves several, is
+   placed as in the first pass.
 
-## 10. Documents
+- A worker filled beyond its room with short jobs does not run them slower:
+  Isabelle runs at most `threads` tasks, and TAT forks each job as one. The
+  job waits in Isabelle's queue.
+- A long job placed on a worker full of short jobs waits in the same queue
+  (§6.2). Once it runs, its provers work beside the threads, and the short
+  jobs there run slower. The first pass sends that worker no further short
+  job until it has room for one.
 
-ARCHITECTURE §3.1 (slots per Isabelle instance; the worker), §3.5 (the
-walk runs an operation through its declared call), §3.6, §6.2, §6.3
-(decision 5), §9 (the major, the servants, one host; the conversation's
-lifetime and the servants'), §10; MODULE_STRUCTURE §2.4 (`TAT.replay`,
-the applier table), §2.6 (`TAT.servant`, `launch_TAT_servant`,
-`TAT_servant_plugins`), §4.1 (`Operation_Name`, the pair, the record, the
-version), §4.2, §4.3 (`_call`; the task variable), §4.6 (`Job_Driver`,
-the configuration), §5 (`TAT_servant`), a new §4.7 for `cluster.py`;
-PLUGIN_SYSTEM §2 (the pair; decision 5; `Cluster` for a user's kind);
-CONSTRUCT_INTERACTION §3.2, §3.3 (placement, the failures), §9;
-EXCEPTIONS §1 (`TAT_ClusterError`, a fifth kind: the cluster can no
-longer carry the work, the conversation ends; `Worker_Lost`,
-`Worker_Refused`, `Servant_Start_Failed` as its internal causes);
-RENDER_BASELINES §4 (T1′, chosen for a `TAT_ClusterError`);
-LOGGING §4, §5, §7; node_classes/COMMON.md §3 and every class document
-that names a hook (DATATYPE, DEFINE, LIFT_DEFINITION, LIFTING_CONTEXT,
-LOCALE, QUOTIENT_TYPE, RECORD, SECTION_AND_TEXT, THEOREM, TYPEDEF,
-INDUCTIVE); CONSTRUCT_DECISIONS (§15's bound superseded by decision 13;
-a new section for the decisions above); README (the servant tool, the
-configuration).
+### 9.2 A short job when the major is full
 
-## 11. Tests
+In the first pass, when the major has no room for a short job but has room
+within `short_overload`, and the pass would give the job to a servant: the
+job goes to the major if the major would start it sooner, that is, if its
+expected wait there is shorter than the servant's `_replay_cost`.
 
-- §2: the quick suite unchanged but for renames; the baseline test on
-  `std/` and `isabelle_driver`; a mutation check of the version bump and
-  the record (an operation rerun without a bump, a record kept across an
-  invalidation).
-- §3: `Worker.plan` as a pure function over a forest with recorded
-  versions and a `holds` — replay, copy, skip, the suffix rule, the
-  refusal case — with mutation checks; `TAT.replay` through the Isabelle
-  harness: a call step with a matching answer, one with a differing
-  answer, a copy step; a placement's `prepare` with a fake worker.
-- §4: the driver with a fake `Cluster` (no process): the choice, the
-  wait at capacity, `lost` with redispatch and without, the heartbeat
-  miss, the backoff and the hourly cap, the ending's stops.
-- §5: the configuration's resolution (decision 12) and its refusals; a
-  user kind from a module; each built-in's `from_settings` refusals.
-- §6, Isabelle-backed: `Local_Cluster` with one servant on this machine:
-  a construction job placed on it from a forest of a few nodes, its
-  replay, its product settling on the major; a job cancelled while on the
-  servant (the cancel reaches it); the servant killed mid-job
-  (redispatched, the servant restarted); a servant that keeps dying under
-  `redispatch = 1` (the conversation ends with T2′, the launcher exits 2,
-  the calls answered T1′); `isabelle TAT_servant` without `RPC_Host`
-  (exit 2); the launcher's T4 line. `SSH_Cluster` against `localhost` in
-  the same shape when `ssh localhost` works, skipped otherwise.
+One function answers when a worker will have room for a job of a given
+priority; it serves here and in §9.1's second pass:
 
-## 12. Outside this plan
+- a job running there frees its load at its expected end (§6.1), a long one
+  never;
+- the jobs assigned there and not started that Isabelle's queue puts ahead of
+  this one (a higher priority, or an equal one assigned earlier) take the
+  freed room first, in that order.
 
-- The size of AoA's `Context.theorems` enumeration (Isabelle_RPC's
-  context.ML and context.py, Semantic_Embedding's semantics.py): one
-  full theorem table per rendered entity, the Python main thread's one
-  large cost, decides how many servants one host serves (today about ten
-  comfortably, twelve at most); an incremental transfer is under
-  discussion in a forked session.
-- Several hosts on one master, each with its own servants, when one is
-  not enough: a later plan.
-- Authentication of the RPC host: decision 14.
+### 9.3 The order of the queue
+
+`priority_of` answers `(urgency, waited / (expected + 1))`, both in seconds:
+`expected` is the job's duration, `long_seconds` for `LONG`. The 1 is there
+because a proof's stored time can be 0. Within one urgency a short job rises
+fast, and a long one rises as long as it waits.
+
+`on_resource_arrived` walks the queue in that order and assigns each job that
+`fit` places. A worker that connected and a job that left call for it. It
+runs in a callback of the event loop, one pending at a time, never inside the
+event itself: a job may leave in the middle of an edit's commit, when the
+forest that `_replay_cost` reads is half changed.
+
+### 9.4 When no worker can ever run a job
+
+- At the start, `check` refuses a configuration under which a kind of job
+  could never run (§14).
+- While TAT serves, the conversation ends with a `TAT_ClusterError` (T2′)
+  when a queued job can run on no worker that is up or on its way, the major
+  included, and the driver can start none: a fixed preset whose servants are
+  all past `restarts_per_hour`, an on-demand one whose starts fail up to the
+  same number. "Can run" means that its kind is allowed there and that its
+  load fits the worker empty.
+
+## 10. Starting and releasing machines on demand
+
+A machine costs money, so it is started only
+
+- when a construction has no place;
+- when a check has no worker that could ever run it;
+- or when, if checks keep coming as they did over the last H (§10.1), the
+  machines there are would still have checks to do `margin` (3 minutes) after
+  a new one could be at work.
+
+It is never started to save one job's wait. The rule is
+`On_Demand_Cluster_Driver`'s.
+
+```python
+@dataclass(frozen=True)
+class Machine_Shape:
+    worker_cores: tuple[int, ...]                    # of each worker on a machine
+    cores: int                                       # their sum
+
+class On_Demand_Cluster_Driver(Cluster_Driver[OS]):
+    @abstractmethod
+    def shape_of_new_machine(self) -> Machine_Shape: ...        # the machine it would start next
+    def startup_latency(self) -> float: ...                     # L
+    def machines_allowed_to_scale_up(self) -> int: ...
+    def on_insufficient_resources(self, shortage: Sequence[Job], missing_cores: float) -> None: ...
+```
+
+### 10.1 The quantities
+
+- **M**: the cores of a new machine.
+- **L**: seconds from deciding a machine to a job of its running: the median
+  of the recent starts, `startup_latency` before the first. A start's sample
+  is its time to the connection, plus the time from its first job's
+  assignment to that job's start, which covers the first replay.
+- **H**: the horizon, L + `margin`. A machine decided now is at work for the
+  last `margin` seconds of it.
+- **D**: the cores the short jobs need steadily: the work (cores × time run,
+  from `started_at`) of the short jobs that ended within the last H, divided
+  by H. It is 0 one H after the last of them.
+- A queued `CPU_Share` job is sized on the mean worker of a new machine. A
+  job that would not fit an empty new machine is left out, or machines would
+  start without end.
+
+### 10.2 The missing cores
+
+`missing_cores = S + F`. Long jobs count by the cores they hold, since nobody
+knows when they end; short jobs by the work they are.
+
+**S, the long jobs.** The queued long jobs, in the queue's order, are placed
+on paper by §9.1's rules into the room there is now and the room of the
+STARTING machines. S is the cores of those that fit nowhere.
+
+**F, the short jobs.** Over the horizon H:
+
+- the work W: the short jobs not started, plus what remains of the running
+  ones, plus D·H. A running one past its reference (§6.1) takes its core for
+  the whole of H;
+- the room K: for each CONNECTED or STARTING worker, its capacity less the
+  cores of the long jobs on it or placed there by S, at least 0, times the
+  part of H in which it is up: all of H for a CONNECTED worker, what remains
+  of H once it is expected for a STARTING one;
+- F = (W − K) / `margin`: the cores that would do, in the last `margin`
+  seconds of H, what the others leave undone.
+  - F is at most the cores of the short jobs in the queue, less the room the
+    STARTING workers have for them (their capacity less the long jobs S
+    placed there). A job already assigned waits in its worker's Isabelle and
+    cannot move to a new machine.
+  - Below a quarter of M, F is 0: the machines there are will do. But while a
+    queued short job can run on no worker that is up or on its way (§9.4), F
+    is at least a quarter of M, whatever the work and the cap: one machine
+    starts, or the job would wait for ever.
+
+Checked on a simulator, on 32-core machines of one worker, the major taking
+no job, with L = 120 s and `margin` 180 s. Then H = 300 s, and a quarter of M
+over `margin` is 8 × 180 = 1,440 core-seconds.
+
+- 2,200 checks of 10 s arrive at two idle machines: W = 22,000, K = 64 × 300
+  = 19,200 and F = 2,800 / 180 = 15.6: one machine. With it STARTING, K =
+  19,200 + 32 × 180 = 24,960 is above W, and nothing more is asked.
+- 2,000 such checks: W − K = 800, under 1,440: no machine. The two are done
+  after about 320 s.
+- 6,000 such checks: F = 40,800 / 180 = 226.7. Each machine started takes 32
+  off it, so seven would start, the seventh leaving 2.7, under a quarter of
+  M; `max_starts` allows three.
+- 2,000 such checks, and 100 more at 300 s: D·H = K at 301 s, so F = 10 and
+  one machine starts, released unused at 520 s. The rule cannot tell the end
+  of a burst from a steady load; this is accepted.
+- 100 checks of 300 s: 64 run and 36 wait on the two workers within
+  `short_overload`. None is in the queue, so F = 0, although (30,000 −
+  19,200) / 180 = 60: a new machine could take none of them.
+- A third construction arriving at a machine that runs two (28.8 of its 32
+  cores): S = 14.4, one machine at once.
+
+### 10.3 Starting
+
+The rule is computed at every event that changes the queue or the workers,
+and every 10 s, in §9.3's callback. While `missing_cores` is above 0 it calls
+`on_insufficient_resources` with it and the jobs it counts, in the queue's
+order. By default that starts one machine, when
+`machines_allowed_to_scale_up()` is above 0:
+
+- it is the lower of `max_machines` less those up or starting, and
+  `max_starts` less the starts this rule asked for in the last 10 minutes;
+- it is 0 while the wait after a failed start lasts (§8.3).
+
+A driver that overrides `on_insufficient_resources` keeps to that number. A
+machine it makes is STARTING at once, which changes the workers, so the rule
+is computed again with that machine counted, until it asks for nothing or no
+more may start.
+
+### 10.4 Releasing
+
+- A machine is released when it has no job and, without interruption for L +
+  the platform's billing minimum, no long job was on it and the rule would
+  ask for nothing without it: `missing_cores` = 0 and W ≤ K, both computed
+  without it. A check on it does not interrupt the time: W counts that check,
+  so the other machines can do its work.
+- A STARTING machine is a machine without a job, and this rule alone stops
+  it. When the rule no longer asks for it, its start goes on; by the time it
+  is released it has usually connected, and it takes a job that comes
+  meanwhile.
+- A start needs a quarter of a machine too little over `margin`, a release a
+  whole machine to spare over H, so on a steady load the two do not
+  alternate.
+- Never below `min_machines`, and never the RPC host's machine. A machine
+  with a job is never emptied in order to shrink; `prefer` is `tightest` by
+  default here, so that new jobs fill the busy machines and the others become
+  idle.
+
+Checked with §10.2's machines and a billing minimum of 60 s, so that the time
+is 180 s:
+
+- Three machines, the checks steadily taking 50 cores (D = 50) and none
+  waiting. Without the third, W = 50 × 300 = 15,000 and K = 64 × 300 =
+  19,200: it is released after 180 s, although a check overflows to it now
+  and then. At D = 70, W = 21,000 is above K, and it stays.
+- Three constructions arrive at one machine, and one of them ends after 51 s.
+  The machine decided at 0 for the third is no longer needed from then. It
+  connects at 120 s and is released at the first computation after 51 + 180 =
+  231 s.
+
+## 11. The configuration
+
+### 11.1 The file
+
+- `TAT_CLUSTER` names the file: a parameter of `configuration.Configuration`,
+  in place of `TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS`. Unset or empty, it is
+  `$ISABELLE_HOME_USER/etc/TAT_cluster.yaml` when that exists. `none`, or no
+  file, is the `local` cluster with its defaults. A relative path is taken
+  from the directory TAT was started in.
+- `TAT_LAUNCH` and `TAT_WORKER_PLACE`, which TAT sets for its own processes,
+  join `configuration.PASSED_OVER`.
+- `cluster:` selects the driver. `module:`, optional, names a Python module
+  imported first, which defines further drivers. The rest of the file is the
+  driver's settings.
+
+```yaml
+cluster: ssh
+isabelle: /lustre/tools/Isabelle2026/bin/isabelle
+major: {jobs: none}
+nodes:
+  - {host: cn-05, cores_per_node: 32, workers_per_node: 2}    # two workers of 16 cores
+  - host: gpu-01
+    cores_per_node: 64
+    workers_per_node: 4
+    isabelle: /opt/Isabelle2026/bin/isabelle
+    directories: [/opt/afp/thys]
+```
+
+It is read with `Core_Schema_Loader`, a `yaml.SafeLoader` that knows YAML
+1.2's core schema: `true` and `false` the only booleans, decimal integers and
+floats, no base-60 numbers, no dates. So `time_limit: 24:00:00` stays text.
+The settings type then validates the tree by pydantic, strictly, refusing
+unknown keys and telling every fault with its location.
+
+### 11.2 The settings
+
+`Settings` (strict, frozen, extra keys refused) is the base of every settings
+type. Required keys have no default.
+
+| type | keys and defaults |
+| --- | --- |
+| `Job_Driver_Settings` | `redispatch` 8; `heartbeat_interval` 300; `heartbeat_timeout` 60 |
+| `Cluster_Settings`: placement | `prefer` `idlest`; `overload` 0; `short_overload` 1.0; `long_seconds` 1800 |
+| — a machine | `isabelle` and `cores_per_node` (§11.3); `directories`, `options`, `environment` and `rpc_host` (none); `workers_per_node` 1 |
+| — the major | `major`: `cores` (its share of the split); `jobs` `all`, `short_only` or `none`; under `ssh` and the clouds also a machine's keys |
+| — starting | `start_timeout` 300; `restart_backoff` [10, 60, 300]; `restarts_per_hour` 6 |
+| — the RPC host | `rpc_listen` and `rpc_host` (none; §11.4) |
+| — the watchdog (start-up plan §7) | `memory_prover_kill_at` 0.90; `memory_restart_at` 0.95; `prover_executables`; `prover_memory_limit` 8 GiB; `prover_time_limit` 600 |
+| `SSH_Settings` | `nodes`, each `host` and the machine's keys; `ssh_options` (none) |
+| `Slurm_Settings` | `count`; `time_limit`; `partition` (Slurm's default); `srun_arguments` (none); `request_replacement_nodes` true |
+| `On_Demand_Cluster_Settings` | `max_machines`; `min_machines` 1; `max_starts` 3; `margin` 180; `startup_latency` 120; `prefer` `tightest`; `major.jobs` `short_only` |
+| `Cloud_Settings` | `machine_type`; `region`; `template`; `keep_stopped` false |
+| `EC2_Settings` | `template_version` (the template's default) |
+| `Azure_Settings` | `subscription_id`; `resource_group` |
+
+- Times are in seconds and memory is in GiB. `time_limit` is Slurm's own
+  text, given to `srun --time` as written. `restart_backoff` gives the wait
+  before each restart of a place, its last value repeated; under the
+  on-demand preset it is also the wait after a machine's failed start (§8.3).
+- `overload` 0 and `CPU_Share(45)` let every worker run two AoA
+  constructions; raising `overload` allows more.
+- Keys nobody needs under a cluster are refused as unknown: a fixed preset
+  has no `margin`.
+
+### 11.3 A machine's settings
+
+- An SSH node's entry may give the machine's keys and `ssh_options`; what it
+  does not give is the top level's. `options` and `environment` merge by key,
+  the entry's winning. The other keys are the whole driver's and stand at the
+  top level alone.
+- The top level's machine keys describe the machines the driver reaches: the
+  SSH hosts, the Slurm nodes, the VMs; under `local`, the RPC host's machine.
+- The `major` entry:
+  - under `local` and `slurm`, `cores` and `jobs` alone: the major runs on a
+    machine the top level describes, under Slurm the job's first node;
+  - under `ssh` with a `host`, a node like the others;
+  - under `ssh` without one, and under the clouds, it describes the RPC
+    host's machine and inherits no machine key.
+- `major.cores` fixes the major's cores, at least 1. The machine's other
+  workers split the rest, which must give each of them a core.
+- On the RPC host's machine, `isabelle` is the one TAT was started with and
+  `cores_per_node` the machine's physical cores. Elsewhere both are required,
+  except that a cloud answers `cores_per_node` itself. Under `slurm` and the
+  clouds they are keys of the top level, required there like any other; under
+  `ssh` they stand in the node's entry or at the top level.
+- A worker's options are the ones TAT was started with, then `options`, a
+  value `""` dropping one, then `threads`, its cores. Its directories are
+  `directories` where given, else the ones TAT was started with.
+
+A machine must have Isabelle with TAT's components, the base heap built, the
+session directories, and a route to the RPC host. `check` finds what it can
+before any machine is used (§12); a base heap that is missing or out of date
+is told by the worker (start-up plan §6). TAT compares no heap and no sources
+between machines.
+
+### 11.4 Addresses
+
+The RPC host's own listener serves its own machine (start-up plan §3.4). The
+other machines are served by further listeners, opened with `Server.listen`:
+
+- **`rpc_listen`**, `host:port`, at the top level only: the one address the
+  other machines are served at, opened at step 1 unless the host already
+  listens there. A firewall that opens one port needs this key alone, as in
+  `rpc_listen: 0.0.0.0:27182`.
+- **Without it**, a listener is opened at the routed address, on a port the
+  system assigns. It is shared by the machines whose route is the same, and
+  closed when none needs it. The routed address is the local address the
+  kernel would use toward the machine, asked by a UDP `connect`, which sends
+  nothing.
+- **`rpc_host`**, on a machine or at the top level: what that machine dials,
+  for an address translation in between (a container, a forwarded port). It
+  never decides where the host listens, so a forwarded port needs both keys.
+- **A machine without `rpc_host`** dials the listener that serves it, at the
+  routed address when that listener is open on every address.
+
+## 12. The built-in drivers
+
+### 12.1 `Local_Driver`
+
+The major and, with `workers_per_node` above 1, servants beside it on the RPC
+host's machine. It starts them by `_start_local` and adds no check of its
+own: `cores_per_node` may be more than the machine has.
+
+### 12.2 `SSH_Driver`
+
+- Each node is one machine, its label the host. User, port and jump hosts are
+  `~/.ssh/config`'s.
+- Its watchdog is started as `ssh -o BatchMode=yes <ssh_options> <host> env
+  <variables> <isabelle> TAT_watchdog`, the driver's child. `BatchMode` makes
+  a host that asks for a password fail instead of waiting.
+- `check` runs `ssh <host> test -x <isabelle>` on every host at once, 30 s
+  each, and refuses a host listed twice, the major's included.
+- It never shuts a machine down.
+
+### 12.3 `Slurm_Driver`
+
+The start-up plan's §10.
+
+### 12.4 `Cloud_Driver`
+
+Every servant machine is a VM of the one `machine_type`; the major runs on the
+RPC host's machine. What no cloud changes is `Cloud_Driver`'s.
+
+- **A VM's start**: a stopped VM reused, else a new one created; its private
+  address read, after every start; then its watchdog started as
+  `SSH_Driver` does, with `-o StrictHostKeyChecking=no -o
+  UserKnownHostsFile=/dev/null` (a new VM has a new host key) and `-o
+  ConnectTimeout=5`.
+- **While a VM boots**, `ssh` itself fails (exit code 255). The driver runs it
+  again every 2 s, until the watchdog has been accepted or `start_timeout` has
+  passed since the first; the `<reason>` is `ssh`'s last message. `Permission
+  denied` is a wrong user or key, and fails the start at once.
+- **Its label** is the machine's part of its place until it has an id, then
+  the id (EC2) or its name (Azure).
+- **Its tags**, given in the request that creates it: its machine's place,
+  the template with its resolved version, and the machine type.
+- **Release** stops it. A stopped VM keeps its disk warm and costs its disk
+  alone. It is started again before a new one is created, when its tags say
+  the configured template, version and machine type; otherwise it is deleted.
+- **At the beginning**, one search by the conversation's part of the place
+  finds the VMs an earlier conversation left. Those that run are stopped, and
+  all of them are this conversation's from then on, among its stopped ones.
+- **At the ending**, `close()` deletes every VM of the conversation, made or
+  found, running or stopped. Under `keep_stopped` it stops those that run and
+  deletes none. It never touches the RPC host's machine.
+- **The cloud's library** is called through one helper around
+  `asyncio.to_thread`. A call sends its request and returns; waiting is
+  polling with `asyncio.sleep`, never the library's own waiter.
+- `cores_per_node` is the cloud's answer for the machine type unless written.
+- `check`: the credentials, the template, the machine type, and a request
+  that only asks for permission.
+
+Each cloud gives: create, start, stop, delete, find by tag, a VM's state and
+private address, a machine type's physical cores, the permission request, and
+its billing minimum.
+
+| | EC2 | Azure |
+| --- | --- | --- |
+| `template` | a launch template; the call adds the machine type and the tags | a Template Spec version; TAT fills its parameters `vmName`, `vmSize`, `location`, `tags` |
+| create | `RunInstances`, one VM a call, with a `ClientToken`, so that a repeated request makes no second VM | a deployment named after the VM |
+| stop | `StopInstances` | deallocate; a VM only shut down stays billed |
+| find | `DescribeInstances` by tag, terminated ones left out | resources of the group by tag |
+| cores | `VCpuInfo.DefaultCores` | `vCPUsAvailable / vCPUsPerCore` of the size |
+| permission request | `DryRun` | `Validate` at level `Provider` |
+| billing minimum | 60 s | 60 s |
+
+- The image, the login, the network and the disks are the template's. TAT
+  ships an example Bicep template for Azure, whose disk and network interface
+  are deleted with the VM.
+- `boto3` and Azure's libraries are optional dependencies.
+- Spot VMs are not supported.
+- The documentation walks through making the image, the template and the
+  `~/.ssh/config` pattern for each cloud, and says that a VM whose RPC host
+  died stays billed until the next conversation in that working directory.
+
+## 13. Errors
+
+- `TAT_ClusterError`, a fifth kind in EXCEPTIONS §1: the cluster can no longer
+  run the jobs. It ends the conversation and is told to the user (T2′) and in
+  the stopped line (T1′).
+- `Worker_Lost` and `Worker_Start_Failed` are internal: `Job._send` and
+  `Worker._cancel_jobs` take the first, `Cluster_Driver` the second.
+- A refused configuration is a `TAT_StartupError`.
+
+## 14. Texts
+
+All approved by the owner. A count of one takes the singular (`1 time`, `1
+restart`, `1 servant`).
+
+- **T1′**, the stopped line for a `TAT_ClusterError`: `TAT has stopped: the
+  servants running its proofs failed; this is a critical error, and this call
+  did not complete. Stop now and call TAT no more. If another agent started
+  you, tell it to stop as well; otherwise tell the user that TAT has stopped.`
+- **T2′**, the error's message:
+  - `The proof construction on <node> was lost with its servant <n> times; TAT
+    stops.`, and `The proof check of <node> …` alike;
+  - `No servant is left to run <what>, and none can be started (<n> failed
+    starts in the last hour); TAT stops.`, `<what>` `the construction jobs` or
+    `the evaluation jobs`.
+- **T4**, printed once the configuration is read: `Cluster: <cluster>,
+  <summary> (<file>)`, without `, <summary>` when it is empty; `No cluster
+  configured` without a file. The summaries: `local` `<n> local servants` or
+  `no local servants`; `ssh` `<n> servants on <m> hosts`; `slurm` `<n>
+  servants on <m> nodes, asked of Slurm`; `ec2` and `azure` `<machine_type>,
+  <min> to <max> machines`.
+- **T5**, a warning in the conversation's log:
+  - its head: `Servant <id> on machine <machine> was lost: <reason>`,
+    `<reason>` `heartbeat missed`, `connection closed` or `it could not
+    reproduce the major's state`; `Servant <id> on machine <machine> did
+    not connect within <start_timeout> seconds`; `Servant <id> on machine
+    <machine> cannot be started: <reason>`;
+  - its end:
+    - while the machine's watchdog stands, `; restarting in <n> seconds`,
+      under every preset and past `restarts_per_hour` too;
+    - otherwise a fixed preset's `; restarting in <n> seconds` or `; not
+      restarted: <n> restarts in the last hour`, and an on-demand one's
+      below `min_machines`, `; replacing it in <n> seconds` or `; not
+      replaced: <n> failed starts in the last hour`;
+  - then ` [machines up: <labels>; starting: <labels>]`, `none` for an empty
+    list, at most ten labels and `and <n> more`; not under `local`.
+- **A cloud VM whose login is refused** (`Permission denied`): T5's `cannot
+  be started: <ssh's message>; check ~/.ssh/config against the template's
+  user and key`.
+- **A slow start**, a warning when L exceeds `margin`: `Starting
+  a servant (<machine_type>) takes <L> seconds. The cluster may not keep up
+  with a backlog`.
+- **Refusals of a file**: `TAT_CLUSTER names <path>, which does not exist`;
+  `TAT cannot read the cluster configuration <path>: <reason>`, the reasons
+  joined by `; `: `invalid YAML at line <l>, column <c>: <message>`, `unknown
+  key <location>`, `missing key <location>`, `<location>: <message>`,
+  `unknown cluster type <cluster> (known: <names>)`.
+- **Refusals of a cluster**: `TAT cannot use the <cluster> cluster:
+  <reason>`:
+  - `No construction job can run: major.jobs is short_only but no servant
+    machine can be started`;
+  - `nothing could ever run: major.jobs is none and no servant can be
+    started`;
+  - `host <host> is listed twice`;
+  - `<location> has more workers_per_node (<w>) than cores_per_node (<c>)`,
+    `<location>` `the top level` where the machine has no entry;
+  - `major.cores (<m>) is too high: cores_per_node is <c>, and each of the
+    machine's <w> workers needs a core`;
+  - `no isabelle is specified on <location>` and `no cores_per_node is
+    specified on <location>`, under `ssh`;
+  - `cannot load <module>: <error>`, for a `module:` and for a cloud's missing
+    library;
+  - `min_machines (<a>) is above max_machines (<b>)`;
+  - `cannot reach <host> over ssh: <message>`;
+  - `<host> has no executable <path>`;
+  - `Slurm refuses: <srun's message>`; `AWS refuses: <message>`; `Azure
+    refuses: <message>`.
+
+T4 goes to the launcher over the channel (start-up plan §3.2). The waiting
+line, the lost major's lines, the watchdog's two warnings and the texts of
+`TAT_worker` and `TAT_watchdog` are the start-up plan's.
+
+## 15. The log
+
+LOGGING.md gains the category `cluster`:
+
+| event | data |
+| --- | --- |
+| `configured` | the cluster, the file, the settings |
+| `worker_starting` | the worker's id, its place, its machine's label, its cores |
+| `worker_connected` | the id, the cores reported, the worker's own log directory |
+| `worker_lost` | the id, the reason; for a failed step, the node, the operation and the answer; `message`: T5 |
+| `worker_released` | the id |
+| `assigned` | the job's node, the worker's id, the seconds it was queued |
+| `replayed` | the worker's id, the steps, the duration |
+| `scaling` | what the rule computed, when it starts or releases a machine: S, F, W, K, D, L |
+
+- `round_trip` gains the worker's id.
+- `evaluation_started`, `evaluation_reported` and `evaluation_dropped` name
+  the node; the run id is `round_trip`'s and the Isabelle side's.
+- A worker's own records stay on its machine (start-up plan §5.2).
+
+## 16. Where it goes
+
+- `isabelle_theory_agent/cluster/`: `worker.py` (`Machine`, `Worker`),
+  `job_driver.py`, `settings.py`, `cluster_driver.py` (§8.3, §9),
+  `on_demand.py` (§10), `local.py`, `ssh.py`, `slurm.py`, `cloud.py`,
+  `ec2.py`, `azure.py`.
+- `jobs.py`: `Job` and `_send`; `model.py`: §4 and `operations_before`;
+  `edit.py`: an edit's copies in one round trip (§6.7); `std/`: §4's hooks,
+  §6.4.
+- `ML/TAT_Framework.ML`: `TAT.replay` and the table of packed functions; the
+  run and its priority; `job_started`; the function that sends a report until
+  it is answered; `TAT.state_copy`'s list of pairs. `Jobs.fork` and
+  `TAT.replay` share the part that renders, records and reports an outcome.
+  `Isabelle_Std/ML/TAT_Proof_Obligation.ML`: §6.4.
+- Removed: the bound (`TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS`,
+  `Forest.construction_slot`); `Evaluation_Job._start`;
+  `_on_context_change`; `_Run.forks` and `forked`'s own clean-up, §6.7's
+  withdrawal in their place; the three `_eval_…opr` hooks.
+
+**Documents**: ARCHITECTURE §3.1, §3.5, §3.6, §6.2, §6.3, §9;
+MODULE_STRUCTURE §2.4 to §2.6, §4.1 to §4.3, §4.6 and a new section for
+`cluster/`; EVALUATOR_DESIGN §6; PLUGIN_SYSTEM §2 and §5 (the pair, the
+conventions of §2, a driver of one's own); CONSTRUCT_INTERACTION §3 (without
+§3.2's hook), §9; OPEN_QUESTIONS §2, which would have used it; EXCEPTIONS §1;
+RENDER_BASELINES §4; LOGGING §4; CONFIGURATION; node_classes/COMMON.md §3
+and §5 and every class document that names a hook; and a new CLUSTER.md for
+users: the file, each cluster, the clouds' preparation, a bound on what one
+RPC host serves.
+
+## 17. Work, in order, and its tests
+
+Each step leaves TAT working. Steps 1 and 2 need nothing of the start-up plan;
+3 follows its phase A.
+
+1. **The pair, the version, the run time** (§4). First the quick tests change
+   alone: one fake table of callbacks keyed by name, in place of each test's
+   own fake of `isabelle_driver.call`. Then the hooks, after which the tests
+   change by renames only.
+2. **One call for all of a node's proofs** (§6.4), and an edit's copies in
+   one round trip (§6.7).
+3. **The driver with the major alone** (§6.1 to §6.3, §6.5, §7, §8, §9):
+   `Local_Driver`, the queue, the load, the run's priority, the two reports,
+   the configuration's reading; the bound and `_on_context_change` go.
+   - Tests: `fit`, the major's expected wait and `priority_of` on workers made
+     by hand, a check whose stored time is 0 among the jobs; the
+     configuration's refusals, and the table of YAML values; the fork's
+     priority as Isabelle sees it.
+   - Tests: a report whose first two tries fail still settles its job; one
+     still being tried stops when the worker's call has ended; a run gives up
+     a sending, once queued and once running, then sends another.
+4. **The replay and local servants** (§5, §6.6).
+   - Quick: a differential test with fake callbacks that fold what they read
+     into what they write and fail on an empty slot. After each edit of a
+     script, a servant is given a job: its slots equal the major's on the
+     job's path, and it holds no slot the major lacks. The script: append,
+     insert at the front, delete, move, amend, a failed beginning with nodes
+     after it, a refused placement, a class with a slot of its own, a renamed
+     `Session`, and a move that puts an import after the tree that imports
+     it, the last on a fresh servant as well. An imported tree that did not
+     change is not replayed.
+   - Quick: a loss while the job is queued, replayed, sent, running, or
+     reported with its callback not yet answered; between two works of one
+     run; past `redispatch`; a late report of a lost worker.
+   - Quick: a step that is refused while a second job waits for the replay
+     lock: both are scheduled again, and the place serves again afterwards.
+   - Quick: an edit that drops a check on a servant that never answers
+     returns, and the conversation goes on when that servant is lost.
+   - Quick: with `major.jobs: none` and one servant, a blocking evaluate that
+     starts a check returns.
+   - Isabelle: two jobs in a row on one servant, their contexts' facts
+     compared with the major's; a cancel that reaches the servant; a servant
+     killed in the middle of a job; a step that is refused; a `Theory`'s
+     beginning that loads its imports from source inside `TAT.replay`.
+5. **`SSH_Driver`**, tried on cslh19 and, where `ssh localhost` works, by a
+   test.
+6. **The on-demand rule** (§10) with a stand-in driver and a made-up clock:
+   the cases of §10.2 and §10.4, a burst, a steady rise, the release of the
+   last machine, `max_starts`, and:
+   - no machine up, `min_machines` 0 and `major.jobs: none`: one check, one
+     check whose stored time is 0, and 100 checks of 10 s each start exactly
+     one machine and run, also when a start takes longer than the release
+     time;
+   - three constructions queued at once under `overload` 0.35, beside a
+     machine that runs three, start one machine;
+   - a start that is refused at once, alone and three together.
+7. **`Slurm_Driver`**, after the start-up plan's measurements on a real
+   cluster.
+8. **`Cloud_Driver`**, EC2, then Azure, against stand-ins of the clouds'
+   libraries; then once for real, which costs money and is asked first.
+
+To measure when convenient: an AoA construction's share of a worker's cores,
+on cslh19 (5 to 10 goals), for `CPU_Share(45)`.
+
+**The limit of one RPC host.** AoA's Python half runs on its main thread. On
+2026-10-24 ten AoA runs at once were comfortable and twenty saturated it, a
+query then taking ten times as long. Most of that time fetched whole theorem
+tables; reducing it is Isabelle_RPC's and Semantic_Embedding's work.
+
+## 18. Departures from approved decisions
+
+For the owner to know. Items 1 to 3 and 6 to 14 were decided by Fable agents
+or by the review of 2026-12-23; 4 and 5 are the author's.
+
+1. **A replayed call that is refused is the servant's loss** (§5.4), not a
+   bug that ends the conversation (2026-10-27). Since then operations answer
+   an interrupt or a repeated breakdown as a refusal, so a refusal on a
+   servant can be a passing accident.
+2. **After a loss the run goes on and its work is sent again under a new run
+   id** (§6.6), in place of a new run (2026-11-01). So a report need not name
+   the worker it comes from (2026-10-30), and the callback `TAT.worker_id`
+   goes.
+3. **No DRAINING state and no `_resume`** (2026-10-28): no built-in driver
+   drains. One that wants to stops assigning to a worker and releases it once
+   it is empty.
+4. **The two lines of the servant's tool go** (`Serving … as servant <id>`,
+   `Dismissed by the master`; 2026-10-26): its output is the watchdog's to
+   read, and the conversation's log records both events.
+5. **The queue is worked in a callback of the event loop** (§9.3), not inside
+   `on_job_left_worker`.
+6. **What a servant must drop is worked out at each sending** (§5.2), in
+   place of queueing every copy and deletion of the major on every servant
+   (2026-10-30). A servant keeps the theories the major has deleted: nothing
+   there can read them.
+7. **A report is sent until it is answered** (§6.5), in place of ending the
+   process after 300 s without an answer. The price is a thread held while a
+   report is tried again.
+8. **The hook `_on_context_change` goes** (§6.7; CONSTRUCT_INTERACTION §3.2).
+   A later job class that is to survive a change of its context brings its
+   own mechanism.
+9. **A run may send several works one after another** (§6.3), where one job
+   had one (2026-10-30). No shipped class does.
+10. **The priority travels beside the run id** (§6.3), without the callback
+    `TAT.run_job` (2026-10-30). **A check's expected duration is the stored
+    time alone** (§6.1), without `timeout_scale`.
+11. **TAT reads neither `RPC_Host` nor `RPC_Listen`** (§11.4; start-up plan
+    §3.4), and a listening address no longer needs a dialled one (2026-10-28,
+    2026-11-01). The refusal `its <key> <a> conflicts with the environment
+    variable <VARIABLE>=<b>` goes.
+12. **One rule starts machines for checks** (§10.2), with the one setting
+    `margin`. `window`, `theta`, `max_wait_short` and `max_wait_long` go
+    (2026-10-27, 2026-11-01), and a start is never taken back (2026-10-28).
+    - Machines are started one at a time, the rule computed again after each,
+      in place of ⌈`missing_cores` / M⌉ at once (§10.3; 2026-10-28).
+    - A check on a machine does not keep it (§10.4), where every worker had to
+      be idle for the whole time (2026-10-28). The price is a machine now and
+      then released while the load is still rising, and started again.
+    - The wait after a failed start holds for the scaling rule's starts too,
+      and starts that fail together count once (§8.3), where only a
+      replacement below `min_machines` waited (2026-10-28).
+13. **A construction is placed whatever checks a worker has, and is forked at
+    their priority** (§6.2, §9.1; 2026-10-28 had it behind every check). A
+    short job that finds every worker full goes where it starts soonest.
+14. **`ssh` is run again while a VM boots** (§12.4), in place of the option
+    `ConnectionAttempts` (2026-11-01), which repeats only the TCP connection.

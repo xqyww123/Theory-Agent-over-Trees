@@ -3,10 +3,10 @@
 Status: revision 3, 2026-12-23. Not implemented. Reviewed twice; the
 second review (Workflow `wf_3c9d7a99-be0`) accepts it with the fixes
 written in here, which a further reader has checked. It carries out
-CLUSTER_PLAN_2.md §10.0 item 7; §13 lists where it departs from an earlier
+CLUSTER_PLAN_2.md §10.0 item 7. §13 lists where it departs from an earlier
 decision. Nothing in it waits for the owner.
 
-Terms are CLUSTER_PLAN_2.md §9's. In short: the **launcher** is the JVM
+Terms are CLUSTER_PLAN.md §3's. In short: the **launcher** is the JVM
 behind `isabelle TAT` and `isabelle TAT_mcp`; the **RPC host** is the
 Python process the conversation runs in; the **major** is the Isabelle
 that holds every node's state, worker id 0; a **servant** is any other
@@ -94,7 +94,7 @@ Then they start the RPC host in place of an Isabelle:
 | --- | --- |
 | `{"log_directory": <path>}` | prints `Log: <path>` and follows it (LOGGING.md §7) |
 | `{"build_base_heap": true}` | runs today's `Build.build_logic`; when it succeeds, writes one line to the host's standard input |
-| `{"waiting": <line>}` | prints the line (§8) |
+| `{"line": <text>}` | prints it: the cluster's line at the start (CLUSTER_PLAN.md §14, T4), the waiting line (§8) |
 | `{"machines": [<labels>]}` | keeps the last one, prints nothing |
 | `{"serving": {"url", "agent_directory", "launch_arguments"}}` | prints the URL; under `TAT` starts the client |
 | `{"ending": {"code", "messages"}}` | the conversation's end, with what `TAT.finished` carries today; recorded unless an end is already recorded; then §3.3 |
@@ -153,15 +153,17 @@ end or the client's exit. Whichever comes first:
 
 ### 3.4 `RPC_Host`
 
-- `isabelle TAT` and `isabelle TAT_mcp` always start their own RPC host.
-  It listens on `RPC_Listen`, else on `RPC_Host`, else on 127.0.0.1 at a
-  port the system assigns; the configuration's `rpc_listen` and `rpc_host`
-  say the same as the two variables, a difference being refused at step 1.
+- `isabelle TAT` and `isabelle TAT_mcp` always start their own RPC host. It
+  listens on 127.0.0.1 at a port the system assigns. In the Isabelle-first
+  order it listens where that Isabelle dialled.
 - What a watchdog or a worker dials:
-  - on the RPC host's own machine, the listener at the address it is open
+  - on the RPC host's own machine, that listener, at the address it is open
     on, or 127.0.0.1 when it is open on every address;
-  - on another machine, that machine's `rpc_host` where one is written,
-    else `RPC_Host`, else the routed address (CLUSTER_PLAN_2.md §8).
+  - on another machine, CLUSTER_PLAN.md §11.4.
+- TAT reads neither `RPC_Host` nor `RPC_Listen` from its environment: they
+  say what an Isabelle dials and where an RPC host started by hand listens.
+  TAT sets `RPC_Host` for every watchdog and worker it starts, over an
+  inherited one.
 
 ### 3.5 `isabelle TAT_compile`
 
@@ -257,7 +259,7 @@ the command that called `TAT_Framework.start`:
 
 - the log directory: the callback `TAT.log_directory`, as today, and the
   line `Log: <path>`;
-- waiting: the line; serving: `TAT is serving on <url>`;
+- a line: itself; serving: `TAT is serving on <url>`;
 - `build_base_heap`, `machines`, `cleaning_up`: nothing;
 - the end: nothing, since the call itself returns or raises the messages.
 
@@ -290,8 +292,8 @@ worker is dismissed.
 
 - The place names the conversation, the machine and the worker (§5.3), so
   the RPC host finds the `Worker`. A place nobody awaits is refused.
-- `Worker.cores` becomes `threads`, the worker becomes CONNECTED, and the
-  RPC host answers its worker id by the callback `TAT.worker_id`.
+- `Worker.cores` becomes `threads`, and the worker becomes CONNECTED. The
+  Isabelle is not told its worker id: nothing it sends needs it.
 - For the major, the conversation then goes on with step 7. A major on
   the RPC host's machine is told the conversation's log directory and
   appends to it as today; every other worker writes its records under
@@ -426,10 +428,15 @@ The reports:
 
 A worker's end:
 
-- The report belongs to the place's lost worker whose end is not yet
-  reported, else to its STARTING one. The latter is then LOST (`_lost`), a
-  failed start with the cause as its `<reason>`; a worker that had
-  connected keeps `connection closed`.
+- The workers of a place end one after the other, and each end gives one
+  report. So a report belongs to the first worker the place has had under
+  this watchdog whose end is not yet reported.
+  - One still STARTING is then LOST (`_lost`), a failed start with the
+    cause as its `<reason>`.
+  - One still CONNECTED, the report having been read before its
+    connection's end, is then LOST with `connection closed`. No order to
+    end it follows, and the connection's end changes nothing afterwards,
+    since `_lost` acts once.
 - The end is counted (§7.7) and recorded in the log.
 - A kill for memory while TAT serves adds item 11's warning when the
   report belongs to a worker. A place past `restarts_per_hour` (§7.7) has
@@ -475,6 +482,8 @@ orders a worker's end:
 3. otherwise the worker is started again after `restart_backoff`, once
    the memory in use is below `memory_prover_kill_at`. It never gives up.
 
+An order that finds no worker running at its place does nothing.
+
 ### 7.6 The watchdog's own start and end
 
 - **Once accepted**, and before it starts a worker, it kills by SIGKILL
@@ -500,10 +509,10 @@ orders a worker's end:
   - It counts a place's ends by the reports, each end giving one, and
     takes T5's `<n>` from that count. Past `restarts_per_hour` the place
     counts as one that cannot be started until it stays up, so that a
-    place that loops still stops TAT (CLUSTER_PLAN_2.md §10.1 item 5).
-  - A servant that misses a heartbeat is alive but hung. The RPC host
-    marks it LOST, closes its connection without answering its call (an
-    answer would make it exit 0), and orders its end; the watchdog
+    place that loops still stops TAT (CLUSTER_PLAN.md §9.4).
+  - A servant may be lost while its Isabelle still runs: it missed a
+    heartbeat, or a step of its replay was refused. The RPC host closes its
+    connection and orders its end (CLUSTER_PLAN.md §6.6), and the watchdog
     restarts it like any other.
 - **The watchdog's connection is gone, or did not come within
   `start_timeout`**: every worker of the machine is lost. The driver first
@@ -575,7 +584,7 @@ reaches it: it always sees its connection close, and cleans its machine
 
   ```
   srun --label --no-kill --nodes=<count> --ntasks-per-node=1
-    --cpus-per-task=<cores_per_node> --time=<time_limit>
+    --cpus-per-task=<cores_per_node> --hint=nomultithread --time=<time_limit>
     --partition=<partition> --job-name=<conversation> <srun_arguments>
     sh -c 'RPC_Host=<address> TAT_WORKER_PLACE="tat-3f2a9c/$SLURM_PROCID" \
            /path/to/isabelle TAT_watchdog; echo $?'
@@ -584,8 +593,14 @@ reaches it: it always sees its connection close, and cleans its machine
   - `<conversation>` is the conversation's part of the place.
   - `--label` puts the machine's number before each line of output, so the
     driver knows whose it is. The last line is the watchdog's exit code.
-  - `SLURM_JOB_ID` is removed from its environment: with it set, `srun`
-    would start inside that job instead of asking for nodes.
+  - `--hint=nomultithread` makes `<cores_per_node>` physical cores, as under
+    every driver. `srun_arguments` may override it.
+  - Removed from its environment, which `srun` passes on to every node:
+    - `SLURM_JOB_ID`, with which `srun` would start inside that job instead
+      of asking for nodes;
+    - `ISABELLE_SETTINGS_PRESENT`, `ISABELLE_SITE_SETTINGS_PRESENT` and
+      `ISABELLE_IDENTIFIER`, with which a node's `isabelle` would keep the
+      login node's settings instead of evaluating its own.
 - A machine whose exit code comes before its watchdog was accepted is a
   failed start, its last lines the `<reason>`. When `srun` itself ends
   first, the `<reason>` is `the Slurm job <job id> ended: <state>`.
@@ -659,7 +674,8 @@ the clouds.
 - The watchdog under pytest against made-up `/proc` and cgroup trees, and
   against a stand-in RPC host and stand-in workers: a second watchdog at a
   place already accepted is refused and the live one untouched; a worker
-  ordered to end is killed and started again.
+  ordered to end is killed and started again; a connected worker's report is
+  read before and after its connection's end.
 - The same-machine test: a server on 0.0.0.0 dialled at 127.0.1.1 counts
   as this machine, a foreign address does not.
 - Keepalive with the network cut, once, by hand.
@@ -672,8 +688,7 @@ TEST_HARNESS_PLAN.md §1 item 1.
 
 Approved, and used here as they are (CLUSTER_PLAN_2.md §10.0 item 7 and
 §10.1): `TAT's RPC host terminated: <rc>`; `TAT cannot listen on
-<address>: …`; `TAT cannot use the <cluster> cluster: its <key> …
-conflicts with …`; `TAT was started the wrong way for the <cluster>
+<address>: …`; `TAT was started the wrong way for the <cluster>
 cluster: …`; the clean-up lines and `Exiting without cleaning up; …`; the
 agents' line `TAT has stopped: the user stopped it; …`; `TAT's major
 Isabelle process on machine <machine> …` and `Servant <id> on machine
