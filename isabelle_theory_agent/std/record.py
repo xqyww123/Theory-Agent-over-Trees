@@ -153,6 +153,7 @@ class Record(Leaf, Type_Definition):
         every agent shown the node anew (ARCHITECTURE §6.1)."""
         messages, applied = answer
         if not messages and applied:
+            assert self.parent_record is not None       # only a bare parent is taken applied
             self.parent_record = applied_parent(self.parent_record, self.type_parameters)
             self.forest().conversation.forget_node(self.identity)
         return status_of_errors(messages)
