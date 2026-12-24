@@ -120,8 +120,8 @@ def test_a_conversation_serves_until_its_major_goes_and_releases_the_lock(tmp_pa
         assert ending["data"]["class"] == "TAT_MajorError"
         assert ended["event"] == "ended" and list(ended["data"]) == ["duration"]
         [_, record] = stand_ins.records("cluster", log_directory)
-        assert (record["event"], record["level"], record["data"]) == ("worker_lost", "info", {
-            "id": 0, "reason": "was lost: connection closed"})
+        assert (record["event"], record["level"], record["data"]) == ("worker_lost", "error", {
+            "id": 0, "reason": "was lost: connection closed", "message": str(lost.value)})
 
         # the lock is released: the next conversation on the directory
         # starts, with a log directory of its own; the RPC host, which knows

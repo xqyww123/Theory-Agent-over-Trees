@@ -195,7 +195,7 @@ The conversation's Isabelle processes (MODULE_STRUCTURE §4.7).
 | --- | --- | --- |
 | `worker_starting` | info | the worker's id, its place, its machine; not written for an Isabelle that began the conversation |
 | `worker_connected` | info | the id, and the number of threads its Isabelle runs |
-| `worker_lost` | info | the id and the reason; for the major the `ending` record follows |
+| `worker_lost` | error | the major is lost: the id, the reason, `message`; the `TAT_MajorError` follows in `conversation` |
 | `worker_released` | info | the id |
 
 ### `isabelle`

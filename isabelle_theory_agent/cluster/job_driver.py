@@ -81,7 +81,7 @@ class Job_Driver(ABC, Generic[S]):
             return
         worker.state = Worker_State.LOST
         line = f"TAT's major Isabelle process on machine {worker.machine.label} {loss}; TAT stops"
-        self.conversation.log.cluster.worker_lost(id=worker.id, reason=loss)
+        self.conversation.log.cluster.worker_lost(id=worker.id, reason=loss, message=line)
         if worker._connection is not None:
             worker._connection.close()
 
