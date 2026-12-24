@@ -2,7 +2,7 @@
 
 Status: design draft.
 
-## 1. Four kinds
+## 1. The kinds
 
 `TAT_Error` is what TAT says to the agent: an error the agent can act on,
 raised anywhere, handled in exactly one place — the tool boundary — and
@@ -18,9 +18,10 @@ line of the whole design: the tool boundary renders `TAT_Error` and nothing
 else, so a bug can never dress up as an agent-facing error and be quietly
 retried against. Bugs crash loud: the boundary catches one only to put it
 where no agent can answer it — the conversation ends, and the exception
-leaves `launch_TAT`, or `compile_TAT` during a compile, into the ML call
-that started it, the door a `TAT_StartupError` uses (MODULE_STRUCTURE
-§4.6). Two bugs the framework
+is what ended it: the RPC host tells the launcher its traceback
+(MODULE_STRUCTURE §4.7), or, when an Isabelle began the conversation or
+the compile, it leaves `launch_TAT` or `compile_TAT` into the ML call
+(MODULE_STRUCTURE §4.6). Two bugs the framework
 raises on the client's behaviour: a tool call that no `PreToolUse`
 announcement preceded, so TAT cannot tell which agent is calling — a
 check every call goes through — and a client reporting an agent gone
@@ -36,9 +37,8 @@ the agent's to act on. Every round trip goes through `isabelle_driver.call`,
 which raises `TAT_IsabelleError`, a `TAT_InternalError`, from the RPC
 library's `IsabelleError` — an escaped exception, or a failure of the wire
 contract such as no callback registered under the name (MODULE_STRUCTURE
-§2.5, §4.3); the connection going away answers a round trip with a
-connection error instead, which is the conversation's ending and not a bug
-(MODULE_STRUCTURE §4.3). A bare interrupt escaping the callback is answered by the RPC library
+§2.5, §4.3); the major going away is no bug: `call` then raises what ended
+the conversation (MODULE_STRUCTURE §4.3). A bare interrupt escaping the callback is answered by the RPC library
 as `IsabelleInterrupt`, an `IsabelleError`, and is treated the same (one
 inside a `Par_Exn` or an `Exn.EXCEPTIONS` is answered as its messages,
 MODULE_STRUCTURE §2.5); TAT's callbacks all re-raise it afterwards, so it
@@ -73,14 +73,13 @@ announcement, the payload names no transcript, the main conversation's
 transcript is not found, or an agent's transcript TAT has found can no
 longer be read, or a Codex tool call
 carries a sandbox policy that is not the profile TAT configured
-(CONSTRUCT_INTERACTION §8, CLIENT_HOOKS.md §5). It is raised out of
-`launch_TAT`, or out of `compile_TAT` during a compile, at start, at a
+(CONSTRUCT_INTERACTION §8, CLIENT_HOOKS.md §5). It is raised at start, at a
 request of the client's, at an agent's announcement, or at such a
 call — before
 the request or the call concerned is served, which is then refused and
 enters the conversation's ending, as one raised at start does once the
-conversation's log exists (MODULE_STRUCTURE §4.6) — into the ML
-call that started the conversation or the compile, and is never rendered
+conversation's log exists (MODULE_STRUCTURE §4.6) — reaches the user as a
+bug does, and is never rendered
 to the agent. It inherits from neither of the other two.
 
 `TAT_DisasterError` is the fourth: the forest in memory and the forest in
@@ -101,6 +100,12 @@ rejoin them. `Forest_Store.transaction` raises it, from the failure, and
 nothing answers it to the agent: the conversation ends, and the database holds the last
 committed forest, which the next start loads. It inherits from none of the
 other three.
+
+Two more end a conversation and are no fault of TAT's (MODULE_STRUCTURE
+§4.7). `TAT_MajorError`: the major is lost, or could not be started. Its
+message is the one line the user is told, without a traceback.
+`TAT_Interrupt`: the user ended the conversation; the user is told
+`Interrupt`.
 
 The same line sorts what node classes raise:
 
@@ -146,7 +151,7 @@ The same line sorts what node classes raise:
   class's bug: `Forest._run` raises `TAT_InternalError` from it, so that
   it is never rendered to the agent. Anything else that escapes ends
   the conversation as it is, as at the tool boundary, keeping what it
-  is — a bug of the class's; the connection going; the
+  is — a bug of the class's; what ended the conversation already; the
   `TAT_StartupError` of `Theory`'s beginning for a `Session`'s folder
   that cannot be made (above).
 

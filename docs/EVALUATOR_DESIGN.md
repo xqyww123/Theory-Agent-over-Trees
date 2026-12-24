@@ -184,7 +184,8 @@ plugin `Isabelle_Std` is launched on the base heap `TAT_Std`
 ## 6. Loading a library theory that is not in the base heap
 
 Through `PIDE_Loader` of Isabelle_RPC (`Tools/pide_loader.ML`,
-`src/scala/pide_loader.scala`): the theory loader of the launcher's session,
+`src/scala/pide_loader.scala`): the theory loader of the session that the
+tool which started this Isabelle process holds (MODULE_STRUCTURE §5),
 which loads theories through that session's PIDE document. It answers only when
 every command of every requested node has terminated, forks included; a node
 counts as loaded only if it and every import of it is clean, and a request
@@ -192,7 +193,7 @@ with an unclean node raises `Failed to load theories ...` with the nodes'
 errors, those nodes leaving the document. A clean node is pinned: its text is
 read from disk once, and its theory value never changes for the rest of the
 process. TAT calls it behind one wrapper, the only entry point
-(MODULE_STRUCTURE §2.3); the launcher's load of TAT's own theory, before the
+(MODULE_STRUCTURE §2.3); that tool's load of TAT's own theory, before the
 wrapper exists, is the one call outside it (MODULE_STRUCTURE §5).
 
 ```ml
@@ -227,7 +228,7 @@ fun load name =
   an error at `parallel_proofs` 0, none at 1 and 3. A job's work runs on a
   worker too (CONSTRUCT_INTERACTION §3.3) and forks no proof: it applies no
   Toplevel transition and calls no `Goal.prove_future` or `Goal.prove_sorry`.
-- **A job's work runs beside a load.** A load changes only the launcher's
+- **A job's work runs beside a load.** A load changes only the session's
   PIDE document: its update discontinues and purges that document's
   executions (`Pure/PIDE/protocol.ML`), and TAT registers nothing in
   Isabelle's execution table; a pinned node is never re-read.

@@ -22,7 +22,7 @@ so the two join exactly.
     conversation.jsonl   tool.jsonl        hook.jsonl
     agent.jsonl          edit.jsonl        evaluation.jsonl
     job.jsonl            round_trip.jsonl  store.jsonl
-    isabelle.jsonl
+    cluster.jsonl        isabelle.jsonl
 ```
 
 The directory is named by the moment it is made, to the microsecond, in
@@ -93,7 +93,7 @@ Arguments, results and payloads are recorded whole, never cut.
 
 | event | level | data |
 | --- | --- | --- |
-| `start` | info | TAT's version, the pid, the working directory, the Python packages; for a conversation also the port asked for — 0 when the system chooses one — and the client's name |
+| `start` | info | TAT's version, the pid, the working directory; for a conversation also the port asked for — 0 when the system chooses one — and the client's name |
 | `store_opened` | info | the schema version, the number of nodes |
 | `plugins_loaded` | info | the kinds, each with its package |
 | `configured` | info | the files written for the client |
@@ -104,12 +104,8 @@ Arguments, results and payloads are recorded whole, never cut.
 | `while_ending` | error | a further cause reaching the ending object's `end` (MODULE_STRUCTURE §4.6), each once: its class, `message` and traceback as for `ending`; the end stays the first cause's |
 | `ended` | info | written by the ending object's exit once the unwinding is over (MODULE_STRUCTURE §4.6): how long the unwinding took; each call's and each job's fate is in its own record; a compile that returns normally writes neither `ending` nor `ended` |
 
-An RPC host that the Isabelle process started — the default; not one
-started elsewhere under `RPC_Host` (ARCHITECTURE §9) — exits as soon as
-that process goes (`contrib/Isabelle_RPC`, its lifeline). So the usual
-end, the conversation ending with the Isabelle process as ARCHITECTURE §9
-states it, leaves no `ended`, and the log stops where the conversation
-stood.
+A log without `ended` is one of a conversation whose RPC host was killed: it
+stops where the conversation stood.
 
 ### `tool`
 
@@ -190,6 +186,17 @@ A refused edit is a `tool` `result` with its `TAT_Error`.
 | --- | --- | --- |
 | `transaction` | info | the rows written (node, field), the nodes deleted, the duration |
 | `transaction_failed` | error | what failed; the `TAT_DisasterError` follows in `conversation` |
+
+### `cluster`
+
+The conversation's Isabelle processes (MODULE_STRUCTURE §4.7).
+
+| event | level | data |
+| --- | --- | --- |
+| `worker_starting` | info | the worker's id, its place, its machine; not written for an Isabelle that began the conversation |
+| `worker_connected` | info | the id, and the number of threads its Isabelle runs |
+| `worker_lost` | info | the id and the reason; for the major the `ending` record follows |
+| `worker_released` | info | the id |
 
 ### `isabelle`
 
@@ -282,15 +289,16 @@ by `fork_job` (§2.4); `theory_loaded` by the loader (§2.3); `reset` by
 The Isabelle side's log is a value that belongs to one conversation: it
 holds the records made so far, in memory, or, once told, the directory.
 One cell of the process holds the current one, an empty log from the
-moment `TAT_Framework.ML` is loaded, so the theories `TAT.start` loads
-before the conversation begins are recorded; `record_callback`, the
+moment `TAT_Framework.ML` is loaded, so the plugins' theories, loaded
+before the directory is told, are recorded; `record_callback`, the
 loader and `TAT.log_directory` act on what the cell holds, `TAT.reset`
 writes its `reset` record into the old log and then installs a fresh one,
 and a job keeps the log it found at its fork.
 The directory is the Python side's to name, so the Python side tells it
 once the directory exists — its absolute path, through the framework
-callback `TAT.log_directory` (MODULE_STRUCTURE §2.6); the records held are written
-then, and are lost with a start that fails earlier, whose failure the
+callback `TAT.log_directory` (MODULE_STRUCTURE §2.6), when the major
+connects; the records held are written
+then, and are lost with a major that fails earlier, whose failure the
 launcher prints. `TAT.reset` begins a fresh log for the next
 conversation, which tells its own directory; an evaluation job writes
 into the log current when it was forked, so a job that `TAT.reset`
@@ -313,13 +321,11 @@ Everything one tool call did: the records whose `call` is its id.
 
 ## 7. The launcher
 
-When the Python side tells the Isabelle side the log directory (§5), the
-Isabelle side passes its absolute path on to the launcher, as the
-protocol message `TAT.log_directory`, sent the way `TAT.finished` is
-(MODULE_STRUCTURE §2.6); a later one, after `TAT.reset`, moves the
-launcher to the next conversation's directory; `TAT_compile` receives it
-for a compile's log too, and follows the directory as `TAT_mcp` does
-(COMPILATION.md §5). On the message the launcher
+The launcher learns the log directory's absolute path as soon as the
+directory exists: `TAT` and `TAT_mcp` from the RPC host (MODULE_STRUCTURE
+§4.7), `TAT_compile` from its Isabelle process, which the Python side tells
+(§5) and which passes the path on as the
+protocol message `TAT.log_directory` (MODULE_STRUCTURE §2.6). The launcher
 prints the path as carried,
 
 ```
@@ -336,9 +342,6 @@ included, printing each `warning` record as it is written:
 Under `isabelle TAT`, which runs the client in the same terminal
 (MODULE_STRUCTURE §5), the launcher does not echo `warning` records; they
 stay in the log. At the end it reads what is left, then prints the
-messages `TAT.finished` carried (MODULE_STRUCTURE §5). An `error` record
+messages of the end (MODULE_STRUCTURE §5). An `error` record
 is not followed: what ended the conversation, and each cause that reached
-the ending after it (`while_ending`), are in the log. The messages
-`TAT.finished` carried are what the Isabelle side received: the traceback
-of what left `launch_TAT` — chaining the first cause when a later one
-escaped the drain — or nothing when the connection went first.
+the ending after it (`while_ending`), are in the log.

@@ -23,7 +23,8 @@ Every `TAT_` variable in the environment TAT starts in is TAT's: the
 agent client inherits that environment, so a variable meant for the
 client does not begin with `TAT_`. The variables TAT sets for its own
 processes are passed over: `TAT_HOME`, the component's home, which TAT's
-`etc/settings` sets.
+`etc/settings` sets, and `TAT_LAUNCH` and `TAT_WORKER_PLACE`
+(MODULE_STRUCTURE §4.7).
 
 ## 2. The refusals
 
@@ -52,9 +53,11 @@ TAT_READ_EXPERIENCE = false requires TAT_WRITE_EXPERIENCE = false: saving an exp
 The Python side reads them, once per start (MODULE_STRUCTURE §4.6), into
 `Conversation.configuration`, a frozen `configuration.Configuration`
 with a field per parameter, its value typed; a plugin reaches it through
-the conversation (PLUGIN_SYSTEM §1). The Isabelle side reads none: it
-sends every `TAT_` variable of its environment, and a value its code
-needs travels in a callback's arguments.
+the conversation (PLUGIN_SYSTEM §1). They come from the RPC host's own
+environment, or, for a compile and for a conversation an Isabelle process
+begins (ARCHITECTURE §9), from that process's, which sends every `TAT_`
+variable it has. The Isabelle side reads none: a value its code needs
+travels in a callback's arguments.
 
 ## 4. The semantic search
 

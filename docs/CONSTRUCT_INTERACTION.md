@@ -35,11 +35,7 @@ what the agent sees, and how an agent is kept from leaving work behind.
   ends the conversation, and a conversation that ends first ends the
   client; under `TAT_mcp` alone the conversation ends
   with its process, which whoever started `TAT_mcp` ends when the client
-  ends. When the Isabelle process stops first, the ending (§9) runs only
-  under an RPC host started elsewhere,
-  since the host the Isabelle process started exits with it
-  (MODULE_STRUCTURE §4.6). The Python side neither detects the client's
-  death nor exits on its own.
+  ends. The RPC host does not detect the client's death.
 - Everything under the working directory is TAT's to write, except what
   the agents write in the agent directory, the one place they can
   (CLIENT_HOOKS.md §5).

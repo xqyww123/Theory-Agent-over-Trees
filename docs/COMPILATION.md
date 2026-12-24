@@ -1280,11 +1280,12 @@ async def compile_TAT(arg: tuple[list[str], str, list[tuple[str, str]]],
 
 The same first two arguments — the packages, the working directory —
 then the `TAT_` variables as `launch_TAT` receives them, and no port. It
-builds what `launch_TAT` builds before the server — the configuration
-(CONFIGURATION.md), the lock, the log directory and its `Log` (LOGGING.md §2, §5), the ending
-object, the `Conversation`, the `TAT.log_directory` round trip, the
-store, the plugins, the `Forest` — through the same context manager
-split so that the server is one layer above the rest, and the lock file
+reads the configuration (CONFIGURATION.md) and enters a conversation's
+first layer, `toplevel.conversation()` (MODULE_STRUCTURE §4.6) — the lock,
+the log directory, told by the `TAT.log_directory` round trip, and its
+`Log` (LOGGING.md §2, §5), the ending object, the store, the
+`Conversation` — then loads the plugins and builds the `Forest` by the
+function a conversation uses; the lock file
 holds its pid line alone *(decided)*. The lock's other line, the port,
 is a conversation's; nothing reads it during a compile (MODULE_STRUCTURE
 §4.6). A bug escaping a compile enters its ending object, which writes
@@ -1295,20 +1296,18 @@ database: its store is opened read-only, a database `TAT_new` made and
 no conversation has set up read as the empty forest; and its one call
 over the connection is `TAT.log_directory`.
 
-**`TAT_Framework.ML`**: `TAT.compile` does not go through `start'`, whose
-command packs a port and builds the state slot table, the theory table,
-the environment and every class's callbacks, none of which a compile
-uses; its command record carries the framework's `TAT.log_directory`
+**`TAT_Framework.ML`**: a compile's call builds no state slot table, no
+theory table, no environment and no class's callbacks; its command record carries the framework's `TAT.log_directory`
 and no class's callback, so "compile evaluates nothing" holds by
 construction — a class's callback is answered as unknown.
 Step 2 of MODULE_STRUCTURE §2.6, which collects the packages, is one
-function both entries call. A second protocol command, `TAT.compile`, shares
-`TAT.start`'s handler as one ML function — the forked plain thread,
+function every entry calls. The protocol command, `TAT.compile`, shares
+`TAT.worker`'s handler as one ML function — the forked plain thread,
 `Future.interruptible_task`, `Exn.capture_body`, the messages, the
-`TAT.finished` answer (MODULE_STRUCTURE §2.6) — each command supplying
-its mapping from a normal result to a code: `TAT.start` `0`,
-`TAT.compile` `0` with the report's lines when every tree was written
-and `1` with them when one was not; every exception, in either command,
+`TAT.finished` answer (MODULE_STRUCTURE §2.6) — with
+its own mapping from a normal result to a code: `0` with the report's
+lines when every tree was written
+and `1` with them when one was not; every exception,
 `2` with its messages *(decided)*.
 
 **`src/scala/tat.scala`**: a third tool beside `TAT_new` and `TAT_mcp`.
@@ -1317,14 +1316,13 @@ and `1` with them when one was not; every exception, in either command,
 isabelle TAT_compile [-l BASE] [-d DIR]... [-o OPTION]... WORKING_DIRECTORY
 ```
 
-Steps 1 to 3 of `TAT_mcp` (MODULE_STRUCTURE §5) shared, with one change to
-both tools: every end that is not a normal return exits `2` — the base
+MODULE_STRUCTURE §5 states its steps. Every end that is not a normal
+return exits `2` — the base
 heap's build through `Build.build_logic(…, strict = true)`, which raises
 instead of exiting, `Getopts` in its `internal` mode, the process
-terminating without `TAT.finished`; `Command_Line.tool` turns the error
-into `2` — so that a `1` from `TAT_compile` can come only from
+terminating without `TAT.finished` — so that a `1` from `TAT_compile` can come only from
 `compile_TAT`'s report *(decided)*. The one exception is §2's `130`.
-Step 4 loads TAT's theory, a load that fails exiting `2`, and sends `TAT.compile`, with no port; step 5 waits for
+It builds the base heap, starts an Isabelle process, loads TAT's theory, sends `TAT.compile`, and waits for
 `TAT.finished` — meanwhile printing the log's path once
 `TAT.log_directory` names it, and each `warning` record (LOGGING.md §7)
 — prints its lines — with `progress.echo` on `0` and `1`,
