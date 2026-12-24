@@ -41,7 +41,7 @@ from isabelle_theory_agent.plugin import Guidance
 # reordering fails here, an edited one fails the assertions below.
 SERVER_LINES = fenced_lines(DOCS / "RENDER_BASELINES.md", "4.")
 (INTERNAL, UNSAVED, GONE, NO_TRANSCRIPT, NOT_SANDBOXED, NOT_CONNECTED,
- NO_WORKING_DIRECTORY) = SERVER_LINES
+ NO_WORKING_DIRECTORY, BY_THE_USER) = SERVER_LINES
 
 SCHEMA = {"type": "object", "properties": {}, "additionalProperties": False}
 STRICT_SCHEMA = {"type": "object", "properties": {"field": {"type": "string"}},
@@ -318,11 +318,10 @@ def test_the_stopped_line_names_the_reason():
     assert stopped(TAT_MajorError("x")) == GONE
     assert stopped(CannotUseWorkingDirectory("x")) == NO_WORKING_DIRECTORY
     assert stopped(RuntimeError()) == INTERNAL
-    assert stopped(TAT_Interrupt("SIGTERM")) == (       # which is no error
-        "TAT has stopped: the user stopped it; this call did not complete. Stop now and call TAT no more. "
-        "If another agent started you, tell it to stop as well; otherwise tell the user that TAT has stopped.")
-    # one form for every reason, those no branch chooses yet included
-    for line in SERVER_LINES:
+    assert stopped(TAT_Interrupt("SIGTERM")) == BY_THE_USER
+    # one form for every reason, those no branch chooses yet included; the
+    # user's end alone is no error, and has its own
+    for line in SERVER_LINES[:-1]:
         reason = line.removeprefix("TAT has stopped: ").split(";")[0]
         assert stopped_for(reason) == line
 
