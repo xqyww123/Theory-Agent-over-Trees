@@ -31,10 +31,10 @@ from isabelle_theory_agent.configuration import Configuration
 from isabelle_theory_agent.exceptions import DuplicateName, InvalidField, InvalidName, RawASTError, TAT_StartupError
 from isabelle_theory_agent.jobs import NOT_STARTED, PASSED, RUNNING, Failed, Succeeded
 from isabelle_theory_agent.std import common, define
-from isabelle_theory_agent.std.common import NO_SETUP, Infix, Proof_Check, Variable_With_Syntax
+from isabelle_theory_agent.std.common import Infix, Proof_Check, Proof_Job, Variable_With_Syntax
 from isabelle_theory_agent.std.define import (
-    INTERPRETATIONS, OBLIGATIONS, PATTERN_COMPLETENESS, TERMINATION, Define, Define_Proof_Check,
-    Define_Proof_Job, Equation, Termination_Task, assertion, goal_hint, task_text)
+    INTERPRETATIONS, OBLIGATIONS, PATTERN_COMPLETENESS, TERMINATION, Define, Equation, Termination_Task, assertion,
+    goal_hint, task_text)
 from isabelle_theory_agent.std.inductive import Monotonicity_Task
 from isabelle_theory_agent.std.statement import VARIABLE_DEFS, Variable
 from isabelle_theory_agent.store import Forest_Store
@@ -140,7 +140,7 @@ def test_gen_keeps_the_definition_normalised_as_isaterms_and_names_the_node():
                                     (IsaTerm.from_agent("i ≤ N"),), IsaTerm.from_agent(SUM_UPTO["equations"][0]["equation"])),)
     assert p.auto_reduction is False
     assert (p.form, p.completeness_method, p.termination_method, p.failed_obligation, p.subscript_syntaxes) == (None,) * 5
-    assert p.open_obligations() == () and p.message()[3] is None              # nothing recorded yet (§1, §6)
+    assert p.open_obligations() is None and p.message()[3] is None              # nothing recorded yet (§1, §6)
     slots = p._states_inside()
     assert p.completeness_state in slots and p.termination_state in slots and p.completeness_state is not p.termination_state
     assert p._slots_written_by(M.Operation_Name.THE_OPERATION) == (p.completeness_state, p.termination_state)
@@ -247,7 +247,7 @@ def test_an_amend_with_the_same_goal_structure_carries_the_proofs():
     (p2,) = run(locked(f, edit.amend(p, [definition(english="The naturals from i to N, summed")])))
     assert p2.job().outcome == Failed("gave up", "refute") and p2.check_outcome() is None
     assert (p2.form, p2.completeness_method, p2.termination_method, p2.failed_obligation) == (None, None, None, TERMINATION)
-    assert p2.message()[3] is None and p2.open_obligations() == ()
+    assert p2.message()[3] is None and p2.open_obligations() is None
     assert p2.job().failure_header(p2.job().outcome) == "Function `definition_sum_upto` may not terminate:"
     assert p2.job().failure_header(Failed("gave up")) == "Failed to prove that function `definition_sum_upto` terminates:"
     assert f.store.get(p2.identity, "failed_obligation") == TERMINATION
@@ -381,7 +381,7 @@ def test_the_operation_sends_the_definition_and_records_the_form_and_the_methods
     assert bad.mark(M.BRIEFING, 0) == "invalid definition" and bad.owing_line() is None
     (t,) = insert(f, x, 5, [definition("t", (eq("t n = n", n="nat"),), "Later", type="nat ⇒ nat", auto_reduction=True)])
     assert t.mark(M.BRIEFING, 0) == "not evaluated, proof not started" and t.owing_line() is None
-    assert t.open_obligations() == () and t.message()[3] is None              # nothing recorded yet
+    assert t.open_obligations() is None and t.message()[3] is None              # nothing recorded yet
 
 
 def test_the_recorded_fields_reach_the_store_and_the_mirror_catches_an_emit_off_an_instant_status(monkeypatch):
@@ -406,62 +406,57 @@ def test_the_recorded_fields_reach_the_store_and_the_mirror_catches_an_emit_off_
 
 # --- the jobs (§7) --------------------------------------------------------------
 
-def test_the_construction_calls_once_per_open_obligation_under_its_setup():
-    """§7: `_run` calls `TAT.Proof_Obligation.construct` per open
-    obligation in command order, with the slot and the setup — the task
+def test_the_construction_is_one_call_with_every_open_obligation_under_its_setup():
+    """§7: `_run` calls `TAT.Proof_Obligation.construct` once with the open
+    obligations in command order, each its slot and its setup — the task
     with its payload; for termination the goal hint, the whitelist and the
-    goal kept as it stands —; a
-    failing call ends the run, `failed_obligation` recorded, the earlier
-    proofs dropped; all passing, the product holds one proof per
-    obligation under its name, `failed_obligation` cleared and a `PASSED`
-    check attached."""
+    goal kept as it stands —; a goal the loop fails on, by an error or by
+    the agent's give-up, ends the run, its obligation recorded in
+    `failed_obligation`, none for an error naming no goal; all proved, the
+    product holds one proof per obligation under its name,
+    `failed_obligation` cleared and a `PASSED` check attached."""
     f, x = forest(SUM_UPTO)
     (p,) = x.sub_nodes
     evaluated(p, SEQUENTIAL)                                     # both obligations open
     job = p.job()
-    assert isinstance(job, Define_Proof_Job)
+    assert type(job) is Proof_Job
     names, equations = ["sum_upto"], [SUM_UPTO_LINE]
-    assert p.construction_setup(PATTERN_COMPLETENESS) == (("TAT.pattern_completeness", (names, equations)), None, [], False)
-    assert p.construction_setup(TERMINATION) == (
+    completeness_setup = (("TAT.pattern_completeness", (names, equations)), None, [], False)
+    termination_setup = (
         ("TAT.termination", (names, equations)), (goal_hint(names), ["Wellfounded.accp _ _"]),
         [("relation", INTERPRETATIONS["relation"]), ("size_change", INTERPRETATIONS["size_change"])], True)
-    calls = []
-    outcomes = {PATTERN_COMPLETENESS: (["no completeness"], None),
-                TERMINATION: ([], ("gave_up", ("refute", "The agent refuted it.")))}
+    calls, report = [], {}
 
     async def forked(name, args):
         calls.append((name, args))
-        return outcomes[PATTERN_COMPLETENESS if args[0] == p.completeness_state.to_msgpack() else TERMINATION]
+        return report["value"]
     job.forked = forked
-    # the first call failing ends the run: one call, the obligation it was for recorded
+    # an error at the first goal ends the run, that obligation recorded
+    report["value"] = ([], ["failed", [0, None, "no completeness"]])
     assert run(job._run()) == Failed("no completeness")
-    assert [(name, args[0], args[1][0][0]) for name, args in calls] == [
-        ("TAT.Proof_Obligation.construct", p.completeness_state.to_msgpack(), "TAT.pattern_completeness")]
+    assert calls == [("TAT.Proof_Obligation.construct", (
+        [(p.completeness_state.to_msgpack(), completeness_setup), (p.termination_state.to_msgpack(), termination_setup)],
+        (True, True)))]
     assert p.failed_obligation == PATTERN_COMPLETENESS and p.check_outcome() is None
-    # the second the agent's give-up: two calls in command order, the failure of its reason's kind
-    calls.clear()
-    outcomes[PATTERN_COMPLETENESS] = ([], ("proof", ("by pat_completeness auto", 1, 2)))
+    # the agent's give-up on the second: the failure of its reason's kind
+    report["value"] = ([], ["failed", [1, "refute", "The agent refuted it."]])
     assert run(job._run()) == Failed("The agent refuted it.", "refute")
-    assert [(name, args[0], args[1][0][0]) for name, args in calls] == [
-        ("TAT.Proof_Obligation.construct", p.completeness_state.to_msgpack(), "TAT.pattern_completeness"),
-        ("TAT.Proof_Obligation.construct", p.termination_state.to_msgpack(), "TAT.termination")]
     assert p.failed_obligation == TERMINATION and p.check_outcome() is None
-    outcomes[TERMINATION] = ([], ("proof", ("by (relation \"measure id\") auto", 3, 5)))
+    report["value"] = (["Interrupt"], None)                      # an error naming no goal
+    assert run(job._run()) == Failed("Interrupt") and p.failed_obligation is None
+    p.failed_obligation = TERMINATION
+    report["value"] = ([], ["proofs", [["by pat_completeness auto", 1, 2], ["by (relation \"measure id\") auto", 3, 5]]])
     outcome = run(job._run())
     assert outcome == Succeeded({PATTERN_COMPLETENESS: {"text": "by pat_completeness auto", "thread_cpu": 1, "wall": 2},
                                  TERMINATION: {"text": "by (relation \"measure id\") auto", "thread_cpu": 3, "wall": 5}})
     assert p.failed_obligation is None and p.check_outcome() is PASSED
-    # one obligation open: one call, the completeness proof not asked for
-    calls.clear()
     evaluated(p, "function", "pat_completeness", None)           # the goal split, what is left of it open
-    assert run(job._run()) == Succeeded({PATTERN_COMPLETENESS: {"text": "by pat_completeness auto", "thread_cpu": 1, "wall": 2},
-                                         TERMINATION: {"text": "by (relation \"measure id\") auto", "thread_cpu": 3, "wall": 5}})
+    assert run(job._run()) == outcome
     calls.clear()
-    evaluated(p, SEQUENTIAL, "pat_completeness auto", None)
+    evaluated(p, SEQUENTIAL, "pat_completeness auto", None)      # one obligation open: the call holds it alone
+    report["value"] = ([], ["proofs", [["by (relation \"measure id\") auto", 3, 5]]])
     assert run(job._run()) == Succeeded({TERMINATION: {"text": "by (relation \"measure id\") auto", "thread_cpu": 3, "wall": 5}})
-    assert [args[1][0][0] for _, args in calls] == ["TAT.termination"]
-    # `Proof_Job`'s call carries the empty setup: no task, no hint, no whitelist, the goal's automatic Intro kept
-    assert NO_SETUP == (None, None, [], False)
+    assert [args[0] for _, args in calls] == [[(p.termination_state.to_msgpack(), termination_setup)]]
 
 
 def test_the_check_replays_every_open_obligation_s_stored_proof_in_one_call(monkeypatch):
@@ -472,7 +467,7 @@ def test_the_check_replays_every_open_obligation_s_stored_proof_in_one_call(monk
     job = p.job()
     job.outcome = Succeeded({PATTERN_COMPLETENESS: {"text": "by pat_completeness auto", "thread_cpu": 1, "wall": 2},
                              TERMINATION: {"text": "by (relation \"measure id\") auto", "thread_cpu": 3, "wall": 5}})
-    check = Define_Proof_Check(p, None)
+    check = Proof_Check(p, None)
     run(check._start())
     [(name, (goals, id))] = calls
     assert name == "TAT.Proof_Obligation.check" and id == check.id
@@ -480,11 +475,10 @@ def test_the_check_replays_every_open_obligation_s_stored_proof_in_one_call(monk
     evaluated(p, SEQUENTIAL)                                     # both open, the product lacking the completeness proof
     job.outcome = Succeeded({TERMINATION: {"text": "by (relation \"measure id\") auto", "thread_cpu": 3, "wall": 5}})
     calls.clear()
-    run(Define_Proof_Check(p, None)._start())
+    run(Proof_Check(p, None)._start())
     [(_, (goals, _))] = calls
     assert goals == [(p.completeness_state.to_msgpack(), None),
                      (p.termination_state.to_msgpack(), ("by (relation \"measure id\") auto", 3, 5))]
-    assert isinstance(Define_Proof_Check.passed(p), Define_Proof_Check) and Define_Proof_Check.passed(p).outcome is PASSED
 
 
 def test_other_methods_after_a_restart_clear_the_check(tmp_path, monkeypatch):
@@ -551,12 +545,11 @@ def test_the_jobs_sentences_are_section_7_s():
     refutation sentence for the agent's refutation; without a recorded
     obligation they are `Proof_Job`'s plain forms, a refutation's too; the
     success notification and the titles are `Proof_Job`'s; the check's are
-    `Proof_Check`'s."""
+    `Proof_Check`'s, the class naming no job class of its own."""
     f, x = forest(SUM_UPTO, EVEN_ODD, lemma("P"))
     p, q, l = x.sub_nodes
     job, qjob, ljob = p.job(), q.job(), l.job()
-    assert (Define_Proof_Job.title(), Define_Proof_Job.title(plural=True)) == ("proof construction", "proof constructions")
-    assert (Define_Proof_Check.title(), Define_Proof_Check.title(plural=True)) == ("proof check", "proof checks")
+    assert (Define.construction_job_class, Define.evaluation_job_class) == (Proof_Job, Proof_Check)
     assert job.finished_notification(PROVED) == "`definition_sum_upto` is proven."
     p.failed_obligation = TERMINATION
     assert job.failure_header(Failed("gave up")) == "Failed to prove that function `definition_sum_upto` terminates:"
@@ -589,7 +582,6 @@ def test_the_jobs_sentences_are_section_7_s():
     assert job.finished_notification(Failed("gave up")) == ljob.finished_notification(Failed("gave up")).replace(
         "lemma_P", "definition_sum_upto")
     assert job.finished_notification(PROVED) == ljob.finished_notification(PROVED).replace("lemma_P", "definition_sum_upto")
-    assert Define_Proof_Check.failure_header(BAD) == Proof_Check.failure_header(BAD)
     # §8's three failure blocks whole, the header over AoA's message; `bad proof` the check's
     [_, _, _, _, _, failed, refuted, bad] = fenced_blocks(DD, "8.")
     me = stand_ins.agent(f.conversation)

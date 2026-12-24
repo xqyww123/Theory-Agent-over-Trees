@@ -1,9 +1,9 @@
 """What the classes of the plugin `Isabelle_Std` share
 (node_classes/COMMON.md): the `text` line (§2); `With_Proof_Obligations`, the base of the classes
-whose commands open proof obligations, and under it `Proof_Obligation`,
+whose commands open proof obligations, with its two job classes, and under it `Proof_Obligation`,
 the base of those whose one command opens one goal — a `Leaf`'s one
 operation, or a block's beginning through `Beginning_Proof_Obligation`
-— with its two job classes (§3); `Defining_Constants`, the base of a class
+(§3); `Defining_Constants`, the base of a class
 whose command defines constants, which shows their subscript syntax (§4); the
 shared `$defs` with their readers and writers, the type parameter's
 checks, and the checks of a name (§4, §5); the package's compile hook for AoA's proof
@@ -617,73 +617,70 @@ def morphisms_clause(rep: IsaTerm | None, abs_: IsaTerm | None, type_name: str, 
     return "morphisms " + " ".join(write(f) for f in function_names(rep, abs_, type_name, prefixes))
 
 
-# --- Proof_Obligation and its jobs (§3)
+# --- the jobs of a class with proof obligations (§3)
 
 _PRODUCT = ("text", "thread_cpu", "wall")    # the proof as stored (§3); on the wire, a triple in this order
 
-# The setup of one call of `TAT.Proof_Obligation.construct` (§3; DEFINE.md
-# §7), a quadruple on the wire: the task — its name and its payload — or
-# None for AoA's `usual`; the goal hint — its text and its `whole_prop`
-# patterns — or None; the tactic whitelist, each a method name and its
-# interpretation; whether the goal is kept as it stands, AoA's automatic
-# Intro not inserted on it.  The hint, the whitelist and the goal kept are
-# declared in the goal's proof context for the call alone.
+# The setup of one goal's construction by `TAT.Proof_Obligation.construct`
+# (§3; DEFINE.md §7), a quadruple on the wire: the task — its name and its
+# payload — or None for AoA's `usual`; the goal hint — its text and its
+# `whole_prop` patterns — or None; the tactic whitelist, each a method name
+# and its interpretation; whether the goal is kept as it stands, AoA's
+# automatic Intro not inserted on it.  The hint, the whitelist and the goal
+# kept are declared in the goal's proof context, for its construction alone.
 Construction_Setup = tuple[tuple[str, Any] | None, tuple[str, list[str]] | None, list[tuple[str, str]], bool]
 NO_SETUP: Construction_Setup = (None, None, [], False)
 
 
-def proof_wire(product: Any) -> tuple[Any, ...]:
-    """A stored proof as `TAT.Proof_Obligation.check` reads it (§3)."""
-    return tuple(product[k] for k in _PRODUCT)
+def proof_wire(proof: Any) -> tuple[Any, ...]:
+    """A stored proof as the check callbacks read it (§3)."""
+    return tuple(proof[k] for k in _PRODUCT)
 
 
-def proof_from_wire(product: Any) -> dict[str, Any]:
-    """A proof as `TAT.Proof_Obligation.construct` reports it, stored (§3)."""
-    return dict(zip(_PRODUCT, product))
+def proof_from_wire(proof: Any) -> dict[str, Any]:
+    """A proof as the construction callbacks report it, stored (§3)."""
+    return dict(zip(_PRODUCT, proof))
+
+
+def product_of(obligations: Sequence[str | None], proofs: Sequence[dict[str, Any]]) -> Any:
+    """The product of a construction (§3): each obligation's proof under its
+    key; the proof itself for the one goal of a `Proof_Obligation`, which
+    has no key."""
+    return proofs[0] if None in obligations else dict(zip(obligations, proofs, strict=True))
+
+
+def proof_in(product: Any, obligation: str | None) -> dict[str, Any] | None:
+    """The obligation's proof in a product, None when it holds none."""
+    return product if obligation is None else product.get(obligation)
 
 
 REFUTE = "refute"       # AoA's reason for a refutation, the kind of failure with sentences of its own (§3)
-
-
-def construction_from_wire(errors: list[str], product: Any) -> dict[str, Any] | Failed:
-    """What a call of `TAT.Proof_Obligation.construct` reports (§3), from
-    `forked`'s errors and product: the proof, stored, or the failure — the
-    errors joined, or the agent's give-up, its message under AoA's reason
-    as the kind."""
-    if errors:
-        return Failed("\n".join(errors))
-    match product:
-        case ["proof", proof]:
-            return proof_from_wire(proof)
-        case ["gave_up", [str(reason), str(message)]]:
-            return Failed(message, reason)
-        case _:
-            raise TAT_InternalError(f"not a construction's report: {product!r}")
 
 
 def constructions_from_wire(errors: list[str], product: Any) -> tuple[list[dict[str, Any]] | Failed, int | None]:
     """What `TAT_Proof_Obligation`'s construction loop reports (§3), from
     `forked`'s errors and product, with the index of the goal the run failed
     on, None when it failed on none: one proof per goal in order, stored;
-    the agent's give-up on a goal, its message under AoA's reason as the
-    kind; or the errors joined."""
+    the failure on a goal — the agent's give-up, its message under AoA's
+    reason as the kind, or an error, of no kind —; or the errors that name
+    no goal, an interrupt's, joined."""
     if errors:
         return Failed("\n".join(errors)), None
     match product:
         case ["proofs", list(proofs)]:
             return [proof_from_wire(p) for p in proofs], None
-        case ["gave_up", [int(index), str(reason), str(message)]]:
+        case ["failed", [int(index), str() | None as reason, str(message)]]:
             return Failed(message, reason), index
         case _:
             raise TAT_InternalError(f"not a construction loop's report: {product!r}")
 
 
 class Proof_Job(jobs.Construction_Job):
-    """`Proof_Obligation`'s proof construction (§3): one call of AoA's
-    standard entry on the goal `goal_state` holds, forked by
-    `TAT.Proof_Obligation.construct`; the product the proof — the method
-    text with the two times of its replay — and the node's check
-    `Proof_Check.passed` from the run's settlement."""
+    """The proof construction of a class with proof obligations (§3): one
+    call of the class's construction callback, which forks the construction
+    loop over the open obligations' goals; the product their proofs
+    (`product_of`), each the method text with the two times of its replay,
+    and the node's check `Proof_Check.passed` from the run's settlement."""
 
     @classmethod
     def title(cls, plural=False):
@@ -709,6 +706,15 @@ class Proof_Job(jobs.Construction_Job):
         return without_assertion if assertion is None else f"Failed to prove that {assertion}:"
 
     def failure_header(self, failure) -> str | None:
+        """§3: `_failure_sentence` while the failure is still owed — the
+        obligation it names open, or, for a failure naming none, any
+        obligation open —; None once an evaluation has gone through under
+        which it is not, the block then stale."""
+        node = self.node
+        assert isinstance(node, With_Proof_Obligations)
+        open_, failed = node.open_obligations(), node.failed_obligation
+        if open_ is not None and not (failed in open_ if failed is not None else open_):
+            return None
         return self._failure_sentence(failure, "No proof was found:")
 
     def finished_notification(self, outcome):
@@ -736,28 +742,27 @@ class Proof_Job(jobs.Construction_Job):
         configuration = self.node.forest().conversation.configuration
         return configuration.read_experience, configuration.write_experience
 
-    async def _construct(self, slot: Isar_State_Slot, setup: Construction_Setup = NO_SETUP) -> dict[str, Any] | Failed:
-        """One call of `TAT.Proof_Obligation.construct` (§3) on the goal
-        `slot` holds, under `setup` and the switches, and what it reports."""
-        return construction_from_wire(*await self.forked("TAT.Proof_Obligation.construct",
-                                                         (slot.to_msgpack(), setup, self._switches())))
-
     async def _run(self):
         node = self.node
-        assert isinstance(node, Proof_Obligation)
-        construction = await self._construct(node.goal_state)
-        if isinstance(construction, Failed):
-            return construction
+        assert isinstance(node, With_Proof_Obligations)
+        obligations = node.open_obligations()
+        assert obligations                              # a node that owes no proof is not started (`_check`)
+        callback, arguments = node.construct_call()
+        constructions, index = constructions_from_wire(*await self.forked(callback, (arguments, self._switches())))
+        if isinstance(constructions, Failed):
+            node.record_failure(constructions, obligations[index] if index is not None else None)
+            return constructions
+        node.failed_obligation = None
         node.attach_evaluation_job(Proof_Check.passed(node))
-        return Succeeded(construction)
+        return Succeeded(product_of(obligations, constructions))
 
 
 class Proof_Check(jobs.Evaluation_Job):
-    """`Proof_Obligation`'s proof check (§3): the stored product replayed on
-    the goal `goal_state` holds, through the function AoA exports, forked
-    by `TAT.Proof_Obligation.check` — which replays a list of goals, each
-    with its proof, one here; no theorem out is `FAILED` with an empty
-    message."""
+    """The proof check of a class with proof obligations (§3): one call of the
+    class's check callback, which forks the check loop — every open
+    obligation's stored proof replayed on its goal, in order, through the
+    function AoA exports —; no theorem out, or no proof in the product, is
+    `FAILED` with an empty message."""
 
     @classmethod
     def title(cls, plural=False):
@@ -790,12 +795,13 @@ class Proof_Check(jobs.Evaluation_Job):
 
     async def _start(self):
         node = self.node
-        assert isinstance(node, Proof_Obligation)
-        job = node.job()
-        assert job is not None and isinstance(job.outcome, Succeeded)   # a check runs on a node whose proof
-                                                                        # SUCCEEDED (CONSTRUCT_INTERACTION §3.3)
-        await isabelle_driver.call(self.conversation, "TAT.Proof_Obligation.check",
-                                   ([(node.goal_state.to_msgpack(), proof_wire(job.outcome.product))], self.id))
+        assert isinstance(node, With_Proof_Obligations)
+        job, obligations = node.job(), node.open_obligations()
+        # a check runs on an evaluated node whose proof SUCCEEDED (CONSTRUCT_INTERACTION §3.3)
+        assert obligations is not None and job is not None and isinstance(job.outcome, Succeeded)
+        proofs = [proof_in(job.outcome.product, o) for o in obligations]
+        callback, arguments = node.check_call([proof_wire(p) if p is not None else None for p in proofs])
+        await isabelle_driver.call(self.conversation, callback, (arguments, self.id))
 
 
 # --- the words of the mark (§3), one computation for every class whose line
@@ -858,19 +864,27 @@ class With_Proof_Obligations(Node):
     `Proof_Obligation` below, one command opening one goal; `Define`, up
     to two goals on two commands (DEFINE.md); `Inductive`, one lemma per
     monotonicity fact its evaluation supplies as a lemma (INDUCTIVE.md).
-    What the proofs' standing decides for every such class: the mark's
-    three words and the two-slot `mark`, the terminal proof `proof_text()`,
-    the amend's carry by `goal_structure()`, `owes_proof()`, and
-    `_unfinished` by it.  A class whose evaluation records its obligations
-    clears the stored check when it records other ones (§3).  It, or a base
-    derived from it, is taken before the
-    framework base: `class Define(Defining_Constants, Leaf)`.  Derives from
-    `Node`, so that the abstract methods are enforced at the class's first
+    It holds the two job classes, which every such class shares and which
+    read its obligations by `open_obligations()` and reach its callbacks by
+    `construct_call()` and `check_call()`, and what the proofs' standing
+    decides: the mark's three words and the two-slot `mark`, the terminal
+    proof `proof_text()`, the amend's carry by `goal_structure()`,
+    `owes_proof()`, and `_unfinished` by it.  A class whose evaluation
+    records its obligations clears the stored check when it records other
+    ones (§3).  It, or a base derived from it, is taken before the framework
+    base: `class Define(Defining_Constants, Leaf)`.  Derives from `Node`, so
+    that the abstract methods are enforced at the class's first
     instantiation."""
+
+    construction_job_class = Proof_Job
+    evaluation_job_class = Proof_Check
 
     valid_word: ClassVar[str]               # the mark's first slot under `ready` ...
     invalid_word: ClassVar[str]             # ... and under `cannot_evaluate`
     unverified_word: ClassVar[str | None] = None    # a class that defines: its word while it owes a proof
+
+    failed_obligation: str | None = None    # recorded by the construction (§3): the key of the obligation its last run
+                                            # did not prove; None after a success and a failure naming none
 
     @abstractmethod
     def goal_structure(self) -> Any:
@@ -882,12 +896,33 @@ class With_Proof_Obligations(Node):
         """What the evaluation sends the class's callback: its fields as
         structure, `goal_structure()` its goal part (§3)."""
 
+    @abstractmethod
+    def open_obligations(self) -> Sequence[str | None] | None:
+        """The obligations the last evaluation left open, in command order
+        (§3), each its key — what the product holds its proof under and
+        `failed_obligation` names it by; None, no key, for the one goal of a
+        `Proof_Obligation` —; None while no evaluation has gone through."""
+
+    @abstractmethod
+    def construct_call(self) -> tuple[str, Any]:
+        """The callback that forks the construction loop over the open
+        obligations' goals, in their order, and its arguments, to which the
+        job adds the switches (§3)."""
+
+    @abstractmethod
+    def check_call(self, proofs: Sequence[tuple[Any, ...] | None]) -> tuple[str, Any]:
+        """The callback that forks the check loop over the open obligations'
+        goals and its arguments (§3); `proofs` are the goals' proofs in
+        order, each `proof_wire`'s, None for one the product lacks."""
+
+    def record_failure(self, failure: Failed, obligation: str | None) -> None:
+        """What the node keeps of a construction that failed (§3): the
+        obligation the report names, None when it names none."""
+        self.failed_obligation = obligation
+
     def owes_proof(self) -> bool:
-        """Whether the node has a proof to owe (§3): always, the default —
-        `Proof_Obligation`'s one goal —; `Define` answers whether an
-        obligation is open (DEFINE.md §7), `Inductive` whether its `monos`
-        records a lemma (INDUCTIVE.md §7)."""
-        return True
+        """Whether the node has a proof to owe (§3): an obligation open."""
+        return bool(self.open_obligations())
 
     def _unfinished(self):
         return super()._unfinished() if self.owes_proof() else None     # a node owing nothing is finished
@@ -982,8 +1017,6 @@ class Proof_Obligation(With_Proof_Obligations):
     proof: every evaluation admits the goal, the proof construction finds
     the proof, the proof check replays it, and the file carries `by aoa`."""
 
-    construction_job_class = Proof_Job
-    evaluation_job_class = Proof_Check
     job_operation = Operation_Name.THE_OPERATION
 
     evaluation_callback: ClassVar[str]      # the class's callback, built by `TAT_Proof_Obligation.register`
@@ -1003,6 +1036,18 @@ class Proof_Obligation(With_Proof_Obligations):
 
     def _slots_written_by(self, operation):
         return (self.goal_state,) if operation is type(self).job_operation else ()
+
+    def open_obligations(self):
+        return (None,)                      # its one goal, owed from the start
+
+    def construct_call(self):
+        """`goal_state` with the empty setup (§3)."""
+        return "TAT.Proof_Obligation.construct", [(self.goal_state.to_msgpack(), NO_SETUP)]
+
+    def check_call(self, proofs):
+        """`goal_state` with its proof (§3)."""
+        [proof] = proofs
+        return "TAT.Proof_Obligation.check", [(self.goal_state.to_msgpack(), proof)]
 
     def record_from_evaluation(self, what: Any) -> tuple[IsaTerm, ...]:
         """What the two steps yielded, `[a, b]` on the wire, recorded on the

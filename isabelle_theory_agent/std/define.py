@@ -17,16 +17,13 @@ from Isabelle_RPC_Host.unicode import IsaTerm
 from IsaMini.AoA.model import Role_Major
 from IsaMini.AoA.task import StdTask, aoa_task
 
-from .. import isabelle_driver
 from ..exceptions import series
-from ..jobs import Failed, Succeeded
 from ..model import (
     INDENT, NON_EMPTY, RECALL, Isar_State_Slot, Leaf, Operation_Call, Theory, emit_lines, print_name, status_of_errors)
 from ..plugin import TAT_node
 from .common import (
-    CONSTANT_DEFS, MIXFIX_DEFS, TERM_DESCRIPTION, Construction_Setup, Defining_Constants, Proof_Check, Proof_Job,
-    Variable_With_Syntax, VariableWithSyntax_RawAST, check_constants, constants_of,
-    fixes_text, normalised, proof_wire, text_line, unverified)
+    CONSTANT_DEFS, MIXFIX_DEFS, TERM_DESCRIPTION, Construction_Setup, Defining_Constants, Variable_With_Syntax,
+    VariableWithSyntax_RawAST, check_constants, constants_of, fixes_text, normalised, text_line, unverified)
 from .statement import VARIABLE_DEFS, Variable, Variable_RawAST, check_variables, if_for_lines, if_for_text, variables_of
 
 KINDS = ("definition",)
@@ -179,59 +176,6 @@ class Define_RawAST(TypedDict):
     auto_reduction: bool
 
 
-class Define_Proof_Job(Proof_Job):
-    """`Define`'s proof construction (§7): `Proof_Job`'s call once per open
-    obligation, in command order, each under the obligation's setup; a
-    failing call ends the run, the node keeping which obligation failed
-    for the sentences; the product one proof per open obligation, by its
-    key."""
-
-    def failure_header(self, failure):
-        """§7: `Proof_Job`'s header while the failure is still owed — the
-        obligation it names open, or, for a carried failure naming none,
-        any obligation open —; None once an evaluation has recorded a
-        form under which it is not, the block then stale; a node without
-        a recorded form keeps the header."""
-        node = self.node
-        assert isinstance(node, Define)
-        if node.form is not None:
-            open_ = node.open_obligations()
-            failed = node.failed_obligation
-            if not (failed in open_ if failed is not None else open_):
-                return None
-        return super().failure_header(failure)
-
-    async def _run(self):
-        node = self.node
-        assert isinstance(node, Define)
-        proofs: dict[str, Any] = {}
-        for obligation in node.open_obligations():
-            construction = await self._construct(node.slot_of(obligation), node.construction_setup(obligation))
-            if isinstance(construction, Failed):
-                node.failed_obligation = obligation
-                return construction
-            proofs[obligation] = construction
-        node.failed_obligation = None
-        node.attach_evaluation_job(Define_Proof_Check.passed(node))
-        return Succeeded(proofs)
-
-
-class Define_Proof_Check(Proof_Check):
-    """`Define`'s proof check (§7): every open obligation's stored proof
-    replayed on its slot's goal in one fork of `TAT.Proof_Obligation.check`,
-    an obligation whose proof the product lacks failing it."""
-
-    async def _start(self):
-        node = self.node
-        assert isinstance(node, Define)
-        job = node.job()
-        assert job is not None and isinstance(job.outcome, Succeeded)
-        proofs = job.outcome.product
-        goals = [(node.slot_of(o).to_msgpack(), proof_wire(proofs[o]) if o in proofs else None)
-                 for o in node.open_obligations()]
-        await isabelle_driver.call(self.conversation, "TAT.Proof_Obligation.check", (goals, self.id))
-
-
 @TAT_node
 class Define(Defining_Constants, Leaf):
     construct_schema = {
@@ -266,8 +210,6 @@ class Define(Defining_Constants, Leaf):
         "$defs": {**CONSTANT_DEFS, **VARIABLE_DEFS, **MIXFIX_DEFS},
     }
     argument_schema = Define_RawAST
-    construction_job_class = Define_Proof_Job
-    evaluation_job_class = Define_Proof_Check
     valid_word, invalid_word = "valid definition", "invalid definition"     # the mark's words (§7) ...
     unverified_word = "unverified definition"                               # ... while a proof is owed
 
@@ -365,16 +307,24 @@ class Define(Defining_Constants, Leaf):
     def slot_of(self, obligation: Obligation) -> Isar_State_Slot:
         return {PATTERN_COMPLETENESS: self.completeness_state, TERMINATION: self.termination_state}[obligation]
 
-    def open_obligations(self) -> tuple[Obligation, ...]:
-        """The obligations the last evaluation left open, in command order:
-        under a function command, each no method closed; none under
-        `definition` or before any evaluation."""
-        if self.form in (None, DEFINITION):
+    def open_obligations(self) -> tuple[Obligation, ...] | None:
+        """§7: under a function command, each obligation no method closed;
+        none under `definition`; None before any evaluation."""
+        if self.form is None:
+            return None
+        if self.form == DEFINITION:
             return ()
         return tuple(o for o in OBLIGATIONS if self._closed_by(o) is None)
 
-    def owes_proof(self):
-        return bool(self.open_obligations())
+    def construct_call(self):
+        """§7: each open obligation's slot with its setup."""
+        return "TAT.Proof_Obligation.construct", [(self.slot_of(o).to_msgpack(), self.construction_setup(o))
+                                                  for o in self.open_obligations() or ()]
+
+    def check_call(self, proofs):
+        """§7: each open obligation's slot with its proof."""
+        return "TAT.Proof_Obligation.check", [(self.slot_of(o).to_msgpack(), proof)
+                                              for o, proof in zip(self.open_obligations() or (), proofs, strict=True)]
 
     def failed_assertion(self, shown_id):
         """§7: the obligation the last run did not prove, the node by its
@@ -395,10 +345,10 @@ class Define(Defining_Constants, Leaf):
         return None
 
     def construction_setup(self, obligation: Obligation) -> Construction_Setup:
-        """The call's setup (§7): the task with its payload; for termination
-        the goal hint, the whitelist, and the goal kept as it stands, since
-        it opens with a binder, and AoA's automatic Intro on it breaks the
-        methods of the whitelist."""
+        """The setup of the obligation's construction (§7): the task with its
+        payload; for termination the goal hint, the whitelist, and the goal
+        kept as it stands, since it opens with a binder, and AoA's automatic
+        Intro on it breaks the methods of the whitelist."""
         names = self.constant_names()
         task = (f"TAT.{obligation}", (names, ["\n".join(e.recalled()) for e in self.equations]))
         if obligation == PATTERN_COMPLETENESS:
@@ -459,6 +409,7 @@ class Define(Defining_Constants, Leaf):
         if not unverified(self):
             return None
         open_ = self.open_obligations()
+        assert open_                                      # unverified: a proof owed
         return (f"The definition is unverified until {' and '.join(_WAITED_FOR[o] for o in open_)}"
                 f" {'is' if len(open_) == 1 else 'are'} proven.")
 

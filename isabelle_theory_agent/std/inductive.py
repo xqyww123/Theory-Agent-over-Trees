@@ -18,16 +18,13 @@ from Isabelle_RPC_Host.unicode import IsaTerm
 from IsaMini.AoA.model import Role_Major
 from IsaMini.AoA.task import StdTask, aoa_task
 
-from .. import isabelle_driver
 from ..exceptions import ordinal, series
-from ..jobs import Failed, Succeeded
 from ..model import (
     INDENT, NON_EMPTY, READY_CLEAN, RECALL, Leaf, Operation_Call, Ready, Theory, emit_lines, status_of_errors)
 from ..plugin import TAT_node
 from .common import (
-    CONSTANT_DEFS, MIXFIX_DEFS, Defining_Constants, Proof_Check, Proof_Job, Variable_With_Syntax,
-    VariableWithSyntax_RawAST, check_constants, check_identifier, constants_of, constructions_from_wire,
-    english_cartouche, fixes_text, normalised, proof_wire, text_line, unverified)
+    CONSTANT_DEFS, MIXFIX_DEFS, Defining_Constants, Variable_With_Syntax, VariableWithSyntax_RawAST, check_constants,
+    check_identifier, constants_of, english_cartouche, fixes_text, normalised, text_line, unverified)
 from .concept import Concept_Block
 from .statement import (
     STATEMENT_DEFS, Statement, Statement_RawAST, Variable, abbrevs_text, check_statement, concept_fields,
@@ -203,59 +200,6 @@ class Monotonicity_Task(StdTask):
         return task_text(self.clause) if isinstance(role, Role_Major) else ""
 
 
-# --- the jobs (§7)
-
-class Inductive_Proof_Job(Proof_Job):
-    """`Inductive`'s proof construction (§7): one call of
-    `TAT.Inductive.construct`, which opens the lemmas from the input slot
-    and forks the construction loop over them; the node keeps the goal of
-    the lemma the run did not prove; the product one proof per lemma, by
-    its goal."""
-
-    async def _run(self):
-        node = self.node
-        assert isinstance(node, Inductive) and node.monos is not None
-        lemmas = node.monos.lemmas
-        constructions, index = constructions_from_wire(
-            *await self.forked("TAT.Inductive.construct",
-                               (node.state.to_msgpack(), node.monos.wire(), self._switches())))
-        node.failed_obligation = lemmas[index].goal() if index is not None else None
-        if isinstance(constructions, Failed):
-            return constructions
-        node.attach_evaluation_job(Inductive_Proof_Check.passed(node))
-        return Succeeded({lemma.goal(): proof for lemma, proof in zip(lemmas, constructions, strict=True)})
-
-    def failure_header(self, failure):
-        """§7: `Proof_Job`'s header while the failure is still owed — the
-        record holding the lemma it names, or, for a failure naming none,
-        any lemma owed —; None once an evaluation decided a record again
-        without it, the block then stale."""
-        node = self.node
-        assert isinstance(node, Inductive)
-        owed = node._failed_lemma() is not None if node.failed_obligation is not None else node.owes_proof()
-        if node.monos is not None and not owed:
-            return None
-        return super().failure_header(failure)
-
-
-class Inductive_Proof_Check(Proof_Check):
-    """`Inductive`'s proof check (§7): every lemma's stored proof replayed
-    in one fork of `TAT.Inductive.check`, which opens the lemmas from the
-    input slot; a lemma whose proof the product lacks — by its goal —
-    fails it."""
-
-    async def _start(self):
-        node = self.node
-        assert isinstance(node, Inductive) and node.monos is not None
-        job = node.job()
-        assert job is not None and isinstance(job.outcome, Succeeded)
-        proofs = job.outcome.product
-        await isabelle_driver.call(self.conversation, "TAT.Inductive.check", (
-            (node.state.to_msgpack(), node.monos.wire(),
-             [proof_wire(proofs[g]) if (g := lemma.goal()) in proofs else None for lemma in node.monos.lemmas]),
-            self.id))
-
-
 @TAT_node
 class Inductive(Defining_Constants, Leaf):
     construct_schema = {
@@ -286,8 +230,6 @@ class Inductive(Defining_Constants, Leaf):
         "$defs": {**CONSTANT_DEFS, **STATEMENT_DEFS, **MIXFIX_DEFS},
     }
     argument_schema = Inductive_RawAST
-    construction_job_class = Inductive_Proof_Job
-    evaluation_job_class = Inductive_Proof_Check
     valid_word, invalid_word = "valid definition", "invalid definition"     # the mark's words (§7) ...
     unverified_word = "unverified definition"                               # ... while a proof is owed
 
@@ -367,8 +309,25 @@ class Inductive(Defining_Constants, Leaf):
 
     # --- the obligations (§7)
 
-    def owes_proof(self):
-        return self.monos is not None and bool(self.monos.lemmas)
+    def open_obligations(self):
+        """The recorded lemmas, each by its goal (§7)."""
+        return [lemma.goal() for lemma in self.monos.lemmas] if self.monos is not None else None
+
+    def construct_call(self):
+        """§7: the input slot, from which the callback opens the lemmas, and
+        the record."""
+        assert self.monos is not None                     # a job runs on an evaluated node
+        return "TAT.Inductive.construct", (self.state.to_msgpack(), self.monos.wire())
+
+    def check_call(self, proofs):
+        """§7: the same, and the lemmas' proofs."""
+        assert self.monos is not None
+        return "TAT.Inductive.check", (self.state.to_msgpack(), self.monos.wire(), proofs)
+
+    def record_failure(self, failure, obligation):
+        """§7: the lemma the agent gave up on; an error, a failure of no
+        kind, is no lemma's."""
+        super().record_failure(failure, obligation if failure.kind is not None else None)
 
     def _failed_lemma(self) -> Mono_Lemma | None:
         """The record's lemma stating what the last run did not prove; None

@@ -3,8 +3,8 @@
 The ML half of the plugin's `Proof_Obligation` (isabelle_theory_agent/std/common.py;
 docs/node_classes/COMMON.md §3): the goal a class's command opens, admitted and never
 proved in the tree, with the class's commands after the admission; the proof
-construction, AoA's standard entry on that goal; the proof check, the proof replayed
-on it.
+construction, AoA's standard entry on each goal of a list; the proof check, a proof
+replayed on each.
 *)
 
 signature TAT_PROOF_OBLIGATION =
@@ -67,9 +67,9 @@ sig
   val construct_each : switches -> (goal * setup) list -> unit -> MessagePackBinIO.Pack.raw_packer option
     (*the construction loop (COMMON.md §3), a job's work for fork_job: each
       goal's construction in turn under its setup and the switches, stopping at the first
-      give-up; its report on the wire ["proofs", [proof, ...]], one per goal in
-      order, or ["gave_up", [index, reason, message]], the index the number of
-      proofs made before it*)
+      goal it does not prove; its report on the wire ["proofs", [proof, ...]], one
+      per goal in order, or ["failed", [index, reason, message]], the index the
+      number of proofs made before it, the reason nil for an error*)
   val check_each : (goal * product option) list -> unit -> MessagePackBinIO.Pack.raw_packer option
     (*the check loop (COMMON.md §3), a job's work for fork_job: every goal's
       stored proof replayed in order, a goal without a proof failing; the first
@@ -124,19 +124,14 @@ type product = string * int * int
 val pack_product = packTuple3 (packString, packInt, packInt)
 val unpack_product = unpackTuple3 (unpackString, unpackInt, unpackInt)
 
-(*what the construction reports (COMMON.md §3): the proof, or the agent's
+(*what a goal's construction comes to (COMMON.md §3): the proof, or the agent's
   give-up -- AoA's reason, `refute`, `surrender`, `resource_exhausted`,
   `resource_unavailable` or `technical_failure`, and the message the class
   prints under its header: for a refutation or a surrender the agent's own
   words, AoA's detail; for the other three AoA's `give_up_message`, the `aoa`
   method's rendering -- the banner over the detail, the banner alone when the
-  detail is empty.  On the wire ["proof", [text, cpu, wall]] or
-  ["gave_up", [reason, message]]*)
+  detail is empty*)
 datatype construction = Proof of product | Gave_Up of MiniLang_Agent_AoA.reason * string
-
-fun pack_construction (Proof proof) = packPair (packString, pack_product) ("proof", proof)
-  | pack_construction (Gave_Up give_up) =
-      packPair (packString, packPair (packString, packString)) ("gave_up", give_up)
 
 fun gave_up (reason, detail) =
   Gave_Up (reason,
@@ -149,7 +144,7 @@ fun goal_of st =
   let val {context, goal, ...} = Proof.goal (Toplevel.proof_of st)
    in (context, goal) end
 
-(*the setup of a construction's call (COMMON.md §3; DEFINE.md §7): the task, AoA's
+(*the setup of a goal's construction (COMMON.md §3; DEFINE.md §7): the task, AoA's
   `usual` or a class's; the goal hint -- its text and its whole_prop patterns --
   or none; the tactic whitelist, each a method name and its interpretation, every
   entry shown in the prompt; whether the goal is kept as it stands, AoA's
@@ -226,31 +221,39 @@ fun construction switches ((ctxt, sequent) : goal, setup as (task, _, _, _) : se
   handle MiniLang_Agent_AoA.Agent_Give_Up (reason, detail, _) => gave_up (reason, detail)
        | exn as Phi_Sledgehammer_Solver.Auto_Fail _ => MiniLang_Agent_AoA.method_error exn
 
+(*an error at a goal is that goal's failure, its messages read as fork_job reads
+  them; an interrupt, which is the job's, and a Bug are re-raised for fork_job*)
 fun construct_each switches goals () =
   let
+    fun failed proofs (reason, message) =
+      packPair (packString, packTuple3 (packInt, packOption packString, packString))
+        ("failed", (length proofs, reason, message))
     fun loop proofs [] = packPair (packString, packList pack_product) ("proofs", rev proofs)
       | loop proofs (goal :: rest) =
-          (case construction switches goal of
-            Proof proof => loop (proof :: proofs) rest
-          | Gave_Up (reason, message) =>
-              packPair (packString, packTuple3 (packInt, packString, packString))
-                ("gave_up", (length proofs, reason, message)))
+          (case Exn.capture_body (fn () => construction switches goal) of
+            Exn.Res (Proof proof) => loop (proof :: proofs) rest
+          | Exn.Res (Gave_Up (reason, message)) => failed proofs (SOME reason, message)
+          | Exn.Exn exn =>
+              if TAT_Framework.interrupted exn orelse is_some (TAT_Framework.bug_message exn) then Exn.reraise exn
+              else failed proofs (NONE, cat_lines (TAT_Framework.messages_of_errors (Runtime.exn_messages exn))))
   in SOME (loop [] goals) end
 
-(*the proof construction (COMMON.md §3): one construction on the goal the slot
-  holds, under the call's setup and the conversation's switches, forked as the
-  job's work, which is not run again after a breakdown: a run may have cost a long
-  AoA session; its product the construction.  AoA's Python half is served by this
+(*the proof construction (COMMON.md §3): the goals, each the slot that holds it
+  with its setup, and the conversation's switches -- one goal for a
+  Proof_Obligation, one per open obligation for a Define (DEFINE.md §7) --, the
+  construction loop as the job's work, which is not run again after a breakdown: a
+  run may have cost a long AoA session.  AoA's Python half is served by this
   process: the plugin's package imports it.*)
 val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn env =>
   {name = \<^unchecked_name>\<open>TAT.Proof_Obligation.construct\<close>,
     on_interrupt = Remote_Procedure_Calling.Reraise,
     arg_schema =
-      unpackPair (unpackTuple3 (#slot_unpacker env, unpack_setup, unpack_switches), unpackInt),  (*`forked`'s (args, id)*)
+      unpackPair (unpackPair (unpackList (unpackPair (#slot_unpacker env, unpack_setup)), unpack_switches),
+                  unpackInt),    (*`forked`'s (args, id)*)
     ret_schema = packUnit,
-    function = fn ((slot, setup, switches), id) =>
-      let val goal = goal_of (#get slot ()) in
-        #fork_job env {id = id, retry = false, work = fn () => SOME (pack_construction (construction switches (goal, setup)))}
+    function = fn ((goals, switches), id) =>
+      let val goals = map (apfst (fn slot => goal_of (#get slot ()))) goals in
+        #fork_job env {id = id, retry = false, work = construct_each switches goals}
       end,
     timeout = NONE}))
 

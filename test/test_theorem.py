@@ -566,10 +566,11 @@ def test_the_jobs_sentences_are_common_section_3_s():
 
 def test_the_construction_reads_the_report_and_keeps_a_give_ups_kind():
     """COMMON §3: `Proof_Job._run` calls `TAT.Proof_Obligation.construct`
-    with the goal slot and the empty setup; the report's errors are the
-    failure's message, of no kind, nothing attached; the agent's give-up
-    the failure of its reason's kind, so that the header reads the
-    refutation sentence; the proof the product, a `PASSED` check attached."""
+    with the goal slot and the empty setup; an error, the goal's or the
+    report's own, is the failure's message, of no kind, nothing attached;
+    the agent's give-up the failure of its reason's kind, so that the
+    header reads the refutation sentence; the proof itself the product, a
+    `PASSED` check attached."""
     f, x = forest(lemma("p"))
     (p,) = x.sub_nodes
     job = p.job()
@@ -581,27 +582,31 @@ def test_the_construction_reads_the_report_and_keeps_a_give_ups_kind():
     job.forked = forked
     report["value"] = (["e1", "e2"], None)
     assert run(job._run()) == Failed("e1\ne2") and p.check_outcome() is None
-    assert calls == [("TAT.Proof_Obligation.construct", (p.goal_state.to_msgpack(), common.NO_SETUP, (True, True)))]
+    goals = [(p.goal_state.to_msgpack(), (None, None, [], False))]   # no task, no hint, no whitelist, the automatic Intro kept
+    assert calls == [("TAT.Proof_Obligation.construct", (goals, (True, True)))]
+    report["value"] = ([], ["failed", [0, None, "e"]])
+    assert run(job._run()) == Failed("e") and p.check_outcome() is None
     f.conversation = dataclasses.replace(                            # the configuration's switches, (read, write)
         f.conversation, configuration=Configuration(write_experience=False))
     calls.clear()
     run(job._run())
-    assert calls == [("TAT.Proof_Obligation.construct", (p.goal_state.to_msgpack(), common.NO_SETUP, (True, False)))]
+    assert calls == [("TAT.Proof_Obligation.construct", (goals, (True, False)))]
     f.conversation = dataclasses.replace(f.conversation, configuration=Configuration())
     calls.clear()
-    report["value"] = ([], ["gave_up", ["refute", "w"]])              # the lists msgpack delivers
+    report["value"] = ([], ["failed", [0, "refute", "w"]])            # the lists msgpack delivers
     outcome = run(job._run())
     assert outcome == Failed("w", "refute") and p.check_outcome() is None
     assert job.failure_header(outcome) == f"`{f.id_of(p)}` may not hold:"
-    report["value"] = ([], ["proof", ["by simp", 1, 2]])
+    report["value"] = ([], ["proofs", [["by simp", 1, 2]]])
     assert run(job._run()) == Succeeded({"text": "by simp", "thread_cpu": 1, "wall": 2})
     assert p.check_outcome() is PASSED
 
 
-@pytest.mark.parametrize("product", [("bogus",), ["gave_up", ["refute"]], ["gave_up", ["refute", 3]], ["proof"], None])
-def test_a_construction_report_of_no_known_shape_is_a_bug(product):
-    with pytest.raises(TAT_InternalError, match="not a construction's report"):
-        common.construction_from_wire([], product)
+@pytest.mark.parametrize("product", [("bogus",), ["failed", [0, "refute"]], ["failed", ["refute", 0, "w"]],
+                                     ["failed", [0, 3, "w"]], ["proofs"], None])
+def test_a_construction_loop_s_report_of_no_known_shape_is_a_bug(product):
+    with pytest.raises(TAT_InternalError, match="not a construction loop's report"):
+        common.constructions_from_wire([], product)
 
 
 def test_check_answers_common_section_3_s_table():

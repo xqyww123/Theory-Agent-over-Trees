@@ -489,10 +489,10 @@ val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn
   {name = \<^unchecked_name>\<open>TAT.Inductive.construct\<close>,
    on_interrupt = Remote_Procedure_Calling.Reraise,
    arg_schema =
-     unpackPair (unpackTuple3 (#slot_unpacker env, unpack_monos, TAT_Proof_Obligation.unpack_switches),
+     unpackPair (unpackPair (unpackPair (#slot_unpacker env, unpack_monos), TAT_Proof_Obligation.unpack_switches),
                  unpackInt),    (*`forked`'s (args, id)*)
    ret_schema = packUnit,
-   function = fn ((input, (_, lemmas), switches), id) =>
+   function = fn (((input, (_, lemmas)), switches), id) =>
      let val items = goals input lemmas ~~ map setup lemmas in
        #fork_job env {id = id, retry = false, work = TAT_Proof_Obligation.construct_each switches items}
      end,

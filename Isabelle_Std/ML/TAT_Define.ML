@@ -7,7 +7,7 @@ by `definition`, or by `function (sequential, no_partials)` or plain `function` 
 `lexicographic_order` -- or, when the method fails, admitted, the open goal kept in
 the node's slot for it, the completeness goal split by `pat_completeness` first; the
 command and the two methods recorded.  The proof construction and the proof check are
-`TAT_Proof_Obligation`'s, one call per open obligation.
+`TAT_Proof_Obligation`'s, one call each for the open obligations.
 *)
 
 structure TAT_Define =

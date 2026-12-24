@@ -33,7 +33,7 @@ from isabelle_theory_agent.configuration import Configuration
 from isabelle_theory_agent.exceptions import InvalidField, InvalidName, RawASTError, ordinal
 from isabelle_theory_agent.jobs import NOT_STARTED, PASSED, RUNNING, Failed, Succeeded
 from isabelle_theory_agent.std import common, inductive, statement
-from isabelle_theory_agent.std.common import Variable_With_Syntax
+from isabelle_theory_agent.std.common import Proof_Check, Proof_Job, Variable_With_Syntax
 from isabelle_theory_agent.std.inductive import Inductive, Inductive_Rule, Mono_Lemma, Monos
 from isabelle_theory_agent.std.statement import Premise, Statement, Variable
 from isabelle_theory_agent.store import Forest_Store
@@ -717,7 +717,7 @@ def test_a_node_owing_no_lemma_is_finished_and_its_construction_skipped():
     f, x = forest(EV)
     (p,) = x.sub_nodes
     job = p.job()
-    assert isinstance(job, inductive.Inductive_Proof_Job) and not p.owes_proof() and not job._check()
+    assert type(job) is Proof_Job and not p.owes_proof() and not job._check()
     evaluated(p)
     for outcome, check, expected in ((NOT_STARTED, None, True), (Failed("no"), None, True), (PROVED_EV, PASSED, False),
                                      (PROVED_EV, None, False), (PROVED_EV, RUNNING, False), (PROVED_EV, BAD, True)):
@@ -731,41 +731,41 @@ def test_a_node_owing_no_lemma_is_finished_and_its_construction_skipped():
 
 def test_the_construction_is_one_call_and_records_the_lemma_it_failed_on():
     """§7: `_run` calls `TAT.Inductive.construct` once with the input slot
-    and the record; a give-up on the second lemma records its name, the
-    header naming it; a report of errors alone records none, the header
-    `No proof was found:`; success, one proof per lemma by name,
-    `failed_obligation` cleared and a `PASSED` check attached."""
+    and the record; a give-up on the second lemma records its goal, the
+    header naming it; an error, at a lemma or naming no goal, records none,
+    the header `No proof was found:`; success, one proof per lemma by its
+    goal, `failed_obligation` cleared and a `PASSED` check attached."""
     f, x = forest(EV)
     (p,) = x.sub_nodes
     monos = Monos((term("myor_def"),), (MYORF_LEMMA, CHOOSE))
     evaluated(p, monos)
     job = p.job()
-    calls, reports = [], [([], ["gave_up", [1, "surrender", "No idea."]]), (["Interrupt"], None),
-                          ([], ["gave_up", [1, "surrender", "No idea."]]),
-                          ([], ["proofs", [["by auto", 1, 2], ["by simp", 3, 4]]])]
+    gave_up, proved = ([], ["failed", [1, "surrender", "No idea."]]), ([], ["proofs", [["by auto", 1, 2], ["by simp", 3, 4]]])
+    calls, reports = [], [gave_up, (["Interrupt"], None), gave_up, ([], ["failed", [1, None, "No prover."]]), gave_up, proved]
 
     async def forked(name, args):
         calls.append((name, args))
         return reports[len(calls) - 1]
     job.forked = forked
     assert run(job._run()) == Failed("No idea.", "surrender")
-    assert calls == [("TAT.Inductive.construct", (p.state.to_msgpack(), monos.wire(), (True, True)))]
+    assert calls == [("TAT.Inductive.construct", ((p.state.to_msgpack(), monos.wire()), (True, True)))]
     assert monos.wire() == (["myor_def"], [MYORF_LEMMA.wire(), CHOOSE.wire()])
     assert p.failed_obligation == CHOOSE.goal() and p.check_outcome() is None
     assert job.failure_header(Failed("No idea.")) == (
         "Failed to prove that `choose :: bool ⇒ bool ⇒ bool ⇒ bool` is monotone in its second argument, as"
         " `inductive_ev` requires:")
-    assert run(job._run()) == Failed("Interrupt")
-    assert p.failed_obligation is None and job.failure_header(Failed("Interrupt")) == "No proof was found:"
-    assert run(job._run()) == Failed("No idea.", "surrender") and p.failed_obligation == CHOOSE.goal()
+    for error in ("Interrupt", "No prover."):
+        assert run(job._run()) == Failed(error)
+        assert p.failed_obligation is None and job.failure_header(Failed(error)) == "No proof was found:"
+        assert run(job._run()) == Failed("No idea.", "surrender") and p.failed_obligation == CHOOSE.goal()
     assert run(job._run()) == Succeeded({MYORF_LEMMA.goal(): {"text": "by auto", "thread_cpu": 1, "wall": 2},
                                          CHOOSE.goal(): {"text": "by simp", "thread_cpu": 3, "wall": 4}})
     assert p.failed_obligation is None and p.check_outcome() is PASSED
-    assert len(calls) == 4
+    assert len(calls) == 6
     f.conversation = replace(f.conversation, configuration=Configuration(write_experience=False))
-    reports.append(([], ["proofs", [["by auto", 1, 2], ["by simp", 3, 4]]]))
+    reports.append(proved)
     run(job._run())
-    assert calls[-1][1][2] == (True, False)                          # the switches, (read, write)
+    assert calls[-1][1][1] == (True, False)                          # the switches, (read, write)
 
 
 def test_a_failure_block_stands_only_while_the_lemma_it_names_is_recorded():
@@ -821,7 +821,7 @@ def test_a_record_decided_again_keeps_a_lemma_by_its_goal_not_its_name(monkeypat
     calls = stand_ins.callbacks(monkeypatch, {"TAT.Inductive.check": lambda args: None})
     p.job().outcome = Succeeded({myimpf.goal(): PROOF})      # proved under the name `ev_mono_`
     evaluated(p, Monos((), (myor, renamed)))
-    run(inductive.Inductive_Proof_Check(p, None)._start())
+    run(Proof_Check(p, None)._start())
     [(_, ((_, _, proofs), _))] = calls
     assert proofs == [None, ("by (auto simp: le_fun_def)", 1, 2)]
     # row K: one statement at two type instances, two goals
@@ -882,7 +882,7 @@ def test_the_check_replays_every_lemma_s_stored_proof_in_one_call(monkeypatch):
     evaluated(p, monos)
     calls = stand_ins.callbacks(monkeypatch, {"TAT.Inductive.check": lambda args: None})
     p.job().outcome = Succeeded({CHOOSE.goal(): PROOF})
-    check = inductive.Inductive_Proof_Check(p, None)
+    check = Proof_Check(p, None)
     run(check._start())
     [(name, ((slot, record, proofs), id))] = calls
     assert (name, slot, record, id) == ("TAT.Inductive.check", p.state.to_msgpack(), monos.wire(), check.id)
