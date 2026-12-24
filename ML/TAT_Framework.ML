@@ -6,7 +6,7 @@ the theory table, the theory loader, running commands, node classes, and the
 conversation.  Knows no node class.
 
 A conversation's state slot table and theory table are created by one call
-of `start`, as AoA's state table is by one `IsaMini.AoA` call
+of `start` or `worker`, as AoA's state table is by one `IsaMini.AoA` call
 (contrib/Isa-Mini/Agent/agent_server.ML:937), and emptied by `TAT.reset`
 when a fresh conversation begins on the same process (docs/ARCHITECTURE.md
 §9); the callbacks are that call's too.  A node class reaches the
@@ -83,9 +83,9 @@ sig
                                             conversation start, filling the kind
                                             table (§4.4)*)
     (env -> Remote_Procedure_Calling.callback' list) -> theory -> theory
-                                          (*applied once, as `start` begins: what it makes
-                                            the callbacks share until `start` ends, past a
-                                            TAT.reset*)
+                                          (*applied once, as `start` or `worker` begins:
+                                            what it makes the callbacks share until that
+                                            call ends, past a TAT.reset*)
   val register_callback :
     {python_packages : string list} ->
     (env -> ('a, 'b) Remote_Procedure_Calling.callback) -> theory -> theory
@@ -105,6 +105,10 @@ sig
                         on; the agent client's name*)
   val start : theory list -> string -> int -> string -> unit
                       (*start' "launch_TAT"*)
+  val worker : theory list -> unit
+                      (*the same callbacks, held for the conversation of an RPC host
+                        that runs already, by its procedure launch_TAT_worker; returns
+                        when that host dismisses this Isabelle*)
   val compile : theory list -> string -> bool * string list
                       (*the same theories and working directory, through the Python
                         procedure compile_TAT (docs/COMPILATION.md §5): whether every
@@ -581,8 +585,9 @@ fun begin_theory theories setups (context as {session_name, master_dir}) (header
   node's `end` already; its position lives in the node's text, not here.*)
 fun end_theory theories st = Theories.put theories (Toplevel.end_theory Position.none st)
 
-(*What ends the launcher (§2.6, §5): the protocol message TAT.finished, a
-  code and messages in build_session_finished's shape; it takes the first.*)
+(*What ends the Isabelle tool that started this process, TAT_worker or
+  TAT_compile (§2.6, §5): the protocol message TAT.finished, a code and
+  messages in build_session_finished's shape; it takes the first.*)
 fun tell_finished (answer : int * string list) =
   answer
   |> let open XML.Encode in pair int (list string) end
@@ -663,8 +668,8 @@ fun ended (log : Log.T) id outcome duration =
 
 (*the report, made with interrupts deferred by its caller: one that cannot be
   delivered is recorded, and the task ends; one the Python side left
-  unanswered is beyond repair, and ends the process as a disaster -- the
-  launcher prints the record's message and exits 2*)
+  unanswered is beyond repair, and ends the process as a disaster -- its
+  tool tells the record's message and exits 2*)
 fun report (log : Log.T) id outcome =
   (case Exn.capture_body (fn () => Remote_Procedure_Calling.call_command finished (id, outcome)) of
     Exn.Res () => ()
@@ -858,9 +863,10 @@ fun pack_session_answer answer =
     | Loader.Parent_Unknown => ["parent_unknown"])
 
 (*The Python side names the log directory, absolute (LOGGING.md §5, §7):
-  the records held so far go there, and the launcher is told, as
-  TAT.finished tells it.  The one framework callback a compile's command
-  carries too (COMPILATION.md §5).*)
+  the records held so far go there, and the tool that started this process
+  is told, as TAT.finished tells it: TAT_compile follows the directory, and
+  nothing else hears the message.  The one framework callback a compile's
+  command carries too (COMPILATION.md §5).*)
 val log_directory =
   Remote_Procedure_Calling.mk_callback
     {name = \<^unchecked_name>\<open>TAT.log_directory\<close>,
@@ -870,23 +876,6 @@ val log_directory =
      function = fn directory =>
        (Log.tell (Log.get_current ()) (Path.explode directory);
         Output.protocol_message [Markup.function \<^unchecked_name>\<open>TAT.log_directory\<close>] [XML.Encode.string directory]),
-     timeout = NONE}
-
-(*The Python side is serving (docs/MODULE_STRUCTURE.md §4.6): the URL, the
-  agent directory's canonical path and the client's launch arguments, passed
-  on to the launcher as the protocol message TAT.serving, sent as
-  TAT.finished is; a conversation's alone, never a compile's.*)
-val serving =
-  Remote_Procedure_Calling.mk_callback
-    {name = \<^unchecked_name>\<open>TAT.serving\<close>,
-     on_interrupt = Remote_Procedure_Calling.Reraise,
-     arg_schema = unpackTuple3 (unpackString, unpackString, unpackList unpackString),
-     ret_schema = packUnit,
-     function = fn served =>
-       served
-       |> let open XML.Encode in triple string string (list string) end
-       |> single
-       |> Output.protocol_message [Markup.function \<^unchecked_name>\<open>TAT.serving\<close>],
      timeout = NONE}
 
 fun framework_callbacks (slots : Slots.T) (theories : Theories.T) (jobs : Jobs.T) plugins = [
@@ -930,7 +919,6 @@ fun framework_callbacks (slots : Slots.T) (theories : Theories.T) (jobs : Jobs.T
                                 unpackList (unpackPair (unpackString, unpackString))),
      ret_schema = pack_session_answer, function = Loader.check_session, timeout = NONE},
   log_directory,
-  serving,
   (*the futures of the evaluation jobs whose ids it is given, cancelled (§2.4)*)
   Remote_Procedure_Calling.mk_callback
     {name = \<^unchecked_name>\<open>TAT.job_cancel\<close>,
@@ -960,17 +948,17 @@ fun framework_callbacks (slots : Slots.T) (theories : Theories.T) (jobs : Jobs.T
      timeout = NONE}
 ]
 
-(*Step 2 (§2.6), which a conversation and a compile share: the theories'
+(*Step 2 (§2.6), which every entry shares: the theories'
   registrations -- one reached through several ancestries counts once -- and
   their Python packages*)
 fun collect theories =
   let val regs = distinct (eq_fst op =) (maps (rev o Registrations.get) theories)
   in (regs, distinct (op =) (maps (#python_packages o #2) regs)) end
 
-(*What both entries end on (§2.6): the Python package loaded, its procedure
-  called, every callback it runs recorded, a failure of the call an ERROR -- its message the Python traceback
-  without the line end it ends in, which the launcher would print as a line
-  of its own*)
+(*What every entry ends on (§2.6): the Python package loaded, its procedure
+  called, every callback it runs recorded, a failure of the call an ERROR --
+  its message the Python traceback without the line end it ends in, which
+  would be printed as a line of its own*)
 fun call_python command arg =
   (Remote_Procedure_Calling.load ["isabelle_theory_agent"];
    Remote_Procedure_Calling.observe_callbacks record_callback
@@ -981,8 +969,8 @@ fun call_python command arg =
   (name, value) pairs: the configuration, which the Python side reads
   (docs/CONFIGURATION.md); nothing here interprets it.  Isabelle/ML reads a
   variable only by its name, so the Scala function TAT.environment of
-  lib/tat.jar lists them, from the environment the launcher started this
-  process with (§5).*)
+  lib/tat.jar lists them, from the environment this process was started
+  with (§5).*)
 fun tat_environment () =
   let
     fun pairs (name :: value :: rest) = (name, value) :: pairs rest
@@ -992,7 +980,9 @@ fun tat_environment () =
 
 val pack_environment = packList (packPair (packString, packString))
 
-fun start' procedure theories working_directory port client =
+(*Steps 1 to 3 (§2.6), which a conversation's Isabelle and a worker share: the
+  Python packages of the theories' registrations, and the callbacks*)
+fun packages_and_callbacks theories =
   let
     val slots = Slots.create ()
     val theory_table = Theories.create ()
@@ -1019,14 +1009,36 @@ fun start' procedure theories working_directory port client =
     val _ = (case duplicates (op =) (map #name callbacks)
               of [] => ()
                | names => error ("Callback registered twice: " ^ commas_quote names))
+  in (packages, callbacks) end
+
+(*Both entries say how many threads this Isabelle has: the cores of the
+  `Worker` that stands for it (docs/MODULE_STRUCTURE.md §4.7).*)
+fun start' procedure theories working_directory port client =
+  let
+    val (packages, callbacks) = packages_and_callbacks theories
     val conversation
-          : (string list * string * int * string * (string * string) list, unit)
+          : (string list * string * int * string * (string * string) list * int, unit)
               Remote_Procedure_Calling.command =
       {name = procedure,
-       arg_schema = packTuple5 (packList packString, packString, packInt, packString, pack_environment),
+       arg_schema =
+         packTuple6 (packList packString, packString, packInt, packString, pack_environment, packInt),
        ret_schema = unpackUnit, callback = callbacks, timeout = NONE}
   in
-    call_python conversation (packages, working_directory, port, client, tat_environment ())
+    call_python conversation
+      (packages, working_directory, port, client, tat_environment (), Multithreading.max_threads ())
+  end
+
+(*The worker's place among the conversation's, by which the RPC host knows it
+  (docs/MODULE_STRUCTURE.md §4.7), is in the environment it was started with.*)
+fun worker theories =
+  let
+    val (packages, callbacks) = packages_and_callbacks theories
+    val command : (string * string list * int, unit) Remote_Procedure_Calling.command =
+      {name = "launch_TAT_worker",
+       arg_schema = packTuple3 (packString, packList packString, packInt),
+       ret_schema = unpackUnit, callback = callbacks, timeout = NONE}
+  in
+    call_python command (getenv "TAT_WORKER_PLACE", packages, Multithreading.max_threads ())
   end
 
 (*The compile's command carries the framework's TAT.log_directory and no
@@ -1047,8 +1059,8 @@ end
 
 val start = start' "launch_TAT"
 
-(*The handler of the two protocol commands the launcher sends once this
-  theory is loaded (§2.6, §5).  `entry` reads the command's arguments into the
+(*The handler of the protocol commands TAT_worker and TAT_compile send once
+  this theory is loaded (§2.6, §5).  `entry` reads the command's arguments into the
   plugins' theory names and what to run on the loaded theories, which
   answers the code and the lines of a normal result.  Forked off the
   protocol loop -- which reads one message at a time, and answers the
@@ -1084,14 +1096,11 @@ fun define_entry name (entry : string list -> string list * (theory list -> int 
         finished (Exn.capture_body (Future.interruptible_task body))))
     end)
 
-(*TAT.start: the working directory, the port, the client's name, then the
-  plugins' theory names; 0 when the conversation ended by start returning*)
+(*TAT.worker: the plugins' theory names; 0 when the RPC host dismissed the
+  worker*)
 val _ =
-  define_entry \<^unchecked_name>\<open>TAT.start\<close>
-    (fn working_directory :: port :: client :: plugins =>
-          (plugins, fn theories =>
-            (start theories working_directory (Value.parse_int port) client; (0, [])))
-      | _ => raise Match)
+  define_entry \<^unchecked_name>\<open>TAT.worker\<close>
+    (fn plugins => (plugins, fn theories => (worker theories; (0, []))))
 
 (*TAT.compile: the working directory, then the plugins' theory names; the
   report's lines, with 0 when every tree was written and 1 when one was not*)

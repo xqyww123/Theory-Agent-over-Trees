@@ -2,7 +2,8 @@
     Author:     Qiyuan Xu
 
 The launcher (docs/MODULE_STRUCTURE.md §5): the Isabelle tools TAT, TAT_new,
-TAT_mcp and TAT_compile.  All run in the JVM that `isabelle` starts.
+TAT_mcp and TAT_compile, and TAT_worker, which TAT's cluster starts.  All run
+in the JVM that `isabelle` starts.
 
 Nothing the JVM loads when Isabelle constructs TAT_Tools or TAT_Functions
 names an Isabelle_RPC type: only object TAT_Process does, so a missing or
@@ -13,7 +14,7 @@ package isabelle.tat
 
 import isabelle._
 
-import java.io.{File => JFile}
+import java.io.{BufferedReader, File => JFile, InputStreamReader}
 import java.nio.file.{Files, Path => JPath}
 import java.util.concurrent.TimeUnit
 
@@ -60,6 +61,18 @@ object TAT {
       error(dir.implode + " contains [ or ], which TAT cannot use in a working directory path")
     }
     dir
+  }
+
+
+  /* what TAT_new made of the directory: its plugins' theory names, read
+     before anything starts */
+
+  def recorded_plugins(dir: Path): List[String] = {
+    if (!dir.is_dir) error(dir.implode + " is not a directory")
+    if (!(dir + database).is_file) {
+      error(dir.implode + " holds no " + database.implode + "; run isabelle TAT_new first")
+    }
+    using(SQLite.open_database(dir + database))(Plugins.read)
   }
 
 
@@ -136,9 +149,9 @@ object TAT {
   /** the configuration, for the ML side to ask (docs/CONFIGURATION.md) **/
 
   /* the variables, names and values in turn, of the environment the
-     launcher starts the Isabelle process with (Isabelle_Process.start's
-     default) whose names begin with TAT_: Isabelle/ML reads a variable only
-     by its name */
+     Isabelle process was started with (Isabelle_Process.start's default)
+     whose names begin with TAT_: Isabelle/ML reads a variable only by its
+     name */
 
   object Environment extends Scala.Fun_Strings("TAT.environment") {
     val here = Scala_Project.here
@@ -180,13 +193,73 @@ Usage: isabelle TAT_new [OPTIONS] WORKING_DIRECTORY
 
 
 
+  /** the base heap (docs/MODULE_STRUCTURE.md §5) **/
+
+  /* -l, -d and -o, which every tool but TAT_new takes, and what they say;
+     -o's texts are kept too, for the RPC host, which starts its workers with
+     them */
+
+  class Base_Heap {
+    var logic: String = Isabelle_System.default_logic()
+    private val dirs_given = new mutable.ListBuffer[Path]
+    private val options_given = new mutable.ListBuffer[String]
+    private var user_options = Options.init()
+
+    val getopts: List[(String, String => Unit)] =
+      List(
+        "d:" -> (arg => dirs_given += Path.explode(arg)),
+        "l:" -> (arg => logic = arg),
+        "o:" -> (arg => { user_options = user_options + arg; options_given += arg }))
+
+    def dirs: List[Path] = dirs_given.toList
+    def option_texts: List[String] = options_given.toList
+
+    // TAT's two last, so they win -- nobody answers a dialogue in a headless
+    // process, and the tracing limiter asks one
+    lazy val options: Options =
+      user_options.string.update("isabelle_rpc_dialogue", "absent").
+        int.update("editor_tracing_messages", 0)
+
+    // the Isabelle session layout
+    lazy val session_background: Sessions.Background =
+      Sessions.background(options, logic, dirs = dirs).check_errors
+
+    // no theory is ever loaded from under the working directory
+    // (docs/EVALUATOR_DESIGN.md §2): a session declared there is refused,
+    // so that no file under it can be found by its session name
+    def refuse_sessions_under(dir: Path): Unit = {
+      val session_directories =
+        session_background.sessions_structure.session_directories.toList.sortBy(_._1.getPath.nn)
+      for ((file, name) <- session_directories) {
+        if (File.get_relative_path(dir.canonical, File.path(file)).isDefined) {
+          error("Isabelle session " + name + " is declared under the working directory " +
+            dir.implode + "; TAT never loads theories from there")
+        }
+      }
+    }
+
+    // strict: a base heap that does not build is an ERROR
+    def build(progress: Progress): Unit =
+      progress.interrupt_handler {
+        Build.build_logic(options, logic, build_heap = true, progress = progress, dirs = dirs,
+          strict = true)
+      }
+
+    // built and up to date, as build_logic tests it
+    def is_current: Boolean =
+      Build.build(options, selection = Sessions.Selection.session(logic), build_heap = true,
+        no_build = true, dirs = dirs).ok
+  }
+
+
+
   /** the log (docs/LOGGING.md §7) **/
 
   /* Following a conversation's log directory: the path printed once the
-     Isabelle side names it, every `warning` record printed as it is written
+     Python side names it, every `warning` record printed as it is written
      -- a line that is not JSON skipped (LOGGING.md §6) -- and what is left
-     read at the end.  A later directory, after TAT.reset, is followed once
-     the previous one is drained.  Shared with TAT_compile (COMPILATION.md §5).
+     read at the end.  A later directory is followed once the previous one is
+     drained.  Shared with TAT_compile (COMPILATION.md §5).
      `warnings` false only keeps the records from being echoed: under
      isabelle TAT nothing reaches the terminal while the client runs
      (MODULE_STRUCTURE §5); they stay in the log. */
@@ -244,7 +317,7 @@ Usage: isabelle TAT_new [OPTIONS] WORKING_DIRECTORY
       while (running.value) { drain(); Thread.sleep(200) }
     }
 
-    // the end: what is left is read now, before the ending's messages
+    // the end: what is left is read now
     def stop(): Unit = { running.change(_ => false); drain() }
   }
 
@@ -350,6 +423,7 @@ Usage: isabelle TAT_new [OPTIONS] WORKING_DIRECTORY
      does. */
 
   final class Started_Client(process: Process, saved_mode: Option[String]) {
+    def is_running: Boolean = process.isAlive
     def terminate(): Unit = terminated
 
     private def descendants(): List[ProcessHandle] =
@@ -377,24 +451,339 @@ Usage: isabelle TAT_new [OPTIONS] WORKING_DIRECTORY
   }
 
 
-  /* the end of TAT_mcp and TAT, from what `launch` answered: the messages
-     as errors, and the exit with the code unless it is 0 */
 
-  def start(
+  /** from the start to the end (docs/MODULE_STRUCTURE.md §5) **/
+
+  // the tool's exit code: a normal return is 0
+  def exit(rc: Int): Unit = if (rc != Process_Result.RC.ok) sys.exit(rc)
+
+
+  /* A conversation, a compile or a worker: its end, the exit code and the
+     interrupt at the terminal.  What it hears from is the subclass's, which
+     starts it: the RPC host on its channel, or an Isabelle process by its
+     protocol messages.  `client`, under isabelle TAT, is started once the
+     conversation serves, and ended with it. */
+
+  abstract class Launch(progress: Progress, client: Option[Client] = None) {
+    // the end is told: what this hears from is brought to its own end, on
+    // whatever thread comes first, every other waiting for it
+    protected def stop(): Unit
+
+    // an interrupt while `stop` waits: what this hears from is killed
+    protected def kill(): Unit
+
+    // the end's messages, a compile's report among them
+    protected def report(rc: Int, messages: List[String]): Unit =
+      if (Process_Result.RC.regular(rc)) messages.foreach(progress.echo(_))
+      else messages.foreach(progress.echo_error_message(_))
+
+    protected val log: Log_Follower = new Log_Follower(progress, warnings = client.isEmpty)
+
+
+    /* which of the conversation's end and the client's exit came first, the
+       client once started, whether one may still start, and whether an
+       interrupt killed what this hears from */
+
+    private sealed case class State(
+      end: Option[(Int, List[String])] = None,
+      client: Option[Started_Client] = None,
+      closed: Boolean = false,
+      killed: Boolean = false
+    ) {
+      def ended(rc: Int, messages: List[String]): State =
+        if (end.isDefined) this else copy(end = Some((rc, messages)))
+    }
+
+    private val state = Synchronized(State())
+
+    // every event that is an end enters here, and the first wins: whether
+    // this one did
+    protected def finish(rc: Int, messages: List[String]): Boolean =
+      state.change_result(st => (st.end.isEmpty, st.ended(rc, messages)))
+
+    protected def killed: Boolean = state.value.killed
+
+
+    /* the client */
+
+    // the conversation serves: the client started in the agent directory,
+    // with TAT's launch arguments and then the user's, unless the
+    // conversation has ended, a client exists, or none may start any more;
+    // a client that cannot be started is the end
+    protected def start_client(agent_directory: String, launch_arguments: List[String]): Unit =
+      for (c <- client) {
+        state.change(st =>
+          if (st.end.isDefined || st.client.isDefined || st.closed) st
+          else {
+            val saved_mode = saved_terminal_mode()
+            val builder =
+              isabelle.setup.Environment.process_builder(
+                (c.executable.toString :: launch_arguments ::: c.args).asJava,
+                new JFile(agent_directory), null, false).nn
+            builder.inheritIO()
+            Exn.capture(builder.start().nn) match {
+              case Exn.Res(process) =>
+                // on an executor, never in this thread, which holds the lock that
+                // is recording the client: `finish` under it would be overwritten
+                process.onExit().nn.thenRunAsync(() => finish(process.exitValue(), Nil))
+                st.copy(client = Some(new Started_Client(process, saved_mode)))
+              case Exn.Exn(exn) =>
+                st.ended(Process_Result.RC.failure,
+                  List("TAT cannot start " + c.command + ": " + Exn.message(exn)))
+            }
+          })
+      }
+
+    // the client ended, and none may start any more
+    private def end_client(): Unit = {
+      val started = state.change_result(st => (st.client, st.copy(closed = true)))
+      started.foreach(_.terminate())
+    }
+
+
+    /* an interrupt at the terminal: the client's while one runs, and when its
+       exit is still to be entered; the end, when there is none; after it,
+       what `stop` waits for is killed */
+
+    private def interrupt(): Unit = {
+      val after_the_end =
+        state.change_result(st =>
+          if (st.client.exists(c => c.is_running || st.end.isEmpty)) (false, st)
+          else if (st.end.isEmpty) {
+            (false, st.ended(Process_Result.RC.failure, List("Interrupt")).copy(closed = true))
+          }
+          else (true, st.copy(killed = true)))
+      if (after_the_end) kill()
+    }
+
+
+    /* waits for the end and tells it; answers the tool's exit code: the
+       client's when its exit came first, else the end's, and 2 after an
+       interrupt that killed */
+
+    final def run(): Int = {
+      // the JVM ended from outside -- SIGTERM, a hangup -- is an end too, of
+      // which nothing is said
+      val shutdown_hook =
+        Isabelle_System.create_shutdown_hook {
+          finish(Process_Result.RC.failure, Nil)
+          end_client()
+          stop()
+        }
+      try {
+        Exn.Interrupt.signal_handler(interrupt()) {
+          val (rc, messages) =
+            try { state.guarded_access(st => st.end.map(x => (x, st))) }
+            finally { end_client() }
+          log.drain()
+          report(rc, messages)
+          stop()
+          log.stop()
+          if (killed) Process_Result.RC.failure else rc
+        }
+      }
+      finally { Isabelle_System.remove_shutdown_hook(shutdown_hook) }
+    }
+  }
+
+
+
+  /** the RPC host (docs/MODULE_STRUCTURE.md §4.7, §5) **/
+
+  // the Python it runs under, chosen as Isabelle_RPC chooses its hosts'
+  // (python_cmd in its Tools/RPC.ML)
+  private def python(): String =
+    proper_string(Isabelle_System.getenv("ISABELLE_RPC_PYTHON")) orElse
+      proper_string(Isabelle_System.bash("command -v python3 || command -v python").out) getOrElse
+      "python3"
+
+  /* The conversation's RPC host, started with `launch` as TAT_LAUNCH, and its
+     channel: the host's standard output carries messages, one JSON object a
+     line; its standard input is the launcher's life, and carries one line,
+     the answer to build_base_heap.  A plain process, as the client is:
+     Isabelle's Bash.process would kill it with the JVM, and it ends a
+     conversation by itself.  Its standard error goes to the file `errors`. */
+
+  class Host_Launch(
+    progress: Progress,
+    base: Base_Heap,
+    launch: JSON.Object.T,
+    client: Option[Client],
+    errors: Path
+  ) extends Launch(progress, client) {
+    private def terminated(rc: Int, lines: List[String]): String =
+      cat_lines(("TAT's RPC host terminated: " + Process_Result.RC.print(rc)) :: lines)
+
+    private val process: Process = {
+      val builder =
+        isabelle.setup.Environment.process_builder(
+          List(python(), "-m", "isabelle_theory_agent.host").asJava, null, null, false).nn
+      builder.environment().nn.put("TAT_LAUNCH", JSON.Format(launch))
+      builder.redirectError(errors.file)
+      Exn.capture(builder.start().nn) match {
+        case Exn.Res(process) => process
+        case Exn.Exn(exn) =>
+          error(terminated(Process_Result.RC.startup_failure, List(Exn.message(exn))))
+      }
+    }
+
+    // the machines that would stay running if the host died now, whether it
+    // cleans up, and whether the channel has ended
+    private sealed case class Channel(
+      machines: List[String] = Nil,
+      cleaning_up: Boolean = false,
+      ended: Boolean = false)
+
+    private val channel = Synchronized(Channel())
+
+
+    /* one message; what cannot be decoded is an end */
+
+    private def message(line: String): Unit =
+      try {
+        val msg = JSON.Object.parse(line)
+        def decoded[A](x: Option[A]): A = x getOrElse error("Unknown message")
+
+        msg.keys.toList match {
+          case List("log_directory") =>
+            log.follow(Path.explode(decoded(JSON.string(msg, "log_directory"))))
+          case List("build_base_heap") => build_base_heap()
+          case List("line") => progress.echo(decoded(JSON.string(msg, "line")))
+          case List("machines") =>
+            val machines = decoded(JSON.strings(msg, "machines"))
+            channel.change(_.copy(machines = machines))
+          case List("serving") =>
+            val (url, agent_directory, launch_arguments) =
+              decoded(
+                for {
+                  serving <- JSON.value(msg, "serving")
+                  url <- JSON.string(serving, "url")
+                  agent_directory <- JSON.string(serving, "agent_directory")
+                  launch_arguments <- JSON.strings(serving, "launch_arguments")
+                } yield (url, agent_directory, launch_arguments))
+            progress.echo("TAT is serving on " + url)
+            start_client(agent_directory, launch_arguments)
+          case List("ending") =>
+            val (rc, messages) =
+              decoded(
+                for {
+                  ending <- JSON.value(msg, "ending")
+                  rc <- JSON.int(ending, "code")
+                  messages <- JSON.strings(ending, "messages")
+                } yield (rc, messages))
+            finish(rc, messages)
+          case List("cleaning_up") => channel.change(_.copy(cleaning_up = true))
+          case _ => decoded(None)
+        }
+      }
+      // a failure let out would leave neither a client nor an end
+      catch {
+        case exn: Throwable =>
+          finish(Process_Result.RC.failure,
+            List("A message of TAT's RPC host could not be decoded: " + Exn.message(exn) +
+              "\n" + line))
+      }
+
+    // on a thread of its own, so that the channel is heard meanwhile; an
+    // interrupt, wherever this runs, stops a build under way
+    private def build_base_heap(): Unit =
+      Isabelle_Thread.fork(name = "TAT.build_base_heap", daemon = true) {
+        Exn.capture(base.build(progress)) match {
+          case Exn.Res(_) =>
+            // a host that is gone is the channel's to tell
+            Exn.capture {
+              val answer = process.getOutputStream.nn
+              answer.write(UTF8.bytes("built\n"))
+              answer.flush()
+            }
+          case Exn.Exn(exn) => finish(Process_Result.RC.failure, List(Exn.message(exn)))
+        }
+      }
+
+
+    /* the channel read to its end, which is the host's: its return code, and
+       whether that was the conversation's end, no other having come */
+
+    private val reader: Future[(Int, Boolean)] =
+      Future.thread("TAT.channel", daemon = true) {
+        val stdout = new InputStreamReader(process.getInputStream, UTF8.charset)
+        Exn.capture(File.read_lines(new BufferedReader(stdout), message))
+        val rc = process.waitFor()
+        val is_end = finish(Process_Result.RC.failure, List(host_failure(rc)))
+        channel.change(_.copy(ended = true))
+        (rc, is_end)
+      }
+
+    private def host_failure(rc: Int): String =
+      terminated(rc, Library.trim_split_lines(File.read(errors)).takeRight(20))
+
+
+    /* the end: the host's standard input closed, which it takes for the
+       launcher's end, and the channel heard to its end, without a bound */
+
+    protected def stop(): Unit = stopped
+
+    private lazy val stopped: Unit = {
+      Exn.capture(process.getOutputStream.nn.close())
+
+      val cleaning_up =
+        channel.guarded_access(st =>
+          if (st.cleaning_up || st.ended) Some((st.cleaning_up, st)) else None)
+      if (cleaning_up) {
+        progress.echo(
+          "Cleaning up the cluster (stopping its servants, releasing its machines). " +
+          "Press Ctrl-C to exit now" +
+          (if (channel.value.machines.isEmpty) "." else "; machines may then be left running."))
+      }
+
+      val (rc, is_end) = reader.join
+      val machines = channel.value.machines
+      log.drain()
+      // 130: the interrupt that is the end reached a host still in the
+      // terminal's process group, which it leaves first of all
+      if (!is_end && !killed && rc != Process_Result.RC.ok && rc != Process_Result.RC.interrupt) {
+        progress.echo_error_message(host_failure(rc))
+      }
+      if (machines.nonEmpty) {
+        progress.echo("Exiting without cleaning up; these machines may be left running: " +
+          machines.mkString(", "))
+      }
+      else if (cleaning_up && rc == Process_Result.RC.ok) {
+        progress.echo("The cluster is cleaned up.")
+      }
+    }
+
+    // by its handle: Process.destroyForcibly would close the channel, and
+    // with it what the host has said
+    protected def kill(): Unit = process.toHandle.nn.destroyForcibly()
+  }
+
+
+  /* a conversation on the working directory `dir`, for TAT_mcp and TAT */
+
+  def conversation(
     progress: Progress,
     dir: Path,
-    logic: String,
-    dirs: List[Path],
-    options: Options,
+    base: Base_Heap,
     port: Int,
     client_name: String,
-    client: Option[Client]
+    client: Option[Client] = None
   ): Unit = {
-    val (rc, messages) =
-      TAT_Process.launch(progress, dir, logic, dirs, options, "TAT.start", List(port.toString, client_name),
-        client)
-    messages.foreach(progress.echo_error_message(_))
-    if (rc != Process_Result.RC.ok) sys.exit(rc)
+    val plugins = recorded_plugins(dir)
+    base.refuse_sessions_under(dir)
+    val launch =
+      JSON.Object(
+        "working_directory" -> File.platform_path(dir),
+        "port" -> port,
+        "client" -> client_name,
+        "logic" -> base.logic,
+        "directories" -> base.dirs.map(_.absolute.implode),
+        "options" -> base.option_texts,
+        "plugins" -> plugins)
+    exit(
+      Isabelle_System.with_tmp_file("TAT_host", ext = "log") { errors =>
+        new Host_Launch(progress, base, launch, client, errors).run()
+      })
   }
 
 
@@ -404,10 +793,8 @@ Usage: isabelle TAT_new [OPTIONS] WORKING_DIRECTORY
   val tat_mcp_tool: Isabelle_Tool =
     Isabelle_Tool("TAT_mcp", "start a TAT conversation", Scala_Project.here,
       { args =>
+        val base = new Base_Heap
         var client_name = clients.head._1
-        val dirs = new mutable.ListBuffer[Path]
-        var logic = Isabelle_System.default_logic()
-        var options = Options.init()
         var port = 0
 
         val getopts = Getopts("""
@@ -416,7 +803,7 @@ Usage: isabelle TAT_mcp [OPTIONS] WORKING_DIRECTORY
   Options are:
     -c CLIENT    the agent client that will connect: """ + clients.map(_._1).mkString(" or ") + """
                  (default: """ + clients.head._1 + """)
-    -l BASE      the base heap (default: ISABELLE_LOGIC=""" + quote(logic) + """)
+    -l BASE      the base heap (default: ISABELLE_LOGIC=""" + quote(base.logic) + """)
     -p PORT      the port of the MCP server (default: a random one the system assigns)
     -d DIR       as Isabelle's -d: a further directory whose ROOT declares
                  Isabelle sessions
@@ -425,18 +812,16 @@ Usage: isabelle TAT_mcp [OPTIONS] WORKING_DIRECTORY
   Start a TAT conversation on WORKING_DIRECTORY, providing the MCP service
   at http://127.0.0.1:PORT/mcp.
 """,
-          "c:" -> (arg => client_name = arg),
-          "d:" -> (arg => dirs += Path.explode(arg)),
-          "l:" -> (arg => logic = arg),
-          "o:" -> (arg => options = options + arg),
-          "p:" -> (arg => port = Value.Int.parse(arg)))
+          (base.getopts ::: List[(String, String => Unit)](
+            "c:" -> (arg => client_name = arg),
+            "p:" -> (arg => port = Value.Int.parse(arg)))): _*)
 
         val dir = working_directory_argument(getopts, args)
         // after the options, not in -c's handler: Getopts appends a line of
         // its own to an error raised there, and the refusal is one sentence
         client_command(client_name)
 
-        start(new Console_Progress(), dir, logic, dirs.toList, options, port, client_name, None)
+        conversation(new Console_Progress(), dir, base, port, client_name)
       })
 
 
@@ -446,11 +831,9 @@ Usage: isabelle TAT_mcp [OPTIONS] WORKING_DIRECTORY
   val tat_tool: Isabelle_Tool =
     Isabelle_Tool("TAT", "start a TAT conversation and its agent client", Scala_Project.here,
       { args =>
+        val base = new Base_Heap
         val plugins = new mutable.ListBuffer[String]
         var client_name = clients.head._1
-        val dirs = new mutable.ListBuffer[Path]
-        var logic = Isabelle_System.default_logic()
-        var options = Options.init()
         var port = 0
 
         val getopts = Getopts("""
@@ -470,12 +853,10 @@ Usage: isabelle TAT [OPTIONS] WORKING_DIRECTORY [CLIENT_ARGS ...]
   WORKING_DIRECTORY/TAT.agents, with CLIENT_ARGS. The conversation ends
   when the client exits.
 """,
-          "P:" -> (arg => plugins += arg),
-          "c:" -> (arg => client_name = arg),
-          "d:" -> (arg => dirs += Path.explode(arg)),
-          "l:" -> (arg => logic = arg),
-          "o:" -> (arg => options = options + arg),
-          "p:" -> (arg => port = Value.Int.parse(arg)))
+          (base.getopts ::: List[(String, String => Unit)](
+            "P:" -> (arg => plugins += arg),
+            "c:" -> (arg => client_name = arg),
+            "p:" -> (arg => port = Value.Int.parse(arg)))): _*)
 
         // the options stop at WORKING_DIRECTORY; what follows is the client's, untouched
         val (arg, client_args) =
@@ -490,8 +871,8 @@ Usage: isabelle TAT [OPTIONS] WORKING_DIRECTORY [CLIENT_ARGS ...]
         // the tool's own output on stderr: stdout is the client's
         val progress = new Console_Progress(stderr = true)
         progress.echo("Starting TAT... It may take a while")
-        start(progress, dir, logic, dirs.toList, options, port, client_name,
-          Some(Client(executable, client_args)))
+        conversation(progress, dir, base, port, client_name,
+          client = Some(Client(executable, client_args)))
       })
 
 
@@ -502,15 +883,13 @@ Usage: isabelle TAT [OPTIONS] WORKING_DIRECTORY [CLIENT_ARGS ...]
     Isabelle_Tool("TAT_compile", "write a TAT working directory's theories and ROOT",
       Scala_Project.here,
       { args =>
-        val dirs = new mutable.ListBuffer[Path]
-        var logic = Isabelle_System.default_logic()
-        var options = Options.init()
+        val base = new Base_Heap
 
         val getopts = Getopts("""
 Usage: isabelle TAT_compile [OPTIONS] WORKING_DIRECTORY
 
   Options are:
-    -l BASE      the base heap (default: ISABELLE_LOGIC=""" + quote(logic) + """)
+    -l BASE      the base heap (default: ISABELLE_LOGIC=""" + quote(base.logic) + """)
     -d DIR       as Isabelle's -d: a further directory whose ROOT declares
                  Isabelle sessions
     -o OPTION    as Isabelle's -o: override an Isabelle system option
@@ -522,37 +901,78 @@ Usage: isabelle TAT_compile [OPTIONS] WORKING_DIRECTORY
   Exit code 0: every theory was written. 1: some theory was not written,
   and the report says which and why. 2: the compile did not complete.
 """,
-          "d:" -> (arg => dirs += Path.explode(arg)),
-          "l:" -> (arg => logic = arg),
-          "o:" -> (arg => options = options + arg))
+          base.getopts: _*)
 
         val dir = working_directory_argument(getopts, args)
 
         val progress = new Console_Progress()
-        val (rc, lines) = TAT_Process.launch(progress, dir, logic, dirs.toList, options, "TAT.compile")
+        val rc = TAT_Process.compile(progress, dir, base)
         if (Process_Result.RC.regular(rc)) {
-          lines.foreach(progress.echo(_))
           // Isabelle reads what was written: the steps `isabelle build` takes
           // before building, which evaluate nothing; a refusal is an ERROR,
           // and so is an interrupt -- 130 is for one before the process starts
           try {
             progress.interrupt_handler {
               val structure =
-                Sessions.load_structure(options, dirs = dirs.toList, select_dirs = List(dir))
+                Sessions.load_structure(base.options, dirs = base.dirs, select_dirs = List(dir))
               Sessions.deps(structure.selection(Sessions.Selection.empty), progress = progress).
                 check_errors
             }
           }
           catch { case Exn.Interrupt() => error("Interrupt") }
         }
-        else lines.foreach(progress.echo_error_message(_))
-        if (rc != Process_Result.RC.ok) sys.exit(rc)
+        exit(rc)
+      })
+
+
+
+  /** isabelle TAT_worker (docs/MODULE_STRUCTURE.md §4.7) **/
+
+  val tat_worker_tool: Isabelle_Tool =
+    Isabelle_Tool("TAT_worker",
+      "for TAT's cluster only: run one of a TAT conversation's Isabelle processes",
+      Scala_Project.here,
+      { args =>
+        // the one line of the standard output, which the watchdog reads; the
+        // messages go to the standard error too, which is its log
+        def failed(messages: List[String]): Unit =
+          Output.output(JSON.Format(JSON.Object("failed" -> messages)), stdout = true)
+
+        val base = new Base_Heap
+        val plugins = new mutable.ListBuffer[String]
+
+        val getopts = Getopts("""
+Usage: isabelle TAT_worker [OPTIONS]
+
+  Options are:
+    -l BASE      the base heap (default: ISABELLE_LOGIC=""" + quote(base.logic) + """)
+    -d DIR       as Isabelle's -d: a further directory whose ROOT declares
+                 Isabelle sessions
+    -o OPTION    as Isabelle's -o: override an Isabelle system option
+    -P THEORY    a theory declaring TAT plugins (repeatable)
+
+  For TAT's cluster only: run one of a TAT conversation's Isabelle
+  processes. TAT starts it on the machines of its cluster; it is not
+  run by hand.
+""",
+          (base.getopts ::: List[(String, String => Unit)](
+            "P:" -> (arg => plugins += arg))): _*)
+
+        try {
+          if (getopts(args, internal = true).nonEmpty) getopts.usage(internal = true)
+          if (!base.is_current) {
+            error("TAT_worker requires the base heap " + base.logic +
+              ", built and up to date on this machine; build it there first")
+          }
+          exit(TAT_Process.worker(base, plugins.toList, failed))
+        }
+        catch { case exn: Throwable => failed(List(Exn.message(exn))); throw exn }
       })
 }
 
-/* The Isabelle process of TAT, TAT_mcp and TAT_compile (MODULE_STRUCTURE §5):
-   the one object that names an Isabelle_RPC type (the header's rule), reached
-   from object TAT only through `launch`, whose signature names none. */
+/* The Isabelle process of TAT_compile and TAT_worker (MODULE_STRUCTURE §5): the
+   one object that names an Isabelle_RPC type (the header's rule), reached from
+   object TAT only through `compile` and `worker`, whose signatures name none. */
 
 object TAT_Process {
   import TAT._
@@ -568,236 +988,119 @@ object TAT_Process {
   val own_theory: String = "Theory_Agent_over_Trees.Theory_Agent_over_Trees"
 
 
-  /* the launch's state: which of the conversation's end and the client's
-     exit came first, the client once started, and whether one may still
-     start */
+  /* An Isabelle process on the base heap, which is built: TAT's own theory
+     loaded into it, then the protocol command `command` with `arguments`.  It
+     is heard by its protocol messages; its end is TAT.finished, a failed
+     start, a failed load of TAT's theory, or the process's termination. */
 
-  private sealed case class Launch_State(
-    end: Option[(Int, List[String])] = None,
-    client: Option[Started_Client] = None,
-    closed: Boolean = false
-  ) {
-    // the first entered wins; every event that ends the conversation enters
-    // here: the TAT.finished message, a failure of the TAT.finished or
-    // TAT.serving handler (decoding included), the start's failure, the
-    // boot's failed load of TAT's theory, the process's termination, the
-    // client's exit
-    def ended(rc: Int, messages: List[String]): Launch_State =
-      if (end.isDefined) this else copy(end = Some((rc, messages)))
-  }
-
-
-
-  /* Steps 1 to 5 of MODULE_STRUCTURE §5, up to the end: the Isabelle
-     process on the base heap `logic`, TAT's own theory loaded into it, then
-     the protocol command `command` on the working directory `dir`, then
-     `arguments`, then the plugins' theory names; `client`, under isabelle
-     TAT, started once the Python side serves and ended with the
-     conversation.  Answers the first end Launch_State records: what
-     TAT.finished carried, the client's exit code, or 2 and the reason for
-     any other end.  Whatever fails before the process is ready is an ERROR,
-     which ends the tool with 2. */
-
-  def launch(
+  private class Isabelle_Launch(
     progress: Progress,
-    dir: Path,
-    logic: String,
-    dirs: List[Path],
-    options: Options,
+    base: Base_Heap,
     command: String,
-    arguments: List[String] = Nil,
-    client: Option[Client] = None
-  ): (Int, List[String]) = {
-
-    /* 1. the working directory */
-
-    if (!dir.is_dir) error(dir.implode + " is not a directory")
-    if (!(dir + database).is_file) {
-      error(dir.implode + " holds no " + database.implode + "; run isabelle TAT_new first")
-    }
-    val plugins = using(SQLite.open_database(dir + database))(Plugins.read)
-
-
-    /* 2. the options: TAT's two last, so they win -- nobody answers a
-       dialogue in a headless process, and the tracing limiter asks one */
-
-    val tat_options =
-      options.string.update("isabelle_rpc_dialogue", "absent").
-        int.update("editor_tracing_messages", 0)
-
-
-    /* 3. the Isabelle session layout, the base heap, the process */
-
-    val session_background = Sessions.background(tat_options, logic, dirs = dirs).check_errors
-
-    // no theory is ever loaded from under the working directory
-    // (docs/EVALUATOR_DESIGN.md §2): a session declared there is refused,
-    // so that no file under it can be found by its session name
-    val session_directories =
-      session_background.sessions_structure.session_directories.toList.sortBy(_._1.getPath.nn)
-    for ((file, name) <- session_directories) {
-      if (File.get_relative_path(dir.canonical, File.path(file)).isDefined) {
-        error("Isabelle session " + name + " is declared under the working directory " +
-          dir.implode + "; TAT never loads theories from there")
-      }
-    }
-
-    val log = new Log_Follower(progress, warnings = client.isEmpty)
-
-    // strict: a base heap that does not build is an ERROR
-    progress.interrupt_handler {
-      Build.build_logic(tat_options, logic, build_heap = true, progress = progress,
-        dirs = dirs, strict = true)
-    }
-
-    val session_heaps = Store(tat_options).session_heaps(session_background, logic = logic)
-
-    val session = new TAT_Session(tat_options, session_background)
-
-    val state = Synchronized(Launch_State())
-    def finish(rc: Int, messages: List[String]): Unit = state.change(_.ended(rc, messages))
-
-    // the client ended, and none may start any more: the shutdown hook's
-    // body, and the wait's end
-    def end_client(): Unit = {
-      val started = state.change_result(st => (st.client, st.copy(closed = true)))
-      started.foreach(_.terminate())
-    }
-
-    // the client started in the agent directory, with the message's launch
-    // arguments and then the user's: the state records it, or the failure
-    // as the conversation's end
-    def start_client(st: Launch_State, c: Client, agent_directory: String,
-      launch_arguments: List[String]): Launch_State = {
-      val saved_mode = saved_terminal_mode()
-      val builder =
-        isabelle.setup.Environment.process_builder(
-          (c.executable.toString :: launch_arguments ::: c.args).asJava,
-          new JFile(agent_directory), null, false).nn
-      builder.inheritIO()
-      Exn.capture(builder.start().nn) match {
-        case Exn.Res(process) =>
-          // on an executor, never in this thread, which holds the lock that
-          // is recording the client: `finish` under it would be overwritten
-          process.onExit().nn.thenRunAsync(() => finish(process.exitValue(), Nil))
-          st.copy(client = Some(new Started_Client(process, saved_mode)))
-        case Exn.Exn(exn) =>
-          st.ended(Process_Result.RC.failure,
-            List("TAT cannot start " + c.command + ": " + Exn.message(exn)))
-      }
-    }
-
-    session.init_protocol_handler(new Session.Protocol_Handler {
-      override val functions: Session.Protocol_Functions =
-        List("TAT.finished" -> ((msg: Prover.Protocol_Output) => {
-          // as build_job.scala decodes build_session_finished: the messages carry markup
-          val (rc, messages) =
-            try {
-              val (rc, errs) = {
-                import XML.Decode._
-                pair(int, list(self))(Symbol.decode_yxml(msg.text))
-              }
-              (rc, errs.map(Pretty.string_of(_, metric = Symbol.Metric, pure = true)))
-            }
-            // wider than build_job's clause: XML.Decode throws XML.Error, not
-            // ERROR, and this message is the conversation's end itself
-            catch {
-              case exn: Throwable =>
-                (Process_Result.RC.failure,
-                  List("TAT.finished could not be decoded: " + Exn.message(exn)))
-            }
-          finish(rc, messages)
-          true
-        }),
-        // the Python side is serving (MODULE_STRUCTURE §4.6): the URL printed;
-        // under isabelle TAT the client started, unless the conversation has
-        // ended, a client exists, or none may start any more
-        "TAT.serving" -> ((msg: Prover.Protocol_Output) => {
+    arguments: List[String]
+  ) extends Launch(progress) {
+    protected def functions: Session.Protocol_Functions =
+      List("TAT.finished" -> ((msg: Prover.Protocol_Output) => {
+        // as build_job.scala decodes build_session_finished: the messages carry markup
+        val (rc, messages) =
           try {
-            val (url, agent_directory, launch_arguments) = {
+            val (rc, errs) = {
               import XML.Decode._
-              triple(string, string, list(string))(Symbol.decode_yxml(msg.text))
+              pair(int, list(self))(Symbol.decode_yxml(msg.text))
             }
-            progress.echo("TAT is serving on " + url)
-            for (c <- client) {
-              state.change(st =>
-                if (st.end.isDefined || st.client.isDefined || st.closed) st
-                else start_client(st, c, agent_directory, launch_arguments))
-            }
+            (rc, errs.map(Pretty.string_of(_, metric = Symbol.Metric, pure = true)))
           }
-          // a failure let out would leave neither a client nor an end
+          // wider than build_job's clause: XML.Decode throws XML.Error, not
+          // ERROR, and this message is the end itself
           catch {
             case exn: Throwable =>
-              finish(Process_Result.RC.failure,
-                List("TAT.serving could not be decoded: " + Exn.message(exn)))
+              (Process_Result.RC.failure,
+                List("TAT.finished could not be decoded: " + Exn.message(exn)))
           }
-          true
-        }),
-        // the Isabelle side passes the directory the Python side named
-        // (LOGGING.md §7), absolute, as the Python side spelled it
-        "TAT.log_directory" -> ((msg: Prover.Protocol_Output) => {
-          log.follow(Path.explode(XML.Decode.string(Symbol.decode_yxml(msg.text))))
-          true
-        }))
+        finish(rc, messages)
+        true
+      }))
+
+    private val session = new TAT_Session(base.options, base.session_background)
+
+    session.init_protocol_handler(new Session.Protocol_Handler {
+      override val functions: Session.Protocol_Functions = Isabelle_Launch.this.functions
     })
 
-    // the process ending before it answers is an end too
+    // the process ending before it answers is an end too; before it is ready,
+    // it is await_startup's to tell, with the process's syslog
+    private var ready = false
     session.phase_changed += Session.Consumer[Session.Phase]("TAT") {
-      case Session.Terminated(result) =>
+      case Session.Ready => ready = true
+      case Session.Terminated(result) if ready || result.ok =>
         finish(Process_Result.RC.failure, List("Isabelle process terminated: " + result.print_rc))
       case _ =>
     }
 
-    // the JVM ended from outside -- SIGTERM, a hangup -- ends the client first
-    val shutdown_hook = Isabelle_System.create_shutdown_hook { end_client() }
-    try {
-      val process =
-        Isabelle_Process.start(tat_options, session, session_background, session_heaps,
-          eval_main = Command_Line.ML_tool(List("Isabelle_Process.init_build ()")))
+    private val process =
+      Isabelle_Process.start(base.options, session, base.session_background,
+        Store(base.options).session_heaps(base.session_background, logic = base.logic),
+        eval_main = Command_Line.ML_tool(List("Isabelle_Process.init_build ()")))
 
-      Exn.Interrupt.signal_handler {
-        // while a client exists the terminal's interrupt is the client's
-        val terminate =
-          state.change_result(st =>
-            if (st.client.isDefined) (false, st) else (true, st.copy(closed = true)))
-        if (terminate) process.terminate()
-      } {
+    // on a thread of its own: neither wait here is cut short by an end, and
+    // the loader's does not end when the process dies
+    Isabelle_Thread.fork(name = "TAT.boot", daemon = true) {
+      Exn.capture {
         process.await_startup()
-
-
-        /* 4. the boot: TAT's own theory loaded through the session's PIDE
-           document, then the command; on an Isabelle thread of its own, for
-           the loader's wait does not end when the process dies, while this
-           thread's wait below does */
-
-        Isabelle_Thread.fork(name = "TAT.boot") {
-          Exn.capture { session.loader.use_theories("", "", List(own_theory)) } match {
-            case Exn.Res(_) =>
-              session.protocol_command(command,
-                (File.platform_path(dir) :: arguments ::: plugins).map(XML.Encode.string): _*)
-            case Exn.Exn(exn) => finish(Process_Result.RC.failure, List(Exn.message(exn)))
-          }
-        }
-
-
-        /* 5. the end: the first of the conversation's end and the client's
-           exit, read once; the client ended either way, then the log's last
-           records */
-
-        val end =
-          try { state.guarded_access(st => st.end.map(x => (x, st))) }
-          finally { end_client() }
-        log.stop()
-        session.stop()
-        end
+        session.loader.use_theories("", "", List(own_theory))
+      } match {
+        case Exn.Res(_) => session.protocol_command(command, arguments.map(XML.Encode.string): _*)
+        case Exn.Exn(exn) => finish(Process_Result.RC.failure, List(Exn.message(exn)))
       }
     }
-    finally { Isabelle_System.remove_shutdown_hook(shutdown_hook) }
+
+    protected def stop(): Unit = stopped
+    private lazy val stopped: Unit = session.stop()
+
+    protected def kill(): Unit = process.terminate()
+  }
+
+
+  /* the compile of a working directory (docs/COMPILATION.md §5): its report
+     told, or what ended it; the code */
+
+  def compile(progress: Progress, dir: Path, base: Base_Heap): Int = {
+    val plugins = recorded_plugins(dir)
+    base.refuse_sessions_under(dir)
+    base.build(progress)
+    val launch =
+      new Isabelle_Launch(progress, base, "TAT.compile", File.platform_path(dir) :: plugins) {
+        // the Isabelle side passes the directory the Python side named
+        // (LOGGING.md §7), absolute, as the Python side spelled it
+        override protected def functions: Session.Protocol_Functions =
+          super.functions :::
+            List("TAT.log_directory" -> ((msg: Prover.Protocol_Output) => {
+              log.follow(Path.explode(XML.Decode.string(Symbol.decode_yxml(msg.text))))
+              true
+            }))
+      }
+    launch.run()
+  }
+
+
+  /* a worker, until the RPC host dismisses it; a failure's messages are told
+     to `failed` */
+
+  def worker(base: Base_Heap, plugins: List[String], failed: List[String] => Unit): Int = {
+    val launch =
+      new Isabelle_Launch(new Console_Progress(stderr = true), base, "TAT.worker", plugins) {
+        override protected def report(rc: Int, messages: List[String]): Unit = {
+          if (messages.nonEmpty) failed(messages)
+          super.report(rc, messages)
+        }
+      }
+    launch.run()
   }
 }
 
 
 class TAT_Tools
-  extends Isabelle_Scala_Tools(TAT.tat_tool, TAT.tat_new_tool, TAT.tat_mcp_tool, TAT.tat_compile_tool)
+  extends Isabelle_Scala_Tools(TAT.tat_tool, TAT.tat_new_tool, TAT.tat_mcp_tool,
+    TAT.tat_compile_tool, TAT.tat_worker_tool)
 
 class TAT_Functions extends Scala.Functions(TAT.Reserved_Name, TAT.Check_Options, TAT.Environment)
