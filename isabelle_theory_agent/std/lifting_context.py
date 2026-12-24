@@ -15,8 +15,7 @@ from typing import Annotated, Literal, TypedDict
 
 from Isabelle_RPC_Host.unicode import IsaTerm
 
-from .. import isabelle_driver
-from ..model import NON_EMPTY, emit_lines, print_name, status_of_errors
+from ..model import NON_EMPTY, Operation_Call, Operation_Name, emit_lines, print_name, status_of_errors
 from ..plugin import TAT_node
 from .common import Lifting_Block, check_dotted_name, lifting_closing_text, normalised
 
@@ -105,31 +104,31 @@ class LiftingContext(Lifting_Block):
 
     # --- evaluation (§6)
 
-    async def _eval_beginning_opr(self):
+    def _beginning_opr_call(self):
         """`TAT.LiftingContext.open` with the beginning's two slots and `types`
-        in `ascii`: its messages make the beginning an obstacle, `opened`
-        untouched; none, and the entries it answers — those it opened — are
+        in `ascii`."""
+        input_slot, resulting_slot = self.operation_slots(Operation_Name.BEGINNING)
+        return Operation_Call("TAT.LiftingContext.open",
+                              (input_slot.to_msgpack(), resulting_slot.to_msgpack(), [t.ascii for t in self.types]))
+
+    def _beginning_opr_answer(self, answer):
+        """The messages make the beginning an obstacle, `opened` untouched;
+        none, and the entries answered — those the callback opened — are
         recorded as `opened`, in `types`' order."""
-        input_slot, resulting_slot = self.operation_slots("beginning")
-        messages, opened = await isabelle_driver.call(
-            self.forest().conversation, "TAT.LiftingContext.open",
-            (input_slot.to_msgpack(), resulting_slot.to_msgpack(), [t.ascii for t in self.types]))
+        messages, opened = answer
         if not messages:
             answered = set(opened)
             self.opened = tuple(t for t in self.types if t.ascii in answered)
         return status_of_errors(messages)
 
-    async def _eval_ending_opr(self):
+    def _ending_opr_call(self):
         """`TAT.LiftingContext.close` with the ending's two slots and `opened`
         in `ascii` — `end`, then the two closing commands per entry, as one
-        operation —: its messages make the ending an obstacle, none is
-        `Ready`."""
+        operation."""
         assert self.opened is not None          # the ending runs after a beginning that went through
-        input_slot, resulting_slot = self.operation_slots("ending")
-        messages = await isabelle_driver.call(
-            self.forest().conversation, "TAT.LiftingContext.close",
-            (input_slot.to_msgpack(), resulting_slot.to_msgpack(), [t.ascii for t in self.opened]))
-        return status_of_errors(messages)
+        input_slot, resulting_slot = self.operation_slots(Operation_Name.ENDING)
+        return Operation_Call("TAT.LiftingContext.close",
+                              (input_slot.to_msgpack(), resulting_slot.to_msgpack(), [t.ascii for t in self.opened]))
 
     # --- what it prints (§8) and emission (§5)
 

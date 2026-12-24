@@ -12,8 +12,7 @@ from typing import Annotated, Any, Literal, NotRequired, TypedDict
 
 from Isabelle_RPC_Host.unicode import IsaTerm
 
-from .. import isabelle_driver
-from ..model import NON_EMPTY, Leaf, Theory, emit_lines, print_name, status_of_errors
+from ..model import NON_EMPTY, Leaf, Operation_Call, Theory, emit_lines, print_name, status_of_errors
 from ..plugin import TAT_node
 from .common import (
     TYPE_PARAMETER_DEFS, Type_Definition, Type_Parameter, TypeParameter_RawAST, applied_parent, check_identifier,
@@ -142,15 +141,17 @@ class Record(Leaf, Type_Definition):
                 parent_wire(self.parent_record, self.type_parameters, [f.type for f in self.fields]),
                 [(f.name.ascii, f.type.ascii) for f in self.fields])
 
-    async def _eval_opr(self):
+    def _opr_call(self):
         """One transition, the command on the input slot's state into the
-        resulting slot (§6): the messages make the node an obstacle; none
-        is `Ready`, and a bare `parent` the command took applied is
-        corrected to that form, every agent shown the node anew
-        (ARCHITECTURE §6.1)."""
-        messages, applied = await isabelle_driver.call(
-            self.forest().conversation, "TAT.Record.evaluate",
-            (self.state.to_msgpack(), self.resulting_state().to_msgpack(), self.message()))
+        resulting slot (§6)."""
+        return Operation_Call("TAT.Record.evaluate",
+                              (self.state.to_msgpack(), self.resulting_state().to_msgpack(), self.message()))
+
+    def _opr_answer(self, answer):
+        """The messages make the node an obstacle; none is `Ready`, and a
+        bare `parent` the command took applied is corrected to that form,
+        every agent shown the node anew (ARCHITECTURE §6.1)."""
+        messages, applied = answer
         if not messages and applied:
             self.parent_record = applied_parent(self.parent_record, self.type_parameters)
             self.forest().conversation.forget_node(self.identity)

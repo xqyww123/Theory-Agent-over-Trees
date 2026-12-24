@@ -72,9 +72,9 @@ def test_the_schemas_and_the_descriptions_are_the_documents():
         assert cls.construction_job_class is None and cls.evaluation_job_class is None     # no jobs
         assert "english" not in (cls.construct_schema or {})["properties"]                  # no `text` line (§1)
         assert "mark" not in vars(cls)                                                      # the framework's (§7)
-    assert {"_eval_beginning_opr", "emit_beginning", "caption", "children_header"} <= set(vars(Section))
-    assert not {"_eval_ending_opr", "emit_ending", "print_fields"} & set(vars(Section))    # no ending command; nothing under the line
-    assert {"_eval_opr", "emit", "print_fields"} <= set(vars(Text)) and "caption" not in vars(Text)
+    assert {"_beginning_opr_call", "emit_beginning", "caption", "children_header"} <= set(vars(Section))
+    assert not {"_ending_opr_call", "emit_ending", "print_fields"} & set(vars(Section))    # no ending command; nothing under the line
+    assert {"_opr_call", "emit", "print_fields"} <= set(vars(Text)) and "caption" not in vars(Text)
     assert Section.children_header == "declarations" == M.THEORY_CHILDREN_HEADER
 
 
@@ -424,12 +424,12 @@ async def test_headings_and_passages_pass_the_state_through(std_conversation):
         for node in (basics, lengths):
             assert node.evaluation_status_beginning == M.READY_CLEAN and node.evaluation_status_ending == M.READY_CLEAN
         assert intro._status == M.READY_CLEAN and overview._status == M.READY_CLEAN
-        assert await basics.operation_slots("beginning")[1].is_initialized() and await intro.resulting_state().is_initialized()
+        assert await basics.operation_slots(M.Operation_Name.BEGINNING)[1].is_initialized() and await intro.resulting_state().is_initialized()
         assert isinstance(rev_rev._status, M.Ready) and isinstance(lengths.sub_nodes[0]._status, M.Ready)   # admitted (THEOREM §6)
         assert isinstance(inner.evaluation_status_beginning, M.CannotEvaluate)
         assert [m.unicode for m in inner.evaluation_status_beginning.messages] == [
             composed_refusal("section", forest.full_id(outer), USE_A_LOWER_LEVEL)]
-        assert not await inner.operation_slots("beginning")[1].is_initialized()
+        assert not await inner.operation_slots(M.Operation_Name.BEGINNING)[1].is_initialized()
         assert await inner.resulting_state().is_initialized() and inner.sub_nodes[0]._status is M.NOT_EVALUATED
         [recall_heading, *_] = fenced_blocks(DOC, "8.")
         recalled = await session.call_tool("recall", {"node_id": "section_Basics"})

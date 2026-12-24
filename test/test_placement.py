@@ -364,25 +364,22 @@ def test_anything_but_invalid_field_out_of_the_field_check_is_the_class_s_bug():
     assert isinstance(e.value.__cause__, InvalidName) and buggy.runs == 0
 
 
-@pytest.mark.parametrize("side", ["placement", "hook"])
-def test_an_invalid_field_from_the_placement_check_or_the_hook_is_the_class_s_bug(side):
+@pytest.mark.parametrize("side", ["placement", "_opr_call", "_opr_answer"])
+def test_an_invalid_field_from_the_placement_check_or_an_operation_s_hook_is_the_class_s_bug(side):
     """`_placed` handles the `InvalidField` of `check_fields` alone: one a
-    `cannot_hold` or the evaluation hook raises ends the walk as
-    `TAT_InternalError` caused by it, the placement check's before the
-    hook runs."""
+    `cannot_hold` or one of the operation's two hooks raises ends the walk
+    as `TAT_InternalError` caused by it, the placement check's before the
+    operation runs."""
     wrong = InvalidField("name", REASON)
 
     def raising(*_):
         raise wrong
 
-    async def raising_hook():
-        raising()
-
     f, x, b1, b2, n = tree()
     if side == "placement":
         b2.cannot_hold = raising
     else:
-        n._eval_opr = raising_hook
+        setattr(n, side, raising)
     with pytest.raises(TAT_InternalError) as e:
         run(x.evaluate_to(None, True))
     assert e.value.__cause__ is wrong

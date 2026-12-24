@@ -62,9 +62,9 @@ class Refusing_Block(Gate_Block):
         node = cls(config.parent, config.state, rows.get("name"), refuse=rows.get("refuse"))
         node.recorded = rows.get("recorded")
         return node
-    async def _eval_beginning_opr(self):
+    def _beginning_opr_answer(self, answer):
         self.recorded = self.refuse
-        return await super()._eval_beginning_opr()
+        return super()._beginning_opr_answer(answer)
     def refuses_children(self):
         return bool(self.recorded)
     def cannot_hold(self, descendant, depth):

@@ -24,7 +24,7 @@ from isabelle_theory_agent.exceptions import (
     BadNodeParent, BadSessionNodeParent, BadTheoryNodeParent, DuplicateTheoryShortName,
     InvalidField, InvalidName, ReservedSessionName, ReservedTheoryName, TAT_InternalError,
     TAT_StartupError)
-from isabelle_theory_agent.model import NOT_EVALUATED, EvaluationResult, Session, Theory
+from isabelle_theory_agent.model import NOT_EVALUATED, EvaluationResult, Operation_Name, Session, Theory
 from Isabelle_RPC_Host.unicode import IsaTerm
 from test_model import CANNOT_EVALUATE, READY
 from isabelle_theory_agent.store import Forest_Store
@@ -44,29 +44,33 @@ class Fake_Theory(Theory):
     """Header and `end` both pass: the beginning writes the first child's
     slot, the ending writes the owned resulting slot and the fake theory
     table, as the real one does through `end_theory`."""
-    async def _eval_beginning_opr(self):
-        await tm.write(self, "beginning", f"begin {self.name}")
+    def _beginning_opr_call(self):
+        return tm.write(self, Operation_Name.BEGINNING, f"begin {self.name}")
+    def _beginning_opr_answer(self, answer):
         self.keywords = frozenset()                          # recorded as the real run records them
         return READY
-    async def _eval_ending_opr(self):
-        input_slot, resulting_slot = self.operation_slots("ending")
-        await isabelle_driver.call(self.forest().conversation, "stand_in.end_theory",
-                                   (input_slot.name, resulting_slot.name, f"end {self.name}", self.qualified_name()))
+    def _ending_opr_call(self):
+        input_slot, resulting_slot = self.operation_slots(Operation_Name.ENDING)
+        return M.Operation_Call("stand_in.end_theory",
+                                (input_slot.name, resulting_slot.name, f"end {self.name}", self.qualified_name()))
+    def _ending_opr_answer(self, answer):
         return READY
 
 class Failing_Header_Theory(Fake_Theory):
     """The header fails: the beginning writes nothing and answers a
     `CannotEvaluate` with the message, as the real one does on a bad
     import."""
-    async def _eval_beginning_opr(self):
-        await tm.write(self, "beginning", None)
+    def _beginning_opr_call(self):
+        return tm.write(self, Operation_Name.BEGINNING, None)
+    def _beginning_opr_answer(self, answer):
         return M.CannotEvaluate((IsaTerm.from_isabelle("No such file: TAT_Nowhere.thy"),))
 
 class Failing_End_Theory(Fake_Theory):
     """`end` fails: the ending writes nothing and answers a `CannotEvaluate`;
     the framework copies the open theory's state through."""
-    async def _eval_ending_opr(self):
-        await tm.write(self, "ending", None)
+    def _ending_opr_call(self):
+        return tm.write(self, Operation_Name.ENDING, None)
+    def _ending_opr_answer(self, answer):
         return M.CannotEvaluate((IsaTerm.from_isabelle("Bad theory ending"),))
 
 

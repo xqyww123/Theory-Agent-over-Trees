@@ -38,7 +38,7 @@ from ml_process import read_back
 from std_forest import (
     CLEAN, KINDS, assert_a_missing_row_is_refused_at_start, field_check, forest, insert, inv, refused, reloaded)
 from test_descriptions import descriptions
-from test_model import locked, run
+from test_model import locked, run, run_operation
 from test_session_theory import Forest_Under_Test, session, theory
 from test_theorem import BAD, INVALID, PROVED, lemma, with_proof
 
@@ -293,8 +293,8 @@ def fake_wire(monkeypatch, beginning):
     return stand_ins.callbacks(monkeypatch, {**CLEAN, "TAT.Typedef.evaluate": lambda args: beginning(args[3])})
 
 
-def test_eval_beginning_opr_sends_the_definition_and_records_what_the_steps_yielded(monkeypatch):
-    """COMMON §3's `_eval_beginning_opr` with `Typedef`'s own: the message in
+def test_the_beginning_sends_the_definition_and_records_what_the_steps_yielded(monkeypatch):
+    """COMMON §3's beginning with `Typedef`'s own: the message in
     §6's order — the definition, its goal part last, then the recorded
     `lifting`; the three slots on the wire — the beginning's input slot,
     `goal_state`, and the beginning's resulting slot, the first child's
@@ -349,13 +349,13 @@ def test_eval_beginning_opr_sends_the_definition_and_records_what_the_steps_yiel
     # alone; `poly`'s, with no setup made, the copy; `bad`'s the framework's copy
     endings = [args for name, args in calls if name == "TAT.Lifting_Closing.close"]
     assert endings == [(p._state_before_ending.to_msgpack(), p.resulting_state().to_msgpack(), "dlist")]
-    assert p.operation_slots("ending") == (p._state_before_ending, p.resulting_state())
+    assert p.operation_slots(M.Operation_Name.ENDING) == (p._state_before_ending, p.resulting_state())
     assert ("copy", q._state_before_ending.name, q.resulting_state().name) in tm.TABLE.calls
     assert p.mark(M.BRIEFING, 0) == "unverified definition, proof not started" and r.mark(M.BRIEFING, 0) == "invalid definition"
     assert not p.is_finished() and not r.is_finished()                     # the proof is compulsory (COMMON §3)
     # under a recorded `lifting` true, `setup_lifting`'s refusal is the definition's failure, the record untouched (§6)
     q.lifting = True
-    status = run(q._eval_beginning_opr())
+    status = run_operation(q, M.Operation_Name.BEGINNING)
     assert calls[-1][1][3] == (mine[1][1][3][0], True)
     assert isinstance(status, M.CannotEvaluate) and q.lifting is True
     assert [m.unicode for m in status.messages] == ['Duplicate fact declaration "X.poly.domain" vs. "X.domain"']
@@ -643,7 +643,7 @@ def test_the_emitted_text_is_section_5_s():
                                   "  morphisms Rep_sum mk_sum", "  sorry")
     t.english = "Sums of n²"                                      # prose through `latex_of` (COMPILATION.md §3)
     assert emitted(t)[0] == "  text ‹Sums of ‹n²›.›"
-    assert "emit_ending" not in vars(Typedef) and "_eval_ending_opr" not in vars(Typedef)      # `Lifting_Closing`'s
+    assert "emit_ending" not in vars(Typedef) and "_ending_opr_call" not in vars(Typedef)      # `Lifting_Closing`'s
 
 
 def test_the_two_spellings_are_kept_apart():
@@ -755,7 +755,7 @@ async def test_a_subtype_is_defined_lifting_set_up_and_the_block_closed(std_conv
         for node in (dlist, poly, errorable, t2, zero_only):
             assert isinstance(node.evaluation_status_beginning, M.Ready) and node.evaluation_status_ending == M.READY_CLEAN, node.name
             assert await node.goal_state.is_initialized() and await node.resulting_state().is_initialized()
-            assert await node.operation_slots("beginning")[1].is_initialized()
+            assert await node.operation_slots(M.Operation_Name.BEGINNING)[1].is_initialized()
         for node in (rev, length, inner, uses):
             assert node._status == M.READY_CLEAN and await node.goal_state.is_initialized(), node.name
         assert [n.lifting for n in (dlist, poly, errorable, t2, zero_only)] == [True, True, True, False, True]
@@ -833,7 +833,7 @@ async def test_a_subtype_is_defined_lifting_set_up_and_the_block_closed(std_conv
     for node, recorded in ((poly, True), (t2, False)):
         messages, what = await isabelle_driver.call(
             forest.conversation, "TAT.Typedef.evaluate",
-            (node.state.to_msgpack(), node.goal_state.to_msgpack(), node.operation_slots("beginning")[1].to_msgpack(),
+            (node.state.to_msgpack(), node.goal_state.to_msgpack(), node.operation_slots(M.Operation_Name.BEGINNING)[1].to_msgpack(),
              node.message()))
         assert (messages, what) == ([], [None, recorded]), node.name
     # under a recorded `lifting`, on slots beside the tree's (COMMON §5): false, `setup_lifting` not run — `dlist`'s would be

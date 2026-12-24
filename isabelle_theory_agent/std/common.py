@@ -32,8 +32,8 @@ from ..compile import identity, paths
 from ..exceptions import ID_NAME_TEXT, Id_Name_Grammar, InvalidField, InvalidName, TAT_InternalError, series
 from ..jobs import PASSED, RUNNING, Failed, Succeeded, with_message
 from ..model import (
-    BRIEFING, RECALL, CannotEvaluate, Forest, Isar_State_Slot, JSON_Schema, Node, NonLeaf_Node, Ready, StdBlock, Theory,
-    emit_lines, print_name, status_of_errors, string_token)
+    BRIEFING, RECALL, CannotEvaluate, Forest, Isar_State_Slot, JSON_Schema, Node, NonLeaf_Node, Operation_Call,
+    Operation_Name, Ready, StdBlock, Theory, emit_lines, print_name, status_of_errors, string_token)
 from ..plugin import TAT_compile_hook, TAT_import
 from ..prose import latex_of
 
@@ -984,7 +984,7 @@ class Proof_Obligation(With_Proof_Obligations):
 
     construction_job_class = Proof_Job
     evaluation_job_class = Proof_Check
-    job_operation = None                    # a Leaf's one operation, which `_eval_opr` runs
+    job_operation = Operation_Name.THE_OPERATION
 
     evaluation_callback: ClassVar[str]      # the class's callback, built by `TAT_Proof_Obligation.register`
                                             # from its two steps, `open_goal` and `after_admission` (§3)
@@ -1002,7 +1002,7 @@ class Proof_Obligation(With_Proof_Obligations):
         return out
 
     def _slots_written_by(self, operation):
-        return (self.goal_state,) if operation == type(self).job_operation else ()
+        return (self.goal_state,) if operation is type(self).job_operation else ()
 
     def record_from_evaluation(self, what: Any) -> tuple[IsaTerm, ...]:
         """What the two steps yielded, `[a, b]` on the wire, recorded on the
@@ -1011,26 +1011,34 @@ class Proof_Obligation(With_Proof_Obligations):
         return ()
 
     @final
-    async def _eval_goal(self) -> Ready | CannotEvaluate:
+    def _goal_call(self) -> Operation_Call:
         """The class's callback (§3) with `job_operation`'s input slot,
         `goal_state`, its resulting slot and `message()`: the goal opened
         into `goal_state`, admitted into the resulting slot with the
-        class's commands after the admission.  Its answer is the messages
-        and, when there are none, what the two steps yielded: the messages
-        make the operation an obstacle; none is `Ready` carrying what
-        `record_from_evaluation` answers.  What the hook of the class that
-        sets `job_operation` runs."""
+        class's commands after the admission.  With `_goal_answer`, what the
+        two hooks of `job_operation` are."""
         input_slot, resulting_slot = self.operation_slots(type(self).job_operation)
-        messages, what = await isabelle_driver.call(
-            self.forest().conversation, type(self).evaluation_callback,
+        return Operation_Call(
+            type(self).evaluation_callback,
             (input_slot.to_msgpack(), self.goal_state.to_msgpack(), resulting_slot.to_msgpack(), self.message()))
+
+    @final
+    def _goal_answer(self, answer: Any) -> Ready | CannotEvaluate:
+        """The answer is the messages and, when there are none, what the two
+        steps yielded: the messages make the operation an obstacle; none is
+        `Ready` carrying what `record_from_evaluation` answers."""
+        messages, what = answer
         if messages:
             return status_of_errors(messages)
         return Ready(self.record_from_evaluation(what))
 
     @final
-    async def _eval_opr(self):
-        return await self._eval_goal()
+    def _opr_call(self):
+        return self._goal_call()
+
+    @final
+    def _opr_answer(self, answer):
+        return self._goal_answer(answer)
 
 
 class Beginning_Proof_Obligation(Proof_Obligation):
@@ -1040,11 +1048,15 @@ class Beginning_Proof_Obligation(Proof_Obligation):
     jobs depend on the beginning alone, so the children and the class's
     own ending leave the proof standing."""
 
-    job_operation = "beginning"
+    job_operation = Operation_Name.BEGINNING
 
     @final
-    async def _eval_beginning_opr(self):
-        return await self._eval_goal()
+    def _beginning_opr_call(self):
+        return self._goal_call()
+
+    @final
+    def _beginning_opr_answer(self, answer):
+        return self._goal_answer(answer)
 
 
 # --- Lifting_Closing (§6)
@@ -1084,13 +1096,13 @@ class Lifting_Block(StdBlock):
 class Lifting_Closing(Lifting_Block, Type_Definition):
     """The plugin's `StdBlock` whose ending closes the Lifting setup its
     beginning made (§6): `lifting_update t.lifting` then `lifting_forget
-    t.lifting`, `t` the node's `name`.  It defines the ending's two hooks
-    together (PLUGIN_SYSTEM §5); a class on it writes neither.  While
-    `is_lifting_setup_made()` answers false the block refuses children and
+    t.lifting`, `t` the node's `name`.  It defines `_ending_opr_call` and
+    `emit_ending` together (PLUGIN_SYSTEM §5); a class on it writes neither.
+    While `is_lifting_setup_made()` answers false the block refuses children and
     its ending runs nothing and writes nothing.  A class takes it as its
     framework base, after the class that sets its `job_operation`: `class
     QuotientType(Beginning_Proof_Obligation, Lifting_Closing)`; listed
-    before that class, it puts `StdBlock`'s abstract `_eval_beginning_opr`
+    before that class, it puts `StdBlock`'s abstract `_beginning_opr_call`
     first, and the class cannot be instantiated.  From the class's
     `_definition` it writes the print and the beginning's command (§6)."""
 
@@ -1153,18 +1165,15 @@ class Lifting_Closing(Lifting_Block, Type_Definition):
         return remedy
 
     @final
-    async def _eval_ending_opr(self):
+    def _ending_opr_call(self):
         """`TAT.Lifting_Closing.close` with the ending's two slots and the
         type's name, the two transitions as one operation into the
-        resulting slot (§6): its messages make the ending an obstacle,
-        none is `Ready`; with no setup made, `StdBlock`'s copy."""
+        resulting slot (§6); with no setup made, `StdBlock`'s copy."""
         if not self.is_lifting_setup_made():
-            return await super()._eval_ending_opr()
-        input_slot, resulting_slot = self.operation_slots("ending")
-        messages = await isabelle_driver.call(
-            self.forest().conversation, "TAT.Lifting_Closing.close",
-            (input_slot.to_msgpack(), resulting_slot.to_msgpack(), self.name))
-        return status_of_errors(messages)
+            return super()._ending_opr_call()
+        input_slot, resulting_slot = self.operation_slots(Operation_Name.ENDING)
+        return Operation_Call("TAT.Lifting_Closing.close",
+                              (input_slot.to_msgpack(), resulting_slot.to_msgpack(), self.name))
 
     @final
     def emit_ending(self, indent, out):

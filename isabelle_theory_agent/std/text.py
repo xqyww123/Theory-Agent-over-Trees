@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Literal, TypedDict
 
 from ..exceptions import InvalidField
-from ..model import READY_CLEAN, Leaf, emit_lines
+from ..model import Leaf, emit_lines
 from ..plugin import TAT_node
 from ..prose import document_cartouche
 
@@ -64,10 +64,8 @@ class Text(Leaf):
 
     # --- evaluation (§6): no command runs
 
-    async def _eval_opr(self):
-        input_slot, resulting_slot = self.operation_slots(None)
-        await input_slot.copy_to(resulting_slot)
-        return READY_CLEAN
+    def _opr_call(self):
+        return None
 
     # --- what it prints (§8) and emission (§5)
 

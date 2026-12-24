@@ -90,7 +90,7 @@ class Thm(Persisted, M.Leaf):
          "tags": {"type": "array", "items": {"type": "string"}}},
         required=["statement"], defs=STATEMENT)
     argument_schema = Thm_RawAST
-    async def _eval_opr(self): return True
+    def _opr_call(self): return None
 
 
 class Sec_RawAST(TypedDict):
@@ -107,7 +107,7 @@ class Sec(Persisted, M.StdBlock):
         },
         "required": ["kind", "title"], "additionalProperties": False}
     argument_schema = Sec_RawAST
-    async def _eval_beginning_opr(self): return True
+    def _beginning_opr_call(self): return None
 
 
 class Part_Layout(TypedDict):                 # fields named `children` below the class's top, ordinary fields
@@ -133,7 +133,7 @@ class Part(Persisted, M.StdBlock):
         "$defs": {"Layout": {"type": "object", "properties": {"children": {"type": "array", "items": {"type": "string"}}},
                              "required": ["children"], "additionalProperties": False}}}
     argument_schema = Part_RawAST
-    async def _eval_beginning_opr(self): return True
+    def _beginning_opr_call(self): return None
 
 
 class Empty(TypedDict):
@@ -170,7 +170,7 @@ class Binder_RawAST(TypedDict):
 def leaf(name, kinds, **overrides):
     """A fresh Leaf class with a minimal, valid declaration."""
     body = {"construct_schema": leaf_schema(kinds), "argument_schema": Empty,
-            "_eval_opr": Thm._eval_opr, "__module__": __name__}
+            "_opr_call": Thm._opr_call, "__module__": __name__}
     body.update(overrides)
     return type(name, (Persisted, M.Leaf), body)
 
@@ -184,7 +184,7 @@ def block(name, children, defs=None):
         schema["$defs"] = defs
     return type(name, (Persisted, M.StdBlock), {
         "construct_schema": schema, "argument_schema": Sec_RawAST,
-        "_eval_beginning_opr": Sec._eval_beginning_opr, "__module__": __name__})
+        "_beginning_opr_call": Sec._beginning_opr_call, "__module__": __name__})
 
 
 def refused(cls, match):
@@ -366,18 +366,20 @@ def test_job_operation_is_an_operation_of_the_class_and_no_plugin_class_is_a_con
     class does not derive from `Unchained_Node`, whatever job classes it
     names; `job_operation_status` is the framework's."""
     children = {"type": "array", "items": {"$ref": "#/$defs/Construct"}}
-    refused(leaf("Opening_Leaf", ["opening_leaf"], job_operation="beginning"),
-            "`job_operation` is 'beginning', not an operation of the class: None")
+    refused(leaf("Opening_Leaf", ["opening_leaf"], job_operation=M.Operation_Name.BEGINNING),
+            "`job_operation` is Operation_Name.BEGINNING, not an operation of the class: Operation_Name.THE_OPERATION")
     bare = block("Bare", children)
-    bare.job_operation = None
-    refused(bare, "`job_operation` is None, not an operation of the class: 'beginning', 'ending'")
+    bare.job_operation = M.Operation_Name.THE_OPERATION
+    refused(bare, "`job_operation` is Operation_Name.THE_OPERATION, not an operation of the class:"
+                  " Operation_Name.BEGINNING, Operation_Name.ENDING")
     middle = block("Middle", children)
     middle.job_operation = "middle"
-    refused(middle, "`job_operation` is 'middle', not an operation of the class: 'beginning', 'ending'")
+    refused(middle, "`job_operation` is middle, not an operation of the class:"
+                    " Operation_Name.BEGINNING, Operation_Name.ENDING")
     opening = block("Opening", children)
-    opening.job_operation = "beginning"
+    opening.job_operation = M.Operation_Name.BEGINNING
     plugin.TAT_node(opening)
-    plugin.TAT_node(leaf("Closing", ["closing"], job_operation=None))
+    plugin.TAT_node(leaf("Closing", ["closing"], job_operation=M.Operation_Name.THE_OPERATION))
 
     def container(name, **body):
         schema = dict(Sec.construct_schema)
@@ -434,33 +436,35 @@ def test_the_descent_is_the_frameworks_for_leaves_and_nesting_classes_alike():
 
 def test_emission_is_the_frameworks_to_place_and_an_override_keeps_its_methods_kind():
     """COMPILATION.md §3's three rules: a `StdBlock` class does not
-    override `emit`; it overrides `_eval_ending_opr` exactly when it
+    override `emit`; it overrides `_ending_opr_call` exactly when it
     overrides `emit_ending`; an override is a coroutine function exactly
     when the method it overrides is."""
     children = {"type": "array", "items": {"$ref": "#/$defs/Construct"}}
     plain = lambda self, indent, out: indent          # noqa: E731
-    async def ending(self): return True
+    ending = lambda self: None                        # noqa: E731
 
     placing = block("Placing", children)
     placing.emit = plain                              # type: ignore[method-assign]
     refused(placing, "overrides `emit`")
     runs_an_ending = block("Runs", children)
-    runs_an_ending._eval_ending_opr = ending          # type: ignore[method-assign]
-    refused(runs_an_ending, "one of `_eval_ending_opr` and `emit_ending` without the other")
+    runs_an_ending._ending_opr_call = ending          # type: ignore[method-assign]
+    refused(runs_an_ending, "one of `_ending_opr_call` and `emit_ending` without the other")
     writes_an_ending = block("Writes", children)
     writes_an_ending.emit_ending = plain              # type: ignore[method-assign]
-    refused(writes_an_ending, "one of `_eval_ending_opr` and `emit_ending` without the other")
+    refused(writes_an_ending, "one of `_ending_opr_call` and `emit_ending` without the other")
     both = block("Both", children)
-    both._eval_ending_opr, both.emit_ending = ending, plain   # type: ignore[method-assign]
+    both._ending_opr_call, both.emit_ending = ending, plain   # type: ignore[method-assign]
     plugin.TAT_node(both)
 
     async def can_emit(self): return True             # would answer a coroutine object, which is true
     async def emit(self, indent, out): return indent
     async def invalidated(self, operation): ...
+    async def call(self): return None
     refused(leaf("Eager", ["eager"], can_emit=can_emit), "`can_emit` is a coroutine")
     refused(leaf("Awaited", ["awaited"], emit=emit), "`emit` is a coroutine")
     refused(leaf("Hooked", ["hooked"], on_invalidated=invalidated), "`on_invalidated` is a coroutine")
-    refused(leaf("Lazy", ["lazy"], _eval_opr=lambda self: True), "`_eval_opr` is not a coroutine")
+    refused(leaf("Asked", ["asked"], _opr_call=call), "`_opr_call` is a coroutine")
+    refused(leaf("Lazy", ["lazy"], gen=classmethod(lambda cls, config, raw: None)), "`gen` is not a coroutine")
     plugin.TAT_node(leaf("Emits", ["emits"], emit=plain, can_emit=lambda self: True))
 
     # the rule reads the class's whole ancestry: a method inherited from a
@@ -468,14 +472,15 @@ def test_emission_is_the_frameworks_to_place_and_an_override_keeps_its_methods_k
     class Eager_Mixin:
         async def can_emit(self): return True
     class Lazy_Mixin:
-        def _eval_opr(self): return True
+        @classmethod
+        def gen(cls, config, raw): return None
     def inheriting(name, mixin, **body):
         return type(name, (mixin, Persisted, M.Leaf), {
             "construct_schema": leaf_schema([name.lower()]), "argument_schema": Empty,
             "__module__": __name__, **body})
-    refused(inheriting("Inherits_Eager", Eager_Mixin, _eval_opr=Thm._eval_opr),
+    refused(inheriting("Inherits_Eager", Eager_Mixin, _opr_call=Thm._opr_call),
             "`can_emit` is a coroutine")
-    refused(inheriting("Inherits_Lazy", Lazy_Mixin), "`_eval_opr` is not a coroutine")
+    refused(inheriting("Inherits_Lazy", Lazy_Mixin), "`gen` is not a coroutine")
 
 
 def test_a_node_is_equal_to_and_hashed_as_itself_alone():
@@ -497,7 +502,7 @@ def test_gen_and_both_persistence_methods_must_be_overridden():
     for missing in methods:
         cls = type("No_" + missing, (M.Leaf,), {         # not Persisted: one method short
             "construct_schema": leaf_schema(["no_" + missing]), "argument_schema": Empty,
-            "_eval_opr": Thm._eval_opr, "__module__": __name__,
+            "_opr_call": Thm._opr_call, "__module__": __name__,
             **{m: Persisted.__dict__[m] for m in methods if m != missing}})
         refused(cls, f"does not override `{missing}`")
 
@@ -1381,7 +1386,7 @@ def a_leaf_module(name, kind):
             "    def to_store(self, rows): raise NotImplementedError\n"
             "    @classmethod\n"
             "    def from_store(cls, config, rows): raise NotImplementedError\n"
-            "    async def _eval_opr(self): return True\n")
+            "    def _opr_call(self): return None\n")
 
 
 @pytest.fixture
@@ -1480,7 +1485,7 @@ def test_a_package_that_fails_its_checks_fails_the_load(tmp_path, monkeypatch):
         "@plugin.TAT_node\n"
         "class Broken(model.Leaf):\n"
         "    construct_schema = {'type': 'object'}\n"
-        "    async def _eval_opr(self): return True\n")
+        "    def _opr_call(self): return None\n")
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.delitem(sys.modules, "broken_tat_pkg", raising=False)
     with pytest.raises(CannotLoadPlugin) as e:
@@ -1498,7 +1503,7 @@ def test_a_failed_load_does_not_poison_the_retry(tmp_path, monkeypatch):
     good = a_leaf_module("Good", "good")
     package.write_text(good + "\n@plugin.TAT_node\nclass Broken(model.Leaf):\n"
                        "    construct_schema = {'type': 'object'}\n"
-                       "    async def _eval_opr(self): return True\n")
+                       "    def _opr_call(self): return None\n")
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.delitem(sys.modules, "halfbroken_pkg", raising=False)
     with pytest.raises(CannotLoadPlugin) as e:

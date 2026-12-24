@@ -18,9 +18,10 @@ import re
 import stat
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Coroutine, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass, field
+from enum import Enum
 from pathlib import Path
 from typing import (TYPE_CHECKING, Annotated, Any, ClassVar, Literal, NamedTuple, NotRequired, Self,
                     TextIO, TypeAlias, TypedDict, TypeVar, final)
@@ -226,17 +227,30 @@ def _status_from_store(value: Any) -> EvaluationStatus | None:
 
 
 # ---------------------------------------------------------------------------
+# Operations (ARCHITECTURE §3.1, §6.2)
+
+class Operation_Name(Enum):
+    """What a node calls one of its own operations; the value is LOGGING.md's
+    word for it."""
+    THE_OPERATION = "own"      # a `Leaf`'s one
+    BEGINNING = "beginning"    # a `StdBlock`'s two
+    ENDING = "ending"
+
+Operation: TypeAlias = "tuple[Node, Operation_Name]"
+Version: TypeAlias = int       # how many times an operation's status was written
+
+
+@dataclass(frozen=True)
+class Operation_Call:
+    """The one ML call that runs an operation."""
+    callback: str
+    arguments: Any             # MessagePack-representable; a slot by its name
+
+
+# ---------------------------------------------------------------------------
 # One evaluation (ARCHITECTURE §3.5)
 
-_T = TypeVar("_T")
 _N = TypeVar("_N", bound="Node")
-
-
-async def _timed(hook: Coroutine[Any, Any, _T]) -> tuple[_T, float]:
-    """An evaluation hook's answer and how long it ran, for the setter's
-    `operation` record."""
-    started = time.monotonic()
-    return await hook, time.monotonic() - started
 
 
 class Evaluation:
@@ -511,7 +525,7 @@ class Node(ABC):
     # depend on.  A `Leaf`'s is its one operation, a `StdBlock`'s its ending
     # unless the class names its beginning: a class that declares nothing has
     # jobs depending on every operation.
-    job_operation: ClassVar[Any]
+    job_operation: ClassVar[Operation_Name]
 
     # What joins the id and the caption on the node's line (PRINT.md §1).
     caption_joiner: ClassVar[str] = ": "
@@ -572,11 +586,20 @@ class Node(ABC):
     # restart empties are all it serves.
     _last_run_statuses: list[EvaluationStatus]
 
+    # Of each own operation, never stored: its version, and the longest run
+    # time `_written` received for it, in seconds, 0 before the first run —
+    # the longest, since a `Theory`'s beginning may load its imports the
+    # first time and find them loaded afterwards.
+    versions: dict[Operation_Name, Version]
+    longest_run_times: dict[Operation_Name, float]
+
     def __init__(self, parent: NonLeaf_Node | None, state: Isar_State_Slot):
         self.parent = parent
         self.state = state
         self._last_evaluation_statuses = [NOT_EVALUATED for _ in self._operation_names()]
         self._last_run_statuses = list(self._last_evaluation_statuses)
+        self.versions = dict.fromkeys(self._operation_names(), 0)
+        self.longest_run_times = dict.fromkeys(self._operation_names(), 0.0)
         job_class = type(self).construction_job_class
         self._construction_job = job_class(self) if job_class is not None else None
         self._evaluation_job: Evaluation_Job | None = None
@@ -604,12 +627,12 @@ class Node(ABC):
         marking stores and logs nothing again."""
         return new is NOT_EVALUATED and self._last_evaluation_statuses[index] is NOT_EVALUATED
 
-    def _slots_written_by(self, operation: Any) -> Sequence[Isar_State_Slot]:
+    def _slots_written_by(self, operation: Operation_Name) -> Sequence[Isar_State_Slot]:
         """The further slots the operation writes besides its resulting
         state (MODULE_STRUCTURE §4.1, "States"): slots of the class's own,
         which it mints in its constructor and appends in `_states_inside`.
-        The framework releases them with the operation's result.
-        `operation` is what `on_invalidated` is told.  None by default."""
+        The framework releases them with the operation's result.  None by
+        default."""
         return ()
 
     def _release(self, ev: Evaluation, index: int) -> None:
@@ -624,20 +647,24 @@ class Node(ABC):
     def _written(self, ev: Evaluation, index: int, old: EvaluationStatus,
                  duration: float | None) -> None:
         """What every setter ends on, the instant status of operation `index`
-        assigned (COMPILATION.md §4): the stored entry, the seen set's key
-        of the operation's messages (`_forget_messages`), the walk's store,
-        and the `operation` record (LOGGING.md §4) — `duration` is how long the evaluation hook
-        ran, None when no run produced the write; when the node's jobs
-        depend on the operation, the node's evaluation job dropped, the
-        stored check cleared when the stored status leaves `Ready`
-        (CONSTRUCT_INTERACTION §3.3), and the running construction job told
-        (§3.2); and, both fields written, `on_invalidated` when the instant
-        status, `old` before the write, left `Ready`."""
+        assigned (COMPILATION.md §4): the stored entry, the operation's
+        version and longest run time, the seen set's key of its messages
+        (`_forget_messages`), the walk's store, and the `operation` record
+        (LOGGING.md §4) — `duration` is how long the run took, None when no
+        run produced the write; when the node's jobs depend on the
+        operation, the node's evaluation job dropped, the stored check
+        cleared when the stored status leaves `Ready` (CONSTRUCT_INTERACTION
+        §3.3), and the running construction job told (§3.2); and, both
+        fields written, `on_invalidated` when the instant status, `old`
+        before the write, left `Ready`."""
         new = self.evaluation_statuses()[index]
         reported = duration is not None or isinstance(new, CannotEvaluate)   # a run, or a refusal, left `new`
         stored_before = self._last_evaluation_statuses[index]
         self._last_evaluation_statuses[index] = new
         operation = self._operation_names()[index]
+        self.versions[operation] += 1
+        if duration is not None:
+            self.longest_run_times[operation] = max(self.longest_run_times[operation], duration)
         forest = self.forest()
         if reported:
             self._forget_messages(index, new)
@@ -651,7 +678,7 @@ class Node(ABC):
                 ev.was_not_ready.add(self)
         kind, messages = _status_to_store(new)
         forest.conversation.log.evaluation.operation(
-            node=forest.full_id(self), operation=operation or "own", ran=duration is not None,
+            node=forest.full_id(self), operation=operation.value, ran=duration is not None,
             status=kind, messages=messages if reported else None,
             duration=duration)
         if isinstance(old, Ready) and not isinstance(new, Ready):
@@ -669,8 +696,13 @@ class Node(ABC):
         last run left already and a keyed message whose key is seen
         (PRINT.md §4)."""
         if isinstance(new, CannotEvaluate) or new != self._last_run_statuses[index]:
-            self.forest().conversation.forget((self.identity, self._operation_names()[index]))
+            self.forest().conversation.forget(self._messages_key(self._operation_names()[index]))
         self._last_run_statuses[index] = new
+
+    def _messages_key(self, operation: Operation_Name) -> Key:
+        """The seen sets' key of the operation's messages (PRINT.md §4): a
+        leaf's one operation has no word in it."""
+        return self.identity, None if operation is Operation_Name.THE_OPERATION else operation.value
 
     def id_component(self) -> Id_Component:
         """The node's one component of an id, `<kind>_<name>`, the class's
@@ -762,15 +794,46 @@ class Node(ABC):
                 return compose_refusal(self.kind, self.forest().full_id(ancestor), remedy)
         return None
 
-    async def _placed(self, hook: Callable[[], Coroutine[Any, Any, _T]]
-                      ) -> tuple[_T | CannotEvaluate, float | None]:
+    @final
+    def operation_call(self, name: Operation_Name) -> Operation_Call | None:
+        """The one ML call that runs the operation on the forest as it stands
+        (ARCHITECTURE §6.2); None when the operation is only the copy of its
+        input slot into its resulting slot.  The class's call hook answers."""
+        call, _ = self._operation_hooks(name)
+        return call()
+
+    @final
+    def operation_answer(self, name: Operation_Name, answer: Any) -> Ready | CannotEvaluate:
+        """The status the call's answer leaves; the class's answer hook, which
+        also records on the node what the class keeps of the answer."""
+        _, read = self._operation_hooks(name)
+        return read(answer)
+
+    async def _run_operation(self, operation: Operation_Name) -> tuple[Ready | CannotEvaluate, float]:
+        """The operation run, its call or its copy: the status the run leaves
+        and how long it took."""
+        started = time.monotonic()
+        call = self.operation_call(operation)
+        if call is None:
+            await self._copy_through(operation)
+            status = READY_CLEAN
+        else:
+            answer = await isabelle_driver.call(self.forest().conversation, call.callback, call.arguments)
+            status = self.operation_answer(operation, answer)
+        return status, time.monotonic() - started
+
+    async def _copy_through(self, operation: Operation_Name) -> None:
+        """The operation's input slot copied into its resulting slot."""
+        input_slot, resulting_slot = self.operation_slots(operation)
+        await input_slot.copy_to(resulting_slot)
+
+    async def _placed(self, operation: Operation_Name) -> tuple[Ready | CannotEvaluate, float | None]:
         """The node's first own operation, run where the node may stand and
-        its fields hold (PLUGIN_SYSTEM §2): the hook's answer and how long
-        it ran; where the placement check refuses the node, or else the
-        field check, a `CannotEvaluate` carrying the refusal or the
-        `InvalidField`'s sentence, the hook never called.  That
-        `InvalidField` is the one `TAT_Error` handled outside the tool
-        boundary (EXCEPTIONS.md §1)."""
+        its fields hold (PLUGIN_SYSTEM §2): what `_run_operation` answers;
+        where the placement check refuses the node, or else the field check,
+        a `CannotEvaluate` carrying the refusal or the `InvalidField`'s
+        sentence, the operation never run.  That `InvalidField` is the one
+        `TAT_Error` handled outside the tool boundary (EXCEPTIONS.md §1)."""
         refusal = self._refusal()
         if refusal is None:
             try:
@@ -779,7 +842,7 @@ class Node(ABC):
                 refusal = str(e)
         if refusal is not None:
             return CannotEvaluate((IsaTerm.from_agent(refusal),)), None
-        return await _timed(hook())
+        return await self._run_operation(operation)
 
     # --- Subtree traversals.  Each appends to `out` and returns it, so a
     # walk over many nodes fills one list instead of concatenating one per
@@ -910,7 +973,7 @@ class Node(ABC):
         """The stored check cleared (§3.3): when the stored status of an
         operation the node's jobs depend on leaves `Ready`, when a
         construction starts, when a running job is attached in its place,
-        and when the class's evaluation hook has recorded obligations other
+        and when the class's answer hook has recorded obligations other
         than the stored ones (node_classes/COMMON.md §3)."""
         self._check_outcome = None
 
@@ -995,18 +1058,25 @@ class Node(ABC):
 
     @classmethod
     @abstractmethod
-    def _operation_names(cls) -> list[Any]:
-        """The name of each own operation, in `_own_statuses()`'s order —
-        what `on_invalidated` is told, the seen set's keys carry (PRINT.md
-        §4) and `job_operation` is one of."""
+    def _operation_names(cls) -> list[Operation_Name]:
+        """The name of each own operation, in `_own_statuses()`'s order;
+        `job_operation` is one of them."""
 
     @abstractmethod
-    def operation_slots(self, operation: Any) -> tuple[Isar_State_Slot, Isar_State_Slot]:
+    def operation_slots(self, operation: Operation_Name) -> tuple[Isar_State_Slot, Isar_State_Slot]:
         """An operation's input slot and resulting slot (MODULE_STRUCTURE
-        §4.1, "States"): what its evaluation hook runs from and into; the
-        framework releases the resulting slot with the operation.  The
-        three base classes answer; a class reads it for the operation its
-        hook runs."""
+        §4.1, "States"): what it runs from and into; the framework releases
+        the resulting slot with the operation.  The three base classes
+        answer; a class's call hook reads its own operation's."""
+
+    @abstractmethod
+    def _operation_hooks(self, operation: Operation_Name
+                         ) -> tuple[Callable[[], Operation_Call | None], Callable[[Any], Ready | CannotEvaluate]]:
+        """The operation's call hook and its answer hook.  The three base
+        classes answer."""
+
+    def _runs_no(self, operation: Operation_Name) -> TAT_InternalError:
+        return TAT_InternalError(f"{type(self).__name__} runs no operation {operation}")
 
     @final
     def _operations_ready(self) -> bool:
@@ -1254,7 +1324,7 @@ class Node(ABC):
         for operation, status in zip(self._operation_names(), self.evaluation_statuses()):
             if isinstance(status, NotEvaluated) or not status.messages:
                 continue
-            key = (self.identity, operation)
+            key = self._messages_key(operation)
             if not whole and key in seen:
                 continue
             seen.add(key)
@@ -1350,13 +1420,11 @@ class Node(ABC):
     # side effects, and `BadEdit` is its only veto; a completed hook is for
     # effect, and raising there is the class's bug (EXCEPTIONS.md §1).
 
-    def on_invalidated(self, operation: Any) -> None:
-        """Completed: an operation's status truly left `ready`
-        (ARCHITECTURE §3.6).  `operation` says which — a `StdBlock` passes
-        "beginning" or "ending", a `Leaf` passes None.  A class with work in
-        flight overrides it; a running construction job is told by
-        `_on_context_change`, of an operation the node's jobs depend on
-        alone."""
+    def on_invalidated(self, operation: Operation_Name) -> None:
+        """Completed: the status of `operation` truly left `ready`
+        (ARCHITECTURE §3.6).  A class with work in flight overrides it; a
+        running construction job is told by `_on_context_change`, of an
+        operation the node's jobs depend on alone."""
 
     def on_deleting(self, reason: Literal["delete", "amend"]) -> None:
         """Gate: the node is to leave for good — `delete` takes the whole
@@ -1424,13 +1492,13 @@ class Node(ABC):
         return Evaluating()
 
     @final
-    async def _passes(self, ev: Evaluation, operation: Any) -> None:
+    async def _passes(self, ev: Evaluation, operation: Operation_Name) -> None:
         """The walk settled `operation` of the node — rerun, or `ready` and
         left as it stands.  When it is `job_operation`, the node is passed:
         it joins `ev.passed` and its jobs start (`_jobs_of_passing`); any
         other operation passes nothing.  The one place a node is passed; the
         walk settles each operation once, so no node is passed twice."""
-        if operation == type(self).job_operation:
+        if operation is type(self).job_operation:
             ev.passed.append(self)
             await self._jobs_of_passing(ev)
 
@@ -1480,7 +1548,7 @@ class Node(ABC):
 class Leaf(Node):
 
     _status: EvaluationStatus
-    job_operation = None                      # the one operation
+    job_operation = Operation_Name.THE_OPERATION
 
     def __init__(self, parent, state):
         super().__init__(parent, state)
@@ -1497,13 +1565,19 @@ class Leaf(Node):
     @final
     @classmethod
     def _operation_names(cls):
-        return [None]
+        return [Operation_Name.THE_OPERATION]
 
     @final
     def operation_slots(self, operation):
-        if operation is not None:
-            raise TAT_InternalError(f"{type(self).__name__} runs no operation {operation!r}")
+        if operation is not Operation_Name.THE_OPERATION:
+            raise self._runs_no(operation)
         return self.state, self.resulting_state()
+
+    @final
+    def _operation_hooks(self, operation):
+        if operation is not Operation_Name.THE_OPERATION:
+            raise self._runs_no(operation)
+        return self._opr_call, self._opr_answer
 
     def _set_status(self, ev: Evaluation, new: EvaluationStatus, duration: float | None) -> None:
         """The operation's one setter: the instant status and its stored
@@ -1520,18 +1594,26 @@ class Leaf(Node):
         self._set_status(ev, NOT_EVALUATED, None)
 
     @abstractmethod
-    async def _eval_opr(self) -> Ready | CannotEvaluate:
-        """Run the node from `state` into `resulting_state()`.  Return the
-        status the run leaves, carrying what it reported; on a
+    def _opr_call(self) -> Operation_Call | None:
+        """The call that runs the node from `state` into `resulting_state()`;
+        None when the copy of the one into the other is the whole
+        operation.  Reads only what invalidates the operation when it
+        changes: the authored fields, the slots, and what an answer hook of
+        the node recorded."""
+
+    def _opr_answer(self, answer: Any) -> Ready | CannotEvaluate:
+        """The status the call's answer leaves, carrying what it reported;
+        what the class keeps of the answer is recorded here.  On a
         `CannotEvaluate` the framework copies `state` into
-        `resulting_state()`, which `ignore_error` will run from."""
+        `resulting_state()`, which `ignore_error` will run from.  Default:
+        the answer is the errors (`status_of_errors`)."""
+        return status_of_errors(answer)
 
     async def _evaluate(self, ev, mode):
         if not _wrote(self._status):              # a Ready operation, or an obstacle, is not rerun
-            status, duration = await self._placed(self._eval_opr)
+            status, duration = await self._placed(Operation_Name.THE_OPERATION)
             if isinstance(status, CannotEvaluate):
-                input_slot, resulting_slot = self.operation_slots(None)
-                await input_slot.copy_to(resulting_slot)
+                await self._copy_through(Operation_Name.THE_OPERATION)
             self._set_status(ev, status, duration)
         return await self._reached(ev)
 
@@ -1685,7 +1767,7 @@ class StdBlock(NonLeaf_Node):
     _state_before_ending: Isar_State_Slot      # after all children; the ending runs from it
     evaluation_status_beginning: EvaluationStatus
     evaluation_status_ending: EvaluationStatus
-    job_operation = "ending"                   # the jobs depend on both operations unless the class names the beginning
+    job_operation = Operation_Name.ENDING      # the jobs depend on both operations unless the class names the beginning
 
     def __init__(self, parent, state):
         super().__init__(parent, state)
@@ -1710,15 +1792,23 @@ class StdBlock(NonLeaf_Node):
     @final
     @classmethod
     def _operation_names(cls):
-        return ["beginning", "ending"]
+        return [Operation_Name.BEGINNING, Operation_Name.ENDING]
 
     @final
     def operation_slots(self, operation):
-        if operation == "beginning":
+        if operation is Operation_Name.BEGINNING:
             return self.state, self._state_after_beginning()
-        if operation == "ending":
+        if operation is Operation_Name.ENDING:
             return self._state_before_ending, self.resulting_state()
-        raise TAT_InternalError(f"{type(self).__name__} runs no operation {operation!r}")
+        raise self._runs_no(operation)
+
+    @final
+    def _operation_hooks(self, operation):
+        if operation is Operation_Name.BEGINNING:
+            return self._beginning_opr_call, self._beginning_opr_answer
+        if operation is Operation_Name.ENDING:
+            return self._ending_opr_call, self._ending_opr_answer
+        raise self._runs_no(operation)
 
     def _state_after_beginning(self) -> Isar_State_Slot:
         if self.sub_nodes:
@@ -1759,23 +1849,28 @@ class StdBlock(NonLeaf_Node):
         self._set_ending(ev, NOT_EVALUATED, None)
 
     @abstractmethod
-    async def _eval_beginning_opr(self) -> Ready | CannotEvaluate:
-        """Run the opening from `state` into `_state_after_beginning()`.
-        Return the status the run leaves, carrying what it reported.  On a
-        `CannotEvaluate` the children cannot run; when the walk goes on
-        after the block the framework copies `state` into
-        `resulting_state()`, so the block's input stands as its result, and
-        evaluation resumes after it — unless the destination lies under the
-        block: then the tree's walk ends there (ARCHITECTURE §3.3)."""
+    def _beginning_opr_call(self) -> Operation_Call | None:
+        """The call that runs the opening from `state` into
+        `_state_after_beginning()`; as `Leaf._opr_call`."""
 
-    async def _eval_ending_opr(self) -> Ready | CannotEvaluate:
-        """Run the closing from `_state_before_ending` into `resulting_state()`.
-        Return the status the run leaves; on a `CannotEvaluate` the
-        framework copies `_state_before_ending` into `resulting_state()`.
-        Default: no closing command, the copy is the whole operation."""
-        input_slot, resulting_slot = self.operation_slots("ending")
-        await input_slot.copy_to(resulting_slot)
-        return READY_CLEAN
+    def _beginning_opr_answer(self, answer: Any) -> Ready | CannotEvaluate:
+        """As `Leaf._opr_answer`, but on a `CannotEvaluate` the children
+        cannot run; when the walk goes on after the block the framework
+        copies `state` into `resulting_state()`, so the block's input stands
+        as its result, and evaluation resumes after it — unless the
+        destination lies under the block: then the tree's walk ends there
+        (ARCHITECTURE §3.3)."""
+        return status_of_errors(answer)
+
+    def _ending_opr_call(self) -> Operation_Call | None:
+        """The call that runs the closing from `_state_before_ending` into
+        `resulting_state()`; as `Leaf._opr_call`.  Default: no closing
+        command, the copy is the whole operation."""
+        return None
+
+    def _ending_opr_answer(self, answer: Any) -> Ready | CannotEvaluate:
+        """As `Leaf._opr_answer`, the copy from `_state_before_ending`."""
+        return status_of_errors(answer)
 
     @final
     def emit(self, indent, out):
@@ -1798,14 +1893,14 @@ class StdBlock(NonLeaf_Node):
         """The ending command at the block's own `indent`; returns the indent
         in effect after the block.  Default: no ending command, the indent
         unchanged — a class overrides it exactly when it overrides
-        `_eval_ending_opr` (PLUGIN_SYSTEM §5)."""
+        `_ending_opr_call` (PLUGIN_SYSTEM §5)."""
         return indent
 
     async def _evaluate(self, ev, mode):
         if self.evaluation_status_beginning is NOT_EVALUATED:          # an obstacle is not rerun
-            status, duration = await self._placed(self._eval_beginning_opr)
+            status, duration = await self._placed(Operation_Name.BEGINNING)
             self._set_beginning(ev, status, duration)
-        await self._passes(ev, "beginning")       # settled, a failed beginning included: passed before the children
+        await self._passes(ev, Operation_Name.BEGINNING)       # settled, a failed beginning included: passed before the children
         if isinstance(self.evaluation_status_beginning, CannotEvaluate):   # the children have no context
             for child in self.sub_nodes:
                 child._invalidate(ev)
@@ -1825,10 +1920,9 @@ class StdBlock(NonLeaf_Node):
         if r.mode is None:                        # the destination or a stop lies under: nothing more runs
             return r
         if not _wrote(self.evaluation_status_ending):
-            status, duration = await _timed(self._eval_ending_opr())
+            status, duration = await self._run_operation(Operation_Name.ENDING)
             if isinstance(status, CannotEvaluate):
-                input_slot, resulting_slot = self.operation_slots("ending")
-                await input_slot.copy_to(resulting_slot)
+                await self._copy_through(Operation_Name.ENDING)
             self._set_ending(ev, status, duration)
         return await self._reached(ev)
 
@@ -1863,7 +1957,11 @@ class Unchained_Node(NonLeaf_Node):
 
     @final
     def operation_slots(self, operation):
-        raise TAT_InternalError(f"{type(self).__name__} runs no operation: nothing has slots")
+        raise self._runs_no(operation)
+
+    @final
+    def _operation_hooks(self, operation):
+        raise self._runs_no(operation)
 
     def _predecessor_wrote(self, index) -> bool:
         return False                             # no child writes another's input
@@ -1931,8 +2029,8 @@ def _leaving(role: Role) -> Node | None:
 class NodeConfig(NamedTuple):
     state: Isar_State_Slot   # the state before the node.  A name: the slot
                              # may hold nothing, and gen neither reads nor
-                             # writes through it — only evaluation hooks may
-                             # assume a slot holds a state
+                             # writes through it — only an operation's run
+                             # may assume a slot holds a state
     parent: NonLeaf_Node     # never None: the forest root is not made this
                              # way.  Its sub_nodes are the children before
                              # the call; during an edit the parent may itself
@@ -3100,7 +3198,7 @@ class Theory(StdBlock):
 
     def emit_beginning(self, indent, out):
         """A non-empty `description` as a `text ‹…›` block, then the header,
-        the one `_eval_beginning_opr` runs (SESSION_AND_THEORY §2)."""
+        the one the beginning runs (SESSION_AND_THEORY §2)."""
         if self.description:
             emit_lines(indent, out, f"text {document_cartouche(self.description, lists=True)}")
         emit_lines(indent, out, self.header())
@@ -3164,7 +3262,7 @@ class Theory(StdBlock):
     # errors (COMPILATION.md §4); a rendering inside the call — a `recall`
     # takes no lock — reads the previous run's.
 
-    async def _eval_beginning_opr(self):
+    def _beginning_opr_call(self):
         session = self.session()
         conversation = self.forest().conversation
         # The session's folder, before the header runs: AoA's proof store
@@ -3174,23 +3272,24 @@ class Theory(StdBlock):
             raise CannotUseWorkingDirectory(
                 f"TAT cannot use {conversation.working_directory} as its working directory:"
                 f" {reason}")
-        errors, import_sessions, keywords = await isabelle_driver.call(
-            conversation, "TAT.Theory.begin",
+        return Operation_Call(
+            "TAT.Theory.begin",
             (self._state_after_beginning().to_msgpack(),
              (session.name,
               str(conversation.working_directory / self.file_path().parent),   # the `master_dir`
               self.header())))
+
+    def _beginning_opr_answer(self, answer):
+        errors, import_sessions, keywords = answer
         if not errors:                                      # stored with the status this run leaves
             self.import_sessions = import_sessions
             self.keywords = frozenset(keywords)
         return status_of_errors(errors)
 
-    async def _eval_ending_opr(self):
-        conversation = self.forest().conversation
-        errors = await isabelle_driver.call(
-            conversation, "TAT.Theory.end",
+    def _ending_opr_call(self):
+        return Operation_Call(
+            "TAT.Theory.end",
             (self._state_before_ending.to_msgpack(), self._state_after_ending.to_msgpack()))
-        return status_of_errors(errors)
 
 
 def status_of_errors(errors: list[str]) -> Ready | CannotEvaluate:

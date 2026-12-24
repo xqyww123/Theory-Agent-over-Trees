@@ -640,6 +640,6 @@ async def test_the_evaluation_refuses_as_section_6_says(std_conversation):
         assert [m.unicode for m in node.evaluation_status_beginning.messages] == messages, node.name
         assert node.parenthesised_conclusions is None and node.rule_attributes is None, node.name
         assert node.evaluation_status_ending == M.READY_CLEAN, node.name
-        assert not await node.operation_slots("beginning")[1].is_initialized()
+        assert not await node.operation_slots(M.Operation_Name.BEGINNING)[1].is_initialized()
     rendered = C.render(forest)
     assert not any(C.Path(f"TAT_Suite/{name}.thy") in rendered.files for name in refusals)

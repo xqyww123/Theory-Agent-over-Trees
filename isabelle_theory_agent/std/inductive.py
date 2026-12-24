@@ -21,7 +21,8 @@ from IsaMini.AoA.task import StdTask, aoa_task
 from .. import isabelle_driver
 from ..exceptions import ordinal, series
 from ..jobs import Failed, Succeeded
-from ..model import INDENT, NON_EMPTY, READY_CLEAN, RECALL, Leaf, Ready, Theory, emit_lines, status_of_errors
+from ..model import (
+    INDENT, NON_EMPTY, READY_CLEAN, RECALL, Leaf, Operation_Call, Ready, Theory, emit_lines, status_of_errors)
 from ..plugin import TAT_node
 from .common import (
     CONSTANT_DEFS, MIXFIX_DEFS, Defining_Constants, Proof_Check, Proof_Job, Variable_With_Syntax,
@@ -419,17 +420,20 @@ class Inductive(Defining_Constants, Leaf):
                 [field for k, r in enumerate(self.inductive_rules)
                  for field in concept_fields(r.statement.premises, f"inductive_rules[{k}].statement.premises")])
 
-    async def _eval_opr(self):
+    def _opr_call(self):
         """The callback with the input slot, the resulting slot and
-        `message()` (§6): the messages make the node an obstacle, the
-        records untouched; none records the parameters run, `monos` and the
-        constants' subscript syntaxes, and the status is `Ready` with the
-        notice when there are variables for it.  A `monos` other than the
-        stored one clears the stored check, which answered for other lemmas
-        (COMMON.md §3)."""
-        messages, what = await isabelle_driver.call(
-            self.forest().conversation, "TAT.Inductive.evaluate",
-            (self.state.to_msgpack(), self.resulting_state().to_msgpack(), self.message()))
+        `message()` (§6)."""
+        return Operation_Call("TAT.Inductive.evaluate",
+                              (self.state.to_msgpack(), self.resulting_state().to_msgpack(), self.message()))
+
+    def _opr_answer(self, answer):
+        """The messages make the node an obstacle, the records untouched;
+        none records the parameters run, `monos` and the constants'
+        subscript syntaxes, and the status is `Ready` with the notice when
+        there are variables for it.  A `monos` other than the stored one
+        clears the stored check, which answered for other lemmas (COMMON.md
+        §3)."""
+        messages, what = answer
         if messages:
             return status_of_errors(messages)
         parameters, variables, monos, syntaxes = what

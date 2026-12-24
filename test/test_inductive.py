@@ -313,7 +313,7 @@ def notices():
     return [block for block in fenced_blocks(DI, "6.") if block[0].startswith("An optimization")]
 
 
-def test_eval_opr_sends_the_definition_and_records_the_parameters(monkeypatch):
+def test_the_operation_sends_the_definition_and_records_the_parameters(monkeypatch):
     """§6: the callback with the input slot, the resulting slot and the
     message, in the order pinned, the same whether parameters are recorded
     or not; a clean answer records the parameters run — `[]` as `[]` —,

@@ -16,8 +16,7 @@ from baselines import DOCS, fenced_blocks
 from isabelle_theory_agent import jobs, model as M
 from isabelle_theory_agent.exceptions import TAT_InternalError
 from isabelle_theory_agent.model import (
-    BRIEFING, NOT_EVALUATED, OUT_FOCUS, RECALL, Isar_State_Slot,
-    Relative_Focus)
+    BRIEFING, NOT_EVALUATED, OUT_FOCUS, RECALL, Isar_State_Slot, Operation_Name, Relative_Focus)
 from Isabelle_RPC_Host.unicode import IsaTerm
 from isabelle_theory_agent.store import Forest_Store
 
@@ -50,7 +49,7 @@ class Stub:
     def to_store(self, rows): rows.put("name", self.name)
     @classmethod
     def from_store(cls, config, rows): raise NotImplementedError
-    async def _eval_opr(self): raise NotImplementedError
+    def _opr_call(self): raise NotImplementedError
     def __repr__(self): return self.name
 
 
@@ -121,7 +120,7 @@ class Datatype(Stub, M.Leaf):            # the default marks (PRINT.md §1)
 
 class Section(Stub, M.StdBlock):
     output_omissible = input_omissible = True
-    async def _eval_beginning_opr(self): raise NotImplementedError
+    def _beginning_opr_call(self): raise NotImplementedError
     def emit_beginning(self, indent, out): raise NotImplementedError
 
 
@@ -729,17 +728,15 @@ def test_a_message_shown_to_one_agent_is_shown_again_to_another_and_forget_reach
 
 
 def rerun(x, operation):
-    """Rerun one operation of `x` as the walk does: the hook, then its
+    """Rerun one operation of `x` as the walk does: the run, then its
     setter, which writes the status the run left and discards the seen
     set's key where the messages show again (PRINT.md §4)."""
     import asyncio
 
     async def go():
         ev = M.Evaluation(None, False)
-        if operation == "beginning":
-            x._set_beginning(ev, *await M._timed(x._eval_beginning_opr()))
-        else:
-            x._set_ending(ev, *await M._timed(x._eval_ending_opr()))
+        setter = x._set_beginning if operation is Operation_Name.BEGINNING else x._set_ending
+        setter(ev, *await x._run_operation(operation))
     asyncio.run(go())
 
 
@@ -755,7 +752,7 @@ def test_a_rerun_of_the_ending_shows_its_error_again(monkeypatch):
         inside.append(render(f, x, RECALL)[-4:])      # a recall inside the round trip
         return ["end broke"]
     stand_ins.callbacks(monkeypatch, {"TAT.Theory.end": fails_the_same_way})
-    rerun(x, "ending")
+    rerun(x, Operation_Name.ENDING)
     assert inside == [["  Error:", "    end broke", "  declarations:", empty("theory_X", 2)]]   # the previous run's, still standing
     assert (x.identity, "ending") not in agent(f).seen
     assert render(f, f, focus(x))[-4:] == ["  Error:", "    end broke", "  declarations:", empty("theory_X", 2)]
@@ -766,7 +763,7 @@ def test_a_rerun_shows_an_error_again_though_it_is_the_same(monkeypatch):
     render(f, f, focus(x))
     assert (x.identity, "beginning") in agent(f).seen
     stand_ins.callbacks(monkeypatch, {"TAT.Theory.begin": lambda args: (["header broke"], [], [])})   # nothing recorded
-    rerun(x, "beginning")
+    rerun(x, Operation_Name.BEGINNING)
     assert (x.identity, "beginning") not in agent(f).seen and x.keywords is None   # recorded on a pass alone
     assert render(f, f, focus(x))[-4:] == ["  Error:", "    header broke", "  declarations:", empty("theory_X", 2)]
 
@@ -784,7 +781,7 @@ def test_a_rendering_inside_the_rerun_reads_the_previous_run_s_messages(monkeypa
         inside.append(render(f, x, RECALL))
         return (["header broke anew"], [], [])        # the messages, nothing recorded
     stand_ins.callbacks(monkeypatch, {"TAT.Theory.begin": fails_anew})
-    rerun(x, "beginning")
+    rerun(x, Operation_Name.BEGINNING)
     assert inside == [["- theory_X (failed)", "  imports: Main", "  Error:", "    header broke",   # a recall: depth 0
                        "  declarations:", empty("theory_X", 2)]]
     assert render(f, f, focus(x))[-4:] == ["  Error:", "    header broke anew", "  declarations:", empty("theory_X", 2)]
@@ -942,7 +939,7 @@ class Goal_Section(Section):
     job classes."""
     construction_job_class = Proof_Construction
     evaluation_job_class = Proof_Check
-    job_operation = "beginning"
+    job_operation = Operation_Name.BEGINNING
 
 
 def test_the_failure_block_is_printed_unless_an_operation_the_jobs_depend_on_is_an_obstacle():
@@ -967,13 +964,13 @@ def test_the_failure_block_is_printed_unless_an_operation_the_jobs_depend_on_is_
 
 
 class Constructed_Goal_Section(Constructed_Section):
-    job_operation = "beginning"
+    job_operation = Operation_Name.BEGINNING
 
 
 def test_the_summary_counts_a_nesting_node_whose_jobs_can_start_under_its_job_s_title():
     """PRINT.md §2: the twin of
     `test_the_summary_reads_a_nesting_node_stopped_inside_as_in_no_group`
-    with `U` declaring `job_operation = "beginning"`: `incomplete` still,
+    with `U`'s `job_operation` its beginning: `incomplete` still,
     but its `job_operation_status()` is `ready`, so it is counted under the
     title of what it owes, beside the leaf; with its ending refused it is
     `failed`, and counted there alone."""
@@ -1185,7 +1182,7 @@ def test_a_keyed_message_is_shown_once_across_nodes_and_whole_under_recall():
     assert render(f, y, RECALL)[2:5] == ["  shared", "", "  own y"]
 
 
-def test_a_rerun_shows_a_keyed_message_only_while_its_key_is_unseen():
+def test_a_rerun_shows_a_keyed_message_only_while_its_key_is_unseen(monkeypatch):
     """PRINT.md §4: the setter never discards a message's own key — an
     equal rerun shows nothing again, a rerun with another text shows that
     text and not the keyed one, and a `CannotEvaluate` shows its `Error:`
@@ -1195,11 +1192,10 @@ def test_a_rerun_shows_a_keyed_message_only_while_its_key_is_unseen():
     x = theory(a, "X", beginning=READY, ending=READY)
     holding(agent(f), x)
     keyed = M.Status_Message(t("shared"), None, f.item_key("Probe", "shared"))
+    stand_ins.callbacks(monkeypatch, {"TAT.Theory.begin": lambda args: None})
     def runs(status):
-        async def hook():
-            return status
-        x._eval_beginning_opr = hook
-        rerun(x, "beginning")
+        x._beginning_opr_answer = lambda answer: status
+        rerun(x, Operation_Name.BEGINNING)
         return render(f, x, focus(x))[1:]
     tail = ["  declarations:", empty("theory_X", 2)]
     assert runs(M.Ready((keyed, M.Status_Message(t("own"), None)))) == ["  shared", "", "  own", *tail]

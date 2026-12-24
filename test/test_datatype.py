@@ -249,7 +249,7 @@ def test_a_definition_with_a_bad_field_is_stored_and_loads_as_it_was(tmp_path):
 
 # --- the message and the status (§6), the mark (§7) ------------------------
 
-def test_eval_opr_sends_the_definition_and_reads_the_messages(monkeypatch):
+def test_the_operation_sends_the_definition_and_reads_the_messages(monkeypatch):
     f = Forest_Under_Test(kinds=KINDS)
     (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [
         definition(LIST), definition(STREAM, english="An infinite sequence")]})])      # a fake theory: its header runs no call

@@ -11,9 +11,10 @@ from typing import Literal, TypedDict
 
 from Isabelle_RPC_Host.unicode import IsaTerm
 
-from .. import isabelle_driver
 from ..exceptions import InvalidField
-from ..model import INDENT, Forest, Ready, Status_Message, Theory, emit_lines, print_name, status_of_errors
+from ..model import (
+    INDENT, Forest, Operation_Call, Operation_Name, Ready, Status_Message, Theory, emit_lines, print_name,
+    status_of_errors)
 from ..plugin import TAT_node
 from . import concept_syntax
 from .common import id_name, normalised
@@ -145,18 +146,21 @@ class ConceptContext(Concept_Block):
             return instance_in_instance(self.target)
         return remedy
 
-    async def _eval_beginning_opr(self):
+    def _beginning_opr_call(self):
         """`TAT.ConceptContext.open` with the beginning's two slots and
-        `target` in `ascii`: its messages make the beginning an obstacle;
-        none, and whether the target is an instance is recorded and the
-        status is `Ready` with the notice."""
-        input_slot, resulting_slot = self.operation_slots("beginning")
-        messages, answer = await isabelle_driver.call(
-            self.forest().conversation, "TAT.ConceptContext.open",
-            (input_slot.to_msgpack(), resulting_slot.to_msgpack(), self.target.ascii))
+        `target` in `ascii`."""
+        input_slot, resulting_slot = self.operation_slots(Operation_Name.BEGINNING)
+        return Operation_Call("TAT.ConceptContext.open",
+                              (input_slot.to_msgpack(), resulting_slot.to_msgpack(), self.target.ascii))
+
+    def _beginning_opr_answer(self, answer):
+        """The messages make the beginning an obstacle; none, and whether the
+        target is an instance is recorded and the status is `Ready` with the
+        notice."""
+        messages, opened = answer
         if messages:
             return status_of_errors(messages)
-        self.target_is_instance, (header, structures, syntax) = answer
+        self.target_is_instance, (header, structures, syntax) = opened
         return Ready(notice(header, structures, syntax))
 
     # --- what it prints (§8)

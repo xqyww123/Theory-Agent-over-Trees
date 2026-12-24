@@ -12,9 +12,8 @@ from typing import Any, Literal, NotRequired, TypedDict
 
 from Isabelle_RPC_Host.unicode import IsaTerm
 
-from .. import isabelle_driver
 from ..exceptions import InvalidField, InvalidName, series
-from ..model import INDENT, Leaf, Theory, emit_lines, print_name, status_of_errors
+from ..model import INDENT, Leaf, Operation_Call, Theory, emit_lines, print_name
 from ..plugin import TAT_node
 from .common import (
     MOVE_IT_OUT, REFUTE, Proof_Job, Proof_Obligation, check_dotted_name, concept_predicate,
@@ -357,13 +356,10 @@ class ConceptFamily(Leaf):
     def from_store(cls, config, rows):
         return cls(config.parent, config.state, rows.get("english"), rows.get("name"))
 
-    async def _eval_opr(self):
-        """`TAT.ConceptFamily.evaluate`, one transition: its messages make the
-        node an obstacle, none is `Ready`."""
-        messages = await isabelle_driver.call(
-            self.forest().conversation, "TAT.ConceptFamily.evaluate",
-            (self.state.to_msgpack(), self.resulting_state().to_msgpack(), self.name))
-        return status_of_errors(messages)
+    def _opr_call(self):
+        """`TAT.ConceptFamily.evaluate`, one transition."""
+        return Operation_Call("TAT.ConceptFamily.evaluate",
+                              (self.state.to_msgpack(), self.resulting_state().to_msgpack(), self.name))
 
     shows_every_field = True                # the id gives the name back
 

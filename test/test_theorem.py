@@ -91,7 +91,7 @@ def test_gen_keeps_the_statement_normalised_as_isaterms():
     [ne] = p.statement.premises
     assert (ne.name.unicode, ne.term.unicode, ne.term.ascii) == ("ne", "xs ≠ []", "xs \\<noteq> []")
     assert isinstance(p, Proof_Obligation) and p.goal_state is not p.state
-    assert p.goal_state in p._states_inside() and p._slots_written_by(None) == (p.goal_state,)
+    assert p.goal_state in p._states_inside() and p._slots_written_by(M.Operation_Name.THE_OPERATION) == (p.goal_state,)
     assert f.id_of(p) == "lemma_rev_length" and p.statement.structure() == (
         [("xs", "'a list")], [("ne", "xs \\<noteq> []", False)], "length (rev xs) = length xs", [])
     assert p.goal_structure() == p.statement.structure()                 # COMMON §3; §4, §6
@@ -465,7 +465,8 @@ def with_proof(node, status, outcome, check=None):
     —, its proof's outcome, its check — None, `RUNNING` (a running
     `Proof_Check` on the node), `PASSED` or `FAILED`."""
     operation = type(node).job_operation
-    setattr(node, "_status" if operation is None else f"evaluation_status_{operation}", status)
+    setattr(node, "_status" if operation is M.Operation_Name.THE_OPERATION else f"evaluation_status_{operation.value}",
+            status)
     node.job().outcome = outcome
     node._evaluation_job = Proof_Check(node, None) if check is RUNNING else None
     node._check_outcome = check if check in (PASSED, BAD) else None

@@ -117,11 +117,12 @@ class Note(M.Leaf):
     def command(self) -> str:
         return f"text \\<open>{self.text}\\<close>"
 
-    async def _eval_opr(self):
-        records = await isabelle_driver.call(
-            self.forest().conversation, "TAT_test.run",
-            (self.state.to_msgpack(), (self.resulting_state().to_msgpack(), self.command())))
-        errors = [e for _, errs, _ in records for e in errs]
+    def _opr_call(self):
+        return M.Operation_Call("TAT_test.run",
+                                (self.state.to_msgpack(), (self.resulting_state().to_msgpack(), self.command())))
+
+    def _opr_answer(self, answer):
+        errors = [e for _, errs, _ in answer for e in errs]
         if errors:
             return M.CannotEvaluate(tuple(IsaTerm.from_agent(e) for e in errors))
         return M.Ready()

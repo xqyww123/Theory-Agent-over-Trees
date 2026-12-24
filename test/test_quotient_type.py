@@ -37,7 +37,7 @@ from std_forest import (
     CLEAN, KINDS, assert_a_missing_row_is_refused_at_start, field_check, forest, insert, inv, refused, reloaded)
 from test_descriptions import descriptions
 from test_lift_definition import definition as lift
-from test_model import locked, run
+from test_model import locked, run, run_operation
 from test_session_theory import Forest_Under_Test, session, theory
 from test_theorem import BAD, PROVED, assert_the_eleven_ways, lemma, with_proof
 
@@ -294,8 +294,8 @@ def fake_wire(monkeypatch, beginning):
     return stand_ins.callbacks(monkeypatch, {**CLEAN, "TAT.QuotientType.evaluate": lambda args: beginning(args[3])})
 
 
-def test_eval_beginning_opr_sends_the_definition_and_records_nothing(monkeypatch):
-    """COMMON §3's `_eval_beginning_opr` with `QuotientType`'s own: the
+def test_the_beginning_sends_the_definition_and_records_nothing(monkeypatch):
+    """COMMON §3's beginning with `QuotientType`'s own: the
     message in §6's order — the authored fields, then the goal part whole
     —; the three slots on the wire — the beginning's input slot,
     `goal_state`, and the beginning's resulting slot, the first child's
@@ -378,14 +378,14 @@ def test_the_ending_calls_close_with_the_slot_after_the_last_child_the_resulting
     endings = [args for name, args in calls if name == "TAT.Lifting_Closing.close"]
     assert endings == [(p._state_before_ending.to_msgpack(), p.resulting_state().to_msgpack(), "fset"),
                        (q._state_before_ending.to_msgpack(), q.resulting_state().to_msgpack(), "zint")]
-    assert p.operation_slots("ending") == (p._state_before_ending, p.resulting_state())
+    assert p.operation_slots(M.Operation_Name.ENDING) == (p._state_before_ending, p.resulting_state())
     assert p.evaluation_status_ending == M.READY_CLEAN and q.evaluation_status_ending == M.READY_CLEAN
     stand_ins.callbacks(monkeypatch, {"TAT.Lifting_Closing.close": lambda args: ["Interrupt"]})
-    status = run(q._eval_ending_opr())
+    status = run_operation(q, M.Operation_Name.ENDING)
     assert isinstance(status, M.CannotEvaluate) and [m.unicode for m in status.messages] == ["Interrupt"]
     out = io.StringIO()
     assert q.emit_ending(2, out) == 2 and out.getvalue() == "\n    lifting_update zint.lifting\n    lifting_forget zint.lifting\n"
-    assert "_eval_ending_opr" not in vars(QuotientType) and "emit_ending" not in vars(QuotientType)    # `Lifting_Closing`'s
+    assert "_ending_opr_call" not in vars(QuotientType) and "emit_ending" not in vars(QuotientType)    # `Lifting_Closing`'s
 
 
 def test_the_mark_reads_one_of_eleven_ways_and_the_owing_line_stands_while_unverified():
@@ -626,7 +626,7 @@ async def test_a_quotient_type_is_defined_its_setup_closed_and_a_proof_checked(s
         for node in (fset, zint, fract):
             assert node.evaluation_status_beginning == M.READY_CLEAN and node.evaluation_status_ending == M.READY_CLEAN, node.name
             assert await node.goal_state.is_initialized() and await node.resulting_state().is_initialized()
-            assert await node.operation_slots("beginning")[1].is_initialized()
+            assert await node.operation_slots(M.Operation_Name.BEGINNING)[1].is_initialized()
         for node in (fempty, fmember, inner, uses):
             assert node._status == M.READY_CLEAN and await node.goal_state.is_initialized(), node.name
         [one, _, _, _, _] = fenced_blocks(QT, "8.")
@@ -675,7 +675,7 @@ async def test_a_quotient_type_is_defined_its_setup_closed_and_a_proof_checked(s
         for node in (fset, fract):
             messages, what = await isabelle_driver.call(
                 forest.conversation, "TAT.QuotientType.evaluate",
-                (node.state.to_msgpack(), node.goal_state.to_msgpack(), node.operation_slots("beginning")[1].to_msgpack(),
+                (node.state.to_msgpack(), node.goal_state.to_msgpack(), node.operation_slots(M.Operation_Name.BEGINNING)[1].to_msgpack(),
                  node.message()))
             assert (messages, what) == ([], [None, None]), node.name
 

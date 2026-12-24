@@ -31,11 +31,11 @@ SESSION_OF = {"Main": "HOL"}         # the fake Isabelle: the session of a theor
 class Fake_Theory(ts.Fake_Theory):
     """Records `import_sessions` as the real header's run does: the
     session each import belongs to."""
-    async def _eval_beginning_opr(self):
+    def _beginning_opr_answer(self, answer):
         self.import_sessions = [item.split(".")[0] if "." in item
                                 else SESSION_OF.get(item, self.session().name)
                                 for item in self.imports]
-        return await super()._eval_beginning_opr()
+        return super()._beginning_opr_answer(answer)
 
 
 class Willing_Theory(Fake_Theory):
@@ -45,8 +45,8 @@ class Willing_Theory(Fake_Theory):
 
 class Lemma(tm.T):
     """A leaf whose failure carries the message of the document's example."""
-    async def _eval_opr(self):
-        status = await super()._eval_opr()
+    def _opr_answer(self, answer):
+        status = super()._opr_answer(answer)
         if isinstance(status, M.CannotEvaluate):
             return M.CannotEvaluate((IsaTerm.from_isabelle(
                 'Type unification failed: Clash of types "nat" and "bool"'),))

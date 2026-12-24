@@ -204,8 +204,8 @@ def test_the_definition_is_stored_and_a_missing_row_is_refused_at_start(tmp_path
 
 # --- the message, the status and the recorded field (§6), the mark (§7) -------
 
-def test_eval_opr_sends_the_definition_and_records_what_the_steps_yielded(monkeypatch):
-    """COMMON §3's `_eval_opr` with `LiftDefinition`'s own: the message §6's
+def test_the_operation_sends_the_definition_and_records_what_the_steps_yielded(monkeypatch):
+    """COMMON §3's operation with `LiftDefinition`'s own: the message §6's
     pair — the definition in its order, the goal part last, and the recorded
     `with_code_dt`, None before an evaluation has recorded one —;
     `with_code_dt` set to what `open_goal` yielded, the fake answering as the

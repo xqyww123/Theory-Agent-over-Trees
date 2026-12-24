@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Literal, TypedDict
 
 from ..exceptions import InvalidField
-from ..model import READY_CLEAN, THEORY_CHILDREN_HEADER, StdBlock, emit_lines
+from ..model import THEORY_CHILDREN_HEADER, StdBlock, emit_lines
 from ..plugin import TAT_node
 from ..prose import document_cartouche
 from .common import normalised
@@ -81,11 +81,8 @@ class Section(StdBlock):
             return USE_A_LOWER_LEVEL
         return None
 
-    async def _eval_beginning_opr(self):
-        """The input slot copied into the beginning's resulting slot."""
-        input_slot, resulting_slot = self.operation_slots("beginning")
-        await input_slot.copy_to(resulting_slot)
-        return READY_CLEAN
+    def _beginning_opr_call(self):
+        return None
 
     # --- what it prints (§8) and emission (§5)
 

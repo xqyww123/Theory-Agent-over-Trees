@@ -21,7 +21,7 @@ from .. import isabelle_driver
 from ..exceptions import series
 from ..jobs import Failed, Succeeded
 from ..model import (
-    INDENT, NON_EMPTY, RECALL, Isar_State_Slot, Leaf, Theory, emit_lines, print_name, status_of_errors)
+    INDENT, NON_EMPTY, RECALL, Isar_State_Slot, Leaf, Operation_Call, Theory, emit_lines, print_name, status_of_errors)
 from ..plugin import TAT_node
 from .common import (
     CONSTANT_DEFS, MIXFIX_DEFS, TERM_DESCRIPTION, Construction_Setup, Defining_Constants, Proof_Check, Proof_Job,
@@ -428,18 +428,21 @@ class Define(Defining_Constants, Leaf):
     def _slots_written_by(self, operation):
         return (self.completeness_state, self.termination_state)
 
-    async def _eval_opr(self):
+    def _opr_call(self):
         """The callback with the input slot, the two goal slots, the resulting
-        slot and `message()` (§6): the messages make the node an obstacle,
-        the records untouched; none records the form — decided on this run
-        when none was recorded, the recorded one otherwise —, the two
-        methods and the constants' subscript syntaxes.  Methods other than
-        the stored ones clear the stored check, which answered for other
-        obligations (COMMON.md §3)."""
-        messages, what = await isabelle_driver.call(
-            self.forest().conversation, "TAT.Define.evaluate",
+        slot and `message()` (§6)."""
+        return Operation_Call(
+            "TAT.Define.evaluate",
             (self.state.to_msgpack(), self.completeness_state.to_msgpack(), self.termination_state.to_msgpack(),
              self.resulting_state().to_msgpack(), self.message()))
+
+    def _opr_answer(self, answer):
+        """The messages make the node an obstacle, the records untouched;
+        none records the form — decided on this run when none was recorded,
+        the recorded one otherwise —, the two methods and the constants'
+        subscript syntaxes.  Methods other than the stored ones clear the
+        stored check, which answered for other obligations (COMMON.md §3)."""
+        messages, what = answer
         if not messages:
             form, completeness, termination, syntaxes = what
             if (completeness, termination) != (self.completeness_method, self.termination_method):

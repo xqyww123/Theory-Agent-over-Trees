@@ -13,9 +13,10 @@ from typing import Any, Literal, NotRequired, TypedDict, cast
 
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
 
-from .. import isabelle_driver
 from ..exceptions import InvalidField, series
-from ..model import INDENT, JSON_Schema, Ready, StdBlock, Theory, emit_lines, print_name, status_of_errors, string_token
+from ..model import (
+    INDENT, JSON_Schema, Operation_Call, Operation_Name, Ready, StdBlock, Theory, emit_lines, print_name,
+    status_of_errors, string_token)
 from ..plugin import TAT_node
 from .common import (
     CONSTANT_DEFS, MIXFIX_DEFS, MOVE_IT_OUT, TYPE_PARAMETER_DEFS, Type_Parameter, TypeParameter_RawAST,
@@ -343,13 +344,11 @@ class Concept_Block(StdBlock):
 
     children_header = CHILDREN_HEADER       # §8: `concept context` (PRINT.md §2)
 
-    async def _eval_ending_opr(self):
+    def _ending_opr_call(self):
         """`TAT.Concept.close` with the ending's two slots (§6): `end` as one
-        operation; its messages make the ending an obstacle, none is `Ready`."""
-        input_slot, resulting_slot = self.operation_slots("ending")
-        messages = await isabelle_driver.call(
-            self.forest().conversation, "TAT.Concept.close", (input_slot.to_msgpack(), resulting_slot.to_msgpack()))
-        return status_of_errors(messages)
+        operation."""
+        input_slot, resulting_slot = self.operation_slots(Operation_Name.ENDING)
+        return Operation_Call("TAT.Concept.close", (input_slot.to_msgpack(), resulting_slot.to_msgpack()))
 
     def emit_ending(self, indent, out):
         """§5: one empty line and `end` at the block's indent."""
@@ -567,18 +566,21 @@ class Concept(Concept_Block):
                  for k, a in enumerate(self.assumes)],
                 not self.defining_type)
 
-    async def _eval_beginning_opr(self):
+    def _beginning_opr_call(self):
         """`TAT.Concept.open` with the beginning's two slots and the header
-        (§6): its messages make the beginning an obstacle, the records
+        (§6)."""
+        input_slot, resulting_slot = self.operation_slots(Operation_Name.BEGINNING)
+        return Operation_Call("TAT.Concept.open",
+                              (input_slot.to_msgpack(), resulting_slot.to_msgpack(), self.declaration_wire()))
+
+    def _beginning_opr_answer(self, answer):
+        """The messages make the beginning an obstacle, the records
         untouched; none records `parenthesised_conclusions` and
         `rule_attributes`, the latter in the `unicode` spelling, corrects a
         bare `parent` the command took applied to that form, every agent
         shown the node anew, and the status is `Ready` with the notice of
         the declaration."""
-        input_slot, resulting_slot = self.operation_slots("beginning")
-        messages, records, notice, applied = await isabelle_driver.call(
-            self.forest().conversation, "TAT.Concept.open",
-            (input_slot.to_msgpack(), resulting_slot.to_msgpack(), self.declaration_wire()))
+        messages, records, notice, applied = answer
         if messages:
             return status_of_errors(messages)
         if applied:

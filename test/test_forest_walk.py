@@ -24,7 +24,7 @@ from isabelle_theory_agent import edit, isabelle_driver, jobs, mcp, plugin
 from isabelle_theory_agent.exceptions import TAT_StartupError
 from isabelle_theory_agent.jobs import Agent
 from isabelle_theory_agent.mcp_server import Claude_Code_Server
-from isabelle_theory_agent.model import BRIEFING, NOT_EVALUATED, EvaluationResult, Session
+from isabelle_theory_agent.model import BRIEFING, NOT_EVALUATED, EvaluationResult, Operation_Name, Session
 from isabelle_theory_agent.store import Forest_Store
 from test_model import CANNOT_EVALUATE, READY
 
@@ -41,13 +41,13 @@ def records():
 
 
 class Recording:
-    async def _eval_beginning_opr(self):
+    def _beginning_opr_answer(self, answer):
         RUNS.append(f"begin {self.name}")
-        return await super()._eval_beginning_opr()
+        return super()._beginning_opr_answer(answer)
 
-    async def _eval_ending_opr(self):
+    def _ending_opr_answer(self, answer):
         RUNS.append(f"end {self.name}")
-        return await super()._eval_ending_opr()
+        return super()._ending_opr_answer(answer)
 
     def on_invalidated(self, operation):
         EVENTS.append((self.name, operation))
@@ -58,9 +58,9 @@ class Bad_Header(Recording, ts.Failing_Header_Theory): ...
 class Bad_End(Recording, ts.Failing_End_Theory): ...
 
 class Rt(tm.T):
-    async def _eval_opr(self):
+    def _opr_answer(self, answer):
         RUNS.append(self.name)
-        return await super()._eval_opr()
+        return super()._opr_answer(answer)
 
 
 KINDS = {"session": Session, "theory": Good, "bad_header": Bad_Header, "bad_end": Bad_End,
@@ -431,7 +431,7 @@ def test_each_tree_is_stored_at_its_end(tmp_path):
     assert tm.TABLE.transactions == 2             # one per tree; nothing is left for the walk's end
 
     class Crashing(Rt):
-        async def _eval_opr(self):
+        def _opr_call(self):
             raise ZeroDivisionError("the conversation ends here")
     kinds = KINDS | {"crashing": Crashing}
     path = tmp_path / "TAT.sqlite"
@@ -456,8 +456,8 @@ def test_status_messages_come_back_from_the_store_and_a_malformed_one_is_refused
     left = M.Ready((M.Status_Message(IsaTerm.from_agent("hint"), "Hint:", (0, "Probe: hint")),
                     M.Status_Message(IsaTerm.from_agent("plain"), None), IsaTerm.from_agent("bare")))
     class Hinting(Rt):
-        async def _eval_opr(self):
-            await super()._eval_opr()
+        def _opr_answer(self, answer):
+            super()._opr_answer(answer)
             return left
     kinds = KINDS | {"hinting": Hinting}
     path = tmp_path / "TAT.sqlite"
@@ -499,7 +499,7 @@ def test_an_edit_inside_an_import_invalidates_its_importers_whole():
     (y,) = insert(f, a, 1, [t("y")])
     not_evaluated(b, c)
     assert st(a) == (READY, NOT_EVALUATED) and st(x) is READY
-    assert {("A", "ending"), ("B", "ending"), ("C", "ending")} <= set(EVENTS)
+    assert {("A", Operation_Name.ENDING), ("B", Operation_Name.ENDING), ("C", Operation_Name.ENDING)} <= set(EVENTS)
     inv(f)
     run(c.evaluate_to(None, False))
     assert RUNS == ["y", "end A", "begin B", "end B", "begin C", "end C"]
@@ -512,7 +512,7 @@ def test_evaluate_to_inside_an_import_invalidates_its_importers_whole():
     run(x.evaluate_to(None, False))
     assert RUNS == [] and st(a) == (READY, NOT_EVALUATED)
     not_evaluated(b, c)
-    assert ("C", "ending") in EVENTS
+    assert ("C", Operation_Name.ENDING) in EVENTS
     # what the walk invalidated — the import's ending and both importers
     # whole — each written by no run: no messages, no duration (LOGGING.md §4)
     assert [r["data"] for r in stand_ins.records("evaluation")[written:] if r["event"] == "operation"] == [
@@ -533,7 +533,7 @@ def test_an_ending_leaving_ready_for_a_stop_invalidates_its_importers():
     r = run(a.evaluate_to(None, False))                                # A's ending: ready -> not evaluated
     assert r.stopped_at is x and st(a) == (READY, NOT_EVALUATED)
     not_evaluated(b, c)                                          # both outside the walk; C's obstacle reset
-    assert {("B", "ending"), ("C", "ending")} <= set(EVENTS)
+    assert {("B", Operation_Name.ENDING), ("C", Operation_Name.ENDING)} <= set(EVENTS)
     inv(f)
 
 

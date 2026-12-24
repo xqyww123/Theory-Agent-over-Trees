@@ -40,7 +40,7 @@ from test_define import SUM_UPTO
 from test_inductive import STAR
 from test_lift_definition import DL_REV
 from test_lifting_context import FSET_SIZE
-from test_model import locked, run
+from test_model import locked, run, run_operation
 from test_quotient_type import FSET
 from test_record import POINT
 from test_session_theory import Forest_Under_Test, session, theory
@@ -245,7 +245,7 @@ class Stand_In(theorem.Theorem):
 
 
 def test_proof_obligation_reads_the_class_s_own_words_callback_message_and_records(monkeypatch):
-    """§3: `_eval_opr` calls the class's own `evaluation_callback` with the
+    """§3: the operation calls the class's own `evaluation_callback` with the
     three slots and its `message()`, and reads its answer, the messages and
     what the two steps yielded: the messages make the node an obstacle,
     the class's `record_from_evaluation` not called; none is `Ready`
@@ -339,7 +339,8 @@ def test_beginning_proof_obligation_opens_the_goal_on_the_beginning_s_two_slots(
     assert name == "TAT.Block_Stand_In.evaluate"
     assert args == (q.state.to_msgpack(), q.goal_state.to_msgpack(), c1.state.to_msgpack(), ("block_stand_in", "Q"))
     assert tm.st(q) == (tm.READY, tm.READY)
-    assert q._slots_written_by("beginning") == (q.goal_state,) and q._slots_written_by("ending") == ()
+    assert q._slots_written_by(M.Operation_Name.BEGINNING) == (q.goal_state,)
+    assert q._slots_written_by(M.Operation_Name.ENDING) == ()
     assert q.mark(M.BRIEFING, 0) == "valid definition, proof not started"
     q.evaluation_status_ending = M.NOT_EVALUATED
     assert q.mark(M.BRIEFING, 0) == "valid definition, proof not started"
@@ -371,8 +372,8 @@ def test_the_goal_state_of_a_block_is_held_across_a_child_edit_and_released_with
 
 
 def test_the_loader_refuses_a_bare_proof_obligation_on_a_block_and_beginning_proof_obligation_on_a_leaf(monkeypatch):
-    """§3: the loader refuses `Proof_Obligation` bare on a block, `None`
-    being no operation of a block, and `Beginning_Proof_Obligation` on a
+    """§3: the loader refuses `Proof_Obligation` bare on a block, a leaf's
+    one operation being none of a block's, and `Beginning_Proof_Obligation` on a
     leaf (PLUGIN_SYSTEM §5)."""
     monkeypatch.setattr(plugin, "registry", {})
 
@@ -382,58 +383,61 @@ def test_the_loader_refuses_a_bare_proof_obligation_on_a_block_and_beginning_pro
         def goal_structure(self): return ()
         def message(self): return ()
 
-    with pytest.raises(plugin.CannotLoadPlugin, match="`job_operation` is None, not an operation of the class"):
+    with pytest.raises(plugin.CannotLoadPlugin, match="`job_operation` is Operation_Name.THE_OPERATION, not an operation of the class"):
         plugin.TAT_node(Bare)
 
     class Opening_Lemma(common.Beginning_Proof_Obligation, theorem.Theorem):
         pass
 
-    with pytest.raises(plugin.CannotLoadPlugin, match="`job_operation` is 'beginning', not an operation of the class"):
+    with pytest.raises(plugin.CannotLoadPlugin, match="`job_operation` is Operation_Name.BEGINNING, not an operation of the class"):
         plugin.TAT_node(Opening_Lemma)
 
 
-def test_a_proof_obligation_takes_its_goal_s_hook_from_the_class_that_sets_its_job_operation():
+def test_a_proof_obligation_takes_its_goal_s_hooks_from_the_class_that_sets_its_job_operation():
     """§3: the class that sets a registered `Proof_Obligation` class's
     `job_operation` is `Proof_Obligation` or `Beginning_Proof_Obligation`,
-    and each evaluation hook that class defines reaches the registered
+    and each operation hook that class defines reaches the registered
     class from it — `Theorem` and `Typedef`, the registered ones, and the
-    block stand-in; a subclass overriding the hook fails the rule."""
-    def takes_its_hook_from_the_class_that_sets_its_job_operation(cls):
+    block stand-in; a subclass overriding a hook fails the rule."""
+    operation_hooks = [f"{operation}_{half}" for operation in ("_opr", "_beginning_opr", "_ending_opr")
+                       for half in ("call", "answer")]
+
+    def takes_its_hooks_from_the_class_that_sets_its_job_operation(cls):
         setter = plugin._defined_by(cls, "job_operation")
         return setter in (Proof_Obligation, common.Beginning_Proof_Obligation) and all(
             plugin._defined_by(cls, hook) is setter
-            for hook in ("_eval_opr", "_eval_beginning_opr", "_eval_ending_opr") if hook in vars(setter))
+            for hook in operation_hooks if hook in vars(setter))
     loaded = plugin.load(["isabelle_theory_agent.std"])
     obligations = {cls for cls in loaded.kinds.values() if issubclass(cls, Proof_Obligation)}
     assert obligations == {theorem.Theorem, typedef.Typedef, lift_definition.LiftDefinition, quotient_type.QuotientType,
                            concept_instance.ConceptInstance}
-    assert all(takes_its_hook_from_the_class_that_sets_its_job_operation(cls) for cls in obligations)
-    assert takes_its_hook_from_the_class_that_sets_its_job_operation(Block_Stand_In)
+    assert all(takes_its_hooks_from_the_class_that_sets_its_job_operation(cls) for cls in obligations)
+    assert takes_its_hooks_from_the_class_that_sets_its_job_operation(Block_Stand_In)
 
     class Overriding(Block_Stand_In):
-        async def _eval_beginning_opr(self): return M.READY_CLEAN   # type: ignore[override]
+        def _beginning_opr_answer(self, answer): return M.READY_CLEAN   # type: ignore[override]
 
-    assert not takes_its_hook_from_the_class_that_sets_its_job_operation(Overriding)
+    assert not takes_its_hooks_from_the_class_that_sets_its_job_operation(Overriding)
 
 
-# --- Lifting_Closing (§6): the ending's two hooks together, its place among a class's bases
+# --- Lifting_Closing (§6): the ending's call and its emission together, its place among a class's bases
 
-def test_lifting_closing_defines_the_ending_s_two_hooks_and_comes_after_the_class_that_sets_job_operation():
-    """§6; PLUGIN_SYSTEM §5: `Lifting_Closing` defines `_eval_ending_opr` and
+def test_lifting_closing_defines_the_ending_s_call_and_its_emission_and_comes_after_the_class_that_sets_job_operation():
+    """§6; PLUGIN_SYSTEM §5: `Lifting_Closing` defines `_ending_opr_call` and
     `emit_ending` together, and a class on it writes neither —
     `QuotientType`, which lists it after `Beginning_Proof_Obligation`;
-    listed before it, `StdBlock`'s abstract `_eval_beginning_opr` and
+    listed before it, `StdBlock`'s abstract `_beginning_opr_call` and
     its own abstract `proof_text` come first and the class cannot be
     instantiated."""
-    assert {"_eval_ending_opr", "emit_ending"} <= set(vars(Lifting_Closing)) and "_eval_beginning_opr" not in vars(Lifting_Closing)
-    assert not {"_eval_ending_opr", "emit_ending"} & set(vars(quotient_type.QuotientType))
+    assert {"_ending_opr_call", "emit_ending"} <= set(vars(Lifting_Closing)) and "_beginning_opr_call" not in vars(Lifting_Closing)
+    assert not {"_ending_opr_call", "emit_ending"} & set(vars(quotient_type.QuotientType))
     assert quotient_type.QuotientType.__mro__.index(common.Beginning_Proof_Obligation) < quotient_type.QuotientType.__mro__.index(Lifting_Closing)
     assert quotient_type.QuotientType.__abstractmethods__ == frozenset()
     body = {k: v for k, v in vars(quotient_type.QuotientType).items() if k not in ("__dict__", "__weakref__")}
     right = type("Right", (common.Beginning_Proof_Obligation, Lifting_Closing), body)
     wrong = type("Wrong", (Lifting_Closing, common.Beginning_Proof_Obligation), body)
-    assert right.__abstractmethods__ == frozenset() and wrong.__abstractmethods__ == frozenset({"_eval_beginning_opr", "proof_text"})
-    with pytest.raises(TypeError, match="_eval_beginning_opr"):
+    assert right.__abstractmethods__ == frozenset() and wrong.__abstractmethods__ == frozenset({"_beginning_opr_call", "proof_text"})
+    with pytest.raises(TypeError, match="_beginning_opr_call"):
         wrong()
 
 
@@ -821,7 +825,8 @@ def test_lifting_closing_s_sentences_are_section_6_s_and_a_base_whose_setup_is_n
     assert unmade.is_lifting_setup_made() is False and unmade.refuses_children() is True
     assert unmade.cannot_hold(p, 1) == common.LIFTING_REFUSAL and unmade.cannot_hold(lst, 1) == common.MOVE_IT_OUT
     calls = stand_ins.callbacks(monkeypatch, {"TAT.Lifting_Closing.close": lambda args: []})
-    assert run(made._eval_ending_opr()) == M.READY_CLEAN and run(unmade._eval_ending_opr()) == M.READY_CLEAN
+    for node in (made, unmade):
+        assert run_operation(node, M.Operation_Name.ENDING) == M.READY_CLEAN
     assert [args[2] for _, args in calls] == ["fset"]
     assert ("copy", unmade._state_before_ending.name, unmade.resulting_state().name) in tm.TABLE.calls
     out = io.StringIO()

@@ -143,7 +143,7 @@ def test_gen_keeps_the_definition_normalised_as_isaterms_and_names_the_node():
     assert p.open_obligations() == () and p.message()[3] is None              # nothing recorded yet (§1, §6)
     slots = p._states_inside()
     assert p.completeness_state in slots and p.termination_state in slots and p.completeness_state is not p.termination_state
-    assert p._slots_written_by(None) == (p.completeness_state, p.termination_state)
+    assert p._slots_written_by(M.Operation_Name.THE_OPERATION) == (p.completeness_state, p.termination_state)
     (q,) = insert(f, x, 1, [EVEN_ODD | {"constants": [
         {"name": "even", "type": "nat ⇒ bool", "syntax": {"form": "infixl", "symbol": "⊕", "priority": 65}},
         {"name": "odd", "type": "nat ⇒ bool"}]}])
@@ -325,7 +325,7 @@ def test_the_definition_is_stored_and_a_missing_row_is_refused_at_start(tmp_path
 
 # --- the message, the status and the recorded fields (§6); the obligations (§1, §7) --------
 
-def test_eval_opr_sends_the_definition_and_records_the_form_and_the_methods(monkeypatch):
+def test_the_operation_sends_the_definition_and_records_the_form_and_the_methods(monkeypatch):
     """§6: the callback with the input slot, the two goal slots, the
     resulting slot and the message — the goal structure, then
     `auto_reduction`; the four records taken from a clean answer; Isabelle's

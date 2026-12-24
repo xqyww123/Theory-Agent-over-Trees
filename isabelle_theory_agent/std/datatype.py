@@ -12,8 +12,7 @@ from typing import Annotated, Any, Literal, NotRequired, TypedDict
 
 from Isabelle_RPC_Host.unicode import IsaTerm
 
-from .. import isabelle_driver
-from ..model import NON_EMPTY, Leaf, Theory, emit_lines, print_name, status_of_errors
+from ..model import NON_EMPTY, Leaf, Operation_Call, Theory, emit_lines, print_name
 from ..plugin import TAT_node
 from .common import (
     MIXFIX_DEFS, TYPE_MIXFIX_DEFS, TYPE_PARAMETER_DEFS, Mixfix, Mixfix_RawAST, Type_Definition, Type_Parameter,
@@ -175,14 +174,11 @@ class Datatype(Leaf, Type_Definition):
                    for c in t.constructors])
                  for t in self.types])
 
-    async def _eval_opr(self):
+    def _opr_call(self):
         """One transition, the command on the input slot's state into the
-        resulting slot (§6): the messages make the node an obstacle, none
-        is `Ready`."""
-        messages = await isabelle_driver.call(
-            self.forest().conversation, "TAT.Datatype.evaluate",
-            (self.state.to_msgpack(), self.resulting_state().to_msgpack(), self.message()))
-        return status_of_errors(messages)
+        resulting slot (§6)."""
+        return Operation_Call("TAT.Datatype.evaluate",
+                              (self.state.to_msgpack(), self.resulting_state().to_msgpack(), self.message()))
 
     # --- what it prints (§8) and emission (§5)
 

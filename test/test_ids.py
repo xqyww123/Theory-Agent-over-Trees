@@ -30,7 +30,7 @@ class Thm(Stub, M.Leaf):                  # compulsory in both directions
     @classmethod
     def from_store(cls, config, rows):
         n = cls(config.parent, config.state); n.name = rows.get("name"); return n
-    async def _eval_opr(self): raise NotImplementedError
+    def _opr_call(self): raise NotImplementedError
     def emit(self, indent, out): raise NotImplementedError
 
 class Sec(Stub, M.StdBlock):
@@ -39,7 +39,7 @@ class Sec(Stub, M.StdBlock):
     @classmethod
     def from_store(cls, config, rows):
         n = cls(config.parent, config.state); n.name = rows.get("name"); return n
-    async def _eval_beginning_opr(self): raise NotImplementedError
+    def _beginning_opr_call(self): raise NotImplementedError
     def emit_beginning(self, indent, out): raise NotImplementedError
 
 class Sess(Sec):

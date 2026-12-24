@@ -23,7 +23,7 @@ from isabelle_theory_agent.exceptions import (
     IncompatibleFields, InvalidField, InvalidName, MalformedRawAST, MissingField,
     MoveIntoOwnSubtree, TAT_DisasterError, TAT_InternalError, UnexpectedChildren,
     UnexpectedField, UnknownKind)
-from isabelle_theory_agent.model import NON_EMPTY, NOT_EVALUATED, Location
+from isabelle_theory_agent.model import NON_EMPTY, NOT_EVALUATED, Location, Operation_Name
 from test_model import CANNOT_EVALUATE, READY
 
 
@@ -113,7 +113,7 @@ def events(*types):
 
 def record(node, **fields):
     """Change a node's fields outside an edit and store the node, standing
-    where an evaluation hook's write of a recorded field will go (the plan's
+    where an answer hook's write of a recorded field will go (the plan's
     §2); the framework does not make that write yet (§7, step 3)."""
     for field, value in fields.items():
         setattr(node, field, value)
@@ -906,9 +906,9 @@ def test_amend_inherits_position_slot_identity_children():
         ("S9", "inserted"),
     ]
     # invalidated from the first child: exactly the ready a, b and c left ready
-    assert set(events("invalidated")) == {("a", "invalidated", None),
-                                          ("b", "invalidated", None),
-                                          ("c", "invalidated", None)}
+    assert set(events("invalidated")) == {("a", "invalidated", Operation_Name.THE_OPERATION),
+                                          ("b", "invalidated", Operation_Name.THE_OPERATION),
+                                          ("c", "invalidated", Operation_Name.THE_OPERATION)}
     assert st(a) is NOT_EVALUATED and st(b) is NOT_EVALUATED
     assert len(deletes()) == 1                    # one round trip releases all
     inv(f)
@@ -1247,10 +1247,10 @@ def test_on_invalidated_distinguishes_the_operation():
     EVENTS.clear()
     tm.invalidate(a)                             # invalidate from a on
     inv = events("invalidated")
-    assert ("a", "invalidated", None) in inv
-    assert ("Section", "invalidated", "ending") in inv
+    assert ("a", "invalidated", Operation_Name.THE_OPERATION) in inv
+    assert ("Section", "invalidated", Operation_Name.ENDING) in inv
     # its beginning stands: the invalidation starts at a, inside the block
-    assert ("Section", "invalidated", "beginning") not in inv
+    assert ("Section", "invalidated", Operation_Name.BEGINNING) not in inv
 
 def test_on_invalidated_fires_once_per_operation():
     f, thy, sec, a, b, c = rbuild()
@@ -1259,9 +1259,9 @@ def test_on_invalidated_fires_once_per_operation():
     run(locked(f, edit.insert(thy,         # everything after u leaves ready
         0, [{"kind": "t", "name": "u"}])))
     inv = events("invalidated")
-    assert inv.count(("Section", "invalidated", "beginning")) == 1
-    assert inv.count(("Section", "invalidated", "ending")) == 1
-    assert ("a", "invalidated", None) in inv and ("b", "invalidated", None) in inv
+    assert inv.count(("Section", "invalidated", Operation_Name.BEGINNING)) == 1
+    assert inv.count(("Section", "invalidated", Operation_Name.ENDING)) == 1
+    assert ("a", "invalidated", Operation_Name.THE_OPERATION) in inv and ("b", "invalidated", Operation_Name.THE_OPERATION) in inv
 
 
 def test_blocked_beginning_reruns_when_unblocked():

@@ -492,8 +492,8 @@ def _check_class(cls: type[Node]) -> list[str]:
         if cls not in model.FRAMEWORK_NODE_CLASSES:
             raise _refuse(cls, "derives from `Unchained_Node`, which only the framework's classes do")
     elif cls.job_operation not in cls._operation_names():
-        raise _refuse(cls, f"`job_operation` is {cls.job_operation!r}, not an operation of the class:"
-                           f" {', '.join(repr(name) for name in cls._operation_names())}")
+        raise _refuse(cls, f"`job_operation` is {cls.job_operation}, not an operation of the class:"
+                           f" {', '.join(map(str, cls._operation_names()))}")
     if cls not in model.FRAMEWORK_NODE_CLASSES and _defined_by(cls, "_evaluate") not in (Leaf, StdBlock):
         raise _refuse(cls, "overrides `_evaluate`, which is the framework's")
     if _defined_by(cls, "print") is not Node:
@@ -510,8 +510,8 @@ def _check_class(cls: type[Node]) -> list[str]:
             # the children are the framework's to place (COMPILATION.md §3)
             raise _refuse(cls, "overrides `emit`; `emit_beginning` and `emit_ending` are the"
                                " override points")
-        if (_defined_by(cls, "_eval_ending_opr") is StdBlock) != (_defined_by(cls, "emit_ending") is StdBlock):
-            raise _refuse(cls, "overrides one of `_eval_ending_opr` and `emit_ending` without the"
+        if (_defined_by(cls, "_ending_opr_call") is StdBlock) != (_defined_by(cls, "emit_ending") is StdBlock):
+            raise _refuse(cls, "overrides one of `_ending_opr_call` and `emit_ending` without the"
                                " other; both say whether the class has an ending command")
     _check_coroutines(cls)
     for method in ("gen", "to_store", "from_store"):
@@ -555,10 +555,10 @@ def _check_job_class(cls: type[Node]) -> None:
 
 def _check_coroutines(cls: type[Node]) -> None:
     """An override is a coroutine function exactly when the method it
-    overrides is (PLUGIN_SYSTEM §5): rendering, emission and the event
-    hooks are synchronous, the evaluation hooks and `gen` are coroutines.
-    An `async def can_emit` would answer with a coroutine object, which
-    is true."""
+    overrides is (PLUGIN_SYSTEM §5): rendering, emission, the event hooks
+    and an operation's call and answer hooks are synchronous, `gen` is a
+    coroutine.  An `async def can_emit` would answer with a coroutine
+    object, which is true."""
     mro = cls.__mro__
     for i, c in enumerate(mro):
         for name, own in c.__dict__.items():
@@ -585,7 +585,7 @@ def _defined_by(cls: type, name: str) -> type:
     class dicts, since a classmethod binds afresh on every access.  Each
     override check compares it with the framework class that defines the
     method: `Node` for most; `NonLeaf_Node` too for `_children_to_print`;
-    `StdBlock` for `emit`, `_eval_ending_opr` and `emit_ending`; `Leaf`,
+    `StdBlock` for `emit`, `_ending_opr_call` and `emit_ending`; `Leaf`,
     `StdBlock` and `Unchained_Node` for `_own_statuses`.  A framework class
     a check does not name must not define that method itself, or the check
     goes blind for its subclasses."""

@@ -36,7 +36,7 @@ from std_forest import (
     CLEAN, KINDS, assert_a_missing_row_is_refused_at_start, field_check, forest, insert, inv, refused, reloaded)
 from test_descriptions import descriptions
 from test_lift_definition import definition as lift
-from test_model import locked, run
+from test_model import locked, run, run_operation
 from test_quotient_type import FEMPTY, definition as quotient
 from test_session_theory import Forest_Under_Test, session, theory
 from test_theorem import PROVED, lemma, with_proof
@@ -78,7 +78,7 @@ def test_the_schema_and_the_descriptions_are_the_documents():
     assert issubclass(LiftingContext, M.StdBlock)
     assert not issubclass(LiftingContext, Lifting_Closing)
     assert LiftingContext.construction_job_class is None and LiftingContext.evaluation_job_class is None     # no jobs
-    assert {"_eval_beginning_opr", "_eval_ending_opr", "emit_beginning", "emit_ending"} <= set(vars(LiftingContext))
+    assert {"_beginning_opr_call", "_beginning_opr_answer", "_ending_opr_call", "emit_beginning", "emit_ending"} <= set(vars(LiftingContext))
     assert "mark" not in vars(LiftingContext)                                                   # the framework's (§7)
     assert "english" not in (LiftingContext.construct_schema or {})["properties"]                 # no `text` line (§1)
 
@@ -212,7 +212,7 @@ def fake_wire(monkeypatch, beginning):
         **CLEAN, "TAT.LiftingContext.open": lambda args: beginning(args[2]), "TAT.LiftingContext.close": lambda args: []})
 
 
-def test_eval_beginning_opr_sends_the_types_in_ascii_and_records_opened(monkeypatch):
+def test_the_beginning_sends_the_types_in_ascii_and_records_opened(monkeypatch):
     """§6: `TAT.LiftingContext.open` with the beginning's two slots — the
     input slot and the first child's input, or the slot before the ending
     with no child — and `types` in `ascii`; the names it answers recorded
@@ -246,9 +246,9 @@ def test_eval_beginning_opr_sends_the_types_in_ascii_and_records_opened(monkeypa
     assert not p.is_finished() and both.is_finished()
     # recorded anew where `int` is open already too; a refusal leaves the record; two sentences in the entries' order
     answers[("int", "fset")] = [[], []]
-    assert run(both._eval_beginning_opr()) == M.READY_CLEAN and both.opened == ()
+    assert run_operation(both, M.Operation_Name.BEGINNING) == M.READY_CLEAN and both.opened == ()
     answers[("int", "fset")] = [[sentence("int"), sentence("fset")], None]
-    status = run(both._eval_beginning_opr())
+    status = run_operation(both, M.Operation_Name.BEGINNING)
     assert isinstance(status, M.CannotEvaluate) and [m.unicode for m in status.messages] == [sentence("int"), sentence("fset")]
     assert both.opened == ()
     (fresh,) = insert(f, x, 4, [block("fresh", ("int",))])
@@ -272,17 +272,17 @@ def test_the_ending_calls_close_with_the_slot_after_the_last_child_the_resulting
     endings = [args for name, args in calls if name == "TAT.LiftingContext.close"]
     assert endings == [(p._state_before_ending.to_msgpack(), p.resulting_state().to_msgpack(), ["fset"]),
                        (both._state_before_ending.to_msgpack(), both.resulting_state().to_msgpack(), ["int"])]
-    assert p.operation_slots("ending") == (p._state_before_ending, p.resulting_state())
+    assert p.operation_slots(M.Operation_Name.ENDING) == (p._state_before_ending, p.resulting_state())
     assert p.evaluation_status_ending == M.READY_CLEAN and both.evaluation_status_ending == M.READY_CLEAN
     stand_ins.callbacks(monkeypatch, {"TAT.LiftingContext.close": lambda args: ["Interrupt"]})
-    status = run(both._eval_ending_opr())
+    status = run_operation(both, M.Operation_Name.ENDING)
     assert isinstance(status, M.CannotEvaluate) and [m.unicode for m in status.messages] == ["Interrupt"]
     out = io.StringIO()
     assert both.emit_ending(2, out) == 2
     assert out.getvalue() == "\n    end\n    lifting_update int.lifting\n    lifting_forget int.lifting\n"
     (fresh,) = insert(f, x, 2, [block("fresh", ("int",))])
     with pytest.raises(AssertionError):                 # no beginning went through: nothing to close
-        run(fresh._eval_ending_opr())
+        run_operation(fresh, M.Operation_Name.ENDING)
 
 
 def test_the_recorded_field_reaches_the_store_and_the_mirror_catches_an_emit_ending_off_the_live_status(monkeypatch):
@@ -405,10 +405,10 @@ def test_the_two_spellings_are_kept_apart(monkeypatch):
     p.to_store(type("Rows", (), {"put": lambda self, k, v: rows.__setitem__(k, v)})())
     assert rows["types"] == ["α", "β⇩1"] and rows["opened"] is None
     calls = fake_wire(monkeypatch, lambda names: [[], names])
-    assert run(p._eval_beginning_opr()) == M.READY_CLEAN
+    assert run_operation(p, M.Operation_Name.BEGINNING) == M.READY_CLEAN
     assert calls[-1][1][2] == ["\\<alpha>", "\\<beta>\\<^sub>1"]              # sent in `ascii`
     assert [t.unicode for t in p.opened] == ["α", "β⇩1"]                      # recorded as authored
-    assert run(p._eval_ending_opr()) == M.READY_CLEAN
+    assert run_operation(p, M.Operation_Name.ENDING) == M.READY_CLEAN
     assert calls[-1][1][2] == ["\\<alpha>", "\\<beta>\\<^sub>1"]
     assert p.caption(M.RECALL, 1) == "α and β⇩1"
     out = io.StringIO()
@@ -540,7 +540,7 @@ async def test_a_block_opens_setups_again_and_its_ending_stores_the_rules_and_cl
             assert node.evaluation_status_beginning == M.READY_CLEAN, (node.name, node.evaluation_status_beginning)
             assert node.evaluation_status_ending == M.READY_CLEAN, (node.name, node.evaluation_status_ending)
             assert node.opened is not None and [t.unicode for t in node.opened] == names, node.name
-            assert await node.operation_slots("beginning")[1].is_initialized() and await node.resulting_state().is_initialized()
+            assert await node.operation_slots(M.Operation_Name.BEGINNING)[1].is_initialized() and await node.resulting_state().is_initialized()
         for node in (fcard, fsingle, *in_int_fset.sub_nodes, *fset_size.sub_nodes, *again.sub_nodes, *both.sub_nodes,
                      *inner.sub_nodes, *int_swap.sub_nodes, *int_again.sub_nodes, *int_qualified.sub_nodes,
                      *qualified.sub_nodes, *fs_open.sub_nodes):
@@ -647,7 +647,7 @@ async def test_refused_openings_are_obstacles(std_conversation):
             assert [m.unicode for m in node.evaluation_status_beginning.messages] == [sentence(n) for n in names], node.name
             assert node.opened is None and node.evaluation_status_ending == M.READY_CLEAN, node.name
             assert all(c._status is M.NOT_EVALUATED for c in node.sub_nodes)
-            assert not await node.operation_slots("beginning")[1].is_initialized()
+            assert not await node.operation_slots(M.Operation_Name.BEGINNING)[1].is_initialized()
             assert await node.resulting_state().is_initialized()                        # the copy
         assert greek.evaluation_status_beginning.messages[0].ascii == sentence("\\<alpha>")   # Isabelle's spelling on the wire
         [_, failed, _] = fenced_blocks(LC, "8.")

@@ -14,8 +14,9 @@ import stand_ins
 from isabelle_theory_agent import edit, isabelle_driver, jobs, model as M
 from isabelle_theory_agent.exceptions import (
     InvalidName, TAT_DisasterError, TAT_InternalError, TAT_StartupError)
-from isabelle_theory_agent.model import NOT_EVALUATED, Isar_State_Slot
+from isabelle_theory_agent.model import NOT_EVALUATED, Isar_State_Slot, Operation_Name
 from isabelle_theory_agent.store import Forest_Store
+from Isabelle_RPC_Host.unicode import IsaTerm
 
 # The two status values the fakes' runs leave, one object each, so a test
 # may compare by identity; a `Theory`'s carry messages and are compared
@@ -122,12 +123,12 @@ class Table:
 
 # --- concrete node classes ------------------------------------------------------
 
-async def write(node, operation, value):
-    """One operation of a stand-in, `value` written into its resulting slot,
-    or None for a failing run; answers what its input slot held."""
+def write(node, operation, value):
+    """The call of a stand-in's operation: `value` written into its resulting
+    slot, or None for a failing run; the answer is what its input slot
+    held."""
     input_slot, resulting_slot = node.operation_slots(operation)
-    return await isabelle_driver.call(node.forest().conversation, "stand_in.write",
-                                      (input_slot.name, resulting_slot.name, value))
+    return M.Operation_Call("stand_in.write", (input_slot.name, resulting_slot.name, value))
 
 
 class T_RawAST(TypedDict):
@@ -160,13 +161,15 @@ class T(M.Leaf):                    # a leaf whose operation succeeds unless tol
     @classmethod
     def from_store(cls, config, rows):
         return cls(config.parent, config.state, rows.get("name"), rows.get("fail"))
-    async def _eval_opr(self):
-        got = await write(self, None, None if self.fail else f"after {self.name}" + run_tag(self.runs + 1))
+    def _opr_call(self):
+        return write(self, Operation_Name.THE_OPERATION,
+                     None if self.fail else f"after {self.name}" + run_tag(self.runs + 1))
+    def _opr_answer(self, answer):
         self.runs += 1
         if self.fail:
-            self.consumed, self.copied = NOT_RUN, got
+            self.consumed, self.copied = NOT_RUN, answer
             return CANNOT_EVALUATE
-        self.consumed = got
+        self.consumed = answer
         return READY
     def on_invalidated(self, operation): self.consumed = NOT_RUN
     def emit(self, indent, out):
@@ -197,23 +200,25 @@ class Block(M.StdBlock):
         return cls(config.parent, config.state, rows.get("name"),
                    fail_beginning=rows.get("fail_beginning"),
                    fail_ending=rows.get("fail_ending"))
-    async def _eval_beginning_opr(self):
-        got = await write(self, "beginning", None if self.fail_beginning
-                          else f"begin {self.name}" + run_tag(self.begin_runs + 1))
+    def _beginning_opr_call(self):
+        return write(self, Operation_Name.BEGINNING,
+                     None if self.fail_beginning else f"begin {self.name}" + run_tag(self.begin_runs + 1))
+    def _beginning_opr_answer(self, answer):
         self.begin_runs += 1
-        self.consumed_begin = NOT_RUN if self.fail_beginning else got
+        self.consumed_begin = NOT_RUN if self.fail_beginning else answer
         return CANNOT_EVALUATE if self.fail_beginning else READY
-    async def _eval_ending_opr(self):
-        got = await write(self, "ending", None if self.fail_ending
-                          else f"end {self.name}" + run_tag(self.end_runs + 1))
+    def _ending_opr_call(self):
+        return write(self, Operation_Name.ENDING,
+                     None if self.fail_ending else f"end {self.name}" + run_tag(self.end_runs + 1))
+    def _ending_opr_answer(self, answer):
         self.end_runs += 1
         if self.fail_ending:
-            self.consumed_end, self.copied_end = NOT_RUN, got
+            self.consumed_end, self.copied_end = NOT_RUN, answer
             return CANNOT_EVALUATE
-        self.consumed_end = got
+        self.consumed_end = answer
         return READY
     def on_invalidated(self, operation):
-        if operation == "beginning": self.consumed_begin = NOT_RUN
+        if operation is Operation_Name.BEGINNING: self.consumed_begin = NOT_RUN
         else: self.consumed_end = NOT_RUN
     def emit_beginning(self, indent, out):
         out.write(M.INDENT * indent + f"section ‹{self.name}›\n")
@@ -313,6 +318,13 @@ def st(n):
 
 
 def run(coro): return asyncio.run(coro)
+
+
+def run_operation(node, operation):
+    """The status the operation leaves, run by itself: no check of the node
+    before it, no setter after it."""
+    status, _ = run(node._run_operation(operation))
+    return status
 
 
 async def locked(f, coro):
@@ -519,16 +531,17 @@ def test_failed_ending_is_a_stop():
     assert r.stopped_at is sec and sec.end_runs == 1
 
 
-def test_a_tat_error_from_an_evaluation_hook_is_the_classes_bug():
-    """EXCEPTIONS.md §1: a `TAT_Error` escaping an evaluation hook is raised
-    as `TAT_InternalError` from it, so that none is rendered to the agent;
-    anything else passes as it is."""
-    class Raising(T):
-        async def _eval_opr(self):
-            raise InvalidName("oops")
-    class Crashing(T):
-        async def _eval_opr(self):
-            raise ZeroDivisionError("a bug of another kind")
+@pytest.mark.parametrize("hook", ["_opr_call", "_opr_answer"])
+def test_a_tat_error_from_an_operation_s_hook_is_the_classes_bug(hook):
+    """EXCEPTIONS.md §1: a `TAT_Error` escaping an operation's call hook or
+    answer hook is raised as `TAT_InternalError` from it, so that none is
+    rendered to the agent; anything else passes as it is."""
+    def raising(name, error):
+        def body(self, *_):
+            raise error
+        return type(name, (T,), {hook: body})
+    Raising = raising("Raising", InvalidName("oops"))
+    Crashing = raising("Crashing", ZeroDivisionError("a bug of another kind"))
     for cls, raised, cause in ((Raising, TAT_InternalError, InvalidName),
                                (Crashing, ZeroDivisionError, None)):
         f = OneTreeForest(CONN)
@@ -571,9 +584,9 @@ def test_on_invalidated_sees_both_fields_written():
     run(thy.evaluate_to(None, False))
     invalidate(blk)
     NE = NOT_EVALUATED
-    assert seen == [("B", "beginning", [NE, READY], (NE, READY)),
-                    ("x", None, [NE], (NE,)),
-                    ("B", "ending", [NE, NE], (NE, NE))]
+    assert seen == [("B", Operation_Name.BEGINNING, [NE, READY], (NE, READY)),
+                    ("x", Operation_Name.THE_OPERATION, [NE], (NE,)),
+                    ("B", Operation_Name.ENDING, [NE, NE], (NE, NE))]
 
 
 def test_a_first_run_forgets_the_operations_seen_key_for_every_agent():
@@ -607,9 +620,9 @@ class Owning(T):
         return out
     def _slots_written_by(self, operation):
         return (self.goal_state,)
-    async def _eval_opr(self):
+    def _opr_answer(self, answer):
         TABLE.values[self.goal_state.name] = f"goal {self.name}"
-        return await super()._eval_opr()
+        return super()._opr_answer(answer)
 
 class Owning_Block(Block):
     """A nesting node whose beginning writes a slot of the class's own,
@@ -623,13 +636,13 @@ class Owning_Block(Block):
         out.append(self.scratch)
         return out
     def _slots_written_by(self, operation):
-        return (self.scratch,) if operation == "beginning" else ()
-    async def _eval_beginning_opr(self):
+        return (self.scratch,) if operation is Operation_Name.BEGINNING else ()
+    def _beginning_opr_answer(self, answer):
         TABLE.values[self.scratch.name] = f"scratch {self.name}" + run_tag(self.begin_runs + 1)
-        return await super()._eval_beginning_opr()
-    async def _eval_ending_opr(self):
+        return super()._beginning_opr_answer(answer)
+    def _ending_opr_answer(self, answer):
         self.read_at_the_ending = TABLE.values.get(self.scratch.name)
-        return await super()._eval_ending_opr()
+        return super()._ending_opr_answer(answer)
 
 
 def test_a_slot_of_the_classes_own_is_released_with_its_writers_result_and_deleted_with_the_node(tmp_path):
@@ -984,7 +997,7 @@ class Bare(M.Leaf):                 # a class that wrote neither persistence met
     @classmethod
     async def gen(cls, config, raw):
         n = cls(config.parent, config.state); n.name = raw["name"]; return n
-    async def _eval_opr(self): return READY
+    def _opr_call(self) -> M.Operation_Call | None: return None
     def emit(self, indent, out): return indent
 
 class WriteOnly(Bare):              # ... and one that wrote only to_store
@@ -1137,7 +1150,7 @@ class Beginning_Block(Block):
     """A block whose jobs read what its beginning wrote, the shape of
     node_classes/COMMON.md §3's `Beginning_Proof_Obligation`: passed right
     after its beginning."""
-    job_operation = "beginning"
+    job_operation = Operation_Name.BEGINNING
 
 
 def test_operation_slots_answers_each_operation_s_input_and_resulting_slot():
@@ -1146,19 +1159,83 @@ def test_operation_slots_answers_each_operation_s_input_and_resulting_slot():
     after all children when there is none, and following the first child
     across an insert at position 0 — and its ending's `(that slot,
     resulting_state())`; an `Unchained_Node` runs no operation; an
-    operation the class does not run is a framework bug."""
+    operation the class does not run, asked for its slots, its call or its
+    answer, is a framework bug."""
     f, thy, sec, t1, t2, t3, t4 = build()
-    assert t1.operation_slots(None) == (t1.state, t2.state)
-    assert t2.operation_slots(None) == (t2.state, sec._state_before_ending)
-    assert sec.operation_slots("beginning") == (sec.state, t1.state)
-    assert sec.operation_slots("ending") == (sec._state_before_ending, t3.state)
+    assert t1.operation_slots(Operation_Name.THE_OPERATION) == (t1.state, t2.state)
+    assert t2.operation_slots(Operation_Name.THE_OPERATION) == (t2.state, sec._state_before_ending)
+    assert sec.operation_slots(Operation_Name.BEGINNING) == (sec.state, t1.state)
+    assert sec.operation_slots(Operation_Name.ENDING) == (sec._state_before_ending, t3.state)
     empty = add(thy, Block(thy, slot(), "Empty"))
-    assert empty.operation_slots("beginning") == (empty.state, empty._state_before_ending)
-    for node, operation in ((t1, "beginning"), (sec, None), (sec, "middle"), (f, None)):
-        with pytest.raises(TAT_InternalError, match="runs no operation"):
-            node.operation_slots(operation)
+    assert empty.operation_slots(Operation_Name.BEGINNING) == (empty.state, empty._state_before_ending)
+    for node, operation in ((t1, Operation_Name.BEGINNING), (sec, Operation_Name.THE_OPERATION),
+                            (f, Operation_Name.THE_OPERATION)):
+        for asked in (node.operation_slots, node.operation_call, lambda name: node.operation_answer(name, [])):
+            with pytest.raises(TAT_InternalError, match="runs no operation"):
+                asked(operation)
     (t0,) = run(locked(f, edit.insert(sec, 0, [{"kind": "t", "name": "T0"}])))
-    assert sec.operation_slots("beginning") == (sec.state, t0.state) and t0.state is not t1.state
+    assert sec.operation_slots(Operation_Name.BEGINNING) == (sec.state, t0.state) and t0.state is not t1.state
+
+
+def test_an_operation_is_its_call_and_the_status_its_answer_leaves_or_without_a_call_the_copy():
+    """ARCHITECTURE §6.2: the walk makes the call `operation_call` answers and
+    hands its answer to `operation_answer`, whose default reads a list of
+    messages — none is `Ready`, any a `CannotEvaluate` with them, the input
+    copied through —; with None for a call it copies the input slot into
+    the resulting slot, `Ready`, and there is no answer to read."""
+    class Reporting(WriteOnly):
+        def _opr_call(self): return M.Operation_Call("stand_in.report", (self.state.name, self.name))
+    class Copying(WriteOnly):
+        def _opr_answer(self, answer): raise AssertionError("no call was made")
+    f = OneTreeForest(CONN)
+    thy = add(f, Block(f, slot(), "Theory"))
+    def leaf(cls, name):
+        node = cls(thy, slot())
+        node.name = name
+        return add(thy, node)
+    clean, wrong, copy = leaf(Reporting, "clean"), leaf(Reporting, "wrong"), leaf(Copying, "copy")
+    with pytest.MonkeyPatch.context() as mp:
+        calls = stand_ins.callbacks(mp, {"stand_in.report": lambda args: ["no", "nor this"] if args[1] == "wrong" else []})
+        run(thy.evaluate_to(None, True))
+    assert calls == [("stand_in.report", (n.state.name, n.name)) for n in (clean, wrong)]
+    assert copy.operation_call(Operation_Name.THE_OPERATION) is None
+    assert st(clean) == READY and st(copy) == READY
+    assert st(wrong) == M.CannotEvaluate((IsaTerm.from_isabelle("no"), IsaTerm.from_isabelle("nor this")))
+    copies = [c[1:] for c in TABLE.calls if c[0] == "copy"]
+    assert copies == [(n.state.name, n.resulting_state().name) for n in (wrong, copy)]
+
+
+def test_every_write_of_a_status_moves_its_operation_s_version_on_and_the_longest_run_time_stands():
+    """ai-artifacts/CLUSTER_PLAN.md §4.2: the version is one more at every
+    write — a run's, `Ready` over `Ready` included, a refusal's, a copy's
+    that is no run, an invalidation's —, a repeated `not_evaluated` adds
+    nothing; the run time is the longest of the operation's runs."""
+    def versions(*nodes): return [tuple(n.versions.values()) for n in nodes]
+    f, thy, sec, t1, t2, t3, t4 = build()
+    assert versions(sec, t1, t2) == [(0, 0), (0,), (0,)] and t1.longest_run_times == {Operation_Name.THE_OPERATION: 0.0}
+    run(t2.evaluate_to(None, False))
+    assert versions(sec, t1, t2) == [(1, 0), (1,), (1,)]
+    run(t4.evaluate_to(None, False))
+    assert versions(sec, t1, t2) == [(1, 1), (1,), (1,)]      # what stands `ready` is not written
+    invalidate(t2)
+    assert versions(sec, t1, t2) == [(1, 2), (1,), (2,)]
+    invalidate(t2)                                            # `not_evaluated` already
+    assert versions(sec, t1, t2) == [(1, 2), (1,), (2,)]
+    ran = [r["data"] for r in stand_ins.records("evaluation") if r["event"] == "operation" and r["data"]["ran"]]
+    assert sec.longest_run_times == {
+        Operation_Name(r["operation"]): r["duration"] for r in ran if r["node"] == f.full_id(sec)}
+
+    ev = M.Evaluation(None, False)
+    t1._set_status(ev, READY, 2.5)
+    t1._set_status(ev, READY, 0.5)
+    assert versions(t1) == [(3,)] and t1.longest_run_times == {Operation_Name.THE_OPERATION: 2.5}
+    t1._set_status(ev, CANNOT_EVALUATE, None)                 # a refusal: no run
+    assert versions(t1) == [(4,)] and t1.longest_run_times == {Operation_Name.THE_OPERATION: 2.5}
+
+    f, thy, sec, t1, t2, t3, t4 = build(Section="begin")
+    run(t3.evaluate_to(None, True))
+    assert versions(sec, t1) == [(1, 1), (0,)]                # the ending given `ready` by the copy
+    assert sec.longest_run_times[Operation_Name.ENDING] == 0.0
 
 
 def test_job_operation_status_is_the_one_status_the_jobs_see():

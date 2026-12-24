@@ -288,7 +288,7 @@ def test_a_tool_renders_for_the_agent_that_called_it():
     message its quickview showed that agent is not in its next quickview,
     and is in another agent's."""
     class Loud(T):
-        async def _eval_opr(self):
+        def _opr_answer(self, answer):
             return M.CannotEvaluate((IsaTerm.from_agent("it broke"),))
 
     kinds = {**KINDS, "loud": Loud}
@@ -736,15 +736,15 @@ class Noted_T(T):
     """Its run leaves the status `LEAVES` holds under its name."""
     LEAVES: dict[str, M.EvaluationStatus] = {}
 
-    async def _eval_opr(self):
-        await super()._eval_opr()
+    def _opr_answer(self, answer):
+        super()._opr_answer(answer)
         return self.LEAVES[self.name]
 
 
 class Noted_Block(Block):
     """Its beginning leaves the same; its ending, nothing to say."""
-    async def _eval_beginning_opr(self):
-        await super()._eval_beginning_opr()
+    def _beginning_opr_answer(self, answer):
+        super()._beginning_opr_answer(answer)
         return Noted_T.LEAVES[self.name]
 
 
@@ -787,8 +787,8 @@ def test_a_notice_shows_again_when_it_differs_from_the_last_runs_and_an_error_af
 
 class Noted_At_End(Block):
     """Its ending always reports the same notice."""
-    async def _eval_ending_opr(self):
-        await super()._eval_ending_opr()
+    def _ending_opr_answer(self, answer):
+        super()._ending_opr_answer(answer)
         return M.Ready((IsaTerm.from_agent("about the ending"),))
 
 

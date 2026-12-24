@@ -2017,7 +2017,7 @@ class Goal_Block(Block):
     `QuotientType`'s do (node_classes/COMMON.md §3)."""
     construction_job_class = Proof
     evaluation_job_class = Check
-    job_operation = "beginning"
+    job_operation = M.Operation_Name.BEGINNING
 
 
 class Default_Block(Block):
