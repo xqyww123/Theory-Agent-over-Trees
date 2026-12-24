@@ -3,7 +3,7 @@ it, and one function per callback the framework itself offers.
 
 A node class's own callback is called by that class, not from here — but
 through `call`, and a library's `Connection.callback` goes through it too
-(`toplevel.conversation`), since an exception escaping any callback is a bug
+(`Conversation.connect`), since an exception escaping any callback is a bug
 (EXCEPTIONS.md §1): the ML side answers every failure of an operation as
 data, so what it lets through — or a failure of the wire contract, such as
 no callback registered under the name — is raised here as
@@ -20,7 +20,6 @@ import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import partial
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeAlias
 
 from Isabelle_RPC_Host import Connection, IsabelleError
@@ -35,8 +34,19 @@ if TYPE_CHECKING:
 async def call(conversation: Conversation, name: str, args: Any) -> Any:
     """One round trip to the callback `name`, recorded in the
     conversation's log.  An exception the callback let escape is a bug,
-    not a result (EXCEPTIONS.md §1)."""
-    return await _call(conversation.connection, name, args, conversation.log)
+    not a result (EXCEPTIONS.md §1).  On a major whose connection is gone,
+    before the call or under it, the call reports the loss and never enters
+    the ending itself: it waits for the ending and raises what ended the
+    conversation (MODULE_STRUCTURE §4.7)."""
+    driver = conversation.driver
+    try:
+        return await _call(conversation.connection, name, args, conversation.log)
+    except ConnectionError:
+        if driver is None:                      # a compile, which its Isabelle's end ends
+            raise
+    driver._lost(driver.major)
+    await conversation.ending.wait()
+    raise conversation.ending.ended_by
 
 
 async def _call(conn: Connection, name: str, args: Any, log: Log | None) -> Any:
@@ -45,7 +55,7 @@ async def _call(conn: Connection, name: str, args: Any, log: Log | None) -> Any:
     unwinds the caller at once while the round trip completes on its own,
     its result dropped (MODULE_STRUCTURE §4.3); the record is written when
     the trip completes, whether or not the caller still waits.  `reset`
-    alone passes no log: it runs before any `Conversation` exists."""
+    alone passes no log: it belongs to no conversation."""
     trip = asyncio.ensure_future(conn.raw_callback(name, args))
     trip.add_done_callback(partial(_trip_done, log, name, args, time.monotonic()))
     try:
@@ -111,22 +121,12 @@ async def theory_delete(conversation: Conversation, names: list[str]) -> None:
     await call(conversation, "TAT.theory_delete", names)
 
 
-async def log_directory(conversation: Conversation, directory: Path) -> None:
-    """Name the conversation's log directory to the Isabelle side, which
-    appends its own records there and tells the launcher (LOGGING.md §5,
-    §7); the one framework callback a compile makes too."""
-    await call(conversation, "TAT.log_directory", str(directory.absolute()))
-
-
-async def serving(conversation: Conversation, url: str, agent_directory: Path,
-                  launch_arguments: Sequence[str]) -> None:
-    """Tell the Isabelle side the conversation is served — the URL, the
-    agent directory's canonical path and the arguments the client takes
-    at its launch — which it passes to the launcher as the protocol message
-    `TAT.serving` (MODULE_STRUCTURE §2.6, §4.6): a conversation's one round
-    trip once the server accepts and `tat.lock` holds its port, after which
-    the launcher may start the client."""
-    await call(conversation, "TAT.serving", (url, str(agent_directory), list(launch_arguments)))
+async def log_directory(connection: Connection, log: Log) -> None:
+    """Name the conversation's log directory to an Isabelle, which appends
+    its own records there and tells its launcher (LOGGING.md §5, §7).  On
+    a bare connection: the Isabelle need not be the major, and the
+    `Conversation` need not exist yet."""
+    await _call(connection, "TAT.log_directory", str(log.directory.absolute()), log)
 
 
 async def reset(conn: Connection) -> None:

@@ -55,7 +55,10 @@ def variable(parameter: dataclasses.Field[Any]) -> str:
 
 
 # The `TAT_` variables TAT sets for its own processes, which `read` passes over
-PASSED_OVER = frozenset({"TAT_HOME"})          # the component's home, its `etc/settings`'s
+PASSED_OVER = frozenset({
+    "TAT_HOME",             # the component's home, its `etc/settings`'s
+    "TAT_LAUNCH",           # how the user started TAT (MODULE_STRUCTURE §4.7)
+    "TAT_WORKER_PLACE"})    # the place of a worker or of a watchdog (MODULE_STRUCTURE §4.7)
 
 
 def _experience(configuration: Configuration) -> str | None:

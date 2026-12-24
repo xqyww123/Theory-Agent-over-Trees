@@ -47,7 +47,8 @@ def test_the_parameters_are_the_documents_and_the_settings_files():
 def test_values_are_read_and_unset_or_empty_ones_are_the_defaults():
     assert read([]) == Configuration() == Configuration(None, True, True)
     assert read([("TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS", "3"), ("TAT_READ_EXPERIENCE", "true"),
-                 ("TAT_WRITE_EXPERIENCE", "false"), ("TAT_HOME", "/anywhere")]) == Configuration(3, True, False)
+                 ("TAT_WRITE_EXPERIENCE", "false"), ("TAT_HOME", "/anywhere"),
+                 ("TAT_LAUNCH", "{}"), ("TAT_WORKER_PLACE", "tat-0/local/1")]) == Configuration(3, True, False)
     assert read([("TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS", ""), ("TAT_WRITE_EXPERIENCE", "")]) == Configuration()
     assert read([("TAT_READ_EXPERIENCE", "false"), ("TAT_WRITE_EXPERIENCE", "false")]) == \
         Configuration(None, False, False)
@@ -91,11 +92,11 @@ def test_a_refused_start_touches_nothing(tmp_path):
     a refused conversation or compile leaves the directory empty."""
     async def scenario():
         with pytest.raises(TAT_StartupError, match="TAT_MAX_JOBS"):
-            await toplevel.launch_TAT(([], str(tmp_path), 0, "claude-code", [["TAT_MAX_JOBS", "4"]]),
-                                      cast(Any, stand_ins.Recorder()))
+            await toplevel.launch_TAT(cast(Any, ([], str(tmp_path), 0, "claude-code", [["TAT_MAX_JOBS", "4"]], 4)),
+                                      stand_ins.Recorder())
         with pytest.raises(TAT_StartupError, match="TAT_MAX_JOBS"):
-            await toplevel.compile_TAT(([], str(tmp_path), [["TAT_MAX_JOBS", "4"]]),
-                                       cast(Any, stand_ins.Recorder()))
+            await toplevel.compile_TAT(cast(Any, ([], str(tmp_path), [["TAT_MAX_JOBS", "4"]])),
+                                       stand_ins.Recorder())
     asyncio.run(scenario())
     assert list(tmp_path.iterdir()) == []
 
@@ -129,9 +130,9 @@ def test_guidance_registered_with_when_is_offered_by_the_configuration(tmp_path,
     async def started() -> plugin.Guidance:
         directory = tmp_path / "w"
         directory.mkdir()
-        async with toplevel.conversation(["switched_pkg"], str(directory), cast(Any, stand_ins.Recorder()),
-                                         environment=[("TAT_READ_EXPERIENCE", "false"),
-                                                      ("TAT_WRITE_EXPERIENCE", "false")]) as (_, loaded, _):
+        async with stand_ins.served(directory, stand_ins.Recorder(), python_packages=["switched_pkg"],
+                                    environment=[("TAT_READ_EXPERIENCE", "false"),
+                                                 ("TAT_WRITE_EXPERIENCE", "false")]) as (_, loaded, _):
             return loaded.guidance
     guidance = asyncio.run(started())
     assert guidance.instructions[-1] == "always" and "reading" not in guidance.skills

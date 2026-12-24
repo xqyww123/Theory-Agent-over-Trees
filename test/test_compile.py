@@ -72,7 +72,7 @@ def forest(directory, *sessions, kinds=KINDS):
     """A forest on `directory` as its working directory."""
     directory.mkdir(exist_ok=True)
     log = stand_ins.log()
-    f = M.Forest(M.Conversation(tm.CONN, directory, log, stand_ins.ending()),
+    f = M.Forest(M.Conversation(directory, log, stand_ins.ending()),
                  Forest_Store(":memory:", log), kinds)
     insert(f, f, 0, list(sessions))
     return f

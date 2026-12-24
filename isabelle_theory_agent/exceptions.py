@@ -122,6 +122,17 @@ class TAT_DisasterError(Exception):
     (EXCEPTIONS.md §1).  `__cause__` is what failed."""
 
 
+class TAT_MajorError(Exception):
+    """The conversation's major is lost, or could not be started
+    (MODULE_STRUCTURE §4.7).  The message is the one line the user is told,
+    without a traceback."""
+
+
+class TAT_Interrupt(Exception):
+    """The user ended the conversation (MODULE_STRUCTURE §4.7): the
+    launcher's end of file, SIGTERM or SIGHUP."""
+
+
 # The forest-changing operations (TOOL_SCHEMAS.md §4).
 _OPERATIONS = frozenset(
     {"append", "insert_before", "insert_after", "amend", "move", "delete"})

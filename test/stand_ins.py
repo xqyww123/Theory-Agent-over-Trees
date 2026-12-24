@@ -1,7 +1,9 @@
 """What a case that runs without Isabelle builds in place of the product's
 start: a `Log` and an `Ending` on the case's temporary directory, and a
 `Conversation` on them; `callbacks` in place of the ML side; a `Recorder`
-in place of the RPC connection, and the RPC host's cancellation of a task.
+in place of the RPC connection of an Isabelle that calls, and the RPC
+host's cancellation of a task; a `Recording_Launcher` in place of the one
+that started the RPC host.
 `conftest.py`'s autouse fixture sets `directory` for every case, so no
 `Log` ever writes into the repository.  `records` reads a log back, the
 case's or a conversation's."""
@@ -9,15 +11,18 @@ case's or a conversation's."""
 import asyncio
 import json
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
+from Isabelle_RPC_Host import Connection
 
-from isabelle_theory_agent import isabelle_driver
+from isabelle_theory_agent import isabelle_driver, toplevel
+from isabelle_theory_agent.cluster.worker import Isabelle
 from isabelle_theory_agent.jobs import Agent
+from isabelle_theory_agent.launcher import Isabelle_Launcher, Launcher
 from isabelle_theory_agent.log import Log
 from isabelle_theory_agent.mcp_server import Ending
 from isabelle_theory_agent.model import Conversation
@@ -55,23 +60,80 @@ def callbacks(monkeypatch, table: Mapping[str, Callable[[Any], Any]]) -> list[tu
     return calls
 
 
-class Recorder:
-    """What `launch_TAT` says to the Isabelle side — the round trips,
-    answered with nothing; `served` once `TAT.serving` arrives, and the
-    lock's text at that moment, when the launcher may start the client;
-    the RPC host's logger, which the `Log` reports to."""
-    def __init__(self):
+class Recorder(Connection):
+    """The connection of an Isabelle on this machine that calls `launch_TAT`
+    or `compile_TAT`: `calls`, its round trips, answered by `answer`;
+    `lines`, what it was told to print; `served` once it was told that TAT
+    serves, and `lock`, the lock's text at that moment, when the launcher may
+    start the client; `goes()`, its end; the RPC host's logger, which the
+    `Log` reports to."""
+    def __init__(self) -> None:
         self.calls: list[tuple[str, Any]] = []
+        self.lines: list[str] = []
         self.served = asyncio.Event()
         self.lock: str | None = None
-        self.server = SimpleNamespace(logger=logging.getLogger(LOGGER))
+        self.client_addr = ("127.0.0.1", 0)
+        self.server = cast(Any, SimpleNamespace(logger=logging.getLogger(LOGGER), host="127.0.0.1", port=0))
+        self.callback_handler = None
+        self._user_channel = asyncio.Queue()
+        self._debug_buffer = None
 
-    async def raw_callback(self, name: str, args: Any) -> None:
-        self.calls.append((name, args))
-        if name == "TAT.serving":
-            _, agent_directory, _ = args          # the lock lies beside the agent directory
-            self.lock = (Path(agent_directory).parent / "tat.lock").read_text()
+    async def raw_callback(self, name: str, arg: Any) -> Any:
+        if name != "log":
+            self.calls.append((name, arg))
+            return self.answer(name, arg)
+        _, line = arg
+        self.lines.append(line)
+        if line.startswith("TAT is serving on "):
+            _, log_directory = self.calls[0]                # `<working directory>/.tat/log/<start>`
+            self.lock = (Path(log_directory).parents[2] / "tat.lock").read_text()
             self.served.set()
+
+    def answer(self, name: str, arg: Any) -> Any:
+        return None
+
+    def goes(self) -> None:
+        self._user_channel.put_nowait(None)
+
+    def close(self) -> None:
+        pass
+
+
+def served(directory: Path, connection: Connection, port: int = 0, client: str = "claude-code",
+           environment: Sequence[tuple[str, str]] = (), python_packages: Sequence[str] = (),
+           launcher: Launcher | None = None):
+    """`toplevel.served` as `launch_TAT` enters it for the Isabelle that
+    calls on `connection`; with a `launcher` of the case's, that one is
+    told."""
+    return toplevel.served(str(directory), port, client, environment, launcher or Isabelle_Launcher(connection),
+                           connection.server, Isabelle(connection, list(python_packages), 4))
+
+
+class Recording_Launcher(Launcher):
+    """A launcher that keeps what it is told, `told`: each message's name and
+    its arguments, the log directory in place of the `Log`."""
+    ending_bound = None
+
+    def __init__(self) -> None:
+        self.told: list[tuple[Any, ...]] = []
+
+    async def log_directory(self, log: Log) -> None:
+        self.told.append(("log_directory", log.directory))
+
+    async def line(self, text: str) -> None:
+        self.told.append(("line", text))
+
+    async def serving(self, url: str, agent_directory: Path, launch_arguments: Sequence[str]) -> None:
+        self.told.append(("serving", url, agent_directory, launch_arguments))
+
+    async def build_base_heap(self) -> None:
+        self.told.append(("build_base_heap",))
+
+    async def ending(self, ended_by: BaseException) -> None:
+        self.told.append(("ending", ended_by))
+
+    async def cleaning_up(self) -> None:
+        self.told.append(("cleaning_up",))
 
 
 async def cancelled_by_the_host(task: asyncio.Task) -> None:
@@ -92,9 +154,12 @@ def working_directory() -> Path:
 
 
 def conversation(conn) -> Conversation:
-    """A `Conversation` for a case that runs without Isabelle."""
+    """A `Conversation` for a case that runs without Isabelle, whose round
+    trips go to `conn`; it has no driver, as in a compile."""
     the_log = log()
-    return Conversation(conn, working_directory(), the_log, Ending(the_log))
+    conv = Conversation(working_directory(), the_log, Ending(the_log))
+    conv.connection = conn
+    return conv
 
 
 def agent(conversation: Conversation, identity: str = "main", main: bool = True) -> Agent:

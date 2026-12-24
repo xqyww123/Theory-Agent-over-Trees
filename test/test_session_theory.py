@@ -349,7 +349,7 @@ class Real_Theories:
         self.directory = tmp_path / "work"
         self.directory.mkdir()
         log = stand_ins.log()
-        self.forest = M.Forest(M.Conversation(CONN, self.directory, log, stand_ins.ending()),
+        self.forest = M.Forest(M.Conversation(self.directory, log, stand_ins.ending()),
                                Forest_Store(":memory:", log), KINDS)
         self.sessions = insert(self.forest, self.forest, 0, list(sessions))
 

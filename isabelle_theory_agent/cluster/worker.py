@@ -1,0 +1,95 @@
+"""The machines of a cluster and the workers on them (MODULE_STRUCTURE
+§4.7): the RPC host's side of each, with the call that a watchdog and a
+worker keep open."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Coroutine, Sequence
+from contextlib import suppress
+from enum import Enum
+from typing import TYPE_CHECKING, Any, NamedTuple
+
+from Isabelle_RPC_Host import Connection
+
+if TYPE_CHECKING:
+    from .job_driver import Job_Driver
+
+
+class Isabelle(NamedTuple):
+    """An Isabelle that has called the RPC host, and what it reported."""
+    connection: Connection
+    python_packages: list[str]      # the ones its plugins' theories registered
+    threads: int
+
+
+class Machine:
+    """A computer workers run on: what a driver starts, stops and pays for."""
+
+    def __init__(self, driver: Job_Driver[Any], name: str, label: str):
+        self.driver = driver
+        self.name = name                    # its part of a place
+        self.label = label                  # its name in the texts
+        self._awaited = False               # its watchdog may still be accepted
+        self._accepted = asyncio.Event()    # its watchdog is
+        self._watchdog: Connection | None = None    # the accepted one's
+        self._gone = asyncio.Event()        # which is closed
+        driver.machines.append(self)
+
+    @property
+    def workers(self) -> Sequence[Worker]:
+        """In the order they were made."""
+        return [worker for worker in self.driver.workers if worker.machine is self]
+
+
+class Worker_State(Enum):
+    """STARTING becomes CONNECTED; either becomes RELEASED or LOST, which
+    nothing leaves."""
+    STARTING = "starting"
+    CONNECTED = "connected"
+    RELEASED = "released"
+    LOST = "lost"
+
+
+class Worker:
+    """An Isabelle of the cluster: id 0 the major, from 1 the servants."""
+
+    def __init__(self, machine: Machine):
+        self.id = len(machine.driver.workers)
+        self.machine = machine
+        self.state = Worker_State.STARTING
+        self.cores = 0                              # its Isabelle's `threads`, once it has connected
+        self.python_packages: list[str] = []        # likewise
+        self._connection: Connection | None = None
+        self._connected = asyncio.Event()
+        self._released = asyncio.Event()            # its call is to be answered
+        machine.driver.workers.append(self)
+
+    async def _hold_connection(self, isabelle: Isabelle) -> None:
+        """The worker serves on its Isabelle's connection until it is
+        released; the connection's end is its loss."""
+        driver = self.machine.driver
+        self.state = Worker_State.CONNECTED
+        self._connection, self.python_packages, self.cores = isabelle
+        driver.conversation.log.cluster.worker_connected(id=self.id, cores=self.cores)
+        if self is driver.major:
+            driver.conversation.connect(isabelle.connection)
+        self._connected.set()
+
+        async def serving() -> None:
+            with suppress(ConnectionError):
+                await isabelle.connection.read()    # nothing comes but the end
+            driver._lost(self)
+        await until(self._released, serving())
+
+
+async def until(released: asyncio.Event, work: Coroutine[Any, Any, None]) -> None:
+    """`work`, cut short once `released` is set."""
+    tasks = [asyncio.ensure_future(work), asyncio.ensure_future(released.wait())]
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for task in tasks:
+            task.cancel()
+    for task in done:
+        task.result()

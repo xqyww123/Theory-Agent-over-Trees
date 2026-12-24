@@ -1,10 +1,12 @@
 """`launch_TAT` (MODULE_STRUCTURE §4.6): the start in its layers — the
 working directory's lock, the log directory (LOGGING.md §2), the ending
 object, the store — the served line, the conversation's ending when the
-RPC host cancels the call, the records of `conversation.jsonl`, and the
-lock's release; and `compile_TAT` (COMPILATION.md §5) on a directory a
-conversation left.  The Isabelle side is a recorder standing in for the
-connection; nothing here crosses the wire.
+major is gone or the RPC host cancels the call, the records of
+`conversation.jsonl`, and the lock's release; and `compile_TAT`
+(COMPILATION.md §5) on a directory a conversation left.  The Isabelle that
+calls, on this machine and so the major, is a recorder standing in for the
+connection; nothing here crosses the wire.  The other order, the RPC host
+first, is test_host.py's.
 Run: python -m pytest test/test_toplevel.py
 """
 
@@ -12,6 +14,7 @@ import asyncio
 import importlib
 import os
 import re
+import socket
 import sys
 from pathlib import Path
 from typing import Any, cast
@@ -23,7 +26,8 @@ import stand_ins
 from baselines import DOCS, fenced_blocks
 from harness import free_port
 from isabelle_theory_agent import edit, model, plugin, toplevel
-from isabelle_theory_agent.exceptions import TAT_DisasterError, TAT_IsabelleError, TAT_StartupError
+from isabelle_theory_agent.exceptions import (
+    TAT_DisasterError, TAT_IsabelleError, TAT_MajorError, TAT_StartupError)
 from isabelle_theory_agent.mcp_server import HOST, Claude_Code_Server, Codex_Server
 
 DIRECTORY_NAME = re.compile(r"^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{6}Z$")
@@ -39,7 +43,7 @@ async def launch(directory, port, client="claude-code", environment=()):
     variable."""
     connection = stand_ins.Recorder()
     task = asyncio.create_task(cast(Any, toplevel.launch_TAT(
-        ([], str(directory), port, client, [list(pair) for pair in environment]), cast(Any, connection))))
+        cast(Any, ([], str(directory), port, client, [list(pair) for pair in environment], 4)), connection)))
     served = asyncio.create_task(connection.served.wait())
     await asyncio.wait({task, served}, return_when=asyncio.FIRST_COMPLETED)
     if task.done():
@@ -52,7 +56,7 @@ def log_directories(working_directory) -> list[Path]:
     return sorted((working_directory / ".tat" / "log").iterdir())
 
 
-def test_a_conversation_serves_until_the_host_cancels_it_and_releases_the_lock(tmp_path):
+def test_a_conversation_serves_until_its_major_goes_and_releases_the_lock(tmp_path):
     async def scenario():
         port = free_port()
         first, connection = await launch(tmp_path, port)
@@ -64,22 +68,18 @@ def test_a_conversation_serves_until_the_host_cancels_it_and_releases_the_lock(t
         # named by its moment (LOGGING.md §2), the start recorded in order
         [log_directory] = log_directories(tmp_path)
         assert DIRECTORY_NAME.match(log_directory.name)
-        # the Isabelle side told the directory, absolute, right after `start`;
-        # then, the lock holding the port, `TAT.serving`: the URL, the agent
-        # directory's canonical path, Claude Code's launch arguments
-        assert connection.calls == [
-            ("TAT.log_directory", str(log_directory.absolute())),
-            ("TAT.serving", (f"http://{HOST}:{port}/mcp", str((tmp_path / "TAT.agents").resolve()),
-                             ["--strict-mcp-config",
-                              f"--mcp-config={(tmp_path / 'TAT.agents').resolve() / '.mcp.json'}"]))]
+        # the Isabelle that called told the directory, absolute, and to print
+        # it; then, the lock holding the port, to print the URL
+        assert connection.calls == [("TAT.log_directory", str(log_directory.absolute()))]
+        assert connection.lines == [f"Log: {log_directory.absolute()}",
+                                    f"TAT is serving on http://{HOST}:{port}/mcp"]
         assert connection.lock == f"{os.getpid()}\n{port}\n"
         records = stand_ins.records("conversation", log_directory)
         assert [r["event"] for r in records] == [
             "start", "store_opened", "plugins_loaded", "configured", "serving"]
         start, store_opened, plugins_loaded, configured, serving = (r["data"] for r in records)
         assert start == {"version": start["version"], "pid": os.getpid(),
-                         "working_directory": str(tmp_path), "python_packages": [], "port": port,
-                         "client": "claude-code"}
+                         "working_directory": str(tmp_path), "port": port, "client": "claude-code"}
         assert store_opened == {"schema_version": 1, "nodes": 0}
         assert plugins_loaded["kinds"]["session"] == "isabelle_theory_agent.model"
         # the client's files and the scripts, written with the port bound
@@ -87,6 +87,9 @@ def test_a_conversation_serves_until_the_host_cancels_it_and_releases_the_lock(t
                                         ".tat/hook.py", ".tat/guard.py"]}
         assert (tmp_path / "TAT.agents" / ".mcp.json").is_file() and (tmp_path / ".tat" / "hook.py").is_file()
         assert serving == {"url": f"http://{HOST}:{port}/mcp"}
+        # the Isabelle adopted as the major, with the threads it reported
+        assert [(r["event"], r["data"]) for r in stand_ins.records("cluster", log_directory)] == [
+            ("worker_connected", {"id": 0, "cores": 4})]
 
         # a second conversation on the directory, and a compile, are refused
         # while the first holds it, and told who holds it (here: this very
@@ -98,26 +101,37 @@ def test_a_conversation_serves_until_the_host_cancels_it_and_releases_the_lock(t
             await launch(tmp_path, free_port())
         assert str(refused.value) == held
         with pytest.raises(TAT_StartupError) as refused:
-            await toplevel.compile_TAT(([], str(tmp_path), []), cast(Any, stand_ins.Recorder()))
+            await toplevel.compile_TAT(([], str(tmp_path), []), stand_ins.Recorder())
         assert str(refused.value) == held
         assert log_directories(tmp_path) == [log_directory]
         assert not (tmp_path / "ROOT").exists()
 
-        # the connection gone: the RPC host cancels the call, which ends by
-        # raising the cancellation; the pid goes with the lock; `ending`,
-        # then `ended` once the unwinding is over
-        await stand_ins.cancelled_by_the_host(first)
+        # the connection gone: the major is lost, and the call ends by raising
+        # so; the pid goes with the lock; `ending`, then `ended` once the
+        # unwinding is over
+        connection.goes()
+        with pytest.raises(TAT_MajorError) as lost:
+            await first
+        assert str(lost.value) == (f"TAT's major Isabelle process on machine {socket.gethostname()} was lost: "
+                                   "connection closed; TAT stops")
         assert (tmp_path / "tat.lock").read_bytes() == b""
         ending, ended = stand_ins.records("conversation", log_directory)[5:]
         assert (ending["event"], ending["level"]) == ("ending", "error")
-        assert ending["data"]["class"] == "CancelledError"
+        assert ending["data"]["class"] == "TAT_MajorError"
         assert ended["event"] == "ended" and list(ended["data"]) == ["duration"]
+        [_, record] = stand_ins.records("cluster", log_directory)
+        assert (record["event"], record["level"], record["data"]) == ("worker_lost", "warning", {
+            "id": 0, "reason": "was lost: connection closed", "message": str(lost.value)})
 
         # the lock is released: the next conversation on the directory
-        # starts, with a log directory of its own
+        # starts, with a log directory of its own; the RPC host, which knows
+        # of the connection's end too, may cancel the call
         again, _ = await launch(tmp_path, port)
         assert len(log_directories(tmp_path)) == 2
         await stand_ins.cancelled_by_the_host(again)
+        *_, ending, ended = stand_ins.records("conversation", log_directories(tmp_path)[1])
+        assert (ending["data"]["class"], ended["event"]) == ("CancelledError", "ended")
+        assert (tmp_path / "tat.lock").read_bytes() == b""
     run(scenario)
 
 
@@ -133,10 +147,10 @@ def test_the_client_selects_the_server_and_the_bound_is_read(tmp_path):
                                                   ("codex", Codex_Server, "3", 3)):
             directory = tmp_path / client
             directory.mkdir()
-            connection = stand_ins.Recorder()
-            async with toplevel.served([], str(directory), free_port(), client,
-                                       [("TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS", text)],
-                                       cast(Any, connection)) as (forest, _, server):
+            launcher = stand_ins.Recording_Launcher()
+            async with stand_ins.served(directory, stand_ins.Recorder(), free_port(), client,
+                                        [("TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS", text)],
+                                        launcher=launcher) as (forest, _, server):
                 assert type(server) is server_class
                 defs = server._tools["edit"].input_schema["$defs"]
                 for cls in (model.Session, model.Theory):
@@ -148,10 +162,10 @@ def test_the_client_selects_the_server_and_the_bound_is_read(tmp_path):
                 assert forest.conversation.configuration.max_concurrent_construction_jobs == bound
                 [log_directory] = log_directories(directory)
                 assert stand_ins.records("conversation", log_directory)[0]["data"]["client"] == client
-                # the Isabelle side told the class's launch arguments for the agent directory
+                # the launcher told the class's launch arguments for the agent directory's canonical path
                 agents = (directory / "TAT.agents").resolve()
-                assert connection.calls[-1] == \
-                    ("TAT.serving", (server.url, str(agents), server_class.launch_arguments(agents)))
+                assert launcher.told == [("log_directory", log_directory),
+                                         ("serving", server.url, agents, server_class.launch_arguments(agents))]
         directory = tmp_path / "refused"
         directory.mkdir()
         for text in ("0", "-1", "abc", "3.0", " 3", "+3"):
@@ -169,14 +183,13 @@ def test_port_0_serves_on_a_port_the_system_assigns(tmp_path):
     and what the Isabelle side is told all carry the one bound."""
     async def scenario():
         connection = stand_ins.Recorder()
-        async with toplevel.served([], str(tmp_path), 0, "claude-code", (), cast(Any, connection)
-                                   ) as (_, _, server):
+        async with stand_ins.served(tmp_path, connection) as (_, _, server):
             assert server.port != 0 and server.url == f"http://{HOST}:{server.port}/mcp"
             assert (tmp_path / "tat.lock").read_text() == f"{os.getpid()}\n{server.port}\n"
             [log_directory] = log_directories(tmp_path)
             start, *_, serving = stand_ins.records("conversation", log_directory)
             assert start["data"]["port"] == 0 and serving["data"] == {"url": server.url}
-            assert connection.calls[-1][1][0] == server.url
+            assert connection.lines[-1] == f"TAT is serving on {server.url}"
     run(scenario)
 
 
@@ -238,20 +251,21 @@ def test_a_librarys_callback_goes_through_call(tmp_path):
     """MODULE_STRUCTURE §4.3: `Connection.callback` is routed to the
     conversation's `call`, which logs it and takes a failure for a bug."""
     class Library_Wire(stand_ins.Recorder):
-        async def raw_callback(self, name, args):
-            self.calls.append((name, args))
+        def answer(self, name, arg):
             if name == "Library.fails":
                 raise IsabelleError(["library-bug"], None)
 
     async def scenario():
         wire = Library_Wire()
-        async with toplevel.conversation([], str(tmp_path), cast(Any, wire)) as (forest, _, _):
+        async with stand_ins.served(tmp_path, wire) as (forest, _, _):
+            assert wire.callback_handler is not None
             await wire.callback_handler("Library.ask", 1)
             assert wire.calls[-1] == ("Library.ask", 1)
             with pytest.raises(TAT_IsabelleError, match="library-bug"):
                 await wire.callback_handler("Library.fails", 2)
             trips = stand_ins.records("round_trip", forest.conversation.log.directory)
-            assert [t["data"]["name"] for t in trips] == ["TAT.log_directory", "Library.ask", "Library.fails"]
+            assert [t["data"]["name"] for t in trips] == [
+                "TAT.log_directory", "log", "Library.ask", "Library.fails"]    # `log`: the served line's
     run(scenario)
 
 
@@ -293,15 +307,14 @@ class Wire(stand_ins.Recorder):
     """The Isabelle side of the conversation that leaves a forest behind:
     creation's checks pass, and so does every operation of a `Theory` but
     the header of one named `Broken`."""
-    async def raw_callback(self, name: str, args: Any) -> Any:
-        self.calls.append((name, args))
+    def answer(self, name: str, arg: Any) -> Any:
         match name:
             case "TAT.check_session":
                 return ["ok"]
             case "TAT.check_new_theory_short_name":
                 return ["free"]
             case "TAT.Theory.begin":
-                _slot, (_session, _master_dir, header) = args
+                _slot, (_session, _master_dir, header) = arg
                 return ([BROKEN], [], []) if header.startswith('theory "Broken"') else ([], ["HOL"], [])
             case "TAT.Theory.end":
                 return []
@@ -310,7 +323,7 @@ class Wire(stand_ins.Recorder):
 async def leave(directory: Path, *theories: str) -> None:
     """A conversation on `directory` that builds `session_S` holding the
     theories named, evaluates them all, and ends: what a compile finds."""
-    async with toplevel.conversation([], str(directory), cast(Any, Wire())) as (forest, loaded, _):
+    async with stand_ins.served(directory, Wire()) as (forest, _, _):
         async with forest.lock:
             (session,) = await edit.insert(forest, 0, [
                 {"kind": "session", "name": "S", "parent_session": "HOL",
@@ -329,7 +342,7 @@ def test_a_compile_writes_the_stored_forest_and_returns_its_report(tmp_path):
         await leave(tmp_path, "A", "Broken")
         database = (tmp_path / "TAT.sqlite").read_bytes()
         connection = stand_ins.Recorder()
-        answer = await toplevel.compile_TAT(([], str(tmp_path), []), cast(Any, connection))
+        answer = await toplevel.compile_TAT(([], str(tmp_path), []), connection)
         assert answer == (False, ["S/A.thy written",
                                   "S/Broken.thy not written: theory_Broken failed",
                                   f"  {BROKEN}",
@@ -340,6 +353,7 @@ def test_a_compile_writes_the_stored_forest_and_returns_its_report(tmp_path):
             'session "S" in "S" = "HOL" +\n  theories\n    "A"\n'
         _, log_directory = log_directories(tmp_path)        # the conversation's, the compile's
         assert connection.calls == [("TAT.log_directory", str(log_directory.absolute()))]
+        assert connection.lines == []
         records = stand_ins.records("conversation", log_directory)
         assert [r["event"] for r in records] == ["start", "store_opened", "plugins_loaded"]
         assert "port" not in records[0]["data"]             # a conversation's (LOGGING.md §4)
@@ -351,7 +365,7 @@ def test_a_compile_writes_the_stored_forest_and_returns_its_report(tmp_path):
 def test_a_compile_of_a_forest_written_whole_answers_true(tmp_path):
     async def scenario():
         await leave(tmp_path, "A", "B")
-        answer = await toplevel.compile_TAT(([], str(tmp_path), []), cast(Any, stand_ins.Recorder()))
+        answer = await toplevel.compile_TAT(([], str(tmp_path), []), stand_ins.Recorder())
         assert answer == (True, ["S/A.thy written", "S/B.thy written", "ROOT written"])
     run(scenario)
 
@@ -368,7 +382,7 @@ def test_a_compile_cannot_write_the_database(tmp_path):
     fresh.close()
     database = (tmp_path / "TAT.sqlite").read_bytes()
     async def scenario():
-        assert await toplevel.compile_TAT(([], str(tmp_path), []), cast(Any, stand_ins.Recorder())) == \
+        assert await toplevel.compile_TAT(([], str(tmp_path), []), stand_ins.Recorder()) == \
             (True, ["ROOT written"])
         assert (tmp_path / "TAT.sqlite").read_bytes() == database
         await leave(tmp_path, "A")
@@ -399,7 +413,7 @@ def test_a_compile_runs_the_hooks_of_the_packages_it_is_given(tmp_path, monkeypa
     directory.mkdir()
     async def scenario():
         await leave(directory, "A")
-        await toplevel.compile_TAT((["listed_hook_pkg"], str(directory), []), cast(Any, stand_ins.Recorder()))
+        await toplevel.compile_TAT((["listed_hook_pkg"], str(directory), []), stand_ins.Recorder())
     run(scenario)
     assert (directory / "listed_hook_pkg.ran").exists()
     assert not (directory / "held_hook_pkg.ran").exists()
@@ -415,7 +429,7 @@ def test_what_escapes_a_compile_enters_its_ending(tmp_path):
         (tmp_path / "S").rmdir()
         (tmp_path / "S").write_text("not a directory")
         with pytest.raises(TAT_StartupError) as refused:
-            await toplevel.compile_TAT(([], str(tmp_path), []), cast(Any, stand_ins.Recorder()))
+            await toplevel.compile_TAT(([], str(tmp_path), []), stand_ins.Recorder())
         assert str(refused.value) == (not_a_directory.replace("<working directory>", str(tmp_path))
                                       .replace("<Session name>", "S"))
     run(scenario)

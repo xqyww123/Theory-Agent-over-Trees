@@ -43,7 +43,8 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
 
 from .compile import _create, _is_folder
-from .exceptions import TAT_DisasterError, TAT_Error, TAT_InternalError, TAT_StartupError
+from .exceptions import (
+    TAT_DisasterError, TAT_Error, TAT_InternalError, TAT_Interrupt, TAT_MajorError, TAT_StartupError)
 from .guard import ALLOW, CLIENT_FILE_NAMES, CLIENT_FOLDER_NAMES
 from .jobs import Agent, Key, blocked_reason, call_seen, deliver, standing, standings, waiting
 from .log import Judged, Learned_From, Log, current_agent, current_call
@@ -304,10 +305,10 @@ class Over:
 
 
 def connection_went(ended_by: BaseException) -> bool:
-    """Whether what ended the conversation is the connection going: the
-    connection error a dead wire answers a round trip with, or the RPC
-    host's cancellation of `launch_TAT`."""
-    return isinstance(ended_by, (ConnectionError, asyncio.CancelledError))
+    """Whether what ended the conversation is an Isabelle going: the major
+    lost, the connection error a dead wire answers a round trip with, or the
+    RPC host's cancellation of `launch_TAT`."""
+    return isinstance(ended_by, (TAT_MajorError, ConnectionError, asyncio.CancelledError))
 
 
 def stopped_for(reason: str) -> str:
@@ -315,6 +316,12 @@ def stopped_for(reason: str) -> str:
     return (f"TAT has stopped: {reason}; this is a critical error, and this call did not complete. "
             "Stop now and call TAT no more. If another agent started you, tell it to stop as well; "
             "otherwise tell the user that TAT has stopped.")
+
+
+# The line of RENDER_BASELINES §4 when the user ended the conversation, which is no error
+STOPPED_BY_USER = ("TAT has stopped: the user stopped it; this call did not complete. Stop now and call TAT no "
+                   "more. If another agent started you, tell it to stop as well; otherwise tell the user that "
+                   "TAT has stopped.")
 
 
 class ClientRefused(TAT_StartupError):
@@ -331,11 +338,13 @@ class ClientRefused(TAT_StartupError):
 
 def stopped(ended_by: BaseException) -> str:
     """The one answer while the conversation is ending (RENDER_BASELINES
-    §4), by what ended it: a refusal, which carries its line; a
-    `TAT_DisasterError`; the connection gone; a `Session`'s folder that
-    cannot be made; else a bug."""
+    §4), by what ended it: a refusal, which carries its line; the user; a
+    `TAT_DisasterError`; Isabelle gone; a `Session`'s folder that cannot be
+    made; else a bug."""
     if isinstance(ended_by, ClientRefused):
         return ended_by.line
+    if isinstance(ended_by, TAT_Interrupt):
+        return STOPPED_BY_USER
     if isinstance(ended_by, TAT_DisasterError):
         return stopped_for("the sessions could not be saved")
     if connection_went(ended_by):
@@ -480,9 +489,9 @@ class Ending:
     conversation has besides running.  `toplevel.conversation()` enters it
     as a context right after the `Log` and hands it to the `Conversation`
     and to the server.  It holds the `Log`, the `Forest` once that is
-    built, and the tasks it cancels and `unwound` waits for: the tool
-    bodies the server runs through `spawn`, a compaction check's wait, a
-    construction job's run.
+    built, and the tasks it cancels and `unwound` waits for: the start's
+    long waits, the tool bodies the server runs through `spawn`, a
+    compaction check's wait, a construction job's run.
     Whichever door is reached first calls `end`, which enters the ending
     once; the server's exit drains (the calls answered, the tasks unwound);
     the context's exit enters it for an exception escaping the start and
@@ -521,6 +530,18 @@ class Ending:
         if self._causes:
             self._cancel(task)
         return task
+
+    async def run(self, work: Coroutine[Any, Any, T]) -> T:
+        """A long wait of the start: `work` as a task of the conversation's.
+        Its failure enters the ending; once that is entered, by whatever
+        door, what ended the conversation is raised."""
+        task = self.spawn(work)
+        await asyncio.wait({task})
+        if not task.cancelled() and (failure := task.exception()) is not None:
+            self.end(failure)
+        if self.entered:
+            raise self.ended_by
+        return task.result()
 
     def _cancel(self, task: asyncio.Task[Any]) -> None:
         if task.cancel():                   # not one already done

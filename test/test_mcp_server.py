@@ -26,9 +26,9 @@ import stand_ins
 from baselines import DOCS, fenced_blocks, fenced_lines
 from harness import (
     cancelling, claude_code, client, free_port, hook_url, post_2026_07_28, post_hook, text_of, transcript)
-from isabelle_theory_agent import log, mcp, mcp_server, toplevel
+from isabelle_theory_agent import log, mcp, mcp_server
 from isabelle_theory_agent.exceptions import (
-    NodeNotFound, TAT_DisasterError, TAT_InternalError, TAT_StartupError)
+    NodeNotFound, TAT_DisasterError, TAT_InternalError, TAT_Interrupt, TAT_MajorError, TAT_StartupError)
 from isabelle_theory_agent.guard import CLIENT_FILE_NAMES, CLIENT_FOLDER_NAMES
 from isabelle_theory_agent.jobs import Agent, Message, post
 from isabelle_theory_agent.mcp_server import (
@@ -315,8 +315,12 @@ def test_the_stopped_line_names_the_reason():
     assert stopped(TAT_DisasterError("x")) == UNSAVED
     assert stopped(ConnectionResetError()) == GONE
     assert stopped(asyncio.CancelledError()) == GONE
+    assert stopped(TAT_MajorError("x")) == GONE
     assert stopped(CannotUseWorkingDirectory("x")) == NO_WORKING_DIRECTORY
     assert stopped(RuntimeError()) == INTERNAL
+    assert stopped(TAT_Interrupt("SIGTERM")) == (       # which is no error
+        "TAT has stopped: the user stopped it; this call did not complete. Stop now and call TAT no more. "
+        "If another agent started you, tell it to stop as well; otherwise tell the user that TAT has stopped.")
     # one form for every reason, those no branch chooses yet included
     for line in SERVER_LINES:
         reason = line.removeprefix("TAT has stopped: ").split(";")[0]
@@ -622,8 +626,7 @@ def test_a_task_unwinding_after_the_ending_still_reads_the_store(tmp_path):
             raise
 
     async def scenario():
-        async with toplevel.served([], str(tmp_path), free_port(), "claude-code", (),
-                                   cast(Any, stand_ins.Recorder())) as (forest, _, server):
+        async with stand_ins.served(tmp_path, stand_ins.Recorder(), free_port()) as (forest, _, server):
             forest.conversation.ending.spawn(reader(forest))
             serve = asyncio.create_task(server.serve())
             await asyncio.sleep(0)                    # the reader and `serve` waiting

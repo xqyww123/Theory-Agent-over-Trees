@@ -63,6 +63,7 @@ class Log:
         self.job = _Job(self)
         self.round_trip = _Round_Trip(self)
         self.store = _Store(self)
+        self.cluster = _Cluster(self)
 
     def _write(self, category: str, event: str, level: Level, data: dict[str, Any]) -> None:
         """Stamp, encode and append (§5).  A field whose value is None is
@@ -155,8 +156,8 @@ class _Conversation(_Category):
     category = "conversation"
 
     @_event("info")
-    def start(self, *, version: str, pid: int, working_directory: str, python_packages: list[str],
-              port: int | None = None, client: str | None = None) -> None: ...
+    def start(self, *, version: str, pid: int, working_directory: str, port: int | None = None,
+              client: str | None = None) -> None: ...
 
     @_event("info")
     def store_opened(self, *, schema_version: int, nodes: int) -> None: ...
@@ -360,3 +361,19 @@ class _Store(_Category):
 
     @_event("error")
     def transaction_failed(self, *, message: str) -> None: ...
+
+
+class _Cluster(_Category):
+    category = "cluster"
+
+    @_event("info")
+    def worker_starting(self, *, id: int, place: str, machine: str) -> None: ...
+
+    @_event("info")
+    def worker_connected(self, *, id: int, cores: int) -> None: ...
+
+    @_event("warning")
+    def worker_lost(self, *, id: int, reason: str, message: str) -> None: ...
+
+    @_event("info")
+    def worker_released(self, *, id: int) -> None: ...

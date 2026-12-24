@@ -11,6 +11,7 @@ import inspect
 import logging
 import re
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -103,9 +104,8 @@ def test_a_field_whose_value_is_none_is_absent(log):
     """The "absent when" of §4: a compile's `start` has no port and no
     client; a clean `operation` carries an empty list, a write no run
     produced carries no `messages`."""
-    log.conversation.start(version="0.1", pid=7, working_directory="/w", python_packages=["p"])
-    assert only("conversation")["data"] == {
-        "version": "0.1", "pid": 7, "working_directory": "/w", "python_packages": ["p"]}
+    log.conversation.start(version="0.1", pid=7, working_directory="/w")
+    assert only("conversation")["data"] == {"version": "0.1", "pid": 7, "working_directory": "/w"}
     log.evaluation.operation(node="n1", operation="own", ran=True, status="passed", messages=[], duration=0.5)
     log.evaluation.operation(node="n1", operation="own", ran=False, status="blocked")
     clean, blocked = stand_ins.records("evaluation")
@@ -221,7 +221,7 @@ def test_an_isaterm_is_written_as_its_unicode(log):
 
 
 def test_any_other_value_json_cannot_hold_is_written_as_its_str(log):
-    log.conversation.start(version="0.1", pid=1, working_directory=Path("/w"), python_packages=[])
+    log.conversation.start(version="0.1", pid=1, working_directory=cast(Any, Path("/w")))
     assert only("conversation")["data"]["working_directory"] == "/w"
 
 

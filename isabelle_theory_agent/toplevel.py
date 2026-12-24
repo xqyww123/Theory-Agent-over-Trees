@@ -1,32 +1,44 @@
-"""The two RPC entry points Isabelle calls into (MODULE_STRUCTURE §4.6).
+"""A conversation and a compile, from the start to the end (MODULE_STRUCTURE
+§4.6).
 
-`TAT_Framework.start` on the ML side calls the procedure `launch_TAT`, which
-builds the conversation and serves until its ending; it does not return
-(ARCHITECTURE §9): everything the conversation does, it does through this
-call's callbacks, and the call ends only by raising what ended the
-conversation.  `TAT_Framework.compile` calls `compile_TAT`, which writes
-the stored forest and returns (COMPILATION.md §5).  The start is three
-layers of context managers: `conversation()` is the first two, which a
-compile shares; `served()` adds the third, the server.
+The start is three layers of context managers.  `conversation()` needs no
+Isabelle: the lock, the log, the ending object, the `Conversation`, the
+store.  `with_major()` adds the cluster's driver, the major and the `Forest`
+its plugins define.  `served()` is both and the server.  Two callers enter
+`served()`: `host.py`, the RPC host that `isabelle TAT` starts, and
+`launch_TAT`, the procedure that an Isabelle calls through
+`TAT_Framework.start`, which does not return: the call ends only by raising
+what ended the conversation (ARCHITECTURE §9).  `TAT_Framework.compile`
+calls `compile_TAT`, which enters `conversation()` alone, writes the stored
+forest and returns (COMPILATION.md §5).
 """
 
 from __future__ import annotations
 
+import asyncio
 import fcntl
+import logging
 import os
-from collections.abc import AsyncGenerator, Callable, Generator, Iterable
+import threading
+from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Generator, Iterable
 from contextlib import asynccontextmanager, contextmanager
 from functools import partial
 from importlib.metadata import version
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
-from Isabelle_RPC_Host import Connection, isabelle_remote_procedure
+from Isabelle_RPC_Host import Connection, Server, _load_remote_procedures, isabelle_remote_procedure
 
 from . import isabelle_driver, mcp, plugin
+from .cluster.cluster_driver import Cluster_Driver, runs_here
+from .cluster.local import Local_Driver
+from .cluster.settings import Cluster_Settings
+from .cluster.worker import Isabelle
 from .compile import compile, report_lines
+from .configuration import Configuration
 from .configuration import read as read_configuration
 from .exceptions import TAT_StartupError
+from .launcher import Isabelle_Launcher, Launch, Launcher
 from .log import Log, now
 from .mcp_server import DOT_TAT, SERVERS, Ending, TAT_Server, _bind, agent_directory
 from .model import Conversation, Forest
@@ -37,6 +49,10 @@ LOCK = "tat.lock"
 LOG = Path(DOT_TAT) / "log"             # the logs' directory, under the working directory (LOGGING.md §2)
 
 Announce = Callable[[int], None]        # the lock's port line, written once the server accepts
+
+# The cluster of every conversation, until a configuration can name one
+DRIVER: type[Cluster_Driver[Any]] = Local_Driver
+SETTINGS = Cluster_Settings()
 
 
 @contextmanager
@@ -96,79 +112,141 @@ def _log_directory(working_directory: Path) -> Path:
 
 
 @asynccontextmanager
-async def conversation(python_packages: list[str], working_directory: str, connection: Connection,
-                       port: int | None = None, client: str | None = None,
-                       environment: Iterable[tuple[str, str]] = (), read_only: bool = False
-                       ) -> AsyncGenerator[tuple[Forest, plugin.Loaded, Announce]]:
-    """The first two layers of the start (MODULE_STRUCTURE §4.6), which a
-    conversation and a compile share, torn down in reverse when the block
-    ends: the configuration read from `environment`, the `TAT_` variables
-    the Isabelle side sent, before anything is touched (CONFIGURATION.md);
-    the lock; the log directory and the `Log`; the ending object, which
-    whatever escapes from here on enters; the `Conversation`, through whose
-    `isabelle_driver.call` every `Connection.callback` then goes; then the
-    store — `read_only` for a compile — the plugins and the `Forest`.
-    `port` and `client` are a conversation's, recorded in `start`.  Yields
-    the `Forest`, the loaded plugins and the lock's `announce` for the
-    third layer."""
-    configuration = read_configuration(environment)
-    directory = Path(working_directory)
-    with _held(directory) as announce:
-        log = Log(_log_directory(directory), connection.server.logger)
+async def conversation(configuration: Configuration, working_directory: Path, logger: logging.Logger,
+                       tell_log_directory: Callable[[Log], Awaitable[None]],
+                       port: int | None = None, client: str | None = None, read_only: bool = False
+                       ) -> AsyncGenerator[tuple[Conversation, Forest_Store, Announce]]:
+    """The first layer, a conversation's and a compile's, torn down in
+    reverse when the block ends: the lock; the log directory, told to the
+    launcher at once, and the `Log`, `logger` being the RPC host's; the
+    ending object, which whatever escapes from here on enters; the
+    `Conversation`; the store, `read_only` for a compile.  `port` and
+    `client` are a conversation's, recorded in `start`.  Yields the lock's
+    `announce` too, for the third layer."""
+    with _held(working_directory) as announce:
+        log = Log(_log_directory(working_directory), logger)
+        await tell_log_directory(log)
         async with Ending(log) as ending:
-            conv = Conversation(connection, directory, log, ending, configuration=configuration)
-            connection.callback_handler = partial(isabelle_driver.call, conv)    # cleared as the request ends
-            log.conversation.start(
-                version=version("isabelle_theory_agent"), pid=os.getpid(),
-                working_directory=str(directory), python_packages=python_packages, port=port,
-                client=client)
-            await isabelle_driver.log_directory(conv, log.directory)
-            with Forest_Store(directory / DATABASE, log, read_only=read_only) as store:
+            log.conversation.start(version=version("isabelle_theory_agent"), pid=os.getpid(),
+                                   working_directory=str(working_directory), port=port, client=client)
+            with Forest_Store(working_directory / DATABASE, log, read_only=read_only) as store:
                 log.conversation.store_opened(schema_version=SCHEMA_VERSION, nodes=len(store.nodes()))
-                loaded = plugin.load(python_packages, configuration)
-                log.conversation.plugins_loaded(
-                    kinds={kind: cls.__module__ for kind, cls in loaded.kinds.items()})
-                forest = Forest(conv, store, loaded.kinds, loaded.imports)
-                ending.forest = forest
-                yield forest, loaded, announce
+                yield Conversation(working_directory, log, ending, configuration), store, announce
+
+
+_loading = threading.Lock()             # `plugin.load`, over the conversations of one RPC host
+
+
+def _load(python_packages: list[str], configuration: Configuration) -> plugin.Loaded:
+    with _loading:
+        return plugin.load(python_packages, configuration)
+
+
+async def _forest(conversation: Conversation, store: Forest_Store,
+                  python_packages: list[str]) -> tuple[Forest, plugin.Loaded]:
+    """The plugins loaded and the `Forest` the store holds.  In a thread, so
+    that the RPC host goes on answering while a package is imported."""
+    loaded = await conversation.ending.run(
+        asyncio.to_thread(_load, python_packages, conversation.configuration))
+    conversation.log.conversation.plugins_loaded(
+        kinds={kind: cls.__module__ for kind, cls in loaded.kinds.items()})
+    forest = Forest(conversation, store, loaded.kinds, loaded.imports)
+    conversation.ending.forest = forest
+    return forest, loaded
+
+
+async def _uncancelled(work: Coroutine[Any, Any, None]) -> None:
+    """`work` to its end: the RPC host cancels `launch_TAT` once the Isabelle
+    that called is gone, and the ending goes on."""
+    task = asyncio.ensure_future(work)
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            pass
+    task.result()
 
 
 @asynccontextmanager
-async def served(python_packages: list[str], working_directory: str, port: int, client: str,
-                 environment: Iterable[tuple[str, str]], connection: Connection
+async def with_major(conversation: Conversation, store: Forest_Store, launcher: Launcher, server: Server,
+                     launch: Launch | None, adopted: Isabelle | None
+                     ) -> AsyncGenerator[tuple[Forest, plugin.Loaded]]:
+    """The second layer: the driver; the major, `adopted` or else started as
+    `launch` says; and the `Forest` of the plugins it reports.  Every long
+    wait is the ending's to cancel, and then raises what ended the
+    conversation.  On the way out, the server stopped, the launcher is told
+    of the end, and the driver ends its workers and what it launched."""
+    ending = conversation.ending
+    driver = conversation.driver = DRIVER(conversation, SETTINGS, launcher, server, launch, adopted)
+    launcher.ends(ending)
+
+    async def leave() -> None:
+        if ending.entered:
+            await ending.unwound()
+            await launcher.ending(ending.ended_by)
+        await driver._end()
+    try:
+        if adopted is None:     # the major's theories may call them; an RPC host that Isabelle started has them
+            await ending.run(asyncio.to_thread(_load_remote_procedures, server.logger))
+        await ending.run(driver.provision())
+        await ending.run(driver.major._connected.wait())
+        yield await _forest(conversation, store, driver.major.python_packages)
+    except BaseException as escaped:
+        ending.end(escaped)
+        raise
+    finally:
+        await _uncancelled(leave())
+
+
+@asynccontextmanager
+async def served(working_directory: str, port: int, client: str, environment: Iterable[tuple[str, str]],
+                 launcher: Launcher, server: Server, caller: Isabelle | None = None
                  ) -> AsyncGenerator[tuple[Forest, plugin.Loaded, TAT_Server]]:
-    """All three layers: a conversation; the port bound, 0 for one the
-    system assigns; its server — the `TAT_Server` subclass `client` names
-    — which writes the client's files and accepts, the bound port then
-    announced in the lock and the Isabelle side told.  Whoever holds the
-    block serves it."""
-    async with conversation(python_packages, working_directory, connection, port, client, environment
-                            ) as (forest, loaded, announce):
+    """The whole start.  First the `TAT_` variables, `environment`, before
+    anything is touched (CONFIGURATION.md); then a conversation, the port
+    bound, 0 for one the system assigns, so that every refusal that needs no
+    Isabelle comes before the major; then its server — the `TAT_Server`
+    subclass `client` names — which writes the client's files and accepts,
+    the bound port then announced in the lock and the launcher told.
+    Whoever holds the block serves it.
+
+    `server` is the RPC host's.  `caller` is the Isabelle that called
+    `TAT_Framework.start`, if one did: on this machine it is the major;
+    elsewhere TAT starts one, as it does without a caller."""
+    environment = list(environment)
+    configuration = read_configuration(environment)
+    launch = Launch.read(environment)
+    adopted = caller if caller is not None and runs_here(caller.connection) else None
+    if adopted is None and launch is None:
+        raise TAT_StartupError(f"TAT was started the wrong way for the {DRIVER.cluster} cluster: it must be "
+                               "started with isabelle TAT or isabelle TAT_mcp")
+    async with conversation(configuration, Path(working_directory), server.logger, launcher.log_directory,
+                            port, client) as (conv, store, announce):
         with _bind(port) as sock:           # the port is TAT's from here on: the files name its URL
-            server = SERVERS[client](forest.conversation.ending, sock,
-                                     await mcp.tools(forest, loaded, SERVERS[client]),
-                                     forest.conversation.agents)
-            server.configure(forest.conversation.working_directory, loaded.guidance)
-            async with server:
-                announce(server.port)       # accepting: the hooks may call
-                forest.conversation.log.conversation.serving(url=server.url)
-                # the launcher starts the client on this message, after the port line
-                directory = agent_directory(forest.conversation.working_directory)
-                await isabelle_driver.serving(forest.conversation, server.url, directory,
-                                              server.launch_arguments(directory))
-                yield forest, loaded, server
+            async with with_major(conv, store, launcher, server, launch, adopted) as (forest, loaded):
+                tat_server = SERVERS[client](conv.ending, sock, await mcp.tools(forest, loaded, SERVERS[client]),
+                                             conv.agents)
+                tat_server.configure(conv.working_directory, loaded.guidance)
+                async with tat_server:
+                    announce(tat_server.port)       # accepting: the hooks may call
+                    conv.log.conversation.serving(url=tat_server.url)
+                    # the launcher starts the client on this, after the port line
+                    directory = agent_directory(conv.working_directory)
+                    await launcher.serving(tat_server.url, directory, tat_server.launch_arguments(directory))
+                    yield forest, loaded, tat_server
 
 
 @isabelle_remote_procedure("launch_TAT")
-async def launch_TAT(arg: tuple[list[str], str, int, str, list[tuple[str, str]]],
+async def launch_TAT(arg: tuple[list[str], str, int, str, list[tuple[str, str]], int],
                      connection: Connection) -> NoReturn:
     """`arg` as `TAT_Framework.start'` packs it: the packages the node class
-    theories registered, the working directory, the port, the client's name
-    and the `TAT_` variables of the Isabelle side's environment, as
-    `(name, value)` pairs (MODULE_STRUCTURE §2.6).  The conversation,
-    served until its ending."""
-    python_packages, working_directory, port, client, environment = arg
-    async with served(python_packages, working_directory, port, client, environment, connection) as (_, _, server):
+    theories registered, the working directory, the port, the client's name,
+    the `TAT_` variables of the Isabelle side's environment, as `(name,
+    value)` pairs, and the Isabelle's `threads` (MODULE_STRUCTURE §2.6).
+    The conversation, served until its ending."""
+    python_packages, working_directory, port, client, environment, threads = arg
+    async with served(working_directory, port, client, environment, Isabelle_Launcher(connection), connection.server,
+                      Isabelle(connection, python_packages, threads)) as (_, _, server):
         await server.serve()
 
 
@@ -181,7 +259,9 @@ async def compile_TAT(arg: tuple[list[str], str, list[tuple[str, str]]],
     lines.  Its one call over the connection is `TAT.log_directory`, and
     its store cannot write."""
     python_packages, working_directory, environment = arg
-    async with conversation(python_packages, working_directory, connection, environment=environment,
-                            read_only=True) as (forest, loaded, _):
+    async with conversation(read_configuration(environment), Path(working_directory), connection.server.logger,
+                            partial(isabelle_driver.log_directory, connection), read_only=True) as (conv, store, _):
+        conv.connect(connection)
+        forest, loaded = await _forest(conv, store, python_packages)
         report = compile(forest, loaded.compile_hooks)
         return all(reason is None for _, reason in report.trees), report_lines(report)

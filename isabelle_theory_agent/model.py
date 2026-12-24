@@ -22,6 +22,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass, field
 from enum import Enum
+from functools import partial
 from pathlib import Path
 from typing import (TYPE_CHECKING, Annotated, Any, ClassVar, Literal, NamedTuple, NotRequired, Self,
                     TextIO, TypeAlias, TypedDict, TypeVar, final)
@@ -45,6 +46,7 @@ from .prose import _comments_translated, document_cartouche
 from .store import Forest_Store, MissingRow, Node_Rows
 
 if TYPE_CHECKING:
+    from .cluster.job_driver import Job_Driver
     from .jobs import Agent, Construction_Job, Key
     from .mcp_server import Ending
 
@@ -2082,23 +2084,33 @@ def _completed(hook, *args):
         raise TAT_InternalError(f"hook {hook.__qualname__} raised") from e
 
 
-@dataclass(frozen=True)
+@dataclass
 class Conversation:
     """What one conversation, or one compile, is given and the forest does
-    not store (ARCHITECTURE §1, §9; MODULE_STRUCTURE §4.1): the connection
-    to the Isabelle side, the working directory (ARCHITECTURE §4), the log
-    (LOGGING.md) and the ending object (MODULE_STRUCTURE §4.6); the
-    configuration (CONFIGURATION.md), a compile's too; and the agents of
-    the client process, by the identity the client gives them
-    (CONSTRUCT_INTERACTION §4) — the server creates them, the seen sets
-    are theirs (PRINT.md §4).  A node reaches it through
+    not store (ARCHITECTURE §1, §9; MODULE_STRUCTURE §4.1): the working
+    directory (ARCHITECTURE §4), the log (LOGGING.md) and the ending object
+    (MODULE_STRUCTURE §4.6); the configuration (CONFIGURATION.md), a
+    compile's too; the agents of the client process, by the identity the
+    client gives them (CONSTRUCT_INTERACTION §4) — the server creates them,
+    the seen sets are theirs (PRINT.md §4); the driver, which holds the
+    major (MODULE_STRUCTURE §4.7), none in a compile; and the connection to
+    the Isabelle side, from `connect` on.  A node reaches it through
     `forest().conversation`."""
-    connection: Connection
     working_directory: Path
     log: Log
     ending: Ending
     configuration: Configuration = Configuration()
     agents: dict[str, Agent] = field(default_factory=dict)
+    driver: Job_Driver[Any] | None = None
+    connection: Connection = field(init=False)
+
+    def connect(self, connection: Connection) -> None:
+        """The Isabelle that every round trip goes to from here on: the major,
+        once it has connected, or in a compile the compile's own.  What a
+        library asks through `Connection.callback` goes through
+        `isabelle_driver.call` too (MODULE_STRUCTURE §4.3)."""
+        self.connection = connection
+        connection.callback_handler = partial(isabelle_driver.call, self)    # cleared as the request ends
 
     def forget(self, key: Key) -> None:
         """Remove a key from every agent's seen set: the status setter's,
