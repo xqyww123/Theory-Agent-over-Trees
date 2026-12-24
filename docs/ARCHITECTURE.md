@@ -26,7 +26,7 @@ language. A concept that needs a name gets one here first.
 | **state slot** | a name standing for one `Toplevel.state` held on the Isabelle side |
 | **state slot table** | the Isabelle-side map from state slot names to their `Toplevel.state` values, one per conversation (EVALUATOR_DESIGN §1.1) |
 | **base heap** | the heap TAT's prover runs on, chosen by the launcher (§8, §9) |
-| **Isabelle session layout** | the Isabelle process's map from each known Isabelle session to its directories, and the theories a ROOT marks `(global)`: what the launcher hands `Resources.init_session` at start (MODULE_STRUCTURE §5), and what `Resources.find_theory_file` and `Resources.global_theory` read (EVALUATOR_DESIGN §2, §7) |
+| **Isabelle session layout** | the Isabelle process's map from each known Isabelle session to its directories, and the theories a ROOT marks `(global)`: what `Resources.init_session` is given when the process starts (MODULE_STRUCTURE §5), and what `Resources.find_theory_file` and `Resources.global_theory` read (EVALUATOR_DESIGN §2, §7) |
 | **tree order** | depth-first, a node before its children, children in their own order |
 | **evaluate** | running a node's commands in Isabelle and recording what happened (§3) |
 | **emit** | a node writing its own Isar text (§4) |
@@ -852,8 +852,9 @@ A running Isabelle can begin a conversation too, and is then its major:
 `TAT_Framework.start` is given the theories whose ancestries name the node
 classes, the working directory, the port to serve on and the agent client's
 name, and calls the procedure `launch_TAT` on the RPC host that Isabelle is
-connected to — one it started for itself, or one the environment variable
-`RPC_Host` names. This call does not return: it raises what ended the
+connected to — one it started for itself, or one on the same machine that
+the environment variable `RPC_Host` names; from another machine the call is
+refused (MODULE_STRUCTURE §4.7). This call does not return: it raises what ended the
 conversation. There is no launcher and no watchdog; the conversation ends
 with that Isabelle.
 

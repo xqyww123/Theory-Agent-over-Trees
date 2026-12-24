@@ -67,7 +67,7 @@ occupied 1.4 GiB on 2026-12-23 (two of them, Isabelle2026).
 MODULE_STRUCTURE §5's steps 1 to 3 up to the check of the session layout.
 Then they start the RPC host in place of an Isabelle:
 
-- The command is `<python> -m isabelle_theory_agent.host`, `<python>` as
+- The command is `<python> -m isabelle_theory_agent.host <log>`, `<python>` as
   Isabelle_RPC chooses it (`ISABELLE_RPC_PYTHON`, else `python3`, else
   `python` on the path; RPC.ML, `python_cmd`).
 - It is started by a plain `ProcessBuilder`, as the client is: Isabelle's
@@ -77,7 +77,8 @@ Then they start the RPC host in place of an Isabelle:
   object with `working_directory`, `port`, `client`, `logic` (the base
   heap), `directories` (`-d`, absolute), `options` (`-o`, as given) and
   `plugins` (from `TAT.sqlite`).
-- Standard error goes to a temporary file, of which the launcher prints
+- Standard error goes to the host's log, a file of its own under
+  `$ISABELLE_HOME_USER/log/`, of which the launcher prints
   the last 20 lines when the host fails (§3.3).
 
 ### 3.2 The channel
@@ -106,15 +107,15 @@ Then they start the RPC host in place of an Isabelle:
   its label is known. `Cloud_Driver` sends the whole list at every change.
   The other drivers never send it: their watchdogs end by themselves
   (§7.6).
-- The host's first acts are `os.setsid()`, so that a signal to the
+- The host's first acts, once TAT is imported, are `os.setsid()`, so that a
+  signal to the
   terminal's process group never reaches it or its children, and moving
   both ends of the channel to descriptors its children do not inherit,
-  descriptors 0 and 1 then being `/dev/null`. So no stray print enters the
-  channel, and no child holds it open.
+  descriptor 0 then being `/dev/null` and descriptor 1 the host's log. So no
+  stray print enters the channel, and no child holds it open.
 - A message to a launcher that is gone is dropped, so no step of the
   ending depends on it.
-- The RPC library's log of this host is a file under
-  `$ISABELLE_HOME_USER/log/`, as an attached host's is.
+- The RPC library logs to the same file.
 
 ### 3.3 The end, seen from the launcher
 
@@ -133,8 +134,8 @@ end or the client's exit. Whichever comes first:
 - **An interrupt at the terminal.** While a client runs it is the
   client's. With no client it is the conversation's end, `Interrupt` and
   exit 2 as today. Once the end has begun, an interrupt SIGKILLs the RPC
-  host, the channel is read to its end, which is immediate, and the tool
-  exits 2; every watchdog then ends its machine's processes by itself.
+  host's process group, the channel is read to its end, which is immediate,
+  and the tool exits 2; every watchdog then ends its machine's processes by itself.
 - **`Exiting without cleaning up; …`** is printed whenever the channel has
   ended and the last `machines` is not empty: after such an interrupt,
   after a host that died, after a deletion the cloud refused. Under the
@@ -492,7 +493,7 @@ An order that finds no worker running at its place does nothing.
   earlier run left, its watchdog included.
 - **It ends** when its call is answered, when its connection is gone, or
   when no worker runs and none waits to be started again. It waits up to 5 s for
-  its workers to end by themselves, does step 1 of §7.5 for each, and
+  its workers to end by themselves, does steps 1 and 2 of §7.5 for each, and
   exits 0. Its connection stays open until it exits, so its closing says
   that the machine is clean.
 - Without `/proc` (macOS) it starts, ends and restarts workers, and
@@ -549,7 +550,8 @@ servant the start waits for.
    stopped; then the launcher is told `ending`. An end of file or a signal
    after this is ignored.
 2. The jobs are dropped with no hook called. Every worker is RELEASED and
-   its call answered; then every watchdog's call is answered.
+   its call answered, or, when it is still STARTING, its end ordered (§7.2);
+   then every watchdog's call is answered.
 3. With machines besides the RPC host's own, the launcher is told
    `cleaning_up`.
 4. Every watchdog's connection is waited for: it closes when the watchdog
@@ -560,7 +562,9 @@ servant the start waits for.
    the log with the cloud's message and stopping no other. No bound under
    `isabelle TAT` and `TAT_mcp`; about 30 s in the other order.
 5. The store closed, `ended` written, the lock released.
-6. The host exits, with 0 when the steps above completed.
+6. The host lets the requests it is still answering end, a proof agent's
+   among them, for at most 30 s; then it ends its own process group, as an
+   attached host does, and exits, with 0 when the steps above completed.
 
 An end in §4's steps 1 to 3 is told by `ending`, whose code is the tool's
 2; the host itself then exits 0. The lock is held through step 4, so that

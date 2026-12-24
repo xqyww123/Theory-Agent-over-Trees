@@ -56,7 +56,8 @@ environment — the working directory's database was written by another
 schema version or is not a database, a node class package cannot be
 loaded (PLUGIN_SYSTEM §1, §5), a `TAT_` environment variable is
 unknown, holds a bad value or a forbidden combination
-(CONFIGURATION.md §2), another
+(CONFIGURATION.md §2), an Isabelle on another machine than the RPC host's
+begins a conversation (MODULE_STRUCTURE §4.7), another
 conversation or a compile holds
 the working directory (ARCHITECTURE §9), its lock file cannot be opened,
 its log directory cannot be made (LOGGING.md §2), a `Session`'s folder
@@ -65,7 +66,8 @@ refuses it before it removes anything (COMPILATION.md §2, §7), and a
 conversation ends on it, or on a folder the system will not make, when
 a theory of that `Session` begins (MODULE_STRUCTURE §4.1) — a file
 `configure` writes for the agent client cannot be written, or a file of
-a skill it copies cannot be read (CLIENT_HOOKS.md), the port cannot be bound, the agent client that
+a skill it copies cannot be read (CLIENT_HOOKS.md), the port, or the RPC
+host's own, cannot be bound, the agent client that
 connects states, in a request's `clientInfo`, a version lower than the
 one TAT's client facts were measured on, or one that cannot be read, or
 another client's name, or a request states no `clientInfo`, or, at an

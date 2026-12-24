@@ -277,8 +277,7 @@ usage error, a bug midway, the Isabelle process gone, or Isabelle
 refusing what was written. `130` is Isabelle's own, for an interrupt
 before the Isabelle process started and outside the base heap's build;
 an interrupt during that build stops it and the tool exits `2` with
-Isabelle's `Failed to build Isabelle/<BASE>`, and one during the check
-of an existing heap is ignored (build.scala, `Build.build_logic`). A
+Isabelle's `Failed to build Isabelle/<BASE>`. A
 pipeline builds on `0` and `1`, and on `2` the directory may be the
 previous compile's or a mixture. The lines (§7):
 
@@ -1510,7 +1509,7 @@ passage it replaces by section, quoted as it stands.
    function), §2.3 (`check_session`), §2.6 (`TAT.compile`,
    `TAT.check_session` in place of `TAT.is_known_session`; the exception
    code `2`), §4.1 (`Conversation`: what a conversation or a compile is
-   given), §4.3 (the driver: `check_session`), §4.4 (`Loaded` gains the
+   given), §4.3 (`isabelle_driver.py`: `check_session`), §4.4 (`Loaded` gains the
    compile hooks; PLUGIN_SYSTEM §1 and §5 the decorator, its registry,
    its check, and what a hook may touch), §4.6 (`compile_TAT`, the
    context manager split, the ending object built by both entries, the

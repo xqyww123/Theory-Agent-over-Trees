@@ -366,7 +366,7 @@ TAT has stopped: the user stopped it; this call did not complete. Stop now and c
 
 The line is chosen by what ended the conversation (MODULE_STRUCTURE
 §4.6): the second for a `TAT_DisasterError`, the third for the major
-lost, the fourth to sixth for a `ClientRefused` (EXCEPTIONS.md
+lost, or for the Isabelle that called gone, the fourth to sixth for a `ClientRefused` (EXCEPTIONS.md
 §3), each of which carries its line — the sixth is the client's name
 or version failing the check, or not stated, in a later request — the seventh for the
 `TAT_StartupError` of a `Session`'s folder that cannot be made when a

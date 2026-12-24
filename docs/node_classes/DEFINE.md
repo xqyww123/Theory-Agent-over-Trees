@@ -585,7 +585,7 @@ its file, or the other obligation. The setup's four parts:
   two, `TAT.pattern_completeness` and `TAT.termination`, each a Python
   class of `define.py` registered with `@aoa_task`, both deriving from
   one base, a subclass of `StdTask` that overrides `task_initial` alone:
-  for the major it returns the task's text given below, ending in a
+  for the major agent it returns the task's text given below, ending in a
   blank line; for a worker, `""`; the system prompt gets no text from
   the task. The payload is the constants' names
   and the equations, each as `recall` writes it (§8). Both are registered on

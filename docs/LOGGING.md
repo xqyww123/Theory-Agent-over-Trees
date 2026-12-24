@@ -104,8 +104,10 @@ Arguments, results and payloads are recorded whole, never cut.
 | `while_ending` | error | a further cause reaching the ending object's `end` (MODULE_STRUCTURE §4.6), each once: its class, `message` and traceback as for `ending`; the end stays the first cause's |
 | `ended` | info | written by the ending object's exit once the unwinding is over (MODULE_STRUCTURE §4.6): how long the unwinding took; each call's and each job's fate is in its own record; a compile that returns normally writes neither `ending` nor `ended` |
 
-A log without `ended` is one of a conversation whose RPC host was killed: it
-stops where the conversation stood.
+The usual end is an `ending` of the class `TAT_Interrupt`: the user ended
+the conversation (MODULE_STRUCTURE §4.7). A log without `ended` is one of a
+conversation whose RPC host was killed: it stops where the conversation
+stood.
 
 ### `tool`
 
@@ -197,6 +199,7 @@ The conversation's Isabelle processes (MODULE_STRUCTURE §4.7).
 | `worker_connected` | info | the id, and the number of threads its Isabelle runs |
 | `worker_lost` | error | the major is lost: the id, the reason, `message`; the `TAT_MajorError` follows in `conversation` |
 | `worker_released` | info | the id |
+| `worker_ended` | info | the id, the return code and what the worker said of its failure; may follow `worker_lost` or `worker_released` |
 
 ### `isabelle`
 
@@ -232,14 +235,16 @@ Every writer reaches the `Log` through the `Conversation`.
 `isabelle_driver.call` and `Isar_State_Slot` take the `Conversation`,
 which holds the connection too; the store and the ending object are given
 the `Log` when they are built; everything else, a node class included,
-reaches it as `forest().conversation.log`. `isabelle_driver.reset` alone
-runs on a bare connection, before any `Conversation` exists
-(MODULE_STRUCTURE §4.3): only the test harness calls it, between
-conversations, and the Python side records it nowhere.
+reaches it as `forest().conversation.log`. Two functions run on a bare
+connection (MODULE_STRUCTURE §4.3): `isabelle_driver.log_directory`, which
+is given the `Log` and recorded like any round trip, and
+`isabelle_driver.reset`, which belongs to no conversation: only the test
+harness calls it, between conversations, and the Python side records it
+nowhere.
 
 The named events are written where the design already funnels everything,
 so that none can be bypassed: the tool boundary and the `/hook` path in
-`mcp_server.py`; `isabelle_driver.call`, which every round trip of a
+`mcp_server.py`; `isabelle_driver`, which every round trip of a
 conversation goes through, and which writes `round_trip` from the trip's
 completion callback, so whether or not its caller still waits;
 the status setters of `model.py`, which
@@ -283,15 +288,15 @@ records `callback` and `bug` of a callback are written by
 compile's command runs every callback (MODULE_STRUCTURE
 §2.5); `breakdown` by the loop that runs again what ended in one
 (§2.5); `job_forked`, `job_ended`, `report_undelivered` and a job's `bug`
-by `fork_job` (§2.4); `theory_loaded` by the loader (§2.3); `reset` by
-`TAT.reset` (§2.6).
+by `fork_job` (§2.4); `theory_loaded` by the loader (§2.3); `reset` as the
+conversation's call ends, and by `TAT.reset` (§2.6).
 
 The Isabelle side's log is a value that belongs to one conversation: it
 holds the records made so far, in memory, or, once told, the directory.
 One cell of the process holds the current one, an empty log from the
 moment `TAT_Framework.ML` is loaded, so the plugins' theories, loaded
 before the directory is told, are recorded; `record_callback`, the
-loader and `TAT.log_directory` act on what the cell holds, `TAT.reset`
+loader and `TAT.log_directory` act on what the cell holds, a reset
 writes its `reset` record into the old log and then installs a fresh one,
 and a job keeps the log it found at its fork.
 The directory is the Python side's to name, so the Python side tells it
@@ -299,9 +304,9 @@ once the directory exists — its absolute path, through the framework
 callback `TAT.log_directory` (MODULE_STRUCTURE §2.6), when the major
 connects; the records held are written
 then, and are lost with a major that fails earlier, whose failure the
-launcher prints. `TAT.reset` begins a fresh log for the next
-conversation, which tells its own directory; an evaluation job writes
-into the log current when it was forked, so a job that `TAT.reset`
+launcher prints. The next conversation tells its own directory to the fresh
+log; an evaluation job writes
+into the log current when it was forked, so a job that a reset
 cancels ends in its own conversation's log. A compile tells it the
 directory too, `TAT.log_directory` being the one framework callback its
 command carries (COMPILATION.md §5).

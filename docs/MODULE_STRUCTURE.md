@@ -13,11 +13,12 @@ repository, one version number for both.
 Theory_Agent_over_Trees.thy   ML_file "ML/TAT_Framework.ML"; ML_file "ML/TAT_Common_Nodes.ML"
 ML/TAT_Framework.ML           structure TAT_Framework (§2)
 ML/TAT_Common_Nodes.ML        structure TAT_Common_Nodes (§3)
-src/scala/tat.scala           the launcher: the Isabelle tools `TAT`, `TAT_new`, `TAT_mcp` and `TAT_compile`, and the Scala functions `TAT.reserved_name`, `TAT.check_options` and `TAT.environment` (§5)
-lib/tat.jar                   the launcher compiled by `isabelle scala_build`; committed, as Isabelle_RPC's jar is
+src/scala/tat.scala           the launcher: the Isabelle tools `TAT`, `TAT_new`, `TAT_mcp` and `TAT_compile`; the tool `TAT_worker`; and the Scala functions `TAT.reserved_name`, `TAT.check_options` and `TAT.environment` (§5)
+lib/tat.jar                   `tat.scala` compiled by `isabelle scala_build`; committed, as Isabelle_RPC's jar is
+lib/Tools/TAT_watchdog        the Isabelle tool that runs `isabelle_theory_agent/cluster/watchdog.py` (§4.7)
 etc/build.props               what `isabelle scala_build` builds into lib/tat.jar against Isabelle_RPC's jar, and the classes that register the tools and the Scala functions
-ROOT                          declares the Isabelle session `Theory_Agent_over_Trees`, by which the launcher loads TAT's theory (§5), and `directories "test"`; its heap is a compile check nothing runs on
-etc/settings                  the Isabelle component: TAT_HOME="$COMPONENT", lib/tat.jar on the classpath
+ROOT                          declares the Isabelle session `Theory_Agent_over_Trees`, by which TAT's theory is loaded (§5), and `directories "test"`; its heap is a compile check nothing runs on
+etc/settings                  the Isabelle component: TAT_HOME="$COMPONENT", lib/tat.jar on the classpath, lib/Tools in ISABELLE_TOOLS
 Isabelle_Std/                 the plugin of Isabelle's standard commands (§4.5): TAT_Isabelle_Std.thy and ML/ with the plugin's shared ML — TAT_Proof_Obligation.ML, TAT_Mixfix.ML, TAT_Lifting_Closing.ML, TAT_Subscript_Syntax.ML, TAT_Parent.ML — and one file per node class whose evaluation runs a command, LiftDefinition's with TAT_Lift_Definition_Command.ML beside it, the `lift_definition` command with its refusals rendered, the search for the Lifting setups a refused definition needs and the verdict on `(code_dt)`; TAT_Concept_Rules.ML, TAT_Concept_Syntax.ML and TAT_Write_Experience.ML, the callbacks of the plugin's tools `concept_rules` (CONCEPT_RULES.md §5), `concept_syntax` (CONCEPT_SYNTAX.md §5) and `write_experience` (WRITE_EXPERIENCE.md §6); TAT_Std/TAT_Std.thy, the theory every forest theory imports (PLUGIN_SYSTEM §1); TAT's own ROOT declares its sessions `TAT_Std in "Isabelle_Std/TAT_Std"` and `TAT_Isabelle_Std in Isabelle_Std`
 isabelle_theory_agent/        the Python package (§4); the pip and conda packages carry the same name
 isabelle_theory_agent/tools/  the tools' hand-written JSON schemas (TOOL_SCHEMAS.md)
@@ -30,9 +31,9 @@ COPYING, COPYING.LIB, COPYRIGHT   LGPL-2.1-or-later, as in Isa-Mini
 ```
 
 The `ROOT` declares one Isabelle session, `Theory_Agent_over_Trees`.
-Nothing ever runs on its heap: the entry exists so that the launcher can
-load `Theory_Agent_over_Trees.Theory_Agent_over_Trees` by that name (§5),
-and as a compile check of the sources. A running conversation never sits
+Nothing ever runs on its heap: the entry exists so that
+`Theory_Agent_over_Trees.Theory_Agent_over_Trees` can be loaded by that
+name (§5), and as a compile check of the sources. A running conversation never sits
 on that heap: `Theory_Agent_over_Trees.thy`, and the theory defining each
 plugin the working directory records, are loaded from source on the base
 heap when the process starts (ARCHITECTURE §8). Its `directories "test"`
@@ -68,7 +69,7 @@ and reached only through six operations.
 | `copy` | one slot's state stands as another's: a class with no ending command, a failed node passed over (ARCHITECTURE §3.1), a node inserted or deleted (ARCHITECTURE §3.4). Afterwards the target holds what the source holds — nothing, when the source holds nothing; takes a list of such pairs, made in order in one change of the table |
 | `delete` | an operation's status goes from written to unwritten — an invalidation, a stop's copied-through input included — or the node is deleted; takes a list of names, so a batch is one round trip |
 | `exists` | the Python side asks whether a slot holds a state |
-| `clear` | a fresh conversation begins on the same Isabelle process (ARCHITECTURE §9): the whole table, between two conversations |
+| `clear` | a conversation ends, or a fresh one begins on the same Isabelle process (§2.6): the whole table |
 
 ### 2.2 Theory table
 
@@ -76,8 +77,7 @@ The map from qualified theory name (EVALUATOR_DESIGN §7) to `theory` value
 (EVALUATOR_DESIGN §3), locked like the state slot table. `put` overwrites,
 `lookup` reads, `delete` removes the names an edit made vanish
 (`TAT.theory_delete`, §2.6; EVALUATOR_DESIGN §3), a name it does not hold
-included, and `clear` empties the table when a fresh conversation begins
-(§2.1). The key of an entry `end_theory` writes is the theory value's
+included, and `clear` empties the table (§2.1). The key of an entry `end_theory` writes is the theory value's
 own long name — the same string §2.3's resolution produces.
 
 ### 2.3 Theory loader
@@ -414,6 +414,9 @@ on and the agent client's name. Both do the same:
      variable only by its name; nothing on this side interprets them
      (CONFIGURATION.md).
 
+   However the call ends, what `TAT.reset` does is then done: a
+   conversation's jobs, tables and Isabelle-side log end with its call.
+
 The callbacks go in the `callback` field of that one command, as AoA's
 `aoa_cmd` does (`contrib/Isa-Mini/Agent/agent_server.ML`); none enters
 `Isabelle_RPC`'s global callback table. Two callbacks under one name would
@@ -499,8 +502,7 @@ a command (node_classes/SECTION_AND_TEXT.md §6).
 ## 4. Python side
 
 TAT is an Isabelle component (§1) and an MCP server for one agent client
-process (ARCHITECTURE §9). Launching the Isabelle process is the launcher's
-business, `isabelle TAT`, `isabelle TAT_mcp` and `isabelle TAT_compile` (§5).
+process (ARCHITECTURE §9).
 
 ```
 isabelle_theory_agent/
@@ -1326,7 +1328,9 @@ theory table in one round trip; `check_new_theory_short_name` answers one
 of `Taken(holder)`, `Reserved()` and `Free()` (§2.3), the wire's tagged
 list read here and nowhere else; `check_session` answers the first
 defect `Session.gen` must report, or none (§2.3), the wire's tagged list
-read here likewise; `reset` cancels every job's future, empties
+read here likewise; `log_directory` names the log directory to an Isabelle
+(§2.6), through the private function on a bare connection, since that
+connection need not be the conversation's; `reset` cancels every job's future, empties
 the state slot table and the theory table and begins a fresh Isabelle-side
 log (§2.6, LOGGING.md §5) — a fresh conversation begins on the same
 Isabelle process (ARCHITECTURE §9) — through the private function on a
@@ -1348,7 +1352,7 @@ undefined name, ends the conversation instead. When the major is gone,
 before the call or under it, the RPC library raises a connection error:
 `call` reports the loss (§4.7), waits for the conversation's ending and
 raises what ended the conversation, so that every such call ends as the
-conversation does; in a compile, which has no driver, the connection error
+conversation does; in a compile, which has no `Job_Driver`, the connection error
 is what ends it. A tool body's cancellation path starts no round trip,
 nor does the `try/finally` of a construction job's `_run`
 (CONSTRUCT_INTERACTION §3.2): the ending cancels them and waits for them
@@ -1370,7 +1374,7 @@ sends `.ascii`, and wraps the text Isabelle returns with
 
 ### 4.4 `plugin.py`
 
-Imports every package in the list `launch_TAT` or `compile_TAT` received
+Imports every package in the list the ML side collected
 (§2.6) — the `python_packages` the node class theories registered.
 `@TAT_node` fills a process-wide registry as classes register, and
 `@TAT_compile_hook` a registry of its own, `compile_hooks`, in
@@ -1722,13 +1726,11 @@ Three things about it hold the design's invariants.
   (EXCEPTIONS.md §3); no message of
   the SDK's reaches the agent.
 - It renders a `TAT_Error` into the result and renders nothing else. Any
-  other exception starts the conversation's ending (below): the handler
-  records it and hands it to `launch_TAT`, which raises it out of the RPC
-  call as an ordinary `Exception`, the only kind the RPC host reports to
-  the ML side. The hand-off is out of band because the SDK answers the
-  client whatever a handler does: any value it returns is a result, and
-  any ordinary exception it lets escape a JSON-RPC error, which the agent
-  would retry against.
+  other exception enters the conversation's ending (below) as its cause, and
+  reaches the user as EXCEPTIONS.md §1 says. The handler does not raise it,
+  because the SDK answers the client whatever a handler does: any value it
+  returns is a result, and any ordinary exception it lets escape a JSON-RPC
+  error, which the agent would retry against.
 - It runs the call's body as a task outside the request's cancel scope and
   waits for that task shielded, so neither a client's cancellation — its
   per-tool timeout expiring; `notifications/cancelled` in the handshake
@@ -2029,13 +2031,19 @@ other's end, and end.
 | the watchdog | the RPC host | its connection closes |
 
 **`host.py`**, `python -m isabelle_theory_agent.host`, is the RPC host that
-`isabelle TAT` and `isabelle TAT_mcp` start. It leaves the terminal's process
-group; takes its two pipes to the launcher away from its standard input and
+`isabelle TAT` and `isabelle TAT_mcp` start. Once TAT is imported, it leaves
+the terminal's process group; until then an interrupt at the terminal ends it
+at once, nothing being started yet. It then takes its two pipes to the
+launcher away from its standard input and
 output, so that no stray print enters them and no child holds them; opens the
 RPC library's `Server` on 127.0.0.1 at a port the system assigns; and enters
-`toplevel.served()` (§4.6). It exits 0 when the conversation's ending is
-complete, whatever ended the conversation. The RPC library's log of it is
-`$ISABELLE_HOME_USER/log/TAT_host_<pid>_<time>.log`.
+`toplevel.served()` (§4.6). When the conversation's ending is complete it
+lets the requests that the server is still answering end — a proof agent's
+is one, cancelled when its connection is gone — for at most 30 s, sends
+SIGTERM to its process group, so that no child outlives it, and exits 0,
+whatever ended the conversation. Its log, which its argument names, is
+`$ISABELLE_HOME_USER/log/TAT_host_<the launcher's pid>_<time>.log`: the RPC
+library's, with whatever the host, its plugins and their children print.
 
 It starts with one JSON object in `TAT_LAUNCH`, read as `launcher.Launch`:
 `working_directory`, `port`, `client`, `logic` (the base heap), `directories`
@@ -2065,25 +2073,33 @@ is gone is dropped.
   `TAT_Framework.start`: the log directory and the URL are ordinary output of
   the command that called, and the end is the call's own.
 
-**`cluster/`** holds the conversation's **driver**, which starts and ends its
-Isabelle processes: `Job_Driver`, what the framework asks of a driver;
+**`cluster/`** holds the conversation's **cluster**, the machines its Isabelle
+processes run on, and its **driver**, which starts and ends those processes:
+`Job_Driver`, what the framework asks of a driver;
 `Cluster_Driver`, what every driver needs; `Local_Driver`, the one there is,
-which runs the major on the RPC host's machine. A `Machine` is a computer that
-**workers** run on, and a `Worker` one Isabelle process; the major is the
-worker 0. A worker is STARTING, then CONNECTED, then RELEASED — no longer
-needed — or LOST.
+which runs the major alone, on the RPC host's machine. A `Machine` is a
+computer that **workers** run on, and a `Worker` one Isabelle process. Its id
+counts the conversation's workers from 0: 0 is the major, and every other
+worker is a **servant**, of which `Local_Driver` starts none. A worker is
+STARTING, then CONNECTED, then RELEASED — no longer needed — or LOST.
 
-- A worker's **place** is `<conversation>/<machine>/<worker>`, e.g.
-  `tat-3f2a9c81d04b/local/1`; the first part is derived from the host name
-  and the working directory, so it is the same at the next start. The worker
-  and every process it starts carry it in their environment as
+- A worker's **place** is `<conversation>/<machine>/<n>`, e.g.
+  `tat-3f2a9c81d04b/local/1` for the major. The first part is derived from the
+  host name and the working directory, so it is the same at the next start;
+  the last counts the machine's workers from 1 and is not the worker's id. The
+  worker and every process it starts carry the place in their environment as
   `TAT_WORKER_PLACE`, and the watchdog carries its machine's, without the last
   part.
 - An Isabelle that called `launch_TAT` is **adopted** as the major when it
   runs on the RPC host's machine, that is, when a socket can be bound to the
-  address its connection comes from. Otherwise the driver starts the major: it
-  has the launcher build the base heap, then starts the watchdog of its
-  machine in a session of its own.
+  address its connection comes from. One that runs elsewhere cannot be the
+  major, and TAT can start another only from `TAT_LAUNCH`. When that is not
+  among the caller's `TAT_` variables, the call is refused before anything is
+  touched, with a `TAT_StartupError`: `TAT was started the wrong way for the
+  local cluster: it must be started with isabelle TAT or isabelle TAT_mcp`.
+- A major that is not adopted is started by the driver: it has the launcher
+  build the base heap, then starts the watchdog of its machine in a session
+  of its own.
 
 **The watchdog**, `isabelle TAT_watchdog`, runs `cluster/watchdog.py` as a
 program of its own, with Python's standard library alone. It finds the RPC
@@ -2105,15 +2121,18 @@ conversation's life, and carries JSON texts:
 Once accepted, the watchdog kills whatever an earlier run left at its
 machine's place, then starts the workers, each in a session of its own. When
 one ends, it kills every process that carries the worker's place and reports;
-a worker that is not the major and was not dismissed it starts again. It ends
-when its call is answered or its connection is gone: its workers have 5 s to
-end by themselves, then it kills what is left. Its connection closes only
+a servant that was not dismissed it starts again. It ends when its call is
+answered, when its connection is gone, or when no worker runs and none waits
+to be started again. Workers that still run have 5 s to end by themselves,
+then it kills what is left; it reports these ends too, as long as the
+connection is there. Its connection closes only
 when it exits, so the close says that the machine is clean. It kills by
 SIGKILL, and finds the processes of a place by reading the initial
 environments under `/proc`; where there is no `/proc` it kills the worker's
 process group. Its log is
 `$ISABELLE_HOME_USER/log/TAT_watchdog_<pid>_<time>.log`, which takes its
-workers' standard error too.
+workers' standard error too. A later start removes such a log, or an RPC
+host's, once its process is gone and nothing was written to it for 7 days.
 
 **The major** is `isabelle TAT_worker` (§5), which calls the remote procedure
 `launch_TAT_worker` with its place, its plugins' Python packages and its
@@ -2132,10 +2151,20 @@ TAT's major Isabelle process on machine <machine> cannot be started: <reason>; T
 TAT's major Isabelle process on machine <machine> did not connect within <n> seconds; TAT stops
 ```
 
-The second is a major that ended before it connected, with what it said of
-its failure, or `Isabelle process terminated: <return code>`; the third, a
-watchdog not accepted within 300 s. A plugin may take as long as it needs to
-load.
+How a major lost by `connection closed` ended is in the log's record
+`worker_ended` (LOGGING.md §4). The second line is a failed start, and its
+`<reason>` tells which:
+
+- the major ended before it connected: what it said of its failure, or
+  `Isabelle process terminated: <return code>` when it said nothing;
+- the watchdog ended before it was accepted, so that no major ran: the last 20
+  lines of its standard error, or the same line with the watchdog's return
+  code when it wrote nothing;
+- the watchdog's connection closed before the major connected: `connection
+  closed`.
+
+The third line is a watchdog not accepted within 300 s. A plugin may take as
+long as it needs to load.
 
 **The ending's last part** (`toplevel.with_major()`'s exit, §4.6): the
 launcher is told `ending`; the major's call is answered, or its end is
@@ -2172,7 +2201,7 @@ exits `2`, and so does every end of `TAT` but the client's exit, whose
 code is `TAT`'s normal return: `Getopts` in its `internal` mode raises
 instead of exiting, and `Command_Line.tool` turns that into `2`; the one
 exception is an interrupt before the RPC host, or a compile's Isabelle
-process, starts, Isabelle's own `130`.
+process, starts and outside the base heap's build, Isabelle's own `130`.
 
 `TAT_new [-P PLUGIN]... WORKING_DIRECTORY` takes a directory
 that does not exist, is empty, or already holds a `TAT.sqlite`; any other
@@ -2226,8 +2255,8 @@ exiting `2` — the lookup `TAT_mcp` and `TAT` share — in order:
    process;
 4. starts the RPC host (§4.7) under the Python that Isabelle_RPC chooses —
    `ISABELLE_RPC_PYTHON`, else `python3`, else `python` on the path — as a
-   plain process, which nothing kills with the JVM, its standard error going
-   to a temporary file;
+   plain process, which nothing kills with the JVM, its standard error
+   appended to its log, a new file for every start;
 5. waits for the end, meanwhile doing what the channel's messages ask
    (§4.7): it prints where the conversation's log is and each `warning`
    record written to it (LOGGING.md §7); builds the base heap `BASE` —
@@ -2243,21 +2272,26 @@ exiting `2` — the lookup `TAT_mcp` and `TAT` share — in order:
    - a message that cannot be decoded: `A message of TAT's RPC host could
      not be decoded:`, the failure and the message, and `2`;
    - the RPC host ending without `ending`, or not starting: `TAT's RPC host
-     terminated: <return code>`, then the last 20 lines of its standard
-     error, and `2`.
+     terminated: <return code>`, then the last 20 lines of its log, and `2`.
 6. ends the client under `TAT` (below), prints the messages of the end,
    closes the RPC host's standard input, which ends the conversation if it
    has not ended, and waits without a bound until the RPC host is gone. It
    prints `TAT's RPC host terminated: …` then too when the host exits
-   non-zero. An interrupt during this wait kills the RPC host, and the
-   watchdog cleans up without it (§4.7); the tool then exits `2`.
+   non-zero. An interrupt during this wait kills the RPC host with its
+   process group, and the watchdog cleans up without it (§4.7); the tool then
+   exits `2`.
 
-For a cluster with machines besides this one, step 6 prints `Cleaning up the
-cluster (stopping its servants, releasing its machines). Press Ctrl-C to
-exit now.` when the RPC host says `cleaning_up`, and at last `The cluster is
-cleaned up.`; if the last `machines` was not empty, the first line ends in
-`…; machines may then be left running.` and the last is `Exiting without
-cleaning up; these machines may be left running: <names>`.
+For a cluster with machines besides this one, which `Local_Driver` (§4.7)
+never has, step 6 also prints:
+
+- when the RPC host says `cleaning_up`, `Cleaning up the cluster (stopping
+  its servants, releasing its machines). Press Ctrl-C to exit now.`, which
+  ends in `…; machines may then be left running.` when the last `machines`
+  is not empty at that moment;
+- once the RPC host is gone, `Exiting without cleaning up; these machines may
+  be left running: <names>` when the last `machines` is not empty then;
+  otherwise, after `cleaning_up` and when the host exited 0, `The cluster is
+  cleaned up.`
 
 `TAT [-P PLUGIN]... [-c CLIENT] [-l BASE] [-p PORT] [-d DIR]... [-o OPTION]...
 WORKING_DIRECTORY [CLIENT_ARGS ...]` reads its options up to
