@@ -2397,10 +2397,13 @@ tool's end is the first of these:
   Isabelle's own wording of the return code, `2`;
 - an interrupt at the terminal, `Interrupt` and `2`.
 
-`TAT_worker [-l BASE] [-d DIR]... [-o OPTION]... [-P THEORY]...` (§4.7)
-never builds the base heap, and refuses one that is not up to date with
-`TAT_worker requires the base heap <BASE>, built and up to date on this
-machine; build it there first`. It sends `TAT.worker` with the `-P` names,
+`TAT_worker [-l BASE] [-d DIR]... [-n] [-o OPTION]... [-P THEORY]...`
+(§4.7) never builds the base heap, and refuses one that is not up to date
+with `TAT_worker requires the base heap <BASE>, built and up to date on
+this machine; build it there first`. The option `-n` leaves this check
+out, which takes over a second; the RPC host gives it on its own machine,
+where the launcher has just built the base heap or found it up to date.
+`TAT_worker` sends `TAT.worker` with the `-P` names,
 and exits `0` when the RPC host dismissed it, else `2`. Its standard output
 is the watchdog's: one JSON line, `{"failed": [<messages>]}`, on any
 failure.

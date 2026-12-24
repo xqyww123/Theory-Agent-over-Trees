@@ -411,6 +411,17 @@ async def a_worker_without_its_base_heap(c: Case):
 
 
 @case
+async def a_worker_told_not_to_check_its_base_heap(c: Case):
+    """With `-n` the check of the same heap refuses nothing: what fails is
+    the start of the Isabelle process, on a heap that is not there."""
+    (c.directory / "ROOT").write_text("session TAT_No_Heap = Pure +\n")
+    async with c.start(["TAT_worker", "-n", "-l", "TAT_No_Heap", "-d", str(c.directory)], []) as h:
+        assert await h.exited == 2
+    (text,) = json.loads(h.stdout)["failed"]
+    assert "heap" in text and "TAT_worker requires" not in text, text
+
+
+@case
 async def a_worker_of_an_unknown_session(c: Case):
     text = 'Undefined session(s): "TAT_No_Such_Session"'
     async with c.start(["TAT_worker", "-l", "TAT_No_Such_Session"], []) as h:

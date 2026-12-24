@@ -223,7 +223,7 @@ def test_the_whole_start_a_call_served_and_the_users_end(tmp_path, end):
             address, place = watchdog["RPC_Host"], watchdog["place"]
             assert address.startswith("127.0.0.1:")
             assert (worker["RPC_Host"], worker["place"], worker["argv"]) == (address, f"{place}/1", [
-                "-l", "HOL", "-d", "/a dir", "-o", "quick_and_dirty=true", "-o", "browser_info",
+                "-n", "-l", "HOL", "-d", "/a dir", "-o", "quick_and_dirty=true", "-o", "browser_info",
                 "-P", "My_Nodes.Locale_Node"])
             assert os.getsid(watchdog["pid"]) == watchdog["pid"]        # out of reach of a signal to the host's group
             # the major is told the log directory before anything else

@@ -92,7 +92,7 @@ class Case:
             "keepalive": {"interval": 300, "timeout": 60}, "restart_backoff": [10, 60, 300],
             "workers": [{"place": f"{self.place}/1", "environment": {"RPC_Host": self.server.addr}, "major": True,
                          "command": [str(self.records.parent / "isabelle"), "TAT_worker",
-                                     "-l", "HOL", "-d", "/d", "-o", "o=1", "-P", "S.T"]}]}
+                                     "-n", "-l", "HOL", "-d", "/d", "-o", "o=1", "-P", "S.T"]}]}
         return wire
 
     async def major(self) -> Wire:

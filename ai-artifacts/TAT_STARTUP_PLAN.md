@@ -269,11 +269,12 @@ the command that called `TAT_Framework.start`:
 ### 5.1 `isabelle TAT_worker`
 
 One tool for the major and the servants, started by the watchdog alone.
-Its options are `-l`, `-d`, `-o` and `-P`; `RPC_Host` and
+Its options are `-l`, `-d`, `-n`, `-o` and `-P`; `RPC_Host` and
 `TAT_WORKER_PLACE` are in its environment.
 
 1. It checks that the base heap is built and up to date and never builds
-   it.
+   it. With `-n` it does not check: the RPC host gives `-n` on its own
+   machine, where the launcher has just answered `build_base_heap`.
 2. It starts the Isabelle process as `TAT_compile` does and loads TAT's
    theory.
 3. It sends the protocol command `TAT.worker` with the plugins' theory

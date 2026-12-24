@@ -956,6 +956,7 @@ Usage: isabelle TAT_compile [OPTIONS] WORKING_DIRECTORY
 
         val base = new Base_Heap
         val plugins = new mutable.ListBuffer[String]
+        var check = true
 
         val getopts = Getopts("""
 Usage: isabelle TAT_worker [OPTIONS]
@@ -964,6 +965,7 @@ Usage: isabelle TAT_worker [OPTIONS]
     -l BASE      the base heap (default: ISABELLE_LOGIC=""" + quote(base.logic) + """)
     -d DIR       as Isabelle's -d: a further directory whose ROOT declares
                  Isabelle sessions
+    -n           do not check that the base heap is up to date
     -o OPTION    as Isabelle's -o: override an Isabelle system option
     -P THEORY    a theory declaring TAT plugins (repeatable)
 
@@ -972,11 +974,12 @@ Usage: isabelle TAT_worker [OPTIONS]
   run by hand.
 """,
           (base.getopts ::: List[(String, String => Unit)](
+            "n" -> (_ => check = false),
             "P:" -> (arg => plugins += arg))): _*)
 
         try {
           if (getopts(args, internal = true).nonEmpty) getopts.usage(internal = true)
-          if (!base.is_current) {
+          if (check && !base.is_current) {
             error("TAT_worker requires the base heap " + base.logic +
               ", built and up to date on this machine; build it there first")
           }

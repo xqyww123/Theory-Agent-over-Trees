@@ -84,9 +84,11 @@ class Cluster_Driver(Job_Driver[C]):
         """The command of a worker and the variables its watchdog gives it."""
         launch = self._launch
         assert launch is not None
+        # on the RPC host's own machine the base heap was built, or found up to date, before the watchdog's start
+        unchecked = ["-n"] if worker.machine.name == LOCAL else []
         options = [("-l", launch.logic), *(("-d", directory) for directory in launch.directories),
                    *(("-o", option) for option in launch.options), *(("-P", plugin) for plugin in launch.plugins)]
-        return ([_isabelle_tool(), "TAT_worker", *(text for option in options for text in option)],
+        return ([_isabelle_tool(), "TAT_worker", *unchecked, *(text for option in options for text in option)],
                 {"RPC_Host": self._address()})
 
     async def _start_local(self, machine: Machine, workers: Sequence[Worker]) -> None:
