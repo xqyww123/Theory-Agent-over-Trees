@@ -303,16 +303,7 @@ declared name is a family, the command's own test
    Every other refusal is Isabelle's text: a concept that is none, a path
    that names no component, components not specified or given different
    values, a reserved name of a condition, and all that concerns the
-   earlier members of the family. The sentence on the symbols no
-   structure reads (THEOREM.md §6) follows it where the node names a
-   concept's type in a condition's `concept` or a parameter's `type`. The
-   conditions and the terms of `where` count as one statement, since a
-   structure mark on one condition is read in all of them; where one of
-   them does not parse, there is no sentence.
-
-   ```
-   In the fields `conditions[1]` and `where[0]`, `*` is not read as a structure's: the instance has no condition with `use_syntax` true. If you mean a structure's, give it such a condition, or write the subscript, e.g. `*⇘...⇙`.
-   ```
+   earlier members of the family.
 
 4. On the open goal, whose context assumes the conditions first, in the
    order written, a parameter that occurs in no condition and in no term
@@ -321,13 +312,42 @@ declared name is a family, the command's own test
    family is not checked: a member and those that continue it have the
    same parameters, and one of them may use what another does not.
    `open_goal` yields the names of the conditions in which neither a
-   variable nor a type variable occurs.
+   variable nor a type variable occurs, and the sentences below that name
+   a structure.
 
 The command may leave several subgoals, or none (COMMON.md §3).
 
+**What no structure reads.** An instance is one statement for the
+sentences of THEOREM.md §6, its fields the conditions and the terms of
+`where`: a structure mark on one condition is read in all of them, one
+written in a term of `where` in that term alone. The term is read at the
+type of the component it gives, as the command reads it: for an `int
+group`, the `*` of `λx y. x * y` cannot be `G`'s where `G` is an `'a
+group`. A term given for a component that is a structure is read without
+that type. Where one of the fields does not parse, there is no sentence.
+A structure that a condition or a term names without a mark, `group G`,
+gets one sentence for the symbols and names of its concept that no
+structure reads and that a mark would make `G`'s:
+
+```
+In the field `conditions[1]`, `*` is not read as `G`'s. If you mean `G`'s, give `group G` as the condition `{"name": "...", "structure": "G", "concept": "'a group", "use_syntax": true}`.
+In the fields `conditions[1]` and `where[0]`, `*` and `carrier` are not read as `G`'s. If you mean `G`'s, give `group G` as the condition `{"name": "...", "structure": "G", "concept": "'a group", "use_syntax": true}`.
+```
+
+For a structure bound inside a term, the sentence says to write the
+subscript (THEOREM.md §6). These sentences follow the messages of a
+refusal by step 3 or 4, and stand first among the messages of a `Ready`.
+Where there is none and the command refuses, the sentence that names no
+structure follows Isabelle's text, if a condition's `concept` or a
+parameter's `type` names a concept's type:
+
+```
+In the fields `conditions[1]` and `where[0]`, `*` is not read as a structure's: the instance has no condition with `use_syntax` true. If you mean a structure's, give it such a condition, or write the subscript, e.g. `*⇘...⇙`.
+```
+
 **The notices.** `after_admission` yields the instance's name in Isabelle,
 which the node records as `full_name`, and what the command defined. The
-`Ready` carries one message on it, the constant as `Concept`'s notice
+`Ready` carries a message on it, the constant as `Concept`'s notice
 writes one (CONCEPT.md §6), with the short way of writing it in a
 concept's context (`TAT_Subscript_Syntax`, COMMON.md §4):
 
@@ -343,7 +363,7 @@ shares and the member whose constant is used:
 Defined no constant: `comm_group` shares the type of `group`, so `int.group` is used.
 ```
 
-and a second message where `open_goal` yielded a condition:
+and one more where `open_goal` yielded a condition:
 
 ```
 No parameter occurs in the condition `p`.

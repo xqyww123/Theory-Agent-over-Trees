@@ -71,6 +71,12 @@ Files: `isabelle_theory_agent/std/concept_instance.py` (both classes),
   15:39:24: 「建议 transparent 和 opaque」)
 - **D14. An instance under an instance's context is refused** by `ConceptContext.cannot_hold`; under a
   concept's context it is admitted. (session "ConceptContext", 03:22:50: 「赞同 第 6 项：选 (b)」)
+- **D15. After a refusal by Isabelle, one sentence names the symbols no structure reads**, as for `Theorem` and
+  `Inductive` (D78 of CONCEPT_NODE_PLAN.md). (2026-12-23: 「同意，接上报错提醒」; its words, T14, 13:35:02:
+  「文案可以，同意提交」)
+- **D16. What a condition's or a term's unmarked structure provides and no structure reads is told**, in the
+  `Ready` and after a refusal, D15's sentence only where this one has nothing to say (D58, D65 and D80 of
+  CONCEPT_NODE_PLAN.md; its words, T15, 2026-12-23 15:12: 「文案可以，批准」). How: §7, step 7.
 
 ### Fable
 
@@ -255,7 +261,9 @@ premise; and `where`.
 5. Where the command refuses: the conditions are opened as the premises of a lemma with the parameters as its
    `for_any` and the conclusion `True` (`TAT_Theorem.statement_transition`), and `undeclared` is asked of the free
    names of its `goal_statement`. Variables left free there are told by T10 in place of
-   Isabelle's messages, which name internal constants (run). Otherwise Isabelle's messages stand.
+   Isabelle's messages, which name internal constants (run). Otherwise Isabelle's messages stand, whatever the
+   refusal is about, followed by step 7's sentences or else T14 (D15), under the conditions of THEOREM.md §6. The conditions and the terms of
+   `where` count as one statement there: a structure mark on one condition is read in all of them (run).
    A `where` term with an undeclared name keeps the command's own sentence, which names the component.
 6. Where the command accepts, its open goal assumes the conditions as checked, one premise each in the order
    written: they are the first premises of `TAT_Theorem.goal_statement`, as many as the construct has conditions
@@ -265,6 +273,22 @@ premise; and `where`.
      checked: every later member that continues it must have the same parameters (C 10.4), and may use one that
      this member does not;
    - the names of those with neither a free variable nor a type variable are what `open_goal` yields, for T8.
+7. What no structure reads (D16). The instance is one statement, its fields `conditions[i]`, then `where[i]`, in a
+   context that fixes the parameters; none where a field does not parse. Zone D's
+   `Concept_Notation.unmarked_structures` judges it (D 9.5, 13). A place read as another structure's, as `carrier`
+   in §3's example is `𝒮`'s, gives nothing. Two things are this class's own:
+   - `Concept_Notation.separate_terms` with the indices of the terms of `where`: a mark written in such a term
+     governs that term alone (D 4.6).
+   - Each term of `where` is held to its component's type, as the command reads it
+     (`TAT_Concept.held_to_component`, which `Concept` uses too). Without it the `*` of `λx y. x * y`, given for a
+     component of an `int magma` beside a condition `magma K` on `'a`, would be told as not `K`'s (run). `others`
+     has no such type, and a component that is a structure sets none, since a structure of a more special concept
+     may be given for it.
+   - Accepted: for a `concept` written without its type arguments, against its description, these are left to
+     inference; where only the term for `others`, or the member continued, settles them, a false sentence can come
+     (run), beside an unmarked structure on another type.
+   The sentences are `TAT_Theorem.ML`'s: `structure_messages`, T15, first in the `Ready` and after T10 and the
+   unused-parameter refusal; `refusal_messages`, T15 or else T14, after the command's own messages.
 
 The goal may have several subgoals or none. COMMON.md §3 covers a goal with none; several need nothing here, since
 the AoA call of the proof construction takes the whole goal (`hammer_or_AoA'`, `agent_server.ML`).
@@ -433,6 +457,21 @@ sentence for premises and components):
 **T13. A condition that is a type** (2026-12-23, the owner prefers it to Isabelle's general error: 「你的报错更精准」):
 ``The field `conditions[0].term` must be a proposition: `'a group` is a type.``
 
+**T14. The symbols no structure reads** (2026-12-23 13:35:02: 「文案可以」), one sentence for all fields that write one:
+
+```
+In the fields `conditions[1]` and `where[0]`, `*` is not read as a structure's: the instance has no condition with `use_syntax` true. If you mean a structure's, give it such a condition, or write the subscript, e.g. `*⇘...⇙`.
+```
+
+**T15. What is not read as a condition's structure's** (2026-12-23 15:12: 「文案可以，批准」): D65's statement
+sentences (CONCEPT_NODE_PLAN.md §12) with `condition` for `premise`, and `"name": "..."` first in the object, since
+every condition needs a name. For one symbol, and for several symbols or fields:
+
+```
+In the field `conditions[1]`, `*` is not read as `G`'s. If you mean `G`'s, give `group G` as the condition `{"name": "...", "structure": "G", "concept": "'a group", "use_syntax": true}`.
+In the fields `conditions[1]` and `where[0]`, `*` and `carrier` are not read as `G`'s. If you mean `G`'s, give `group G` as the condition `{"name": "...", "structure": "G", "concept": "'a group", "use_syntax": true}`.
+```
+
 **The guide**, after `#### Inference` (07:38:39: 「guide 这一节就这样定」):
 
 ```
@@ -488,7 +527,8 @@ By others:
   - `"default": false` on `use_syntax`;
   - the structure mark read by `premises_of` and `check_structure_marks` removed, its uses here included (§6).
 - "TAT inductive's structure": `use_syntax` in `Inductive`.
-- Zone D and "TAT concept": the notice for a symbol or a name not read as a structure's, for every class (O5).
+- Zone D, `Concept_Notation.unmarked_structures` (contrib/concept 553f04f), and "TAT concept",
+  `structure_messages` and `refusal_messages` (355aab0): D16's sentences, for every class.
 - "TAT framework", all done on 2026-12-23:
   - a string `enum` arm beside a list arm;
   - `default` on a required property, an `anyOf` included, checked against the property's schema by the loader and
@@ -498,11 +538,10 @@ By others:
 
 ## 13. Open
 
-- **O5.** The notice for a symbol or a name that a concept provides and Isabelle read as its own
-  (`CONCEPT_NODE_PLAN.md` D58, D65 and its §12; D 9.5). It waits for zone D's judging function. This class then
-  gives it for `conditions[i].term` and `where[i].term` with the approved sentences, also beside the messages of
-  §7, step 5. Only a premise with `use_syntax` true takes its structure out of the notice, and a place read as
-  another structure's, as `carrier` in §3's example is `𝒮`'s, gives none; "TAT concept" is told.
+- **O5.** What follows Isabelle's refusal (§7, steps 5 and 7) is to move into Isabelle, for every node (the owner
+  to "TAT concept", 2026-12-24 08:40:47: 「让写 Isabelle 的人也看到这提示不好吗？当然 AoA 也许不应该看，但可以通过
+  configuration option 来关闭呀」, 08:41:41: 「好」). "concept D" designs it; until its interface stands,
+  `refusal_messages` stays.
 
 ## 14. Tests
 
@@ -529,6 +568,10 @@ By others:
 - one construct with `use_syntax` true and false on its structure premise: accepted, and refused since the bare
   names of its other condition are then no structure's. The normal subgroup of §3 would not tell the two apart,
   the command accepting it either way;
+- what no structure reads: beside an unmarked `K` with a symbol of its own, an `int magma` where `K` is on `int`,
+  told; where `K` is on another type, not told, the instance's concept with and without its type arguments; `K`
+  marked in one term of `where`, that term left out; the sentence after an undeclared variable, after an unused
+  parameter and after the command's refusal, T14 where no condition names `K`;
 - `use_syntax` and `transparent` in the text sent and in the emitted file;
 - the marks, the owing line, the failure sentences in both places, a proof carried over when `english` alone
   changes and not when `transparent` does; a failure carried over the same way, its header naming the instance

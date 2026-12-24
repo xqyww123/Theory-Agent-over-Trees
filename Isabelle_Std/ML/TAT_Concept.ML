@@ -233,21 +233,24 @@ fun axiom_statements lthy (axioms : axiom list) =
   |> these
   |> map_index (fn (i, (clause_ctxt, (concl, _))) => (clause_ctxt, [("assumes[" ^ string_of_int i ^ "].statement", [concl])]))
 
+(*a parse of the term that a `where` entry of a structure of the concept `p` gives
+  at the text `path`, held to the type `Concept_Type.clause_type` gives the path,
+  as the package reads it, but for the type of a structure, for which a structure
+  of a more special concept may be given*)
+fun held_to_component ctxt p path =
+  let
+    val thy = Proof_Context.theory_of ctxt
+    val T = Concept_Type.clause_type thy p (TAT_Mixfix.read_text Concept_Package.path "where path" ctxt path)
+  in if is_some (Concept_Package.dest_written thy T) then I else Type.constraint T end
+
 (*each `where` term of a component as a statement of its own, read in the block
-  `lthy` against the type `Concept_Type.clause_type` gives its path, but for the
-  type of a structure, for which a structure of a more special concept may be
-  given; one that does not read left out*)
+  `lthy` by `held_to_component`; one that does not read left out*)
 fun where_statements lthy (components : component list) =
   let
     val thy = Proof_Context.theory_of lthy
     fun statement p i j (path, t) =
-      let
-        val T = Concept_Type.clause_type thy p (TAT_Mixfix.read_text Concept_Package.path "where path" lthy path)
-        val constrain = if is_some (Concept_Package.dest_written thy T) then I else Type.constraint T
-      in
-        (lthy, [("components[" ^ string_of_int i ^ "].where[" ^ string_of_int j ^ "].term",
-          [constrain (Syntax.parse_term lthy t)])])
-      end
+      (lthy, [("components[" ^ string_of_int i ^ "].where[" ^ string_of_int j ^ "].term",
+        [held_to_component lthy p path (Syntax.parse_term lthy t)])])
     fun statements (i, (_, _, typ, _, entries) : component) =
       (case try (Concept_Package.dest_written thy o Syntax.read_typ (Type.set_mode Type.mode_abbrev lthy)) typ of
         SOME (SOME p) => map_filter (try (fn (j, entry) => statement p i j entry)) (map_index I entries)

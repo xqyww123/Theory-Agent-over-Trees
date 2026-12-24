@@ -473,8 +473,7 @@ The second form follows a refused reading where the first has nothing
 for the statement: `TAT_Theorem.refusal_messages` gives, statement by
 statement, the first form's messages or else this sentence. A refusal
 after the statement step, of an attribute or of the covering check,
-carries neither. A `ConceptInstance` gives the second form alone
-(CONCEPT_INSTANCE.md §6). When Isabelle refuses to read a
+carries neither. When Isabelle refuses to read a
 statement — `Theorem`'s `lemma` transition, `Inductive`'s rules
 (INDUCTIVE.md §6) —, or refuses the command of a `ConceptInstance` for
 any reason, a sentence follows its messages for each statement whose
@@ -504,9 +503,10 @@ more than one: `*` and `𝟭` are not read …, `*`, `𝟭` and `≤` are not
 read …. The example is the first symbol, its structure written `...`.
 The conditions of a `ConceptInstance` and the terms of its `where` are
 several fields of one statement (CONCEPT_INSTANCE.md §6): a mark on one
-condition is read in all of them. One sentence names the fields that
-write such symbols, with `instance` and `condition` for `statement` and
-`premise`.
+condition is read in all of them. In both forms one sentence names the
+fields that write such keys, with `instance` and `condition` for
+`statement` and `premise`; the first form's object starts with
+`"name": "..."`, since a condition needs a name.
 
 **The attributes.** The command runs with them in its binding, read
 by `TAT_Mixfix.read_attribs` as the file writes them (§5); no

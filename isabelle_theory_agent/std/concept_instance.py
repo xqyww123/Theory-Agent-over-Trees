@@ -240,14 +240,15 @@ class ConceptInstance(Proof_Obligation, Leaf):
                 concept_fields(self.conditions, "conditions"))
 
     def record_from_evaluation(self, what):
-        """§6: the instance's name in Isabelle, recorded; the notice of what the
-        command defined and, where there are any, that of the conditions in
-        which no parameter occurs."""
-        closed, (self.full_name, constant, shared) = what
+        """§6: the instance's name in Isabelle, recorded; the notices of what is
+        read as no structure's, as they come; that of what the command defined;
+        and, where there are any, that of the conditions in which no parameter
+        occurs."""
+        (unmarked, closed), (self.full_name, constant, shared) = what
         notices = [instance_notice(constant, shared)]
         if closed:
             notices.append(closed_notice([IsaTerm.from_isabelle(n).unicode for n in closed]))
-        return tuple(IsaTerm.from_agent(n) for n in notices)
+        return (*map(IsaTerm.from_isabelle, unmarked), *map(IsaTerm.from_agent, notices))
 
     def owing_line(self):
         """§7: what the node waits for, while its line reads `unverified

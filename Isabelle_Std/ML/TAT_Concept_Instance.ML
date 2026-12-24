@@ -85,6 +85,17 @@ fun condition_messages lthy (((_, _, parameters, conditions, _), _, concepts) : 
 
 (*** the goal (§6) ***)
 
+(*the concept with its type arguments, as the command reads it, those of a concept written
+  without any left to inference*)
+fun concept_of ctxt text =
+  let
+    val thy = Proof_Context.theory_of ctxt
+    val (Ts, D) = the (Concept_Package.dest_written thy (Syntax.parse_typ ctxt text))
+  in
+    (if null Ts then map_index (uncurry Type_Infer.param) (#args (Concept_Type.the_info thy D))
+     else map (Syntax.check_typ ctxt) Ts, D)
+  end
+
 fun spec ctxt ((name, concept, parameters, conditions, entries) : goal) : Concept_Instance.spec =
   {name = Binding.name name, concept = concept, others = NONE,
    where_ =
@@ -114,25 +125,26 @@ fun undeclared ((_, _, parameters, conditions, _) : goal) st =
     | Refused _ => [])
   end
 
-(*THEOREM.md §6's sentence on the symbols no structure reads, after the command's refusal.  The
-  conditions and the terms of `where` are the fields of one statement, for a structure mark on one
-  condition is read in all of them; the node names a concept's type in a condition's `concept` or a
-  parameter's type.  None where one of the fields does not parse*)
-fun symbol_messages lthy (((_, _, parameters, conditions, entries), _, concepts) : message) =
+(*the conditions and the terms of `where` as one statement for THEOREM.md §6's sentences on what
+  no structure reads, a structure mark on one condition being read in all of them: each field its
+  path and its parse, with the context they are parsed in, which fixes the parameters.  A mark in
+  a term of `where` governs that term alone; the term is held to the type of its component
+  (TAT_Concept.held_to_component), where the concept and the path read.  None where one of the
+  fields does not parse*)
+fun statement lthy = try (fn (_, concept, parameters, conditions, entries) : goal =>
   let
+    val (_, ctxt) = Proof_Context.add_fixes_cmd (TAT_Theorem.fixes_of parameters) lthy
+    fun held path =
+      the_default I (try (fn () => TAT_Concept.held_to_component ctxt (concept_of ctxt concept) path) ())
     fun fields name parse =
       map_index (fn (i, field) => (name ^ "[" ^ string_of_int i ^ "]", [parse field]))
-    fun statement () =
-      let val (_, ctxt) = Proof_Context.add_fixes_cmd (TAT_Theorem.fixes_of parameters) lthy in
-        fields "conditions" (fn (_, prop, mark) => Syntax.parse_prop ctxt (TAT_Theorem.marked (prop, mark)))
-          conditions @
-        fields "where" (Syntax.parse_term ctxt o #2) (these entries)
-      end
+    val terms = map_index (fn (i, _) => length conditions + i) (these entries)
   in
-    TAT_Theorem.symbol_messages lthy
-      (not (null concepts) orelse TAT_Theorem.names_a_concept lthy (map_filter #2 parameters))
-      {whole = "instance", part = "condition"} (the_list (try statement ()))
-  end
+    (Concept_Notation.separate_terms terms ctxt,
+      fields "conditions" (fn (_, prop, mark) => Syntax.parse_prop ctxt (TAT_Theorem.marked (prop, mark)))
+        conditions @
+      fields "where" (fn (path, t, _) => held path (Syntax.parse_term ctxt t)) (these entries))
+  end)
 
 (*on the open goal, whose context assumes the conditions first, in the order written: refused
   where a parameter occurs in no condition and in no term of `where`, but for a member of a
@@ -154,20 +166,32 @@ fun checked member ((_, _, parameters, conditions, entries) : goal) ctxt0 st =
   end
 
 (*`open_goal` (COMMON.md §3).  The undeclared variables of the conditions are told in place of
-  the command's own messages, which name internal constants; with none undeclared, those messages
-  are followed by `symbol_messages`*)
-fun open_goal (message as (goal as (name, _, _, _, _), _, _) : message) st =
-  let val lthy = Toplevel.context_of st in
+  the command's own messages, which name internal constants.  THEOREM.md §6's sentences on what no
+  structure reads follow each refusal from the command on, the one that names no structure only the
+  command's own messages; with the goal open, those that name one are yielded, before the names of
+  the closed conditions*)
+fun open_goal (message as (goal as (name, _, parameters, _, _), _, concepts) : message) st =
+  let
+    val lthy = Toplevel.context_of st
+    val nouns = {whole = "instance", part = SOME "condition", named = true}
+    fun structures () = TAT_Theorem.structure_messages nouns (the_list (statement lthy goal))
+    fun reading () =
+      TAT_Theorem.refusal_messages lthy
+        (fn () => not (null concepts) orelse TAT_Theorem.names_a_concept lthy (map_filter #2 parameters))
+        nouns (the_list (statement lthy goal))
+  in
     refused_if (family_messages lthy message)
     |> TAT_Framework.bind_answer (fn () => refused_if (condition_messages lthy message))
     |> TAT_Framework.bind_answer (fn () =>
         (case TAT_Framework.apply_transition (transition goal) st of
           Refused messages =>
             (case undeclared goal st of
-              [] => Refused (messages @ symbol_messages lthy message)
-            | names => Refused (TAT_Theorem.undeclared_sentence "parameters" names))
-        | accepted => accepted))
-    |> TAT_Framework.bind_answer (checked (is_member lthy name) goal lthy)
+              [] => Refused (messages @ reading ())
+            | names => Refused (TAT_Theorem.undeclared_sentence "parameters" names @ structures ()))
+        | Accepted st' =>
+            (case checked (is_member lthy name) goal lthy st' of
+              Refused messages => Refused (messages @ structures ())
+            | Accepted (st'', closed) => Accepted (st'', (structures (), closed)))))
   end
 
 
@@ -182,8 +206,7 @@ fun after_admission (((name, concept, _, _, _), _, _) : message) st =
     val lthy = Toplevel.context_of st
     val thy = Proof_Context.theory_of lthy
     val member = is_member lthy name
-    (*the concept that the command has read: a name alone or an applied type, arities unchecked*)
-    val (_, D) = the (Concept_Package.dest_written thy (Syntax.parse_typ lthy concept))
+    val (_, D) = concept_of lthy concept
     val full_name =
       if member then Concept_Type.member_name name D
       else Long_Name.qualify (the_default "" (Option.map Long_Name.base_name (Concept_Package.block_of lthy))) name
@@ -208,7 +231,7 @@ val _ = Theory.setup (TAT_Proof_Obligation.register
    open_goal = open_goal,
    after_admission = after_admission,
    records =
-     packPair (packList packString,
+     packPair (packPair (packList packString, packList packString),
        packTuple3 (packString,
          packOption (packTuple3 (packString, packString, packOption packString)),
          packOption (packTuple3 (packString, packString, packString))))})

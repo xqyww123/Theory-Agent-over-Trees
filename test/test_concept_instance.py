@@ -28,7 +28,7 @@ from isabelle_theory_agent.std import common, concept, concept_instance, stateme
 from isabelle_theory_agent.std.concept_instance import ConceptFamily, ConceptInstance
 from ml_process import read_back
 from std_forest import KINDS, assert_a_missing_row_is_refused_at_start, field_check, forest, insert, inv, refused, reloaded
-from test_concept import CCOMM_GROUP, CGROUP, CMONOID, ORDERED_GROUP
+from test_concept import CCOMM_GROUP, CGROUP, CMONOID, ORDERED_GROUP, constant, declared
 from test_descriptions import descriptions
 from test_lifting_context import block as lifting_context
 from test_model import locked, run
@@ -43,7 +43,7 @@ NORMAL = json.loads("\n".join(fenced_blocks(CI, "2.")[0]))        # §2's constr
 [UNDECLARED] = [b for b in fenced_blocks(CI, "6.") if b[0].startswith("Undeclared")]
 [PLACE] = [b for b in fenced_blocks(CI, "6.") if "is not a family" in b[0]]
 [A_TYPE] = [b for b in fenced_blocks(CI, "6.") if b[0].startswith("The field")]
-[SYMBOLS] = [b for b in fenced_blocks(CI, "6.") if b[0].startswith("In the field")]
+UNMARKED, SYMBOLS = [b for b in fenced_blocks(CI, "6.") if b[0].startswith("In the field")]
 OWN, SHARED, CLOSED = [b for b in fenced_blocks(CI, "6.") if b[0].startswith(("Defined", "No parameter"))]
 FAMILY = {"kind": "concept_family", "english": "The structures on the integers", "name": "int"}
 
@@ -256,8 +256,8 @@ def test_the_notices_are_section_6_s(monkeypatch):
     stays None where the command refuses."""
     a = ascii_of_unicode
     own = ("group.sub", a("'a group ⇒ 'a set ⇒ 'a group"), a('("sub⇘𝒮⇙")'))
-    answers = {"normal": [[], [[], ["group.sub", own, None]]],
-               "int": [[], [["p", "q"], ["int.group", None, ["comm_group", "group", "int.group"]]]],
+    answers = {"normal": [[], [[[a(m) for m in UNMARKED], []], ["group.sub", own, None]]],
+               "int": [[], [[[], ["p", "q"]], ["int.group", None, ["comm_group", "group", "int.group"]]]],
                "no": [["Isabelle's words"], None]}
     f = Forest_Under_Test(kinds=KINDS)
     (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [
@@ -266,7 +266,7 @@ def test_the_notices_are_section_6_s(monkeypatch):
     stand_ins.callbacks(monkeypatch, {"TAT.ConceptInstance.evaluate": lambda args: answers[args[3][0][0]]})
     run(x.evaluate_to(None, False))
     p, q, no = x.sub_nodes
-    assert [m.unicode for m in p._status.messages] == ["\n".join(OWN)] and p.full_name == "group.sub"
+    assert [m.unicode for m in p._status.messages] == [*UNMARKED, "\n".join(OWN)] and p.full_name == "group.sub"
     assert [m.unicode for m in q._status.messages] == [SHARED[0], CLOSED[1]] and q.full_name == "int.group"
     assert isinstance(no._status, M.CannotEvaluate) and no.full_name is None
     assert concept_instance.closed_notice(["p"]) == CLOSED[0]
@@ -413,12 +413,38 @@ ON_GROUP = instance("copied", "'a cmonoid", [("others", "cgroup.cmonoid K")], "T
                                 {"name": "unit", "term": "one ∈ carrier"},
                                 {"name": "fin", "term": "finite (UNIV :: 'a set)"}])
 
+# A concept that borrows `*`, and instances that write it beside a structure K that no condition marks: on the
+# integers K can read it; on another type it cannot, the concept written with its type arguments or without; and
+# with K marked in the term for `mul`, for that term alone
+MAGMA = declared("magma", "A set with a multiplication", components=[
+    constant("carrier", "'a set"),
+    {**constant("mul", "'a ⇒ 'a ⇒ 'a"), "syntax": {"form": "infixl", "symbol": "*", "priority": 70}}])
+BESIDE_INT, BESIDE, BESIDE_BARE, MARKED_IN_TERM = (
+    instance(name, concept, [("carrier", "{x. x * a = a * x}"), ("mul", mul)], "Beside another magma",
+             parameters=[{"name": "K"}, {"name": "a", "type": "int"}],
+             conditions=[{"structure": "K", "concept": of, "use_syntax": False}, {"name": "idem", "term": "a * a = a"}])
+    for name, concept, of, mul in (
+        ("beside_int", "int magma", "int magma", "λx y. y * x"), ("beside", "int magma", "'b magma", "λx y. y * x"),
+        ("beside_bare", "magma", "'b magma", "λx y. y * x"),
+        ("marked", "int magma", "int magma", "λx y. if magma K ⟦structure⟧ then y * x else x")))
+
 
 EVENS = typedef("evens", "{n :: int. even n}", "The even integers", type_parameters=(), children=[
     lift("ev_add", "evens ⇒ evens ⇒ evens", "(+)", "Addition"), lift("ev_zero", "evens", "0::int", "Zero"),
     lift("ev_neg", "evens ⇒ evens", "uminus", "Negation"),
     instance("ev", "evens cgroup", [("carrier", "UNIV"), ("mult", "ev_add"), ("one", "ev_zero"), ("inv", "ev_neg")],
              "The group of the even integers")])
+
+
+def on(structure, concept, sentence):
+    """The document's sentence on what is not read as `G`'s, for another
+    structure and its concept."""
+    return sentence.replace("`G`", f"`{structure}`").replace('"G"', f'"{structure}"').replace(
+        "'a group", concept).replace("`group G`", f"`{concept.split()[-1]} {structure}`")
+
+
+BESIDE_K = on("K", "int magma", UNMARKED[0].replace(
+    "field `conditions[1]`", "fields `conditions[1]`, `where[0]` and `where[1]`"))       # what `beside_int` is told
 
 
 def in_context(*children):
@@ -451,8 +477,9 @@ async def test_instances_of_every_kind_are_defined_with_their_notices_and_the_fi
     by `transfer` in a subtype's block, replayed."""
     nodes = await evaluated(std_conversation, "TAT_Std_CI", [
         CMONOID, CGROUP, CCOMM_GROUP, FAMILY_Z, Z_MONOID, Z_GROUP, Z_COMM, FAMILY_W, W_MONOID, W_GROUP, W_COMM, MOD, TRIVIAL,
-        in_context(C_NORMAL), ON_GROUP, EVENS])
-    family, monoid, group, comm, _, w_monoid, w_group, w_comm, modulo, trivial, context, copied, evens = nodes[3:]
+        in_context(C_NORMAL), ON_GROUP, EVENS, MAGMA, BESIDE_INT, BESIDE, BESIDE_BARE, MARKED_IN_TERM])
+    (family, monoid, group, comm, _, w_monoid, w_group, w_comm, modulo, trivial, context, copied, evens, _, beside_int,
+     beside, beside_bare, marked) = nodes[3:]
     (normal,), (*_, ev) = context.sub_nodes, evens.sub_nodes
     assert family._status == M.READY_CLEAN, family._status
 
@@ -475,6 +502,11 @@ async def test_instances_of_every_kind_are_defined_with_their_notices_and_the_fi
                                 [CLOSED[1].replace("`p`", "`cond`").replace("`q`", "`cond1`")]]
     assert notices(normal) == [defined("cgroup.normal", "'a cgroup ⇒ 'a set ⇒ 'a cgroup", ' ("normal⇘𝒮⇙")')]
     assert notices(copied) == [defined("copied", "'a cgroup ⇒ 'a cmonoid")]
+    assert notices(beside_int) == [[BESIDE_K], defined("beside_int", "int magma ⇒ int ⇒ int magma")]
+    assert notices(marked) == [[BESIDE_K.replace("`conditions[1]`, `where[0]` and `where[1]`", "`conditions[1]` and `where[0]`")],
+                               defined("marked", "int magma ⇒ int ⇒ int magma")]
+    for node in (beside, beside_bare):
+        assert notices(node) == [defined(node.declared_name, "'b magma ⇒ int ⇒ int magma")]
     assert [n.full_name for n in (monoid, group, comm, modulo, trivial, normal, copied)] == [
         "z.cmonoid", "z.cgroup", "z.ccomm_group", "int_mod", "trivial", "cgroup.normal", "copied"]
     file = C.render(std_conversation.forest).files[C.Path("TAT_Suite/TAT_Std_CI.thy")]
@@ -496,9 +528,9 @@ async def test_instances_of_every_kind_are_defined_with_their_notices_and_the_fi
 async def test_what_an_instance_is_refused_for_is_section_6_s(std_conversation):
     """§6's refusals by TAT, each an obstacle with the document's sentences
     and nothing else, several conditions' in one; the ones left to Isabelle
-    with Isabelle's text, a part of it pinned, followed by the sentence on the
-    symbols no structure reads where the node names a concept's type in a
-    condition or a parameter and no condition sets `use_syntax`."""
+    with Isabelle's text, a part of it pinned; after either, the sentence on
+    what is not read as a structure's that no condition marks; where there is
+    none, after Isabelle's, the one that names no structure."""
     one = [("carrier", "UNIV"), ("mult", "(+)"), ("one", "0::int")]
 
     def bad(name, concept="int cmonoid", where=one, **fields):
@@ -507,7 +539,10 @@ async def test_what_an_instance_is_refused_for_is_section_6_s(std_conversation):
     positive = {"name": "pos", "term": "(0::int) < p"}
     on_k = {"structure": "K", "concept": "'a cmonoid", "use_syntax": False}
     swapped = [("carrier", "cmonoid.carrier K"), ("mult", "λx y. y ⊙ x"), ("one", "cmonoid.one K")]
-    both = SYMBOLS[0].replace("where[0]", "where[1]").replace("*", "⊙")
+    symbols = SYMBOLS[0].replace("fields `conditions[1]` and `where[0]`", "field `where[1]`").replace("*", "⊙")
+    both = on("K", "'a cmonoid", UNMARKED[0].replace("field `conditions[1]`", "fields `conditions[1]` and `where[1]`")
+              .replace("*", "⊙"))
+    names = on("K", "'a cgroup", UNMARKED[0].replace("`*` is", "`one` and `carrier` are"))
     unresolved = 'Notation "⊙" cannot be resolved'
     cases = [
         (bad("zmod", where="inherit from family"), [not_family]),
@@ -527,9 +562,11 @@ async def test_what_an_instance_is_refused_for_is_section_6_s(std_conversation):
          [UNDECLARED[0].replace("`p`", "`q`")]),
         (in_context(bad("j", "'a cgroup", [("others", "𝒮")], parameters=[{"name": "p"}])),
          ["The field `parameters` declares `p`, but it is not used."]),
-        # `copied` of the test above without its mark: the names in its condition are no structure's
+        (BESIDE_INT | {"parameters": [*BESIDE_INT["parameters"], {"name": "p", "type": "int"}]},
+         ["The field `parameters` declares `p`, but it is not used.", BESIDE_K]),
+        # `copied` of the test above without its mark: the names in its condition are not read as K's
         (ON_GROUP | {"conditions": [ON_GROUP["conditions"][0] | {"use_syntax": False}, *ON_GROUP["conditions"][1:]]},
-         [UNDECLARED[1].replace("`p` and `q`", "`carrier` and `one`")]),
+         [UNDECLARED[1].replace("`p` and `q`", "`carrier` and `one`"), names]),
         # Isabelle's to refuse, a part of its text each
         (bad("e", where=one[:1]), 'These components of "e" are not specified:\n  mult :: '),
         (bad("k", where=[]), 'These components of "k" are not specified:\n  carrier :: '),
@@ -538,17 +575,17 @@ async def test_what_an_instance_is_refused_for_is_section_6_s(std_conversation):
         (bad("g", conditions=[{"name": "c", "term": "0 <"}]), "Failed to parse prop"),
         (bad("h", "nat list"), 'Unknown concept "nat list"'),
         (FAMILY | {"name": "cgroup"}, 'You cannot name a family as "cgroup"'),
-        # with the symbols no structure reads
+        # with what no structure reads: K in a condition without a mark, then in no condition
         (bad("m", "'a cmonoid", swapped, parameters=[{"name": "K"}, {"name": "a", "type": "'a"}],
              conditions=[on_k, {"term": "a ⊙ a = a"}]), (unresolved, both)),
         (bad("n", "'a cmonoid", swapped, parameters=[{"name": "K", "type": "'a cmonoid"}]),
-         (unresolved, both.replace("fields `conditions[1]` and", "field"))),
+         (unresolved, symbols)),
         (bad("o", "'a cmonoid", swapped[:1], parameters=[{"name": "K"}, {"name": "a", "type": "'a"}],
              conditions=[on_k | {"use_syntax": True}, {"term": "a ⊙ a = a"}]), 'These components of "o" are not specified'),
         (bad("q", where=[*one[:1], ("mult", "λx y. x ⊙ y")]), unresolved),
         (bad("r", "'a cmonoid", [*swapped[:2], ("one", "0 +")], parameters=[{"name": "K"}, {"name": "a", "type": "'a"}],
              conditions=[on_k, {"term": "a ⊙ a = a"}]), "Failed to parse term")]
-    _, _, *nodes = await evaluated(std_conversation, "TAT_Std_CR", [CMONOID, CGROUP, *(raw for raw, _ in cases)])
+    _, _, _, *nodes = await evaluated(std_conversation, "TAT_Std_CR", [CMONOID, CGROUP, MAGMA, *(raw for raw, _ in cases)])
     for node, (raw, sentences) in zip(nodes, cases):
         node = node.sub_nodes[0] if "children" in raw else node
         assert isinstance(node._status, M.CannotEvaluate), (node.name, node._status)
@@ -558,6 +595,6 @@ async def test_what_an_instance_is_refused_for_is_section_6_s(std_conversation):
             assert messages.pop() == last, (node.name, messages)
         assert (sentences in "\n".join(messages)) if isinstance(sentences, str) else messages == sentences, (
             node.name, messages)
-        assert not any("structure's" in m for m in messages), (node.name, messages)
+        assert isinstance(sentences, list) or not any("not read as" in m for m in messages), (node.name, messages)
         if isinstance(node, ConceptInstance):
             assert node.full_name is None
