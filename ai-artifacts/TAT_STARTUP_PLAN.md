@@ -1,6 +1,6 @@
 # How a conversation starts, where the major runs, and the watchdog: plan
 
-Status: revision 3, 2026-12-23. Not implemented. Reviewed twice; the
+Status: revision 3, 2026-12-23. Of §11, phase A is implemented. Reviewed twice; the
 second review (Workflow `wf_3c9d7a99-be0`) accepts it with the fixes
 written in here, which a further reader has checked. It carries out
 CLUSTER_PLAN_2.md §10.0 item 7. §13 lists where it departs from an earlier

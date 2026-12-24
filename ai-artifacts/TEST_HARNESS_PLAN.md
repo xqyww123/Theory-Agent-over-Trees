@@ -3,9 +3,9 @@
 Status: settled by two reviews and a re-read, implemented 2026-09-27
 (§11). §1 records the owner's decisions. §2's `TAT.reset` and §1 item 6
 are in the documents under `docs/` (§7), and FIRST_END_TO_END_RUN_PLAN.md
-§7 step 5 gives the harness in outline and points here; §3–§6 remain the
-harness's design, and §9–§11 keep the measurements, the known limits and
-the record.
+§7 step 5 gives the harness in outline and points here; §3–§6 are the
+harness's design. §7 to §11 are of 2026-09-27: they describe the harness
+as it was before `isabelle TAT_worker`, 2026-12-24.
 
 ## 0. Scope
 
@@ -25,13 +25,11 @@ which land with those tools and use this harness.
 
 ## 1. Decisions taken *(the owner's, 2026-09-21, 2026-09-23 and 2026-09-27)*
 
-1. One Python RPC host, in the test process; one `isabelle TAT` per run,
+1. One Python RPC host, in the test process; one Isabelle process per run,
    handed the host's address in `RPC_Host`; every case that needs Isabelle
-   shares that process. *To change with the cluster work (the owner left
-   it to the author, 2026-11-01):* `isabelle TAT` will start its own RPC
-   host first (CLUSTER_PLAN_2.md §10.0 item 7), so the test process will
-   call TAT's host entry itself, which starts the local major; item 2
-   stands.
+   shares that process. It is `isabelle TAT_worker`, the major of every
+   conversation (the author's, 2026-12-24; the owner had left it to him,
+   2026-11-01).
 2. Every such case gets a fresh conversation. The ML side stays: a new
    framework callback, `TAT.reset`, empties the conversation's state slot
    table and theory table, and the Python side is rebuilt. The Isabelle
@@ -120,115 +118,50 @@ two sentences of "Who calls it"); ARCHITECTURE §1's `conversation` row,
 conversation" kept; the one clause of ML/TAT_Framework.ML:8-11 likewise
 (§7).
 
-## 3. One `launch_TAT` call, several conversations
+## 3. One `launch_TAT_worker` call, several conversations
 
-**Essence.** In production `launch_TAT` builds one conversation and serves
-it until its ending. In the harness, the same building code runs once per
-case, inside one `launch_TAT` call that never returns.
+**Essence.** In production the RPC host serves one conversation, and
+answers its major's call, `launch_TAT_worker`, when that ends. In the
+harness one such call holds the run's Isabelle for the whole suite, and one
+conversation after another is served on it, each adopting that Isabelle as
+its major, as a conversation that an Isabelle begins itself does
+(MODULE_STRUCTURE §4.7).
 
-**The product side.** `toplevel.launch_TAT` splits into
-
-- `toplevel.conversation(python_packages, working_directory, port,
-  connection)`: an async context manager doing today's order of business
-  — the lock, the store, the `Conversation`, the plugins, the `Forest`,
-  the server — and yielding `(forest, loaded, server)`, `loaded` being
-  the `Loaded` of `plugin.load` (its `kinds` is the conversation's kind
-  table); the `Forest` is built inline, `Forest(Conversation(connection,
-  directory), store, loaded.kinds)`, so no local shares the function's
-  name;
-- `launch_TAT` itself: its unpacking of `arg` as today, then `async with
-  conversation(python_packages, working_directory, port, connection) as
-  (_, _, server): await connection.writeln(...); await server.serve()`.
-
-Behaviour unchanged; MODULE_STRUCTURE §4.6 describes the order, which the
-split keeps, so no document changes.
-
-**The harness side.** The harness is one object, built inside the
-session-scoped fixture (§4). When it starts it registers its own bound
-method under the wire name, `isabelle_remote_procedure("launch_TAT")
-(self.launch_TAT)`. The harness is built after `test/harness.py`'s import
-of `isabelle_theory_agent.toplevel` has run the product's registration
-(isabelle_theory_agent/__init__.py:9), so the harness's entry replaces
-it; the ML side's `Remote_Procedure_Calling.load
-["isabelle_theory_agent"]` is `importlib.import_module` on a package
-already in `sys.modules` (Isabelle_RPC_Host/rpc.py:545), which re-runs no
-decorator, so the harness's entry stands. The procedure:
-
-```
-async def launch_TAT(self, arg, connection):
-    packages, launcher_directory, port = arg       # the wire delivers a list
-    assert packages == ["tat_test_plugin"], packages
-    assert (launcher_directory, port) == (str(self.launcher_directory), self.port), (launcher_directory, port)
-    self.launched.set_result(None)
-    try:
-        while True:
-            request = await self.requests.get()    # a Request, or None when the suite is over
-            if request is None:
-                raise Suite_Over("the suite has run its last Isabelle-backed case")
-            self.last_taken = request                 # what the record names (§4)
-            try:
-                await isabelle_driver.reset(connection)          # the first act of every fresh conversation
-                async with toplevel.conversation(packages, request.working_directory, port,
-                                                 connection) as (forest, loaded, server):
-                    self.serving = (request, server)
-                    request.handed_over.set_result(
-                        Handle(self, request, forest, loaded.kinds, connection, server.url))
-                    await server.serve()
-            except Next:
-                pass
-            finally:                                              # no await here
-                self.serving = None
-            request.ended.set_result(None)                        # reached on the Next path only
-    except BaseException as cause:
-        self.end_run(cause)                                       # §4: the record of the run's end
-        raise
-```
+The harness is one object, built inside the session-scoped fixture (§4). It
+registers its own method under the wire name, in place of the product's.
+For every request on its queue the method calls `TAT.reset`, enters the
+product's `toplevel.served()` with the Isabelle and the product's
+`Isabelle_Launcher`, hands the conversation over to the case, and serves
+until the harness ends it. When the suite is over it returns, which
+dismisses the worker.
 
 One `Request` per conversation: the working directory, the case's node id
 (`request.node.nodeid`), and two settlements — the hand-over, which the
 fixture's setup awaits, and `ended`, which the fixture's teardown awaits.
 Settlements carry only success values: the handle, and `None` on the
-`Next` path; `Next` is the harness's own exception (`TAT_Server.end`
-accepts any `BaseException`, and `serve` raises whatever first ended the
-conversation once the server has stopped accepting and drained — nothing
-is in flight at a case's end, so the drain is skipped). Every other way a
-conversation or the loop ends — a cancellation (the host cancels the
-procedure 3 s after its peer closed, rpc.py:360-374, wherever it is
-waiting), an exception out of `toplevel.conversation` (the lock held, the
-store, a plugin, the port), a `serve` that raised something other than
-`Next`, a `reset` failing on a dead wire, `Suite_Over` — leaves the loop
+`Next` path; `Next` is the harness's own exception (the ending object's
+`end` accepts any `BaseException`, and `serve` raises whatever first ended
+the conversation once the server has stopped accepting and drained —
+nothing is in flight at a case's end, so the drain is skipped). Every other
+way a conversation or the loop ends — a cancellation when the worker's
+connection closed, an exception out of `toplevel.served` (the lock held,
+the store, a plugin, the port), a `serve` that raised something other than
+`Next`, a `reset` failing on a dead wire — leaves the loop
 through its outermost `try`, enters the record of §4 with the raw cause,
-and propagates to the host. One cancellation does not: arriving after
-`Next` was entered, it is absorbed by `serve` (mcp_server.py:178-183),
-`Next` is raised and the loop returns to `get()`; the peer has closed, so
-the child's exit enters the record. The `finally` clears what the harness
+and propagates to the RPC host. The `finally` clears what the harness
 is serving without awaiting, so a handle has ended exactly when its
 `Request` is no longer the one being served.
 
-The assertions on `arg` pin what the launcher sent: the package list
-`TAT_Framework.start'` collected and deduplicated from the test plugin's
-registrations (§5), the directory `isabelle TAT` was started on, and the
-port — the retired driver's first assertion, kept at the seam, for every
-conversation of the run.
-
-`Suite_Over` subclasses `Exception`, with a one-line message: the host
-writes an `Exception` back to the ML side as its traceback (rpc.py:378-385)
-and a `BaseException` not at all (Tools/RPC.ML:24-27); `TAT_Framework.start'`
-raises the text as `error message`, `TAT.finished` carries it as code 1,
-and the launcher echoes it and exits on it (MODULE_STRUCTURE §2.6).
-
-The port is the launcher's; each conversation rebinds it (`SO_REUSEADDR`
-is set).
+An assertion on the call's argument pins what the worker sent: its place,
+and the package list collected and deduplicated from the test plugin's
+registrations (§5).
 
 **The working directory.** Each conversation's is the harness's choice: a
 fresh temporary directory by default (the store creates the database; the
 Python side reads nothing else from the directory), or a previous
 conversation's, for a case that tests "the next conversation on the same
 working directory starts from the database, `not_evaluated` throughout"
-(ARCHITECTURE §9). The directory `isabelle TAT` is started on is a
-separate one, made by `isabelle TAT_new -P
-Theory_Agent_over_Trees.Test_TAT_Framework`, whose only job is to carry
-the plugin list to the launcher.
+(ARCHITECTURE §9).
 
 **Cost.** Expected well under a second per conversation (a store open, a
 server start and stop, one round trip); measured at implementation and
@@ -248,8 +181,8 @@ parameter, which puts it into the fixture closure of every case that uses
 the harness, so anyio wraps the case's async fixtures (:128-130) and runs
 the case (:172-198); no `anyio` marker is written. The invariant is held
 by shape: the harness is one object built inside that fixture, and
-everything shared — the host `Server`, its `run_server` task, the child
-and its exit task, the request queue, the record below — is an attribute
+everything shared — the RPC host's `Server`, the worker, the request queue,
+the record below — is an attribute
 of it; no asyncio primitive lives at module scope. Measured (2026-09-21,
 anyio 4.12.1, pytest 9.0.3): a session-scoped async fixture and two async
 cases see one loop; a synchronous case's own `asyncio.run` is a different
@@ -264,37 +197,31 @@ installed and coexists: it defaults to strict mode, the component sets
 
 **The record of the end of the Isabelle-backed part of the run.** The
 harness holds one future on the shared loop whose result — never its
-exception — is what ended the Isabelle-backed part of the run, and one
-non-awaiting method, `end_run(cause)`, that enters it: the first entry
-wins, as `TAT_Server.end`'s does (mcp_server.py:185-191). For
-`Suite_Over` it records `Suite_Over` itself. For any other cause it
-records one harness exception, `Run_Ended`, an `Exception` subclass in
-`test/harness.py` with the cause as `__cause__`, carrying the child's
-output and naming the case whose request the loop took last, saying
+exception — is what ended the Isabelle-backed part of the run: `None` when
+the suite is over, entered by the procedure as it returns, or an exception
+of the harness's, `Run_Ended`, which one non-awaiting method,
+`end_run(cause)`, enters; the first entry wins. `Run_Ended` has the cause
+as `__cause__`, carries the worker's exit code and
+output and names the case whose request the loop took last, saying
 whether that conversation was still being begun (the hand-over not yet
 made), being served (`ended` not yet set) or over (between
-conversations); it also
+conversations). `end_run` also
 ends the conversation being served with that exception (**The
-conversation the harness is serving**) and sends `SIGINT` to the child's
+conversation the harness is serving**) and sends `SIGINT` to the worker's
 process group, a group already gone being no error: the run has failed,
 and signalling the process is the only way to stop a running ML callback
 (`isabelle_driver.call` shields the round trip, nothing on the wire
 carries a cancel from Python to Isabelle, and the callbacks are
-registered with `timeout = NONE`). Four callers enter the record:
+registered with `timeout = NONE`). Three callers:
 
 - the procedure's outermost `try` (§3), which re-raises the raw cause to
-  the host;
-- a done-callback on the child's exit task, attached at startup and kept
+  the RPC host;
+- a done-callback on the worker's exit, attached at startup and kept
   for the whole run;
-- a done-callback on the `run_server` task, attached the same way,
-  entering only when the task ended with an exception and was not
-  cancelled — so a bind failure is reported as itself, "the host could
-  not bind port N", not as a child that could not connect;
 - the deadline helper below.
 
-Both watched tasks are plain asyncio tasks held on the harness. The
-done-callbacks retrieve the outcome and never raise: an exception raised
-in a done-callback reaches anyio's loop exception handler and is
+The done-callback never raises: an exception raised
+in one reaches anyio's loop exception handler and is
 re-raised against whatever step runs next
 (anyio/_backends/_asyncio.py:2197-2214). No anyio task group and no other
 cancel scope is entered in the session fixture's setup and left in its
@@ -304,18 +231,12 @@ teardown (§10).
 `asyncio.wait({awaited, record}, return_when=FIRST_COMPLETED)`. When the
 record holds `Run_Ended`, the helper raises it, before it looks at what
 was awaited; otherwise the awaited settlement is done — the record holds
-`Suite_Over` only after the last case — and the helper returns its
+`None` only after the last case — and the helper returns its
 result, never awaiting the future itself: a `fail_after` around a direct
 `await` cancels the future being awaited, after which the loop's
-`set_result` raises `InvalidStateError` (measured 2026-09-23; the product
-relies on the same distinction, mcp_server.py:281-287). It serves the
+`set_result` raises `InvalidStateError` (measured 2026-09-23). It serves the
 setup's hand-over, the teardown's wait on `ended`, `restart()`'s two
-waits, and the startup's wait for the harness's `launch_TAT` to be
-called. The session teardown's waits for the child — stage 3's release
-after `Suite_Over`, stage 2's release — are not settlements: they wait on
-the child's exit task alone, `asyncio.wait({exit})` under the deadline,
-whatever the record holds, since after `Run_Ended` the helper would raise
-at once and the child would be neither waited for nor checked. So no raw
+waits, and the startup's wait for the worker to connect. So no raw
 `CancelledError` ever reaches anyio's runner (which a settlement carrying
 one would end for the rest of the run,
 anyio/_backends/_asyncio.py:2228-2233), and no settlement is cancelled or
@@ -326,22 +247,21 @@ on the harness, wrapping `anyio.move_on_after(D)`: when the scope's own
 deadline cancelled the block (`scope.cancelled_caught`), the helper enters
 one `TimeoutError` naming what expired into the record through `end_run`
 and raises that same instance. It bounds the case body (**Markers**), the
-fixture's hand-over wait and its `ended` wait, and the session teardown's
-waits; the startup's wait for `launch_TAT` reports an expiry as the
-record instead, so that the child's output is shown. An expiry ends the
-Isabelle-backed part of the run exactly as the child dying does (§1 item
+fixture's hand-over wait and its `ended` wait, the worker's start and its
+exit after the suite. An expiry ends the
+Isabelle-backed part of the run exactly as the worker's exit does (§1 item
 5): the record names the case, no further conversation is handed out,
-the child is signalled. Not a cancel scope spanning a fixture's `yield`:
+the worker is signalled. Not a cancel scope spanning a fixture's `yield`:
 anyio's runner drives every fixture half and every test body through one
 persistent task, and a cancellation crossing that boundary ends the task,
 after which every later case and the session fixture's teardown fail with
 `ClosedResourceError` (§10).
 
 **The conversation the harness is serving.** The harness records the
-conversation it is serving — its `Request` and its server — set at the
+conversation it is serving — its `Request` and its ending object — set at the
 hand-over and cleared in the loop's non-awaiting `finally` (§3). One
 synchronous operation, `end_conversation(exn)`, ends it through that
-server's `end` (first ending wins, mcp_server.py:189-190) and returns its
+object (the first ending wins) and returns its
 `Request`; it does nothing, and returns `None`, when no conversation is
 being served. Its callers: `end_run`, with `Run_Ended`; and one async
 operation, `await_ending()`, with `Next()` — which raises the record when
@@ -351,58 +271,31 @@ the fixture's teardown and the first half of `restart()`.
 
 **Startup, lazily.** The session-scoped fixture starts nothing until the
 first Isabelle-backed case asks for it; `python -m pytest test -m "not
-isabelle"` never starts Isabelle. When asked, it enters three stages on
-one `contextlib.AsyncExitStack`, registering each stage's release as the
-stage succeeds, so a startup that fails runs only the releases of the
-stages it entered and its own error, with the child's output, stays the
-reported error:
+isabelle"` never starts Isabelle. When asked, it enters
+`Harness.running()`:
 
-1. a free port for the host; `Isabelle_RPC_Host.Server(addr, logger)` with
+1. the RPC library's `Server` in the test process, on a port of the
+   system's, with
    the suite's own logger (not `mk_logger_`, which reconfigures the root
-   logger and would break pytest's log capture), `run_server()` as a task
-   on the shared loop with its done-callback; the harness registers its
-   `launch_TAT` (§3). Release: the `Server`'s own context manager, which
-   stops it; nothing awaits or inspects the task afterwards (a stopped
-   server ends it cancelled).
-2. a temporary directory, `isabelle TAT_new -P
-   Theory_Agent_over_Trees.Test_TAT_Framework` on it; `isabelle TAT -p
-   <free port> <directory>` with `RPC_Host` in its environment, in its
-   own session (`start_new_session=True`, `SIGINT` at default), stdout and
-   stderr to one log; the child's exit as a task with its done-callback.
-   The base heap is the launcher's default, the product path (measured
-   2026-09-21: 11.6 s to a connected client on `HOL` against 8.4 s on
-   `Isabelle_RPC`). No `PYTHONPATH`: with `RPC_Host` set the ML side only
-   connects and launches no interpreter, and every import happens in the
+   logger and would break pytest's log capture);
+2. `isabelle build -b` of the base heap, which `isabelle TAT_worker` never
+   builds, under a generous deadline, since the first run on a machine may
+   build it from Pure;
+3. `isabelle TAT_worker` with the test plugin, held by `tool`, with
+   `RPC_Host` and a place of its own in its environment. Its call of
+   `launch_TAT_worker` is waited for through the wait helper under the
+   deadline. It needs no `PYTHONPATH`: every import happens in the
    pytest process, where `test/` is on `sys.path` by pytest's
-   conftest-directory insertion (as `test_mcp_server.py`'s `from
-   baselines import DOCS` already relies on). Release: if the child is
-   still alive, `SIGINT` to what remains of its process group (a group
-   already gone is no error) and wait for its exit under the deadline; a
-   child that outlives the wait is sent `SIGTERM` — the JVM's shutdown
-   hook then runs Isabelle's own termination of the ML process's group —
-   and, if its group is still alive after a short bound, `SIGKILL`, then
-   waited for without a bound, so that the run always ends, the expiry
-   being the report; assert that no process is left in the group.
-3. wait, through the wait helper under the deadline, for the harness's
-   `launch_TAT` to be called — the child's exit and a `run_server` failure
-   reach the record and so end this wait as themselves. The deadline is
-   generous, since the first run on a machine may build the base heap.
-   Release: the run's end through the product's ending chain, below.
+   conftest-directory insertion.
 
-**Teardown.** The releases in reverse order. Stage 3's: it raises the
-record when it holds `Run_Ended`; otherwise `None` on the request queue,
-so `launch_TAT` raises `Suite_Over` (§3), which the record then holds; it
-waits on the child's exit task under the deadline, raises the record if
-it holds `Run_Ended` by then, and asserts exit code 1 and that the
-child's log contains the line `"*** " +
-traceback.format_exception_only(over)[-1].rstrip("\n")`, `over` the
-recorded `Suite_Over` — the exception line of the traceback the host
-wrote back. Stage 2's release then signals a child still alive — the
-fallback for a `Suite_Over` ending that did not finish within the
-deadline, and the normal course after `Run_Ended`, whose `end_run`
-already sent `SIGINT` — waits for it, escalating as above, and asserts
-that no process is left in the group. Stage 1's, the `Server`'s own
-context manager, stops the host.
+`tool`, which also holds the tools that a case starts, runs a tool in a
+session of its own. A process of its group that outlives the block is ended
+by signals, `SIGKILL` the last, so that the run always ends, and fails the
+block.
+
+**Teardown.** The record is raised when it holds `Run_Ended`. Otherwise
+`None` goes on the request queue, the procedure returns (§3), and the
+worker must exit 0 under the deadline and leave no process at its place.
 
 **The case-scoped fixture `conversation`.** For each Isabelle-backed case:
 check the record and fail at once with `Run_Ended` if it holds one; put a
