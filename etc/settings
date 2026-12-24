@@ -2,6 +2,8 @@
 TAT_HOME="$COMPONENT"
 classpath "$TAT_HOME/lib/tat.jar"
 
+ISABELLE_TOOLS="$ISABELLE_TOOLS:$TAT_HOME/lib/Tools"
+
 # TAT's parameters (docs/CONFIGURATION.md); copy a line into your own
 # $ISABELLE_HOME_USER/etc/settings to set it.
 # The bound on the construction jobs running at once: a positive integer; unset, no bound.

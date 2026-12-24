@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+#
+# DESCRIPTION: for TAT's cluster only: run a TAT conversation's Isabelle processes on one machine
+
+
+## diagnostics
+
+PRG="$(basename "$0")"
+
+function usage()
+{
+  echo
+  echo "Usage: isabelle $PRG"
+  echo
+  echo "  For TAT's cluster only: run a TAT conversation's Isabelle processes on"
+  echo "  one machine, and watch their memory and external provers. TAT starts it"
+  echo "  on the machines of its cluster; it is not run by hand."
+  echo
+  exit 1
+}
+
+
+## main
+
+[ "$#" -gt 0 ] && usage
+
+exec "${ISABELLE_RPC_PYTHON:-python3}" -I "$TAT_HOME/isabelle_theory_agent/cluster/watchdog.py"
