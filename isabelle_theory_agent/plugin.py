@@ -28,7 +28,7 @@ import os
 import re
 import sys
 from collections import Counter
-from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Coroutine, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import UnionType
@@ -154,7 +154,7 @@ class Tool_Call:
     result_bound: int                  # UTF-8 bytes
 
 
-Tool_Body: TypeAlias = Callable[[Tool_Call], Awaitable[str]]
+Tool_Body: TypeAlias = Callable[[Tool_Call], Coroutine[Any, Any, str]]
 Tool_Schema: TypeAlias = JSON_Schema | Callable[[model.Conversation, model.Isar_State_Slot, Configuration],
                                                Awaitable[JSON_Schema]]
 

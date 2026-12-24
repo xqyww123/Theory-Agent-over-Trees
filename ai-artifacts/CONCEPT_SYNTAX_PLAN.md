@@ -3,8 +3,8 @@
 Status: rev 8, 2026-12-23. §3.1 to §3.7 are implemented, accepted in code review and pushed
 (TAT 5fee375); the owner agreed to that design review's changes (2026-12-18 15:53:56: 「同意」).
 `only` (D10, §3.8), marking the list as seen (D11, §3.3) and the guide's line (D12, §4) are
-implemented and accepted in code review (`wf_4cb3d831-2c7`), not yet committed. Every text
-for the agent is approved.
+implemented, accepted in code review (`wf_4cb3d831-2c7`) and pushed (TAT 9bc221d). The texts
+of D2, D4 and D6 changed 2026-12-23 in the working tree. Every text for the agent is approved.
 Maintained by the session "notation table", a fork of the session "TAT query" made on
 2026-12-13 (the owner then: 「我 fork 了 session，接下来将跟你专心讨论 notation table」).
 
@@ -32,15 +32,26 @@ one way, and the framework's part is one for all of them (QUERY_FRAMEWORK_PLAN.m
   query", 2026-12-12 14:18:47: 「我们还需要查询一个上下文（某个 node 的）的语法（concept notations 分别解析
   为什么）」. AoA's tool is not this plan's.
 - **D2. The place is a `location`, and it is required.** 2026-12-13 15:15:44: 「赞同收 location」;
-  2026-12-18 10:04:22: 「赞同 location 依旧必填」, after the owner weighed making it optional.
+  2026-12-18 10:04:22: 「赞同 location 依旧必填」, after the owner weighed making it optional;
+  again 2026-12-23 15:37:24: 「location 保持必填」, after a Fable agent, asked at the owner's
+  request to follow their direction of an optional location, advised against it. Without a
+  location the tool would read in the plugins' theory, where no concept of the agent's is
+  declared: an entry would be refused and the list would be empty.
   - It is the object of QUERY_TOOLS_PLAN.md D5 and D6: `move`'s `position` and `node_id`, and the
     required boolean `evaluate`.
-  - Its description in this tool, 2026-12-18 08:01:25 (「赞同」):
-    `The position at which the symbols are resolved.`
+  - Its description, the Fable agent's recasting of the owner's 「give the activated implicit
+    structures at the location」 (8 of 10 readers could not tell who gives), approved 2026-12-23
+    15:37:24 (「按建议改」):
+    `The position at which the symbols are resolved. It gives the implicit structures activated there.`
+    It replaces `The position at which the symbols are resolved.` (2026-12-18 08:01:25).
 - **D3. The name is `concept_syntax`.** 2026-12-15 11:16:23: 「批准工具名 concept_syntax」.
-- **D4. The description**, 2026-12-18 10:29:23 (「1. 可以」), without a final period (2026-12-17
-  09:15:29: 「可以，不带句号」):
-  `List the concept-parameterized syntax resolution of the subscript-free symbols under the implicit structures at a location, optionally with additional ones`
+- **D4. The description**, the owner's own, 2026-12-23 14:35:19: 「改成 “List the
+  concept-parameterized syntax resolution of the subscript-free symbols under the given implicit
+  structures”」, without a final period (2026-12-17 09:15:29: 「可以，不带句号」):
+  `List the concept-parameterized syntax resolution of the subscript-free symbols under the given implicit structures`
+  - It replaces the one of 2026-12-18 10:29:23, whose closing "optionally with additional ones"
+    two of eight readers took for additional symbols. The location's and the array's
+    descriptions say which structures each gives (D2, D6).
   - It answers to the guide's section `#### Concept-parameterized syntax` (F4), as the owner
     required (2026-12-15 11:16:23: 「这个 description 需要对应过去」): the section's title, its verb
     "is resolved", its "without a subscript", its "implicit structures".
@@ -60,8 +71,13 @@ one way, and the framework's part is one for all of them (QUERY_FRAMEWORK_PLAN.m
   09:15:08: 「implicit_structures 赞同有，但改名为 additional_structures」.
   - An entry is the pair a statement's premise of the form `{structure, concept}` holds, with
     that form's two descriptions (CONCEPT_NODE_PLAN.md D27).
-  - The array's description, 2026-12-18 10:29:23 (「1. 可以」):
-    `the additional implicit structures`
+  - The array's description, a Fable agent's, approved 2026-12-23 15:37:24 (「按建议改」):
+    `additional implicit structures, with priority over later ones and those activated at the location`
+    It mirrors `use_syntax`'s "with priority over later premises and outer contexts"; with
+    `the additional implicit structures` (2026-12-18), 9 of 10 readers asked "additional to
+    what?" and every reader found the priority unstated.
+  - The name stays (2026-12-23 15:37:24: 「数组不改名」); the owner had raised renaming it
+    (14:58:29: 「additional_structures 可能也要重命名」) for an optional location.
 - **D7. Where nothing is listed**, 2026-12-18 10:04:22 (「批准没有可列的时印的那句」), by
   `show_short_names`: `No concept-parameterized symbol at this location.` with it false,
   `No concept-parameterized symbol or short name at this location.` with it true.
@@ -104,8 +120,11 @@ one way, and the framework's part is one for all of them (QUERY_FRAMEWORK_PLAN.m
   "properties": {
     "show_short_names": { "type": "boolean",
         "description": "Whether to also list the subscript-free short names, e.g. `carrier`" },
+    "only": { "type": "array",
+        "description": "if provided, list only the syntax of the provided symbols (like `*`) and short names (like `carrier`), regardless of `show_short_names`; otherwise, list all",
+        "items": { "type": "string" } },
     "additional_structures": { "type": "array",
-        "description": "the additional implicit structures",
+        "description": "additional implicit structures, with priority over later ones and those activated at the location",
         "items": {
           "type": "object",
           "properties": {
@@ -116,7 +135,7 @@ one way, and the framework's part is one for all of them (QUERY_FRAMEWORK_PLAN.m
           "additionalProperties": false } },
     "location": {
       "type": "object",
-      "description": "The position at which the symbols are resolved.",
+      "description": "The position at which the symbols are resolved. It gives the implicit structures activated there.",
       "properties": {
         "position": { "type": "string", "enum": ["before", "after", "into"],
                       "description": "before or after the node, as its sibling; into: at the end of the node's children." },
@@ -138,7 +157,7 @@ one way, and the framework's part is one for all of them (QUERY_FRAMEWORK_PLAN.m
   the location, so the tool is not advertised read-only.
 - `show_short_names` is required, as `evaluate` is (D5): no description says a default, and an
   agent sees at every call that the short names are a choice.
-- `additional_structures` may be left out or be empty; both give no structure.
+- `additional_structures` and `only` may be left out or be empty; both mean none.
 
 A call, at the level of a theory, after the concept `group`:
 

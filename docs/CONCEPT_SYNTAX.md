@@ -9,8 +9,8 @@ where `f :: 'a ⇒ 'b`, look up `*` at `'a ⇒ 'a ⇒ 'a` and at `'b ⇒ 'b ⇒ 
 An *implicit structure* supplies the operations and components whose subscripts may be
 left out. Inside a `concept` block the block's structure `𝒮` is implicit. At theory level
 there is none. Neither side of a lemma includes the structures its premises introduce
-for that lemma. To ask about its statement, pass those premises as `additional_structures`,
-without their names, in statement order.
+for that lemma. To ask about its statement, pass its premises whose `use_syntax` is true
+as `additional_structures`, without their names and `use_syntax`, in statement order.
 
 Entries are read together like a lemma's [structure premises](node_classes/THEOREM.md).
 A later entry can constrain a variable's type in an earlier one. Earlier entries supply
@@ -21,7 +21,7 @@ ahead of the block. Repeating an entry does not repeat its candidates.
 
 ## 2. The call
 
-Tool description: `List the concept-parameterized syntax resolution of the subscript-free symbols under the implicit structures at a location, optionally with additional ones`
+Tool description: `List the concept-parameterized syntax resolution of the subscript-free symbols under the given implicit structures`
 
 ```json
 {
@@ -33,7 +33,7 @@ Tool description: `List the concept-parameterized syntax resolution of the subsc
         "description": "if provided, list only the syntax of the provided symbols (like `*`) and short names (like `carrier`), regardless of `show_short_names`; otherwise, list all",
         "items": { "type": "string" } },
     "additional_structures": { "type": "array",
-        "description": "the additional implicit structures",
+        "description": "additional implicit structures, with priority over later ones and those activated at the location",
         "items": {
           "type": "object",
           "properties": {
@@ -44,7 +44,7 @@ Tool description: `List the concept-parameterized syntax resolution of the subsc
           "additionalProperties": false } },
     "location": {
       "type": "object",
-      "description": "The position at which the symbols are resolved.",
+      "description": "The position at which the symbols are resolved. It gives the implicit structures activated there.",
       "properties": {
         "position": { "type": "string", "enum": ["before", "after", "into"],
                       "description": "before or after the node, as its sibling; into: at the end of the node's children." },

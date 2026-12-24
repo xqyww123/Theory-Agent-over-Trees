@@ -91,7 +91,7 @@ function that answers a tool's calls:
 
 ```python
 @TAT_tool(name="concept_syntax", description=DESCRIPTION, schema=SCHEMA,
-          location="The position at which the symbols are resolved.")
+          location="The position at which the symbols are resolved. It gives the implicit structures activated there.")
 async def run(call: Tool_Call) -> str: ...
 ```
 

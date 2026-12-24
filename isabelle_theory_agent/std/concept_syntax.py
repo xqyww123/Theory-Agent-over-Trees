@@ -13,8 +13,8 @@ from .statement import STRUCTURE_FIELDS, Structure_Premise, Structure_RawAST
 
 NAME = "concept_syntax"
 DESCRIPTION = ("List the concept-parameterized syntax resolution of the subscript-free symbols"
-               " under the implicit structures at a location, optionally with additional ones")
-LOCATION_DESCRIPTION = "The position at which the symbols are resolved."
+               " under the given implicit structures")
+LOCATION_DESCRIPTION = "The position at which the symbols are resolved. It gives the implicit structures activated there."
 ONLY_DESCRIPTION = ("if provided, list only the syntax of the provided symbols (like `*`) and short names"
                     " (like `carrier`), regardless of `show_short_names`; otherwise, list all")
 SCHEMA: JSON_Schema = {
@@ -24,7 +24,8 @@ SCHEMA: JSON_Schema = {
             "type": "boolean", "description": "Whether to also list the subscript-free short names, e.g. `carrier`"},
         "only": {"type": "array", "description": ONLY_DESCRIPTION, "items": {"type": "string"}},
         "additional_structures": {
-            "type": "array", "description": "the additional implicit structures",
+            "type": "array",
+            "description": "additional implicit structures, with priority over later ones and those activated at the location",
             "items": {"type": "object", "properties": STRUCTURE_FIELDS,
                       "required": list(STRUCTURE_FIELDS), "additionalProperties": False}},
     },
