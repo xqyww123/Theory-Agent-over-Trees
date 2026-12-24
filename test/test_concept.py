@@ -15,7 +15,7 @@ import pytest
 from baselines import DOCS, fenced_blocks, fenced_lines
 from harness import text_of
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
-from isabelle_theory_agent import compile as C, isabelle_driver, model as M
+from isabelle_theory_agent import compile as C, model as M
 from isabelle_theory_agent.store import Forest_Store
 from ml_process import read_back
 from test_theorem import lemma
@@ -184,10 +184,8 @@ def test_an_evaluation_that_applies_a_bare_parent_corrects_it(monkeypatch, tmp_p
     notice = (True, "'a t", None, ("t", "'a t => bool"), [])
     answers = {"ap": ([], ([], []), notice, True), "kp": ([], ([], []), notice, False),
                "bad": (["Isabelle's refusal"], None, None, False)}
-
-    async def call(conversation, name, args):
-        return [] if name == "TAT.Concept.close" else answers[args[2][2]]
-    monkeypatch.setattr(isabelle_driver, "call", call)
+    stand_ins.callbacks(monkeypatch, {"TAT.Concept.open": lambda args: answers[args[2][2]],
+                                      "TAT.Concept.close": lambda args: []})
     run(x.evaluate_to(None, False))
     assert [n.parent_concept for n in (p, q, r)] == [IsaTerm.from_agent(t) for t in ("'a group", "label", "group")]
     for agent in (me, other):

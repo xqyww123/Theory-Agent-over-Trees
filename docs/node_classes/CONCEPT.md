@@ -594,7 +594,7 @@ The field `assumes[0].statement.premises[0].concept` must be a concept with its 
 ```
 
 When the beginning went through with a bare `parent` applied (step 0),
-the callback says so, and `_eval_beginning_opr` corrects `parent` to the
+the callback says so, and `_beginning_opr_answer` corrects `parent` to the
 applied form and removes every key of the node from every agent's seen
 set, as `Record` does (RECORD.md §6).
 
