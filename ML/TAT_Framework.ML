@@ -5,12 +5,14 @@ The framework of TAT's evaluator (docs/MODULE_STRUCTURE.md §2): state slots,
 the theory table, the theory loader, running commands, node classes, and the
 conversation.  Knows no node class.
 
-A conversation's state slot table and theory table are created by one call
-of `start` or `worker`, as AoA's state table is by one `IsaMini.AoA` call
-(contrib/Isa-Mini/Agent/agent_server.ML:937), and emptied by `TAT.reset`
-when a fresh conversation begins on the same process (docs/ARCHITECTURE.md
-§9); the callbacks are that call's too.  A node class reaches the
-conversation only through the `env` handed to its registered function.
+A conversation's state slot table, theory table and evaluation jobs are
+those of one call of `start` or `worker`, as AoA's state table is one
+`IsaMini.AoA` call's (contrib/Isa-Mini/Agent/agent_server.ML:937): `reset`
+empties the tables and cancels the jobs when the call ends, and as the
+callback `TAT.reset` when a fresh conversation begins within the call
+(docs/ARCHITECTURE.md §9); the callbacks are that call's too.  A node class
+reaches the conversation only through the `env` handed to its registered
+function.
 *)
 
 signature TAT_FRAMEWORK =
@@ -197,7 +199,7 @@ fun create () : T = Synchronized.var \<^unchecked_name>\<open>TAT.log\<close> (H
 
 (*The process's current log, an empty one from this file's load, so the
   theories a start loads before the conversation begins are recorded;
-  TAT.reset installs a fresh one; a job keeps the one it found at its fork.*)
+  `reset` installs a fresh one; a job keeps the one it found at its fork.*)
 val current : T Synchronized.var = Synchronized.var \<^unchecked_name>\<open>TAT.log.current\<close> (create ())
 fun get_current () = Synchronized.value current
 fun renew () = Synchronized.change current (K (create ()))
@@ -603,7 +605,7 @@ structure Jobs = struct
   ["ok"], ["ok", <product>] -- the value a construction's work yields, packed
   by the class --, ["messages", [...]] or ["bug", <message>].  A work TAT
   cancelled reports nothing: the Python side cancels only a job it has
-  dropped, and TAT.reset ends the conversation that would hear.*)
+  dropped, and `reset` ends the conversation that would hear.*)
 datatype outcome =
   Passed | Produced of MessagePackBinIO.Pack.raw_packer | Messages of string list | Bug_Raised of string
 
@@ -765,7 +767,7 @@ fun cancel_ids (jobs : T) ids =
        fold Inttab.delete_safe ids tab))
     |> List.app cancel)
 
-(*TAT.reset: every job's future cancelled; how many, for the `reset` record*)
+(*every job's future cancelled; how many, for the `reset` record*)
 fun cancel_all (jobs : T) =
   Thread_Attributes.uninterruptible_body (fn _ =>
     let val taken = Synchronized.change_result jobs (fn tab => (Inttab.dest tab, Inttab.empty))
@@ -879,6 +881,22 @@ val log_directory =
         Output.protocol_message [Markup.function \<^unchecked_name>\<open>TAT.log_directory\<close>] [XML.Encode.string directory]),
      timeout = NONE}
 
+(*The end of a conversation on this process: every job's future cancelled
+  first, both tables emptied, recorded into this conversation's log, which a
+  fresh one then replaces (LOGGING.md §5); a cancelled job's task ends later,
+  into the log it found at its fork*)
+fun reset slots theories jobs =
+  let
+    val futures_cancelled = Jobs.cancel_all jobs
+    val slots_cleared = Slots.clear slots
+    val theories_cleared = Theories.clear theories
+    val _ =
+      Log.record (Log.get_current ()) {event = "reset", level = "info",
+        data = [("futures_cancelled", Log.Int futures_cancelled),
+                ("slots_cleared", Log.Int slots_cleared),
+                ("theories_cleared", Log.Int theories_cleared)]}
+  in Log.renew () end
+
 fun framework_callbacks (slots : Slots.T) (theories : Theories.T) (jobs : Jobs.T) plugins = [
   Remote_Procedure_Calling.mk_callback
     {name = \<^unchecked_name>\<open>TAT.plugins_state\<close>,
@@ -926,27 +944,12 @@ fun framework_callbacks (slots : Slots.T) (theories : Theories.T) (jobs : Jobs.T
      on_interrupt = Remote_Procedure_Calling.Reraise,
      arg_schema = unpackList unpackInt,
      ret_schema = packUnit, function = Jobs.cancel_ids jobs, timeout = NONE},
-  (*a fresh conversation begins on the same process: every job's future
-    cancelled first, both tables emptied, recorded into this conversation's
-    log, which a fresh one then replaces (LOGGING.md §5); a cancelled job's
-    task ends later, into the log it found at its fork*)
+  (*a fresh conversation begins within the same call*)
   Remote_Procedure_Calling.mk_callback
     {name = \<^unchecked_name>\<open>TAT.reset\<close>,
      on_interrupt = Remote_Procedure_Calling.Reraise,
      arg_schema = unpackUnit,
-     ret_schema = packUnit,
-     function = fn () =>
-       let
-         val futures_cancelled = Jobs.cancel_all jobs
-         val slots_cleared = Slots.clear slots
-         val theories_cleared = Theories.clear theories
-         val _ =
-           Log.record (Log.get_current ()) {event = "reset", level = "info",
-             data = [("futures_cancelled", Log.Int futures_cancelled),
-                     ("slots_cleared", Log.Int slots_cleared),
-                     ("theories_cleared", Log.Int theories_cleared)]}
-       in Log.renew () end,
-     timeout = NONE}
+     ret_schema = packUnit, function = fn () => reset slots theories jobs, timeout = NONE}
 ]
 
 (*Step 2 (§2.6), which every entry shares: the theories'
@@ -981,9 +984,10 @@ fun tat_environment () =
 
 val pack_environment = packList (packPair (packString, packString))
 
-(*Steps 1 to 3 (§2.6), which a conversation's Isabelle and a worker share: the
-  Python packages of the theories' registrations, and the callbacks*)
-fun packages_and_callbacks theories =
+(*Steps 1 to 3 (§2.6), which a conversation's Isabelle and a worker share:
+  `body` on the Python packages of the theories' registrations and on the
+  callbacks; and, however it ends, `reset`*)
+fun with_callbacks theories body =
   let
     val slots = Slots.create ()
     val theory_table = Theories.create ()
@@ -1010,37 +1014,37 @@ fun packages_and_callbacks theories =
     val _ = (case duplicates (op =) (map #name callbacks)
               of [] => ()
                | names => error ("Callback registered twice: " ^ commas_quote names))
-  in (packages, callbacks) end
+  in \<^try>\<open>body (packages, callbacks) finally reset slots theory_table jobs\<close> end
 
 (*Both entries say how many threads this Isabelle has: the cores of the
   `Worker` that stands for it (docs/MODULE_STRUCTURE.md §4.7).*)
 fun start' procedure theories working_directory port client =
-  let
-    val (packages, callbacks) = packages_and_callbacks theories
-    val conversation
-          : (string list * string * int * string * (string * string) list * int, unit)
-              Remote_Procedure_Calling.command =
-      {name = procedure,
-       arg_schema =
-         packTuple6 (packList packString, packString, packInt, packString, pack_environment, packInt),
-       ret_schema = unpackUnit, callback = callbacks, timeout = NONE}
-  in
-    call_python conversation
-      (packages, working_directory, port, client, tat_environment (), Multithreading.max_threads ())
-  end
+  with_callbacks theories (fn (packages, callbacks) =>
+    let
+      val conversation
+            : (string list * string * int * string * (string * string) list * int, unit)
+                Remote_Procedure_Calling.command =
+        {name = procedure,
+         arg_schema =
+           packTuple6 (packList packString, packString, packInt, packString, pack_environment, packInt),
+         ret_schema = unpackUnit, callback = callbacks, timeout = NONE}
+    in
+      call_python conversation
+        (packages, working_directory, port, client, tat_environment (), Multithreading.max_threads ())
+    end)
 
 (*The worker's place among the conversation's, by which the RPC host knows it
   (docs/MODULE_STRUCTURE.md §4.7), is in the environment it was started with.*)
 fun worker theories =
-  let
-    val (packages, callbacks) = packages_and_callbacks theories
-    val command : (string * string list * int, unit) Remote_Procedure_Calling.command =
-      {name = "launch_TAT_worker",
-       arg_schema = packTuple3 (packString, packList packString, packInt),
-       ret_schema = unpackUnit, callback = callbacks, timeout = NONE}
-  in
-    call_python command (getenv "TAT_WORKER_PLACE", packages, Multithreading.max_threads ())
-  end
+  with_callbacks theories (fn (packages, callbacks) =>
+    let
+      val command : (string * string list * int, unit) Remote_Procedure_Calling.command =
+        {name = "launch_TAT_worker",
+         arg_schema = packTuple3 (packString, packList packString, packInt),
+         ret_schema = unpackUnit, callback = callbacks, timeout = NONE}
+    in
+      call_python command (getenv "TAT_WORKER_PLACE", packages, Multithreading.max_threads ())
+    end)
 
 (*The compile's command carries the framework's TAT.log_directory and no
   class's callback: nothing a compile does can run anything in Isabelle

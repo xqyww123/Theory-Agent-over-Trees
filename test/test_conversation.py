@@ -16,7 +16,7 @@ from Isabelle_RPC_Host import IsabelleError, Remote_Procedures
 import stand_ins
 from baselines import DOCS, fenced_blocks, fenced_lines
 from harness import ERAS, MAX_CONCURRENT_CONSTRUCTION_JOBS, PACKAGES, client, text_of, until
-from isabelle_theory_agent import compile, edit, isabelle_driver, model as M, toplevel
+from isabelle_theory_agent import compile, edit, isabelle_driver, jobs, model as M, toplevel
 from isabelle_theory_agent.exceptions import (
     DuplicateTheoryShortName, InvalidField, ReservedTheoryName, TAT_IsabelleError,
     TAT_StartupError)
@@ -901,13 +901,20 @@ async def test_an_isabelle_that_begins_a_conversation_is_its_major(harness, conv
     """`TAT_Framework.start` on a thread of the run's Isabelle: what it sends;
     that Isabelle adopted as the major, with the threads it reported, and told
     the log and the URL in ordinary output; a client served; and an interrupt
-    of the thread, which ends the conversation and frees the lock."""
-    launches = []
+    of the thread, which ends the conversation, frees the lock and cancels the
+    evaluation job that runs, as the conversation's log tells."""
+    launches, forests, make_forest = [], [], toplevel._forest
 
     async def launch_TAT(arg, connection):
         launches.append(arg)
         return await toplevel.launch_TAT(arg, connection)
+
+    async def _forest(*args):
+        forest, loaded = await make_forest(*args)
+        forests.append(forest)
+        return forest, loaded
     monkeypatch.setitem(Remote_Procedures, "launch_TAT", launch_TAT)
+    monkeypatch.setattr(toplevel, "_forest", _forest)
     directory = tmp_path_factory.mktemp("isabelle_first")
 
     def logged(category: str) -> list[dict]:
@@ -932,6 +939,8 @@ async def test_an_isabelle_that_begins_a_conversation_is_its_major(harness, conv
         with toplevel._held(directory):
             pass
 
+    [forest], id = forests, next(jobs._ids)
+    await call(forest.conversation, "TAT_test.fork_job", (id, ("wait", str(directory / "never"), True)))
     ended_in, printed = await call(conversation.forest.conversation, "TAT_test.interrupt", None)
     assert ended_in == "Interrupt"
     (log_directory,) = (directory / toplevel.LOG).iterdir()
@@ -942,3 +951,6 @@ async def test_an_isabelle_that_begins_a_conversation_is_its_major(harness, conv
         f"TAT's major Isabelle process on machine {socket.gethostname()} was lost: connection closed; TAT stops")
     with toplevel._held(directory):
         pass
+    await until(lambda: "job_ended" in [r["event"] for r in logged("isabelle")], "the job's end")
+    [ended], [reset] = ([r["data"] for r in logged("isabelle") if r["event"] == event] for event in ("job_ended", "reset"))
+    assert (ended["id"], ended["cancelled"], reset["futures_cancelled"]) == (id, True, 1)
