@@ -4,7 +4,8 @@ Status: rev 8, 2026-12-23. §3.1 to §3.7 are implemented, accepted in code revi
 (TAT 5fee375); the owner agreed to that design review's changes (2026-12-18 15:53:56: 「同意」).
 `only` (D10, §3.8), marking the list as seen (D11, §3.3) and the guide's line (D12, §4) are
 implemented, accepted in code review (`wf_4cb3d831-2c7`) and pushed (TAT 9bc221d). The texts
-of D2, D4 and D6 changed 2026-12-23 in the working tree. Every text for the agent is approved.
+of D2, D4 and D6 changed 2026-12-23 (TAT 0154fbb). Every text for the agent is approved; no
+item is open (§6).
 Maintained by the session "notation table", a fork of the session "TAT query" made on
 2026-12-13 (the owner then: 「我 fork 了 session，接下来将跟你专心讨论 notation table」).
 
@@ -478,18 +479,21 @@ concepts, 51 entries, on another session's `TAT_Std` heap without a build; not t
 
 The guide (`concept.GUIDE`, mirrored in `docs/node_classes/CONCEPT.md` §10) ends its section
 `#### Concept-parameterized syntax` with `Call `concept_syntax` to check how operators are
-resolved at a location.` (D12; in the working tree, to be committed with §3.8). On Claude Code
+resolved at a location.` (D12; TAT 9bc221d). On Claude Code
 the model reads a tool's name alone until it loads the tool (QUERY_TOOLS_PLAN.md F3), so the
 description alone may not bring an agent to it.
 
 ## 5. Other sessions
 
 - **"TAT framework"**: the tool registration and the reading at a location are in code
-  (TAT dcfcb26, c9ba0b2).
-- **"ConceptContext"**: its notice shares `lines` and `unicode_text` (§3.5). Its syntax lines
-  are to be keyed `Forest.item_key("concept_syntax", text)` instead of its own key (§3.3),
-  together with its test that pins the key and its §6 and §8; told 2026-12-23, and to be told
-  the commit of §3.3's marking.
+  (TAT dcfcb26, c9ba0b2). `Tool_Body` returns a `Coroutine`, and PLUGIN_SYSTEM.md quotes D2's
+  sentence (TAT 0154fbb).
+- **"ConceptContext"**: its notice shares `lines` and `unicode_text` (§3.5) and keys its syntax
+  lines `Forest.item_key("concept_syntax", text)` (§3.3; TAT ef97069, ee0e73a, which cites
+  CONCEPT_SYNTAX.md §3).
+- **"TAT concept"**: the guide stays stricter than `use_syntax`'s priority on purpose (the
+  owner, 2026-12-23, relayed by it): its "you must write the subscript explicitly" is no
+  contradiction to report.
 - **Concept D**: nothing. Its function is exported (F1). Its output change in
   `contrib/concept` 5e3168c (open types in a structure written out) leaves the 24 cases of §3.6
   unchanged, run on its heap without a build (2026-12-20).
