@@ -83,7 +83,7 @@ for name, *arguments in json.loads(os.environ["STAND_IN_STEPS"]):
     write_report()
 '''
 
-type Step = tuple[Any, ...]
+Step = tuple[Any, ...]
 LEAVE_GROUP: Step = ("leave_group",)
 END_OF_FILE: Step = ("end_of_file",)
 
