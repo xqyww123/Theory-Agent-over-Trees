@@ -440,8 +440,8 @@ schema and a question's schema alike; the check reads the defaults.
 ## 5. What the loader checks
 
 Every failure is a `CannotLoadPlugin`, a `TAT_StartupError` (EXCEPTIONS.md
-§1), which ends the conversation or the compile, carrying the package, the class, and the reason. At
-registration, per class:
+§1), which ends the conversation or the compile, carrying the package, the
+class, and the reason. At registration, per class:
 
 - `construct_schema` is a well-formed JSON schema
   (`jsonschema.Draft202012Validator.check_schema`), an object with

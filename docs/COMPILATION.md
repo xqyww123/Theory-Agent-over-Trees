@@ -1296,9 +1296,10 @@ no conversation has set up read as the empty forest; and its one call
 over the connection is `TAT.log_directory`.
 
 **`TAT_Framework.ML`**: a compile's call builds no state slot table, no
-theory table, no environment and no class's callbacks; its command record carries the framework's `TAT.log_directory`
-and no class's callback, so "compile evaluates nothing" holds by
-construction — a class's callback is answered as unknown.
+theory table and no environment; its command record carries the
+framework's `TAT.log_directory` and no class's callback, so "compile
+evaluates nothing" holds by construction — a class's callback is answered
+as unknown.
 Step 2 of MODULE_STRUCTURE §2.6, which collects the packages, is one
 function every entry calls. The protocol command, `TAT.compile`, shares
 `TAT.worker`'s handler as one ML function — the forked plain thread,
@@ -1321,8 +1322,8 @@ heap's build through `Build.build_logic(…, strict = true)`, which raises
 instead of exiting, `Getopts` in its `internal` mode, the process
 terminating without `TAT.finished` — so that a `1` from `TAT_compile` can come only from
 `compile_TAT`'s report *(decided)*. The one exception is §2's `130`.
-It builds the base heap, starts an Isabelle process, loads TAT's theory, sends `TAT.compile`, and waits for
-`TAT.finished` — meanwhile printing the log's path once
+It builds the base heap, starts an Isabelle process, loads TAT's theory,
+sends `TAT.compile`, and waits for `TAT.finished` — meanwhile printing the log's path once
 `TAT.log_directory` names it, and each `warning` record (LOGGING.md §7)
 — prints its lines — with `progress.echo` on `0` and `1`,
 as errors otherwise — then, on `0` or `1`, has Isabelle read what was

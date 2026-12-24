@@ -38,9 +38,10 @@ which raises `TAT_IsabelleError`, a `TAT_InternalError`, from the RPC
 library's `IsabelleError` — an escaped exception, or a failure of the wire
 contract such as no callback registered under the name (MODULE_STRUCTURE
 §2.5, §4.3); the major going away is no bug: `call` then raises what ended
-the conversation (MODULE_STRUCTURE §4.3). A bare interrupt escaping the callback is answered by the RPC library
-as `IsabelleInterrupt`, an `IsabelleError`, and is treated the same (one
-inside a `Par_Exn` or an `Exn.EXCEPTIONS` is answered as its messages,
+the conversation (MODULE_STRUCTURE §4.3). A bare interrupt escaping the
+callback is answered by the RPC library as `IsabelleInterrupt`, an
+`IsabelleError`, and is treated the same (one inside a
+`Par_Exn` or an `Exn.EXCEPTIONS` is answered as its messages,
 MODULE_STRUCTURE §2.5); TAT's callbacks all re-raise it afterwards, so it
 then unwinds the ML call and with it the conversation. A node class's
 callback follows the same rule, and `TAT_Common_Nodes.operation` is the

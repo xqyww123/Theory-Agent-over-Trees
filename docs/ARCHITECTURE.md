@@ -854,9 +854,9 @@ classes, the working directory, the port to serve on and the agent client's
 name, and calls the procedure `launch_TAT` on the RPC host that Isabelle is
 connected to — one it started for itself, or one on the same machine that
 the environment variable `RPC_Host` names; from another machine the call is
-refused (MODULE_STRUCTURE §4.7). This call does not return: it raises what ended the
-conversation. There is no launcher and no watchdog; the conversation ends
-with that Isabelle.
+refused (MODULE_STRUCTURE §4.7). This call does not return: it raises what
+ended the conversation. There is no launcher and no watchdog; the
+conversation ends with that Isabelle.
 
 A conversation ends when its user ends it — the client's exit under
 `isabelle TAT`, an interrupt or a signal —, when the major is lost, or when a

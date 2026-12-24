@@ -77,8 +77,9 @@ The map from qualified theory name (EVALUATOR_DESIGN §7) to `theory` value
 (EVALUATOR_DESIGN §3), locked like the state slot table. `put` overwrites,
 `lookup` reads, `delete` removes the names an edit made vanish
 (`TAT.theory_delete`, §2.6; EVALUATOR_DESIGN §3), a name it does not hold
-included, and `clear` empties the table (§2.1). The key of an entry `end_theory` writes is the theory value's
-own long name — the same string §2.3's resolution produces.
+included, and `clear` empties the table (§2.1). The key of an entry
+`end_theory` writes is the theory value's own long name — the same string
+§2.3's resolution produces.
 
 ### 2.3 Theory loader
 
