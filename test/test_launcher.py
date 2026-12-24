@@ -535,12 +535,10 @@ def report_of(path: Path) -> dict[str, Any]:
 
 
 async def conversation_exits(pid: int) -> None:
-    """After a SIGTERM ended the JVM: its shutdown hooks end the Isabelle
-    process, and the JVM exits without waiting for the attached RPC host,
-    which exits on its lifeline — measured up to 0.15 s after the group.
-    After the client's exit the host is gone when the group is: there
-    `session.stop()` returns only once it has been terminated."""
-    await until(lambda: not running(pid), "the conversation's exit after the JVM's")
+    """The attached RPC host outlives its Isabelle, and so the tool, until
+    its requests in progress are answered: the conversation's own end,
+    measured up to 2 s after the tool's exit."""
+    await until(lambda: not running(pid), "the conversation's exit after the tool's")
 
 
 @pytest.fixture(scope="session")
@@ -609,7 +607,7 @@ async def test_claude_code_runs_in_the_agent_directory_until_it_exits(launcher, 
         given = report_of(report)
         assert given["cwd"] == str(wd / AGENTS) and given["url"] == url_of(url), given
         assert isinstance(given["status"], int) and given["signals"] == ["SIGINT"], given
-        assert not running(pid)
+        await conversation_exits(pid)
         with pytest.raises(ConnectionRefusedError):
             socket.create_connection((HOST, port_of(given["url"])))
         after = termios.tcgetattr(slave)
@@ -667,7 +665,7 @@ async def test_the_conversation_ending_first_ends_the_client(launcher, tmp_path)
     given = report_of(report)
     assert given["signals"] == ["SIGTERM"] and len(given["children"]) == 2, given
     assert not running(given["pid"]) and not any(running(child) for child in given["children"])
-    assert not running(conversation_pid(wd))
+    await conversation_exits(conversation_pid(wd))
 
 
 async def test_the_terminal_mode_is_restored_after_the_client_exits(launcher, tmp_path):
@@ -694,7 +692,7 @@ async def test_the_terminal_mode_is_restored_after_the_client_exits(launcher, tm
             while chunk := os.read(master, 4096):
                 received += chunk
         assert bytes(received) == (fake.LINE + "\r\n").encode() + ESCAPE_SEQUENCE_MODES_OFF
-        assert not running(conversation_pid(wd))
+        await conversation_exits(conversation_pid(wd))
     finally:
         os.close(master)
         os.close(slave)
@@ -716,7 +714,7 @@ async def test_a_client_that_cannot_be_started_ends_the_conversation(launcher, f
         waiting, log, url, failure = h.stderr.splitlines()
         assert (waiting, log) == (WAITING_LINE, f"Log: {log_directory(wd)}") and is_url_line(url)
         assert failure.startswith("*** TAT cannot start claude: "), failure
-        assert not running(conversation_pid(wd))
+        await conversation_exits(conversation_pid(wd))
     finally:
         os.close(devnull)
         os.close(master)
