@@ -33,7 +33,8 @@ refused, never repaired.
 
 The Python side of a plugin is a package, named by the module strings the
 plugin's theory registers as `python_packages`. The ML side collects and
-deduplicates them at conversation start and hands the list to `launch_TAT`;
+deduplicates them when the major starts, or a compile, and hands the list to
+the Python side (MODULE_STRUCTURE §2.6);
 `plugin.load` imports each with `importlib.import_module`. Importing is
 what registers: a node class is defined at module top level under
 `@TAT_node`, and the decorator runs as the class statement executes. The
@@ -438,10 +439,8 @@ schema and a question's schema alike; the check reads the defaults.
 
 ## 5. What the loader checks
 
-Every failure is a `CannotLoadPlugin` (EXCEPTIONS.md §1: a
-`TAT_StartupError`, raised out of `launch_TAT`, or out of `compile_TAT`
-during a compile, into the ML call that started the conversation or the
-compile), carrying the package, the class, and the reason. At
+Every failure is a `CannotLoadPlugin`, a `TAT_StartupError` (EXCEPTIONS.md
+§1), which ends the conversation or the compile, carrying the package, the class, and the reason. At
 registration, per class:
 
 - `construct_schema` is a well-formed JSON schema
