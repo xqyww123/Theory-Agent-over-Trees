@@ -33,7 +33,7 @@ from isabelle_theory_agent.store import Forest_Store
 from std_forest import KINDS, assert_a_missing_row_is_refused_at_start, field_check, forest, insert, inv, refused
 from test_descriptions import descriptions
 from test_model import locked, run
-from test_session_theory import Forest_Under_Test, session, theory
+from test_session_theory import Forest_Under_Test, session, theory, tree_output
 from test_theorem import PROVED, lemma, with_proof
 
 table = ts.table                    # the fake state slot table and the fake wire, per test
@@ -343,7 +343,7 @@ def test_the_emitted_text_is_section_5_s():
     def emitted(node, indent=0) -> list[str]:
         """In the `unicode` spelling; the file's `\\<name>` form is the
         compile's conversion (COMPILATION.md §2)."""
-        out = io.StringIO()
+        out = tree_output(node)
         assert node.emit(indent, out) == indent
         assert "\\<" not in out.getvalue()
         return out.getvalue().splitlines()
@@ -441,6 +441,6 @@ async def test_headings_and_passages_pass_the_state_through(std_conversation):
     rendered = C.render(forest)
     file = rendered.files[C.Path("TAT_Suite/TAT_Std_ST.thy")]
     [heading_text, passage_text] = fenced_blocks(DOC, "5.")
-    assert "\n".join(heading_text).replace("by aoa", "sorry") in file.replace("\\<open>", "‹").replace("\\<close>", "›")
+    assert "\n".join(heading_text).replace("by stored_proof", "sorry") in file.replace("\\<open>", "‹").replace("\\<close>", "›")
     assert "\n".join(passage_text) in file.replace("\\<open>", "‹").replace("\\<close>", "›")
     assert C.Path("TAT_Suite/TAT_Std_SL.thy") not in rendered.files

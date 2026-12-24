@@ -19,7 +19,6 @@ import json
 import os
 import re
 import shlex
-import shutil
 import socket
 import stat
 import sys
@@ -42,7 +41,7 @@ from mcp.server.lowlevel import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
 
-from .compile import _create, _is_folder
+from .compile import _create, _is_folder, _remove
 from .exceptions import (
     TAT_DisasterError, TAT_Error, TAT_InternalError, TAT_Interrupt, TAT_MajorError, TAT_StartupError)
 from .guard import ALLOW, CLIENT_FILE_NAMES, CLIENT_FOLDER_NAMES
@@ -194,11 +193,7 @@ def _removed(directory: Path, name: str) -> None:
     followed; `directory` itself is followed, as `_replaced` follows it."""
     if not directory.is_dir():
         return
-    path = _reached(directory, name, make=False)
-    if _is_folder(path):
-        shutil.rmtree(path)
-    else:
-        path.unlink(missing_ok=True)
+    _remove(_reached(directory, name, make=False))
 
 
 @contextmanager

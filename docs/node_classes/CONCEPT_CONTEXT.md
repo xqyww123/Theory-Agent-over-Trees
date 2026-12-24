@@ -172,7 +172,7 @@ lemma closed:
   fixes x and y
   assumes "x ∈ H" and "y ∈ H"
   shows "x * y ∈ H"
-  by aoa
+  by stored_proof
 
 end
 ```

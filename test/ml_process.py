@@ -11,7 +11,9 @@ loads its files; a case appends its own ML.  A file evaluated inside the
 context sees neither the program's bindings nor the raw toplevel's:
 `AFTER` is the same two functions for such a file, on the context's
 theory.  `BUILD_READER` is `read_as_built thy text`, the build reader
-(COMPILATION.md §3), and `verdict f`, `"ok"` or `"refused: "` and the
+(COMPILATION.md §3), `read_as_built_in master_dir thy text` the same with
+the theory's master directory, where a build finds what is written
+beside the file, and `verdict f`, `"ok"` or `"refused: "` and the
 first line of the message `f ()` raised, for the program and for such a
 file alike.  The
 logic and the base theory default to `HOL` and `Main`.
@@ -47,12 +49,12 @@ BUILD_READER = """
   fun exported body =
     let val y = YXML.string_of_body body
     in if YXML.string_of_body (YXML.parse_body y) = y then () else error "Malformed YXML" end;
-  fun read_as_built thy text =
+  fun read_as_built_in master_dir thy text =
     let
       val keywords = Thy_Header.get_keywords thy;
       fun read span (st, segments) =
         let
-          val tr = Command.read_span keywords st Path.current (K {skip_theory = false, theory = thy}) span;
+          val tr = Command.read_span keywords st master_dir (K {skip_theory = false, theory = thy}) span;
           val st' = Toplevel.command_exception tr st;
           val _ = Command_Span.content span |> List.app (fn tok =>
             Document_Output.check_comments (Toplevel.presentation_context st')
@@ -62,6 +64,7 @@ BUILD_READER = """
         fold read (Outer_Syntax.parse_spans (Keyword.command_kind keywords) (Token.explode keywords Position.start text))
           (Toplevel.make_state NONE, []);
     in exported (Document_Output.present_thy (Options.default []) keywords (Context.theory_base_name thy) (rev segments)) end;
+  val read_as_built = read_as_built_in Path.current;
 """
 
 

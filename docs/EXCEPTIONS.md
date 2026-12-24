@@ -61,11 +61,13 @@ unknown, holds a bad value or a forbidden combination
 begins a conversation (MODULE_STRUCTURE §4.7), another
 conversation or a compile holds
 the working directory (ARCHITECTURE §9), its lock file cannot be opened,
-its log directory cannot be made (LOGGING.md §2), a `Session`'s folder
-path under it holds something that is not a directory — a compile
-refuses it before it removes anything (COMPILATION.md §2, §7), and a
-conversation ends on it, or on a folder the system will not make, when
-a theory of that `Session` begins (MODULE_STRUCTURE §4.1) — a file
+its log directory cannot be made (LOGGING.md §2), `theories` under it
+is a symbolic link or not a directory, which a compile refuses before
+it removes anything (COMPILATION.md §2, §7), Isabelle refuses a
+compile's output, its message the error's whole text (COMPILATION.md
+§2), a `Session`'s folder path under it holds something that is not a
+directory, or the system will not make the folder, when a theory of
+that `Session` begins (MODULE_STRUCTURE §4.1), a file
 `configure` writes for the agent client cannot be written, or a file of
 a skill it copies cannot be read (CLIENT_HOOKS.md), the port, or the RPC
 host's own, cannot be bound, the agent client that
@@ -144,10 +146,11 @@ The same line sorts what node classes raise:
   settlement raises — a run's end, a job's report — since a settlement
   answers no agent (CONSTRUCT_INTERACTION §9), but for the
   `TAT_DisasterError` of its own store's transaction (above);
-- `can_emit`, `emit`, `emit_beginning`, `emit_ending` and a compile hook
-  run under no tool call, on a forest loaded for a compile: anything
-  they raise is the class's bug, and the compile ends with exit `2`
-  (COMPILATION.md §5).
+- `can_emit`, `emit`, `emit_beginning`, `emit_ending` and a per-tree
+  object's `emit_auxiliary` run under no tool call, on a forest loaded
+  for a compile: anything they raise — a failed write of a tree's proof
+  store among them — is the class's bug, and the compile ends with exit
+  `2` (COMPILATION.md §3, §5).
 - an operation's call hook and answer hook raise nothing: the answer
   hook answers the operation's status, a failure included
   (COMPILATION.md §4). A `TAT_Error` escaping one of them is the

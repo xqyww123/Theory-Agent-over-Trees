@@ -4,9 +4,10 @@ class, `Note`, gives a conversation of the harness every tool and both
 kinds of job (the jobs plan, step 9): a `text` command, with a construction
 job that asks one question and settles by the answer, and an evaluation
 job whose work `TAT_test.fork_job` forks — passing, failing, or waiting for
-a file the case may never write, so that the case can cancel it.  Its one
-tool, `run_a_process`, holds the major until the process it starts there is
-killed.
+a file the case may never write, so that the case can cancel it.  A tree
+holding a note has a per-tree object, `Compiled`, which at a compile calls
+the plugin's compile callback.  Its one tool, `run_a_process`, holds the
+major until the process it starts there is killed.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from typing import Literal, TypedDict
 
 from Isabelle_RPC_Host.unicode import IsaTerm
 from isabelle_theory_agent import isabelle_driver, jobs, model as M
+from isabelle_theory_agent.exceptions import TAT_IsabelleError
 from isabelle_theory_agent.jobs import Answered, Failed, Succeeded
 from isabelle_theory_agent.plugin import TAT_node, TAT_tool
 
@@ -79,6 +81,25 @@ class Note_Check(jobs.Evaluation_Job):
                                    (self.id, (self.node.work, str(path), True)))
 
 
+class Compiled:
+    """The per-tree object of a tree that holds a note (COMPILATION.md §3):
+    at a compile, the plugin's compile callback `TAT_test.compiled` writes
+    into the tree's folder how the compile answered the `env` callback
+    `TAT_test.is_toplevel`."""
+
+    def __init__(self, out: M.Tree_Output):
+        self.tree = out.tree
+
+    async def emit_auxiliary(self, folder):
+        conversation = self.tree.forest().conversation
+        try:
+            await isabelle_driver.call(conversation, "TAT_test.is_toplevel", "no slot")
+            answer = "answered"
+        except TAT_IsabelleError as e:
+            answer = str(e)
+        await isabelle_driver.call(conversation, "TAT_test.compiled", (str(folder), answer))
+
+
 class Note_RawAST(TypedDict):
     kind: Literal["note"]
     name: str
@@ -138,5 +159,6 @@ class Note(M.Leaf):
         return M.Ready()
 
     def emit(self, indent, out):
+        out.data(Compiled)
         M.emit_lines(indent, out, self.command())
         return indent

@@ -378,19 +378,20 @@ fun open_lemmas (lemmas : lemma list) st =
           |> TAT_Framework.map_answer (pair (goals @ [TAT_Proof_Obligation.goal_of st'])))))
     lemmas (Accepted ([], st))
 
-(*the definition with a record's facts, its lemmas opened before it; the state
-  and the record*)
+(*the definition with a record's facts, its lemmas opened before it; the state,
+  the record and the lemmas' goals' hashes*)
 fun with_record define (record : monos) st =
   open_lemmas (#2 record) st
-  |> TAT_Framework.bind_answer (define (facts (Toplevel.context_of st) record) o #2)
-  |> TAT_Framework.map_answer (rpair record)
+  |> TAT_Framework.bind_answer (fn (goals, st') =>
+      define (facts (Toplevel.context_of st) record) st'
+      |> TAT_Framework.map_answer (rpair (record, map TAT_Proof_Obligation.goal_hash goals)))
 
 (*steps 2 to 6: step 2, accepted with the empty set; refused, steps 3 to 5 on
   step 1's reading, and with facts to add step 6, accepted with them; refused,
   or nothing to add, step 2's messages, the command's as written*)
 fun decide define ctxt reading st =
   (case define [] st of
-    Accepted st' => Accepted (st', ([], []))
+    Accepted st' => Accepted (st', (([], []), []))
   | Refused messages =>
       let val record = facts_to_add ctxt reading in
         if no_facts record then Refused messages
@@ -415,7 +416,8 @@ fun refusal_messages ctxt ((_, constants, rules, _, concepts) : definition) clau
 
 (*from the input state to the state after the definition, with the parameters
   run, the notice's variables, the `monos` record, the constants' subscript
-  syntaxes and the rules' `TAT_Theorem.structure_messages`: the premises'
+  syntaxes, the rules' `TAT_Theorem.structure_messages` and the hashes of the
+  record's lemmas' goals: the premises'
   `concept` fields checked first (THEOREM.md §6), whose
   messages refuse the definition; the rules parsed and read, step 1, for no
   parameters, a refused read followed by `refusal_messages`; the two variable
@@ -448,9 +450,9 @@ fun run (definition as (kind, constants, rules, monos, concepts) : definition) s
                     if no_facts record then decided ()
                     else (case with_record define record st of Accepted r => Accepted r | Refused _ => decided ())
                 | NONE => decided ())
-                |> TAT_Framework.map_answer (fn (st', record) =>
+                |> TAT_Framework.map_answer (fn (st', (record, hashes)) =>
                     (st', (params, notice, record, TAT_Subscript_Syntax.of_state (map #1 constants) st',
-                      structures ())))
+                      structures (), hashes)))
               end
           | messages => Refused (messages @ structures ()))
       in
@@ -469,10 +471,10 @@ val _ = Theory.setup (TAT_Framework.register_callback {python_packages = [\<^unc
    on_interrupt = Remote_Procedure_Calling.Reraise,
    arg_schema = unpackTuple3 (#slot_unpacker env, #slot_unpacker env, unpack_definition),
    ret_schema = TAT_Framework.pack_answer
-     (packTuple5 (packList packString, packList packString, pack_monos, packList (packOption packString),
-       packList packString)),
+     (packTuple6 (packList packString, packList packString, pack_monos, packList (packOption packString),
+       packList packString, packList packString)),
          (*the parameters run, the notice's variables, the record, each constant's subscript syntax,
-           the messages on what no structure reads*)
+           the messages on what no structure reads, each lemma's `goal_hash` in record order*)
    function = fn (input, result, definition) =>
      TAT_Common_Nodes.operation' result (fn () => run definition (#get input ())),
    timeout = NONE}))

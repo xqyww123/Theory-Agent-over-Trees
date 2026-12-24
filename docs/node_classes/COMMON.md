@@ -208,15 +208,17 @@ for a sequent with no subgoal
 (`contrib/auto_sledgehammer/library/sledgehammer_solver.ML`), on which
 `hammer_or_AoA'` answers `-` (`contrib/Isa-Mini/Agent/agent_server.ML`)
 —; the proof check replays
-`-`, the method that does nothing, and passes; and the file's `by aoa`
-passes in a build through the same short circuit, no driver run. So the
-node is `proven` after one construction that costs no search, and the
-file carries `by aoa` as for every other goal.
+`-`, the method that does nothing, and passes; and the file's `by
+stored_proof` passes in a build at once, the method answering a state
+with no subgoal unchanged before any lookup. So the node is `proven`
+after one construction that costs no search, and the file carries `by
+stored_proof` as for every other goal.
 
 The tree holds no proof (ARCHITECTURE §2.1): every evaluation admits
 the goal; the construction job, the proof construction, finds the
 proof, which the evaluation job, the proof check, replays in the
-current context, and which the file carries as `by aoa`. What
+current context, and which a compile writes into the theory's store,
+the file naming it by `stored_proof` (the emission, below). What
 `Proof_Obligation` holds, and a class leaves to it:
 
 **The product.** `proof` is the construction job's outcome
@@ -234,14 +236,29 @@ node, the stored check otherwise, which is cleared when the stored
 status of an operation the node's jobs depend on leaves `ready`, when a
 proof construction starts, when another check takes its place, or when
 the class's evaluation records obligations other than the stored ones,
-and by nothing else (CONSTRUCT_INTERACTION §3.3, ARCHITECTURE §4.1). The
-last applies to `Define` and `Inductive`, which record their
-obligations (DEFINE.md §6, INDUCTIVE.md §6): a check made for other
-obligations answers for none of them. Within one conversation the first
-cause has already cleared the check before an evaluation runs, so it
-acts only on a loaded node's first evaluation, after a change outside
-the forest. The mark, `_check()`,
-`proof_text()` and the failure block read it there.
+and by nothing else (CONSTRUCT_INTERACTION §3.3, ARCHITECTURE §4.1).
+The last is `With_Proof_Obligations`'s, for every class: the open
+obligations an evaluation leaves — their keys and their goals' hashes,
+in command order — are compared with the stored ones, and a check made
+for other obligations answers for none of them. Within one conversation
+the first cause has already cleared the check before an evaluation
+runs, so the last acts only on a loaded node's first evaluation: after a
+change outside the forest, or on a node stored with no hashes. The
+mark, `_check()`, `proof_text()` and the failure block read it there.
+
+**The goals' hashes.** `goal_hashes` holds the hash of each open
+obligation's goal, in `open_obligations()` order, recorded by the
+evaluation that records the obligations; None before any evaluation.
+The hash is the one the method `stored_proof` computes in a build, the
+hex of `Hasher.all_goals` (`TAT_Proof_Obligation.goal_hash`), taken of
+the goal where the evaluation admits it: `Proof_Obligation`'s
+evaluation answers it beside what the two steps yielded (below), `Define`'s and
+`Inductive`'s with their records (DEFINE.md §6, INDUCTIVE.md §6). Each
+records it through `_record_goal_hashes`, which makes the comparison
+above. `With_Proof_Obligations` stores it around the class's own
+fields, its `to_store` and `from_store` final and wrapping the class's
+`_fields_to_store` and `_fields_from_store`; a node stored before the
+field reads None.
 
 **The slot.** `goal_state`, a state slot beside the node's own
 (ARCHITECTURE §3.1, MODULE_STRUCTURE §4.1), holds the `Toplevel.state`
@@ -311,11 +328,13 @@ half of `sorry` that ends a toplevel goal — `Toplevel.end_proof
 Proof.global_skip_proof` — and `after_admission`; a failure anywhere
 empties `goal_state`, and the resulting slot is written only when
 everything passed. The answer is `Refused` with the messages or
-`Accepted (a, b)`, packed by `TAT_Framework.pack_answer` — on the wire
-`[[msgs], nil]` or `[[], [a, b]]`: the messages, and when there are
-none the pair of what the two steps yielded. `_goal_answer` returns
+`Accepted (hash, (a, b))`, packed by `TAT_Framework.pack_answer` — on
+the wire `[[msgs], nil]` or `[[], [hash, [a, b]]]`: the messages, and
+when there are none the goal's hash, taken once `open_goal` has opened
+it, and the pair of what the two steps yielded. `_goal_answer` returns
 `CannotEvaluate(messages)` when there are messages — the operation is
-an obstacle — and `Ready(self.record_from_evaluation(what))` otherwise.
+an obstacle — and otherwise records the hash and returns
+`Ready(self.record_from_evaluation(what))`.
 `record_from_evaluation(what)`, a member beside `evaluation_callback`
 and `message()`, records what the two steps yielded and answers the
 tuple of `IsaTerm` messages the `Ready` carries; the default records
@@ -543,9 +562,8 @@ what Isabelle receives —, a value compared with `==`, read from the
 node's own authored fields alone. It holds every field that determines the
 goal and no other: one more costs a proof construction whenever that
 field changes; one less carries a proof onto a goal it was not found
-for, which the proof check refuses unless its replay happens to pass —
-and then a build's `by aoa` misses AoA's proof store, which keys a
-proof by a hash of its goal. The framework's question
+for, which the proof check refuses unless its replay happens to pass.
+The framework's question
 `_carries_job_from(old)` — asked by an amend's commit of a replacement
 of the replaced node's own class, before anything moves, and answered
 true to have the old job's image copied, the replay times with it
@@ -608,20 +626,34 @@ blocks, wherever the node is detailed (PRINT.md §2) — names what the
 node owes, in the sentence the class's document gives: `Define`'s `The
 definition is unverified until termination is proven.` (DEFINE.md §7).
 
-**The emission.** `proof_text()` is the terminal proof the class writes
-after its command: `by aoa` when `proof` is `SUCCEEDED` and the proof
-check's stored outcome is `PASSED`, `sorry` otherwise — an unchecked
-proof is written as `sorry`. A build of the file finds the proof in the
-theory's proof store, `<short name>.proof-store` beside the file, where
-the construction's AoA call recorded it — or, on a goal with no
-subgoal, for which nothing is recorded, passes through `async_prove`'s
-short circuit (above) — and replays it without
-searching; the `aoa` method is `Minilang_AoA.Minilang_AoA`'s, which
-`TAT_Std.TAT_Std` imports, the theory the plugin has every theory of the
-forest import — it also registers the AoA tasks `Define`'s and
+**The emission.** `proof_text(out, obligation)` is the terminal proof
+the class writes after its command for an open obligation, `out` the
+tree's `Tree_Output` (COMPILATION.md §3): while `proof` is `SUCCEEDED`
+and the proof check's stored outcome is `PASSED`, the obligation's
+proof named by its key, `sorry` otherwise — an unchecked proof is
+written as `sorry`. The keys are the tree's, `out.data(Proof_Keys)`,
+each given as the file's text reaches its proof: a proof under its
+goal's hash that no other proof of the file took, or that the same
+proof text took, is written `by stored_proof`, its key the hash; a
+proof whose hash another proof took, or whose node records no hash, is
+written `by (stored_proof ID<N>)`, N counted from 1 in the file's
+order, so a forest compiles to the same keys every time. `Proof_Keys`
+records each key once, with its proof, the text and its two times, and
+its `emit_auxiliary` appends the records, in the file's order, to the
+theory's store, `<short name>.proof-store` beside the file, through the
+compile callback `TAT.Proof_Obligation.append_proof` — auto_sledgehammer's
+`Phi_Proof_Store.append_store_file`, the key as the record's id; a
+failed write ends the compile (COMPILATION.md §3, §5). So the file and
+its store come from one object. A build of the file runs
+`stored_proof`, auto_sledgehammer's method, which finds the record by
+the key given, or with none by the hash of the goal it is run on, and
+replays it as the proof check does, under the limits the times give,
+without searching; a proof not found or not replaying fails. The method
+is `Auto_Sledgehammer`'s, which `TAT_Std.TAT_Std` reaches through
+`Minilang_AoA.Minilang_AoA`, the theory the plugin has every theory of
+the forest import — it also registers the AoA tasks `Define`'s and
 `Inductive`'s constructions run under (PLUGIN_SYSTEM §1;
-SESSION_AND_THEORY §2; DEFINE.md §7; INDUCTIVE.md §7). The plugin's compile hook for AoA's proof stores,
-`remove_proof_stores_of_no_tree` (COMPILATION.md §5), is `common.py`'s.
+SESSION_AND_THEORY §2; DEFINE.md §7; INDUCTIVE.md §7).
 
 **The blocks.** The jobs' blocks — the framework prints them after
 `print_fields`, when detailed, while the outcome is `FAILED`, unless an

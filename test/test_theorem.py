@@ -30,12 +30,12 @@ from isabelle_theory_agent.std import common, statement, theorem
 from isabelle_theory_agent.std.common import Proof_Check, Proof_Job, Proof_Obligation
 from isabelle_theory_agent.std.theorem import Statement, Theorem
 from isabelle_theory_agent.store import Forest_Store
-from test_compile import listing
 from test_descriptions import descriptions
-from std_forest import KINDS, field_check, forest, insert, inv, refused
+from std_forest import (
+    A_HASH, CLEAN, HASH, KINDS, assert_goal_hashes_stored, field_check, forest, insert, inv, refused, remove_row)
 from test_launcher import compiled, leave, tat_new
 from test_model import locked, run, slot
-from test_session_theory import Forest_Under_Test, session, theory
+from test_session_theory import Forest_Under_Test, session, theory, tree_output
 
 table = ts.table                    # the fake state slot table and the fake wire, per test
 TH = DOCS / "node_classes" / "THEOREM.md"
@@ -194,7 +194,7 @@ def test_a_premise_that_sets_no_use_syntax_is_unmarked_and_a_stored_one_without_
     s = c.statement
     assert s.premises[0].use_syntax is False and s.image()["premises"][0]["use_syntax"] is False
     assert c.goal_structure()[1][0] == ("comm_group_G", "comm_group (G :: 'a comm_group)", False)
-    out = io.StringIO()
+    out = tree_output(c)
     c.emit(0, out)
     assert '  assumes comm_group_G: "comm_group (G :: \'a comm_group)" and hx:' in out.getvalue().splitlines()[3]
     assert s.lines(s.premise_names())[1] == 'if comm_group_G: "comm_group (G :: \'a comm_group)"'
@@ -218,7 +218,7 @@ def test_abbreviations_are_read_checked_written_sent_and_recalled():
     assert [(a.name.unicode, a.term.unicode) for a in s.abbrevs] == [("?Q", "quotient G N"), ("?x.2", "x")]
     assert Statement.of_image(s.image()) == s and "abbrevs" not in Statement.of_image(COMM["statement"]).image()
     assert c.goal_structure()[3] == [("?Q", "quotient G N"), ("?x.2", "x")]
-    out = io.StringIO()
+    out = tree_output(c)
     c.emit(0, out)
     assert out.getvalue().splitlines()[2:5] == [
         "  fixes G and N", '  abbrevs ?Q = "quotient G N" and ?x.2 = x', '  assumes "group ?Q"']
@@ -318,6 +318,7 @@ def test_the_statement_is_stored_the_goal_slot_fresh(tmp_path):
     (p2,) = f2.sub_nodes[0].sub_nodes[0].sub_nodes
     assert isinstance(p2, Theorem) and p2.statement == before[0]
     assert p2.goal_state.name != before[1] and p2.goal_state in p2._states_inside()
+    assert_goal_hashes_stored(tmp_path / "hashes.sqlite", lemma("p"), [HASH])
 
 
 # --- the marks (§2, §5, §6, §8) -----------------------------------------------
@@ -381,7 +382,7 @@ def test_the_attributes_follow_the_name_in_the_command():
     f, x = forest(MARKED)
     (p,) = x.sub_nodes
     p.record_from_evaluation([["concept_intro", None, None, []], None])
-    out = io.StringIO()
+    out = tree_output(p)
     p.emit(0, out)
     assert "lemma eqm_add [simp, concept_intro]:" in out.getvalue().splitlines()
 
@@ -465,13 +466,17 @@ def with_proof(node, status, outcome, check=None):
     """The node in one of §7's states: the status of its `job_operation`'s
     operation — a leaf's `_status`, a block's `evaluation_status_beginning`
     —, its proof's outcome, its check — None, `RUNNING` (a running
-    `Proof_Check` on the node), `PASSED` or `FAILED`."""
+    `Proof_Check` on the node), `PASSED` or `FAILED`; where the node records
+    no goal hashes, `HASH` for each open obligation, as an evaluation
+    records them (COMMON §3)."""
     operation = type(node).job_operation
     setattr(node, "_status" if operation is M.Operation_Name.THE_OPERATION else f"evaluation_status_{operation.value}",
             status)
     node.job().outcome = outcome
     node._evaluation_job = Proof_Check(node, None) if check is RUNNING else None
     node._check_outcome = check if check in (PASSED, BAD) else None
+    if node.goal_hashes is None and node.open_obligations():
+        node.goal_hashes = (HASH,) * len(node.open_obligations())
 
 
 def assert_the_eleven_ways(node, block, owing_line, noun="definition"):
@@ -631,6 +636,63 @@ def test_check_answers_common_section_3_s_table():
     assert job._check() and not job.can_start()
 
 
+def restarted(path, monkeypatch, hashes, stored_hashes=True):
+    """A `Theorem` evaluated with its goal's hash the first of `hashes`,
+    proved and checked, the store reopened — the stored `goal_hashes`
+    deleted unless `stored_hashes` —: the reloaded node, the callbacks'
+    calls, the store's forest; the next evaluation answers the second
+    hash."""
+    f = Forest_Under_Test(store=Forest_Store(path, ts.stand_ins.log()), kinds=KINDS)
+    (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [lemma("p")]})])
+    x = s.sub_nodes[0]
+    (p,) = x.sub_nodes
+    answer = {"hash": hashes[0]}
+    calls = stand_ins.callbacks(monkeypatch, {
+        "TAT.Theorem.evaluate": lambda args: [[], [answer["hash"], [[None, None, None, []], None]]],
+        "TAT.Proof_Obligation.check": lambda args: None})
+    run(x.evaluate_to(None, False))
+    p.job().outcome, p._check_outcome = PROVED, PASSED
+    with f.store.transaction():
+        f._store_node(p)
+    f.store.close()
+    if not stored_hashes:
+        remove_row(path, p.identity, "goal_hashes")
+    f2 = Forest_Under_Test(store=Forest_Store(path, ts.stand_ins.log()), kinds=KINDS)
+    (q,) = f2.sub_nodes[0].sub_nodes[0].sub_nodes
+    assert q.check_outcome() is PASSED and q.goal_hashes == ((hashes[0],) if stored_hashes else None)
+    calls.clear()
+    answer["hash"] = hashes[1]
+    return q, calls, f2
+
+
+def test_another_hash_after_a_restart_clears_the_check(tmp_path, monkeypatch):
+    """COMMON §3: a proved `Theorem` with a `PASSED` check, the store
+    reopened: the same hash keeps it, nothing but the evaluation called;
+    another hash clears it and the check runs with the stored proof in
+    the same walk; under `checks="no"` no check runs, the mark reads
+    `unchecked proof` and the file `sorry`.  A row stored with no
+    `goal_hashes`: the first evaluation clears it and starts the check."""
+    for k, (hashes, checks, stored_hashes, checked) in enumerate((
+            ((HASH, HASH), "quick", True, False), ((HASH, "1" * 16), "quick", True, True),
+            ((HASH, "1" * 16), "no", True, False), ((HASH, HASH), "quick", False, True))):
+        q, calls, f2 = restarted(tmp_path / f"{k}.sqlite", monkeypatch, hashes, stored_hashes)
+        run(q.enclosing(M.Theory).evaluate_to(stand_ins.agent(f2.conversation), False, checks))
+        assert q.goal_hashes == (hashes[1],), k
+        if checked:
+            assert [name for name, _ in calls] == ["TAT.Theorem.evaluate", "TAT.Proof_Obligation.check"], k
+            [(_, (goals, _))] = calls[1:]
+            assert goals == [(q.goal_state.to_msgpack(), ("by simp", 3, 5))], k
+            q.drop_evaluation_job("ending")
+        else:
+            assert [name for name, _ in calls] == ["TAT.Theorem.evaluate"], k
+        if checks == "no":
+            assert q.check_outcome() is None and q.mark(M.BRIEFING, 0) == "valid statement, unchecked proof"
+            assert q.proof_text(tree_output(q), None) == "sorry"
+        elif not checked:
+            assert q.check_outcome() is PASSED, k
+        f2.store.close()
+
+
 def test_what_it_prints_with_a_job_is_section_8_s_five_examples():
     """§8's examples: for an agent whose context holds the node's fields,
     the line with a question waiting, for the owner; a focus after a
@@ -673,7 +735,7 @@ def test_the_emitted_text_is_section_5_s_with_sorry_until_the_proof_is_checked()
 
     def emitted(node) -> list[str]:
         """In the `unicode` spelling (§5); the file's `\\<name>` form is the compile's conversion (COMPILATION §2)."""
-        out = io.StringIO()
+        out = tree_output(node)
         assert node.emit(1, out) == 1
         assert "\\<" not in out.getvalue()
         return out.getvalue().splitlines()
@@ -717,73 +779,52 @@ def test_the_emitted_text_is_section_5_s_with_sorry_until_the_proof_is_checked()
     assert emitted(c)[1:] == expected(*("  " + line for line in comm[:-1]), "    sorry")
 
 
-def test_a_compile_writes_section_5_s_text_and_the_hook_removes_the_proof_stores_of_no_tree(monkeypatch):
-    """A compile with the package's hook (COMPILATION.md §5): a theory of a
-    proven, an unchecked and an unproven theorem is written with `by aoa`,
-    `sorry`, `sorry`; each `<T>.proof-store` and `<T>.proof-store.*` the
-    path listing yields whose folder and `T` are no tree's goes — a lock, a
-    temporary file, a link, a store in the wrong folder —, a tree's stay, an
-    unwritten tree's included, and nothing else is touched: not a `.thy`,
-    not a folder of that name, not a `.proof-cache`, not a name that
-    continues `.proof-store` without a dot, not a link's target."""
-    assert common.remove_proof_stores_of_no_tree in plugin.compile_hooks         # registered at import
+def test_a_compile_writes_section_5_s_text_and_the_proven_proof_s_record(monkeypatch):
+    """A compile (COMPILATION.md §5): a theory of a proven, an unchecked and
+    an unproven theorem is written into `theories/` with `by stored_proof`,
+    `sorry`, `sorry`, and the proven one's proof appended to the tree's
+    store under its goal's hash, in the one round trip of the tree's
+    `Proof_Keys`."""
     [lines, _] = fenced_blocks(TH, "5.")
     f = Forest_Under_Test(kinds=KINDS)
     (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [
         lemma("rev_length"), lemma("unchecked"), lemma("unproven")]}, theory("Y", kind="fake_theory"))])
     x, y = s.sub_nodes
     p, q, r = x.sub_nodes
-    stand_ins.callbacks(monkeypatch, {"TAT.Theorem.evaluate": lambda args: [[], [[None, None, None, []], None]]})
+    calls = stand_ins.callbacks(monkeypatch, {**CLEAN, "TAT.check_output": lambda args: None,
+                                              "TAT.Proof_Obligation.append_proof": lambda args: None})
     run(x.evaluate_to(None, False))                                          # `Y` stays unevaluated: not written
     with_proof(p, M.READY_CLEAN, PROVED, PASSED)
     with_proof(q, M.READY_CLEAN, PROVED, None)
-
+    calls.clear()
+    trees = run(C.compile(f))
     directory = f.conversation.working_directory
-    (directory / "Arith" / "Dir.proof-store").mkdir(parents=True)
-    for file in ("Arith/.proof-store", "Arith/Dir.proof-store/keep", "Arith/Gone.proof-cache",
-                 "Arith/Gone.proof-stored", "Arith/X.proof-cache", "Arith/X.proof-store",
-                 "Arith/X.proof-store.lock", "Arith/Y.proof-store", "elsewhere"):
-        (directory / file).write_text("kept")
-    for file in ("Arith/Gone.proof-store", "Arith/Gone.proof-store.lock", "Arith/Gone.proof-store.tmp.123",
-                 "Arith/notes.proof-store.txt", "X.proof-store"):
-        (directory / file).write_text("of no tree")
-    (directory / "Arith" / "Gone.proof-store.tmp.7").symlink_to("../elsewhere")     # the link goes, its target stays
-    report = C.compile(f, [common.remove_proof_stores_of_no_tree])
-    assert listing(directory) == [
-        ("Arith/.proof-store", "file"),
-        ("Arith/Dir.proof-store/keep", "file"), ("Arith/Dir.proof-store", "folder"),
-        ("Arith/Gone.proof-cache", "file"), ("Arith/Gone.proof-stored", "file"),
-        ("Arith/X.proof-cache", "file"), ("Arith/X.proof-store", "file"), ("Arith/X.proof-store.lock", "file"),
-        ("Arith/X.thy", "file"), ("Arith/Y.proof-store", "file"), ("Arith", "folder"), ("ROOT", "file"),
-        ("elsewhere", "file")]
-    assert all((directory / path).read_text() == "kept" for path, kind in listing(directory)
-               if kind == "file" and path not in ("Arith/X.thy", "ROOT"))
-    assert [(str(e.path), e.kind) for e in report.removed] == [
-        ("Arith/Gone.proof-store", "file"), ("Arith/Gone.proof-store.lock", "file"),
-        ("Arith/Gone.proof-store.tmp.123", "file"), ("Arith/Gone.proof-store.tmp.7", "link"),
-        ("Arith/notes.proof-store.txt", "file"), ("X.proof-store", "file")]
-    assert report.trees == ((x, None), (y, C.Does_Not_Emit(y)))
-    text = (directory / "Arith" / "X.thy").read_text()
-    assert text == C.render(f).files[C.Path("Arith/X.thy")]                  # the hook left the file whole
+    assert trees == ((x, None), (y, C.Does_Not_Emit(y)))
+    text = (directory / "theories" / "Arith" / "X.thy").read_text()
+    assert text == C.render(f).files[C.Path("Arith/X.thy")]
     assert "\n".join(ascii_of_unicode(line) for line in lines) in text         # the document's block, proven
-    assert [line for line in text.splitlines() if line in ("  by aoa", "  sorry")] == ["  by aoa", "  sorry", "  sorry"]
+    assert [line for line in text.splitlines() if line in ("  by stored_proof", "  sorry")] == [
+        "  by stored_proof", "  sorry", "  sorry"]
+    assert calls == [("TAT.Proof_Obligation.append_proof",
+                      (str(directory / "theories.new" / "Arith"), "X", [(HASH, ("by simp", 3, 5))])),
+                     ("TAT.check_output", str(directory / "theories.new"))]
 
 
 def test_the_store_mirror_catches_a_proof_text_read_off_an_instant_status(monkeypatch):
-    """COMPILATION.md §3: `proof_text()` reads the job's image and the stored
-    check, which a loaded forest holds too; one that reads an instant
-    status writes `by aoa` in memory and `sorry` once loaded, which the
-    package's helper says at once."""
+    """COMPILATION.md §3: `proof_text` reads the job's image, the stored
+    check and `goal_hashes`, which a loaded forest holds too; one that
+    reads an instant status writes `by stored_proof` in memory and `sorry`
+    once loaded, which the package's helper says at once."""
     f = Forest_Under_Test(kinds=KINDS)
     (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [lemma("p")]})])
     (x,) = s.sub_nodes
     (p,) = x.sub_nodes
-    stand_ins.callbacks(monkeypatch, {"TAT.Theorem.evaluate": lambda args: [[], [[None, None, None, []], None]]})
+    stand_ins.callbacks(monkeypatch, CLEAN)
     run(x.evaluate_to(None, False))
     with_proof(p, M.READY_CLEAN, PROVED, PASSED)
     p._store_alone()                                                         # as a settlement stores it
-    assert_store_mirrors(f, shape=ts.shape)                           # `proof_text()` as shipped: mirrored
-    monkeypatch.setattr(Theorem, "proof_text", lambda self: "by aoa" if all(
+    assert_store_mirrors(f, shape=ts.shape)                           # `proof_text` as shipped: mirrored
+    monkeypatch.setattr(Theorem, "proof_text", lambda self, out, obligation: "by stored_proof" if all(
         isinstance(st, M.Ready) for st in self.evaluation_statuses()) else "sorry")
     with pytest.raises(AssertionError, match="Arith/X.thy: the loaded forest writes another text"):
         assert_store_mirrors(f, shape=ts.shape)
@@ -827,7 +868,7 @@ async def test_a_statement_is_admitted_and_a_bad_one_is_an_obstacle(std_conversa
             assert isinstance(node._status, M.Ready) and node._status.messages == ()
             assert await node.goal_state.is_initialized() and await node.resulting_state().is_initialized()
         assert x.keywords is not None and {"shows", "lemma", "and"} <= x.keywords and "rev_length" not in x.keywords
-        out = io.StringIO()
+        out = tree_output(q)
         q.emit(0, out)
         assert '  fixes "shows" :: "\'a list"' in out.getvalue().splitlines()   # a keyword as a name (§5)
         assert isinstance(r._status, M.CannotEvaluate) and not await r.goal_state.is_initialized()
@@ -861,10 +902,11 @@ async def test_a_statement_is_admitted_and_a_bad_one_is_an_obstacle(std_conversa
          (("lemma", "again", [["xs", "'a list"]], [], "xs = (0::nat)", []), (False, None, None, None, None), [])))
     assert messages and what is None                                         # `[[msgs], nil]` (COMMON.md §3)
     assert not await p.goal_state.is_initialized() and await p.resulting_state().is_initialized()
-    messages, what = await isabelle_driver.call(                             # `[[], [a, b]]`: no attribute, no notice, no hint
-        forest.conversation, "TAT.Theorem.evaluate",
+    messages, what = await isabelle_driver.call(                             # `[[], [hash, [a, b]]]`: no attribute, no
+        forest.conversation, "TAT.Theorem.evaluate",                         # notice, no hint
         (p.state.to_msgpack(), p.goal_state.to_msgpack(), p.resulting_state().to_msgpack(), p.message()))
-    assert (messages, what) == ([], [[None, None, None, []], None]) and await p.goal_state.is_initialized()
+    assert (messages, what) == ([], [p.goal_hashes[0], [[None, None, None, []], None]])
+    assert A_HASH == p.goal_hashes[0] and await p.goal_state.is_initialized()
     messages, what = await isabelle_driver.call(                             # the second operation refused: `rev_length` is
         forest.conversation, "TAT.Theorem.evaluate",                         # a fact of the input state already, which only
         (p.resulting_state().to_msgpack(), p.goal_state.to_msgpack(),        # the admission records (COMMON §3: a failure
@@ -1091,10 +1133,10 @@ async def test_the_marks_are_written_as_isabelle_attributes(std_conversation):
     assert messages("no_kind") == [refused_no_kind] and messages("no_kind_simp") == [refused_no_kind_simp]
     assert messages("no_rule") == [refused_no_rule]
     assert messages("unmarked") == [hint]
-    out = io.StringIO()
+    out = tree_output(nodes["la_equiv_imp"])
     nodes["la_equiv_imp"].emit(0, out)
     assert 'lemma la_equiv_imp [rule_format, simplifier_relation "list_all2 R"]:' in out.getvalue().splitlines()
-    out = io.StringIO()
+    out = tree_output(nodes["cen_group"])
     nodes["cen_group"].emit(0, out)
     assert "lemma cen_group [concept_intro!]:" in out.getvalue().splitlines()
     p = nodes["cen_group"]
@@ -1106,9 +1148,10 @@ async def test_the_marks_are_written_as_isabelle_attributes(std_conversation):
             forest.conversation, "TAT.Theorem.evaluate",
             (p.state.to_msgpack(), p.goal_state.to_msgpack(), p.resulting_state().to_msgpack(),
              (statement_part, (*marks[:3], record, None), concepts)))
-    assert await under("concept_intro!") == [[], [["concept_intro!", None, None, []], None]]
-    assert await under("concept_intro") == [[], [["concept_intro", None, None, []], None]]       # run as recorded
-    assert await under("concept_extraction") == [[], [["concept_intro!", None, None, []], None]]  # refused: decided again
+    assert await under("concept_intro!") == [[], [A_HASH, [["concept_intro!", None, None, []], None]]]
+    assert await under("concept_intro") == [[], [A_HASH, [["concept_intro", None, None, []], None]]]  # run as recorded
+    assert await under("concept_extraction") == [[], [A_HASH, [["concept_intro!", None, None, []], None]]]  # refused:
+                                                                                                         # decided again
     async with std_conversation.client() as session:
         recalled = text_of(await session.call_tool("recall", {"node_id": "lemma_la_rev"}))
     assert recalled.startswith('- lemma_la_rev [cong_rule "list_all2 R"] ('), recalled
@@ -1185,9 +1228,9 @@ async def test_a_theorem_is_constructed_checked_invalidated_and_constructed_agai
         await until(lambda: job.outcome is not RUNNING, "the proof construction's outcome", 240.0)
         assert isinstance(job.outcome, Succeeded) and p.check_outcome() is PASSED
         assert p.mark(M.BRIEFING, 0) == "valid statement, proven"
-        out = io.StringIO()
+        out = tree_output(p)
         p.emit(0, out)
-        assert out.getvalue().splitlines()[-1] == "  by aoa"
+        assert out.getvalue().splitlines()[-1] == "  by stored_proof"
         # under automatic construction, the failed check starts the construction itself
         job.outcome, job.auto_construct = bad, True
         await tm._invalidate(p)
@@ -1203,12 +1246,11 @@ async def test_a_theorem_is_constructed_checked_invalidated_and_constructed_agai
 async def test_isabelle_tat_compile_writes_the_theory_and_isabelle_reads_it(std_harness, request, tmp_path):
     """`isabelle TAT_compile` on a directory made with the plugin (`TAT_new
     -P`, which the tool reads the plugin from) that a conversation of the
-    plugin's run left, a theory of one theorem admitted: the file holds
-    §5's text with `sorry` under the header carrying the declared import,
-    the ROOT's `sessions` clause names `TAT_Std`, the package's hook
-    ran in the tool's process — a proof store of no tree is gone —, and
-    the tool's Isabelle read the ROOT and the header, the import resolved:
-    exit 0."""
+    plugin's run left, a theory of one theorem admitted: under `theories/`
+    the file holds §5's text with `sorry` under the header carrying the
+    declared import, the ROOT's `sessions` clause names `TAT_Std`, and the
+    tool's Isabelle read the ROOT and the header, the import resolved:
+    exit 0; nothing outside `theories/` is touched."""
     wd = tmp_path / "wd"
     wd.mkdir()
     assert tat_new("-P", std_harness.plugin, str(wd)).returncode == 0
@@ -1217,12 +1259,12 @@ async def test_isabelle_tat_compile_writes_the_theory_and_isabelle_reads_it(std_
     (wd / "TAT_Std_C" / "Gone.proof-store").write_text("of no tree")
     r = await compiled(std_harness, str(wd))
     assert r.returncode == 0 and r.stderr == "", r
-    assert r.stdout.splitlines()[1:] == [
-        "TAT_Std_C/TAT_Std_C_A.thy written", "ROOT written", "removed TAT_Std_C/Gone.proof-store"]
+    assert r.stdout.splitlines()[1:] == ["TAT_Std_C/TAT_Std_C_A.thy written", "ROOT written"]
     [lines, _] = fenced_blocks(TH, "5.")
-    assert (wd / "TAT_Std_C" / "TAT_Std_C_A.thy").read_text() == (
+    assert (wd / "theories" / "TAT_Std_C" / "TAT_Std_C_A.thy").read_text() == (
         'theory "TAT_Std_C_A"\n  imports "Main" "TAT_Std.TAT_Std"\nbegin\n'
         + "".join(ascii_of_unicode(line) + "\n" for line in lines[:-1]) + "  sorry\nend\n")
-    assert (wd / "ROOT").read_text() == (
+    assert (wd / "TAT_Std_C" / "Gone.proof-store").read_text() == "of no tree"
+    assert (wd / "theories" / "ROOT").read_text() == (
         'session "TAT_Std_C" in "TAT_Std_C" = "HOL" +\n'
         '  sessions\n    "TAT_Std"\n  theories\n    "TAT_Std_C_A"\n')

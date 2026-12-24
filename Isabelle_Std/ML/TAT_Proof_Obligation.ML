@@ -4,7 +4,7 @@ The ML half of the plugin's `Proof_Obligation` (isabelle_theory_agent/std/common
 docs/node_classes/COMMON.md §3): the goal a class's command opens, admitted and never
 proved in the tree, with the class's commands after the admission; the proof
 construction, AoA's standard entry on each goal of a list; the proof check, a proof
-replayed on each.
+replayed on each; the compile's writer of a tree's store.
 *)
 
 signature TAT_PROOF_OBLIGATION =
@@ -27,9 +27,10 @@ sig
       into the resulting slot, the half of `sorry` that ends a toplevel goal
       and `after_admission`, from the admitted state -- refused with messages
       when a command of the class's after the admission refuses.  The answer is
-      `Refused` with the messages, or `Accepted` with the pair of what the
-      two steps yielded, packed by TAT_Framework.pack_answer: on the wire
-      [[msgs], nil] or [[], [a, b]].  When either operation answers
+      `Refused` with the messages, or `Accepted` with the goal's `goal_hash`
+      and the pair of what the two steps yielded, packed by
+      TAT_Framework.pack_answer: on the wire [[msgs], nil] or
+      [[], [hash, [a, b]]].  When either operation answers
       `Refused`, `goal_state` is emptied -- the framework releases it only
       when the operation goes from written to unwritten, which a failed run
       is not, so the goal `open_goal` opened would stand there -- and
@@ -64,6 +65,9 @@ sig
   val goal_of : Toplevel.state -> goal
     (*the goal a state with a toplevel goal open holds: the Proof.state's context
       and goal*)
+  val goal_hash : goal -> string
+    (*the goal's hash as `stored_proof` computes it in a build, its hex: the key
+      a compiled proof is stored under (COMMON.md §3)*)
   val construct_each : switches -> (goal * setup) list -> unit -> MessagePackBinIO.Pack.raw_packer option
     (*the construction loop (COMMON.md §3), a job's work for fork_job: each
       goal's construction in turn under its setup and the switches, stopping at the first
@@ -94,17 +98,29 @@ fun decide {probe, command, needed} st =
     needed st' |> TAT_Framework.bind_answer (fn v =>
       if v = probe then Accepted (st', v) else command v st |> TAT_Framework.map_answer (rpair v)))
 
+type goal = Proof.context * thm
+
+fun goal_of st =
+  let val {context, goal, ...} = Proof.goal (Toplevel.proof_of st)
+   in (context, goal) end
+
+(*the hash of every subgoal, which the bare `stored_proof` looks its record up by*)
+val goal_hash = Hasher.hex o Hasher.all_goals
+
 (*the body of a class's evaluation callback: `register`'s contract; each
   step is applied to the message inside its operation, so that whatever the
-  step does on the message is the operation's too*)
+  step does on the message is the operation's too; the goal hashed inside the
+  first*)
 fun evaluate (input, goal, result) open_goal after_admission message =
   let
     val answer =
-      TAT_Common_Nodes.operation' goal (fn () => open_goal message (#get input ()))
-      |> TAT_Framework.bind_answer (fn a =>
+      TAT_Common_Nodes.operation' goal (fn () =>
+        open_goal message (#get input ())
+        |> TAT_Framework.map_answer (fn (st, a) => (st, (goal_hash (goal_of st), a))))
+      |> TAT_Framework.bind_answer (fn (hash, a) =>
           TAT_Common_Nodes.operation' result (fn () =>
             admit (#get goal ()) |> TAT_Framework.bind_answer (after_admission message))
-          |> TAT_Framework.map_answer (pair a))
+          |> TAT_Framework.map_answer (fn b => (hash, (a, b))))
     val _ = (case answer of Refused _ => #put goal NONE | Accepted _ => ())
   in answer end
 
@@ -113,7 +129,7 @@ fun register {name, message, open_goal, after_admission, records} =
     {name = name,
      on_interrupt = Remote_Procedure_Calling.Reraise,
      arg_schema = unpackTuple4 (#slot_unpacker env, #slot_unpacker env, #slot_unpacker env, message),
-     ret_schema = TAT_Framework.pack_answer records,
+     ret_schema = TAT_Framework.pack_answer (packPair (packString, records)),
      function = fn (input, goal, result, m) =>
        evaluate (input, goal, result) open_goal after_admission m,
      timeout = NONE})
@@ -137,12 +153,6 @@ fun gave_up (reason, detail) =
   Gave_Up (reason,
     if reason = "refute" orelse reason = "surrender" then detail
     else MiniLang_Agent_AoA.give_up_message reason detail)
-
-type goal = Proof.context * thm
-
-fun goal_of st =
-  let val {context, goal, ...} = Proof.goal (Toplevel.proof_of st)
-   in (context, goal) end
 
 (*the setup of a goal's construction (COMMON.md §3; DEFINE.md §7): the task, AoA's
   `usual` or a class's; the goal hint -- its text and its whole_prop patterns --
@@ -287,6 +297,24 @@ val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn
         #fork_job env {id = id, retry = true, work = check_each goals}
       end,
     timeout = NONE}))
+
+(*the compile's writer of a tree's store (COMMON.md §3): the tree's folder, its
+  short name and its records in emit order, each a key and a proof, appended to
+  the store beside the tree's file under the key, with no hash -- every reader
+  finds TAT's records by id; a failed write raises, and ends the compile*)
+val _ = Theory.setup (TAT_Framework.register_compile_callback {python_packages = [\<^unchecked_name>\<open>isabelle_theory_agent.std\<close>]}
+  {name = \<^unchecked_name>\<open>TAT.Proof_Obligation.append_proof\<close>,
+    on_interrupt = Remote_Procedure_Calling.Reraise,
+    arg_schema = unpackTuple3 (unpackString, unpackString, unpackList (unpackPair (unpackString, unpack_product))),
+    ret_schema = packUnit,
+    function = fn (folder, name, records) =>
+      let val store = Phi_Proof_Store.store_file (Path.explode folder) name in
+        List.app (fn (key, (text, cpu, wall)) =>
+            Phi_Proof_Store.append_store_file store
+              (key, {hash = NONE, time = Phi_Proof_Store.times_of_ms (cpu, wall), proof = text}))
+          records
+      end,
+    timeout = NONE})
 
 end
 

@@ -733,8 +733,7 @@ async def test_a_theory_named_with_a_keyword_evaluates_compiles_and_builds_as_on
     r = await t.evaluate_to(None, False)
     assert r == M.EvaluationResult(None, None) and t.is_finished(), r
     assert t.evaluation_status_beginning == READY and t.keywords is not None and "lemmas" in t.keywords
-    compile.compile(forest, ())
-    text = (conversation.working_directory / "TAT_E2E_W" / "lemmas.thy").read_text()
+    text = compile.render(forest).files[Path("TAT_E2E_W/lemmas.thy")]
     assert text == 'theory "lemmas"\n  imports "Main"\nbegin\nend\n'
     spans = await call(conversation.forest.conversation, "TAT_test.spans",
                        (t._state_before_ending.to_msgpack(), text))

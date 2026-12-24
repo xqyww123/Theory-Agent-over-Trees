@@ -32,16 +32,16 @@ from isabelle_theory_agent.jobs import NOT_STARTED, PASSED, RUNNING, Failed, Suc
 from isabelle_theory_agent.std import common, define
 from isabelle_theory_agent.std.common import Infix, Proof_Check, Proof_Job, Variable_With_Syntax
 from isabelle_theory_agent.std.define import (
-    INTERPRETATIONS, OBLIGATIONS, PATTERN_COMPLETENESS, TERMINATION, Define, Equation, Termination_Task, assertion,
+    INTERPRETATIONS, OBLIGATIONS, PATTERN_COMPLETENESS, SPLIT, TERMINATION, Define, Equation, Termination_Task, assertion,
     goal_hint, task_text)
 from isabelle_theory_agent.std.inductive import Monotonicity_Task
 from isabelle_theory_agent.std.statement import VARIABLE_DEFS, Variable
 from isabelle_theory_agent.store import Forest_Store
 from ml_process import AFTER, ROOT, TAT_STD, ml_process, ml_string, read_back
-from std_forest import KINDS, field_check, forest, insert, inv, refused
+from std_forest import A_HASH, HASH, KINDS, assert_goal_hashes_stored, field_check, forest, insert, inv, refused
 from test_descriptions import descriptions
 from test_model import locked, run
-from test_session_theory import Forest_Under_Test, session, theory
+from test_session_theory import Forest_Under_Test, session, theory, tree_output
 from test_theorem import BAD, INVALID, lemma, with_proof
 
 table = ts.table                    # the fake state slot table and the fake wire, per test
@@ -49,6 +49,8 @@ DD = DOCS / "node_classes" / "DEFINE.md"
 
 FIB, EVEN_ODD, QUOT = (json.loads("\n".join(block)) for block in fenced_blocks(DD, "2.")[:3])     # §2's examples
 PROVED = Succeeded({TERMINATION: {"text": "by (relation \"measure id\") auto", "thread_cpu": 3, "wall": 5}})
+PROVED_BOTH = Succeeded({PATTERN_COMPLETENESS: {"text": "(auto intro!: Suc_lessI)", "thread_cpu": 2, "wall": 4},
+                         **PROVED.product})
 SEQUENTIAL = "function (sequential, no_partials)"       # the form of a definition made under `fun`'s configuration (§1)
 FUN = (SEQUENTIAL, "pat_completeness auto", "lexicographic_order")      # ... whose two goals `fun`'s methods closed
 
@@ -81,6 +83,19 @@ COMMON_FACTOR = definition(                                     # §5's definiti
     "Whether m and n have a common factor other than 1", type="nat ⇒ nat ⇒ bool", auto_reduction=True)
 
 
+OTHER_HASH = "fedcba9876543210"
+
+
+def records(form, completeness=None, termination=None, syntaxes=(None,), hashes=(HASH, OTHER_HASH)):
+    """`TAT.Define.evaluate`'s records on the wire (§6): the form; each
+    goal's method with its hash, which it has exactly when it is open —
+    `hashes` the completeness goal's and the termination goal's —; the
+    syntaxes."""
+    opened = (form != "definition" and completeness in (None, SPLIT), form != "definition" and termination is None)
+    return [form, *([m, h if o else None] for m, h, o in zip((completeness, termination), hashes, opened)),
+            list(syntaxes)]
+
+
 def evaluated(node, form, completeness_method=None, termination_method=None, status=M.READY_CLEAN, syntaxes=None):
     """The node as an evaluation left it: its records and its status."""
     node.form, node.completeness_method, node.termination_method = form, completeness_method, termination_method
@@ -96,7 +111,7 @@ def fields(node, mode, depth):
 
 def emitted(node) -> list[str]:
     """In `unicode` (§5); the file's `\\<name>` form is the compile's conversion (COMPILATION §2)."""
-    out = io.StringIO()
+    out = tree_output(node)
     assert node.emit(1, out) == 1
     assert "\\<" not in out.getvalue()
     return [line[2:] for line in out.getvalue().splitlines()]
@@ -320,6 +335,7 @@ def test_the_definition_is_stored_and_a_missing_row_is_refused_at_start(tmp_path
         with store.transaction():
             store.put(identity, field, rows[field])
         store.close()
+    assert_goal_hashes_stored(tmp_path / "hashes.sqlite", SUM_UPTO, [HASH, OTHER_HASH])
 
 
 # --- the message, the status and the recorded fields (§6); the obligations (§1, §7) --------
@@ -327,7 +343,8 @@ def test_the_definition_is_stored_and_a_missing_row_is_refused_at_start(tmp_path
 def test_the_operation_sends_the_definition_and_records_the_form_and_the_methods(monkeypatch):
     """§6: the callback with the input slot, the two goal slots, the
     resulting slot and the message — the goal structure, then
-    `auto_reduction`; the four records taken from a clean answer; Isabelle's
+    `auto_reduction`; the four records taken from a clean answer, and the
+    open goal's hash, none for a closed goal (COMMON §3); Isabelle's
     messages an obstacle, the records untouched.  What the records decide:
     the open obligations, the mark, the owing line, whether the node is
     finished with no proof."""
@@ -336,8 +353,9 @@ def test_the_operation_sends_the_definition_and_records_the_form_and_the_methods
         FIB, SUM_UPTO, TWICE, EVEN_ODD, definition("bad", (eq("bad (n + 1) = Suc (bad (n div 2))", n="nat"),), "Refused")]})])
     (x,) = s.sub_nodes
     fib, sum_upto, twice, even_odd, bad = x.sub_nodes
-    answers = {"fib": [*FUN, [None]], "sum_upto": [SEQUENTIAL, "pat_completeness auto", None, ["sum_upto\\<^bsub>\\<S>\\<^esub>"]],
-               "twice": ["definition", None, None, [None]], "even": [*FUN, [None, None]]}
+    answers = {"fib": records(*FUN), "sum_upto": records(SEQUENTIAL, "pat_completeness auto", None,
+                                                       ["sum_upto\\<^bsub>\\<S>\\<^esub>"]),
+               "twice": records("definition"), "even": records(*FUN, [None, None])}
 
     def evaluate(args):
         first = args[4][0][0][0]
@@ -366,6 +384,8 @@ def test_the_operation_sends_the_definition_and_records_the_form_and_the_methods
                                  (twice, ("definition", None, None))):
         assert isinstance(node._status, M.Ready) and node._status.messages == ()
         assert (node.form, node.completeness_method, node.termination_method) == (form, cm, tm), node.name
+    assert (fib.goal_hashes, sum_upto.goal_hashes, twice.goal_hashes) == ((), (OTHER_HASH,), ())   # one closed, one open
+    assert bad.goal_hashes is None
     assert isinstance(bad._status, M.CannotEvaluate) and (bad.form, bad.completeness_method) == (SEQUENTIAL, "pat_completeness auto")
     assert [m.unicode for m in bad._status.messages] == [
         "Malformed definition:\nNon-constructor pattern not allowed in sequential mode.\n⋀n. bad (n + 1) = Suc (bad (n div 2))"]
@@ -389,7 +409,7 @@ def test_the_recorded_fields_reach_the_store_and_the_mirror_catches_an_emit_off_
     (x,) = s.sub_nodes
     fib, sum_upto = x.sub_nodes
     stand_ins.callbacks(monkeypatch, {"TAT.Define.evaluate": lambda args: [
-        [], [*FUN, [None]] if args[4][0][0][0] == "fib" else [SEQUENTIAL, "pat_completeness auto", None, [None]]]})
+        [], records(*FUN) if args[4][0][0][0] == "fib" else records(SEQUENTIAL, "pat_completeness auto", None)]})
     run(x.evaluate_to(None, False))
     rows = {n.name: f.store.fields(n.identity) for n in (fib, sum_upto)}
     assert (rows["fib"]["form"], rows["fib"]["termination_method"], rows["sum_upto"]["form"], rows["sum_upto"]["termination_method"]) == (
@@ -481,25 +501,36 @@ def test_the_check_replays_every_open_obligation_s_stored_proof_in_one_call(monk
 
 
 def test_other_methods_after_a_restart_clear_the_check(tmp_path, monkeypatch):
-    """§6, COMMON §3: a node proved and checked, the store reopened, the
-    evaluation recording other methods: the stored check is cleared and the
-    check runs on the open obligations, the stored proof where the product
-    has one; when completeness is split by `pat_completeness`, although the
-    open obligations are the same; the same methods keep `PASSED`, and
-    nothing but the evaluation is called."""
+    """§6, COMMON §3: a node proved and checked, the store reopened, an
+    evaluation leaving open obligations other than the stored ones —
+    another key, or the same key with another goal's hash —: the stored
+    check is cleared and the check runs on the open obligations, the
+    stored proof where the product has one; the open goals' hashes are
+    recorded in `open_obligations()` order.  The completeness goal
+    opening; split by `pat_completeness`, its goal's hash another; the
+    termination goal's hash another under the same methods.  The same
+    methods and hashes keep `PASSED`, and nothing but the evaluation is
+    called."""
     proof = {"text": "by auto", "thread_cpu": 1, "wall": 2}
-    for k, (old, new, proved, sent) in enumerate((
-            (("pat_completeness auto", None), (None, None), TERMINATION, [False, True]),     # completeness opens
-            ((None, "lexicographic_order"), ("pat_completeness", "lexicographic_order"), PATTERN_COMPLETENESS, [True]),
-            (("pat_completeness auto", None), ("pat_completeness auto", None), TERMINATION, None))):  # the same
+    for k, (old, new, proved, sent, hashes) in enumerate((
+            (records(SEQUENTIAL, "pat_completeness auto", None), records(SEQUENTIAL, None, None),
+             TERMINATION, [False, True], (HASH, OTHER_HASH)),                                # completeness opens
+            (records(SEQUENTIAL, None, "lexicographic_order"),
+             records(SEQUENTIAL, "pat_completeness", "lexicographic_order", hashes=("1" * 16, OTHER_HASH)),
+             PATTERN_COMPLETENESS, [True], ("1" * 16,)),                                     # split: another hash
+            (records(SEQUENTIAL, "pat_completeness auto", None),
+             records(SEQUENTIAL, "pat_completeness auto", None, hashes=(HASH, "2" * 16)),
+             TERMINATION, [True], ("2" * 16,)),                                              # another hash
+            (records(SEQUENTIAL, "pat_completeness auto", None), records(SEQUENTIAL, "pat_completeness auto", None),
+             TERMINATION, None, (OTHER_HASH,)))):                                            # the same
         path = tmp_path / f"{k}.sqlite"
         f = Forest_Under_Test(store=Forest_Store(path, ts.stand_ins.log()), kinds=KINDS)
         (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [SUM_UPTO]})])
         x = s.sub_nodes[0]
         (p,) = x.sub_nodes
-        answer = {"methods": old}
+        answer = {"records": old}
         calls = stand_ins.callbacks(monkeypatch, {
-            "TAT.Define.evaluate": lambda args: [[], [SEQUENTIAL, *answer["methods"], [None]]],
+            "TAT.Define.evaluate": lambda args: [[], answer["records"]],
             "TAT.Proof_Obligation.check": lambda args: None})
         run(x.evaluate_to(None, False))
         p.job().outcome, p._check_outcome = Succeeded({proved: proof}), PASSED
@@ -511,8 +542,9 @@ def test_other_methods_after_a_restart_clear_the_check(tmp_path, monkeypatch):
         (q,) = x2.sub_nodes
         assert q.check_outcome() is PASSED
         calls.clear()
-        answer["methods"] = new
+        answer["records"] = new
         run(x2.evaluate_to(stand_ins.agent(f2.conversation), False, "quick"))
+        assert q.goal_hashes == hashes, k
         if sent is None:
             assert [name for name, _ in calls] == ["TAT.Define.evaluate"] and q.check_outcome() is PASSED, k
         else:
@@ -800,6 +832,7 @@ def test_the_emitted_text_is_section_5_s():
     evaluated(twice, "definition")
     evaluated(fib, *FUN)                                             # both goals closed by `fun`'s methods: written `fun`
     evaluated(sum_upto, SEQUENTIAL, "pat_completeness auto", None)
+    sum_upto.goal_hashes = (HASH,)                                   # recorded by the evaluation
     assert emitted(twice) == one and emitted(fib) == two
     assert emitted(sum_upto) == [*three[:5], "  sorry", *three[6:]]                       # no proof: `sorry`
     assert three[1].startswith("function (sequential, no_partials) sum_upto")             # the command as the evaluation ran it
@@ -808,9 +841,10 @@ def test_the_emitted_text_is_section_5_s():
     for outcome, check in ((PROVED, BAD), (PROVED, None), (PROVED, RUNNING), (Failed("no"), None)):
         with_proof(sum_upto, M.READY_CLEAN, outcome, check)
         assert emitted(sum_upto)[5] == "  sorry", (outcome, check)
-    with_proof(sum_upto, M.READY_CLEAN, PROVED, PASSED)
-    evaluated(sum_upto, SEQUENTIAL, None, None)                                          # both open: both `by aoa`, or neither
-    assert emitted(sum_upto)[3:6] == ["  by aoa", "termination", "  by aoa"]
+    with_proof(sum_upto, M.READY_CLEAN, PROVED_BOTH, PASSED)
+    evaluated(sum_upto, SEQUENTIAL, None, None)                                # both open: both proofs, or neither
+    sum_upto.goal_hashes = (HASH, OTHER_HASH)
+    assert emitted(sum_upto)[3:6] == ["  by stored_proof", "termination", "  by stored_proof"]
     with_proof(sum_upto, M.READY_CLEAN, PROVED, BAD)
     assert emitted(sum_upto)[3:6] == ["  sorry", "termination", "  sorry"]
     evaluated(sum_upto, SEQUENTIAL, None, "lexicographic_order")
@@ -820,8 +854,9 @@ def test_the_emitted_text_is_section_5_s():
                                       "  by pat_completeness auto", "termination", "  by lexicographic_order"]
     # the completeness goal split by the evaluation: `apply pat_completeness` before the proof
     evaluated(common_factor, "function", "pat_completeness", "lexicographic_order")
+    common_factor.goal_hashes = (HASH,)                              # the split goal's, recorded by the evaluation
     assert emitted(common_factor) == [*four[:6], "  sorry", *four[7:]]
-    with_proof(common_factor, M.READY_CLEAN, PROVED, PASSED)
+    with_proof(common_factor, M.READY_CLEAN, PROVED_BOTH, PASSED)
     assert emitted(common_factor) == four
     # `auto_reduction` the other way round: no `declare` after a `definition`, `simp del` after a `fun`
     twice.auto_reduction, fib.auto_reduction = False, False
@@ -985,10 +1020,11 @@ async def test_the_three_forms_are_defined_and_the_open_goals_held(std_conversat
         forest.conversation, "TAT.Define.evaluate",
         (fib.state.to_msgpack(), fib.completeness_state.to_msgpack(), fib.termination_state.to_msgpack(),
          fib.resulting_state().to_msgpack(), fib.message()))
-    assert (messages, what) == ([], [*FUN, [None]])
+    assert (messages, what) == ([], ["function (sequential, no_partials)", ["pat_completeness auto", None],
+                                     ["lexicographic_order", None], [None]])
     recorded = step.message()
-    for form, expected in ((None, ([], ["function", None, "lexicographic_order", [None]])),
-                           ("function", ([], ["function", None, "lexicographic_order", [None]])),
+    for form, expected in ((None, ([], ["function", [None, A_HASH], ["lexicographic_order", None], [None]])),
+                           ("function", ([], ["function", [None, A_HASH], ["lexicographic_order", None], [None]])),
                            (SEQUENTIAL, (["Malformed definition:\nNon-constructor pattern not allowed in sequential mode.\n"
                                           "⋀n. step (n + 1) = step n"], None))):
         messages, what = await isabelle_driver.call(
@@ -1188,8 +1224,8 @@ async def test_a_termination_proof_is_constructed_by_a_scripted_agent_checked_an
     goal hint under the goal, and proves termination with `Tactic` `relation`.
     `construct` on `sum_upto` settles `SUCCEEDED` with the proof under
     `termination`, the check `PASSED`, the line `valid definition`, the file
-    `termination by aoa`; invalidated and evaluated with checks, the proof
-    is replayed and passes again.  Saving experiences off, every AoA call
+    `termination by stored_proof`; invalidated and evaluated with checks,
+    the proof is replayed and passes again.  Saving experiences off, every AoA call
     gets its saving option off and its reading option on (CONFIGURATION.md)."""
     from IsaMini.AoA import test as aoa_test
     from IsaMini.AoA.helper import MyIO
@@ -1285,7 +1321,7 @@ async def test_a_termination_proof_is_constructed_by_a_scripted_agent_checked_an
                 assert p.failed_obligation is None and p.is_finished()
                 result = await session.call_tool("check_construct", {})
                 assert "`definition_sum_upto` is proven." in text_of(result), text_of(result)
-                assert emitted(p)[3:6] == ["  by pat_completeness auto", "termination", "  by aoa"]
+                assert emitted(p)[3:6] == ["  by pat_completeness auto", "termination", "  by stored_proof"]
                 # invalidated and evaluated with checks: the stored proof replayed on the new termination goal
                 await tm._invalidate(p)
                 assert p.check_outcome() is None and p.mark(M.BRIEFING, 0) == "not evaluated"

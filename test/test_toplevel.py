@@ -11,11 +11,9 @@ Run: python -m pytest test/test_toplevel.py
 """
 
 import asyncio
-import importlib
 import os
 import re
 import socket
-import sys
 from pathlib import Path
 from typing import Any, cast
 
@@ -104,7 +102,7 @@ def test_a_conversation_serves_until_its_major_goes_and_releases_the_lock(tmp_pa
             await toplevel.compile_TAT(([], str(tmp_path), []), stand_ins.Recorder())
         assert str(refused.value) == held
         assert log_directories(tmp_path) == [log_directory]
-        assert not (tmp_path / "ROOT").exists()
+        assert not (tmp_path / "theories").exists()
 
         # the connection gone: the major is lost, and the call ends by raising
         # so; the pid goes with the lock; `ending`, then `ended` once the
@@ -334,8 +332,9 @@ async def leave(directory: Path, *theories: str) -> None:
 
 def test_a_compile_writes_the_stored_forest_and_returns_its_report(tmp_path):
     """COMPILATION.md §5: on a directory a conversation left, `compile_TAT`
-    writes the files and returns whether every tree was written and the
-    report's lines; its one round trip is `TAT.log_directory`, it writes
+    writes the files into `theories/` and returns whether every tree was
+    written and the report's lines; its round trips are
+    `TAT.log_directory` and Isabelle's check of the new output, it writes
     nothing to the database, and a compile that returns writes neither
     `ending` nor `ended` (LOGGING.md §4)."""
     async def scenario():
@@ -347,12 +346,14 @@ def test_a_compile_writes_the_stored_forest_and_returns_its_report(tmp_path):
                                   "S/Broken.thy not written: theory_Broken failed",
                                   f"  {BROKEN}",
                                   "ROOT written"])
-        assert (tmp_path / "S" / "A.thy").read_text() == 'theory "A"\n  imports "Main"\nbegin\nend\n'
-        assert not (tmp_path / "S" / "Broken.thy").exists()
-        assert (tmp_path / "ROOT").read_text() == \
+        theories = tmp_path / "theories"
+        assert (theories / "S" / "A.thy").read_text() == 'theory "A"\n  imports "Main"\nbegin\nend\n'
+        assert not (theories / "S" / "Broken.thy").exists()
+        assert (theories / "ROOT").read_text() == \
             'session "S" in "S" = "HOL" +\n  theories\n    "A"\n'
         _, log_directory = log_directories(tmp_path)        # the conversation's, the compile's
-        assert connection.calls == [("TAT.log_directory", str(log_directory.absolute()))]
+        assert connection.calls == [("TAT.log_directory", str(log_directory.absolute())),
+                                    ("TAT.check_output", str(tmp_path / "theories.new"))]
         assert connection.lines == []
         records = stand_ins.records("conversation", log_directory)
         assert [r["event"] for r in records] == ["start", "store_opened", "plugins_loaded"]
@@ -395,49 +396,75 @@ def test_a_compile_cannot_write_the_database(tmp_path):
         assert "readonly" in str(refused.value.__cause__)
 
 
-def test_a_compile_runs_the_hooks_of_the_packages_it_is_given(tmp_path, monkeypatch):
-    """COMPILATION.md §5: `compile_TAT` hands `compile` the hooks the
-    packages of its call define — not those of a package the process
-    merely holds."""
-    monkeypatch.setattr(plugin, "compile_hooks", {})
-    monkeypatch.syspath_prepend(str(tmp_path))
-    for name in ("listed_hook_pkg", "held_hook_pkg"):
-        (tmp_path / f"{name}.py").write_text(
-            "from isabelle_theory_agent import plugin\n"
-            "@plugin.TAT_compile_hook\n"
-            "def mark(forest):\n"
-            f"    (forest.conversation.working_directory / '{name}.ran').write_text('')\n")
-        monkeypatch.delitem(sys.modules, name, raising=False)
-    importlib.import_module("held_hook_pkg")
-    directory = tmp_path / "work"
-    directory.mkdir()
-    async def scenario():
-        await leave(directory, "A")
-        await toplevel.compile_TAT((["listed_hook_pkg"], str(directory), []), stand_ins.Recorder())
-    run(scenario)
-    assert (directory / "listed_hook_pkg.ran").exists()
-    assert not (directory / "held_hook_pkg.ran").exists()
-
-
 def test_what_escapes_a_compile_enters_its_ending(tmp_path):
-    """A `Session` folder's path holding a file: refused with COMPILATION.md
-    §7's sentence, raised out of the procedure; the compile's log gains
-    `ending` and `ended`."""
-    _, (_, not_a_directory, _), _ = fenced_blocks(DOCS / "COMPILATION.md", "7.")
+    """`theories` holding a file: refused with COMPILATION.md §7's
+    sentence, raised out of the procedure; the compile's log gains `ending`
+    and `ended`."""
+    _, (_, not_a_directory), _ = fenced_blocks(DOCS / "COMPILATION.md", "7.")
     async def scenario():
         await leave(tmp_path, "A")
-        (tmp_path / "S").rmdir()
-        (tmp_path / "S").write_text("not a directory")
+        (tmp_path / "theories").write_text("not a directory")
         with pytest.raises(TAT_StartupError) as refused:
             await toplevel.compile_TAT(([], str(tmp_path), []), stand_ins.Recorder())
-        assert str(refused.value) == (not_a_directory.replace("<working directory>", str(tmp_path))
-                                      .replace("<Session name>", "S"))
+        assert str(refused.value) == not_a_directory.replace("<working directory>", str(tmp_path))
     run(scenario)
     _, log_directory = log_directories(tmp_path)
     records = stand_ins.records("conversation", log_directory)
     assert [(r["event"], r["level"]) for r in records[3:]] == [("ending", "error"), ("ended", "info")]
     assert records[3]["data"]["class"] == "TAT_StartupError"
     assert (tmp_path / "tat.lock").read_bytes() == b""
+
+
+class Refusing(stand_ins.Recorder):
+    """An Isabelle whose check refuses a compile's output."""
+    def answer(self, name: str, arg: Any) -> Any:
+        return 'Duplicate session "S"' if name == "TAT.check_output" else None
+
+
+def test_isabelle_s_refusal_ends_the_compile_with_its_message(tmp_path):
+    """COMPILATION.md §2, §5: Isabelle refusing the output, `compile_TAT`
+    raises its message as a `TAT_StartupError`, `theories/` as it was; the
+    compile's log gains `ending` and `ended`."""
+    async def scenario():
+        await leave(tmp_path, "A")
+        await toplevel.compile_TAT(([], str(tmp_path), []), stand_ins.Recorder())
+        before = (tmp_path / "theories" / "S" / "A.thy").read_bytes()
+        with pytest.raises(TAT_StartupError) as refused:
+            await toplevel.compile_TAT(([], str(tmp_path), []), Refusing())
+        assert str(refused.value) == 'Duplicate session "S"'
+        assert (tmp_path / "theories" / "S" / "A.thy").read_bytes() == before
+    run(scenario)
+    *_, log_directory = log_directories(tmp_path)
+    records = stand_ins.records("conversation", log_directory)
+    assert [(r["event"], r["level"]) for r in records[3:]] == [("ending", "error"), ("ended", "info")]
+
+
+class Compiling_Again(stand_ins.Recorder):
+    """An Isabelle that, asked for its check, starts a second compile on
+    the same directory: `refusal`, what refused it."""
+    refusal: str | None = None
+
+    async def raw_callback(self, name: str, arg: Any) -> Any:
+        if name == "TAT.check_output":
+            try:
+                await toplevel.compile_TAT(([], str(Path(arg).parent), []), stand_ins.Recorder())
+            except TAT_StartupError as e:
+                self.refusal = str(e)
+        self.calls.append((name, arg))
+        return self.answer(name, arg)
+
+
+def test_a_second_compile_cannot_take_the_lock_while_the_first_holds_it(tmp_path):
+    """COMPILATION.md §2: every disk change of a compile is made while it
+    holds the working directory's lock, which a second compile is refused."""
+    async def scenario():
+        await leave(tmp_path, "A")
+        connection = Compiling_Again()
+        assert await toplevel.compile_TAT(([], str(tmp_path), []), connection) == \
+            (True, ["S/A.thy written", "ROOT written"])
+        assert connection.refusal == (f"{tmp_path} is held by another TAT conversation or compile"
+                                      f" (its Python process is pid {os.getpid()})")
+    run(scenario)
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")

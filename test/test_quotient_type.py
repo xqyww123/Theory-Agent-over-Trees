@@ -34,11 +34,12 @@ from isabelle_theory_agent.std.quotient_type import OWING_LINE, OWING_LINE_PARTI
 from isabelle_theory_agent.store import Forest_Store
 from ml_process import read_back
 from std_forest import (
-    CLEAN, KINDS, assert_a_missing_row_is_refused_at_start, field_check, forest, insert, inv, refused, reloaded)
+    A_HASH, CLEAN, HASH, KINDS, assert_a_missing_row_is_refused_at_start, assert_goal_hashes_stored, field_check, forest,
+    insert, inv, refused, reloaded)
 from test_descriptions import descriptions
 from test_lift_definition import definition as lift
 from test_model import locked, run, run_operation
-from test_session_theory import Forest_Under_Test, session, theory
+from test_session_theory import Forest_Under_Test, session, theory, tree_output
 from test_theorem import BAD, PROVED, assert_the_eleven_ways, lemma, with_proof
 
 table = ts.table                    # the fake state slot table and the fake wire, per test
@@ -265,6 +266,7 @@ def test_the_definition_is_stored_and_a_missing_row_is_refused_at_start(tmp_path
     assert loaded[0].goal_state.name != nodes[0].goal_state.name and loaded[0].goal_state in loaded[0]._states_inside()
     f2.store.close()
     assert_a_missing_row_is_refused_at_start(path, nodes[0].identity, ROWS)      # every row (§1)
+    assert_goal_hashes_stored(tmp_path / "hashes.sqlite", ZINT, [HASH])
 
 
 def test_a_definition_with_a_bad_field_is_stored_and_loads_as_it_was(tmp_path):
@@ -314,7 +316,7 @@ def test_the_beginning_sends_the_definition_and_records_nothing(monkeypatch):
         (type_name, *_), _ = message
         if type_name == "bad":              # §8's first example: Isabelle's one message
             return [['"bad": illegal variable(s) in the relation: "P"'], None]
-        return [[], [None, None]]                                       # the two steps yield nothing
+        return [[], [HASH, [None, None]]]                               # the two steps yield nothing
     calls = fake_wire(monkeypatch, beginning)
     run(x.evaluate_to(None, False))
     mine = [(name, args) for name, args in calls if name == "TAT.QuotientType.evaluate"]
@@ -352,7 +354,7 @@ def test_the_mirror_catches_an_emit_ending_off_the_live_status(monkeypatch):
     (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [FSET, FRACT]})])
     (x,) = s.sub_nodes
     p, q = x.sub_nodes
-    fake_wire(monkeypatch, lambda message: [[], [None, None]])
+    fake_wire(monkeypatch, lambda message: [[], [HASH, [None, None]]])
     run(x.evaluate_to(None, False))
     assert_store_mirrors(f, shape=ts.shape)                           # as shipped: mirrored
     emit_ending = QuotientType.emit_ending
@@ -373,7 +375,7 @@ def test_the_ending_calls_close_with_the_slot_after_the_last_child_the_resulting
     (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [FSET, ZINT]})])
     (x,) = s.sub_nodes
     p, q = x.sub_nodes
-    calls = fake_wire(monkeypatch, lambda message: [[], [None, None]])
+    calls = fake_wire(monkeypatch, lambda message: [[], [HASH, [None, None]]])
     run(x.evaluate_to(None, False))
     endings = [args for name, args in calls if name == "TAT.Lifting_Closing.close"]
     assert endings == [(p._state_before_ending.to_msgpack(), p.resulting_state().to_msgpack(), "fset"),
@@ -383,7 +385,7 @@ def test_the_ending_calls_close_with_the_slot_after_the_last_child_the_resulting
     stand_ins.callbacks(monkeypatch, {"TAT.Lifting_Closing.close": lambda args: ["Interrupt"]})
     status = run_operation(q, M.Operation_Name.ENDING)
     assert isinstance(status, M.CannotEvaluate) and [m.unicode for m in status.messages] == ["Interrupt"]
-    out = io.StringIO()
+    out = tree_output(q)
     assert q.emit_ending(2, out) == 2 and out.getvalue() == "\n    lifting_update zint.lifting\n    lifting_forget zint.lifting\n"
     assert "_ending_opr_call" not in vars(QuotientType) and "emit_ending" not in vars(QuotientType)    # `Lifting_Closing`'s
 
@@ -489,7 +491,7 @@ def test_the_emitted_text_is_section_5_s():
 
     def emitted(node) -> list[str]:
         """In `unicode` (§5); the file's `\\<name>` form is the compile's conversion (COMPILATION §2)."""
-        out = io.StringIO()
+        out = tree_output(node)
         assert node.emit(1, out) == 1
         assert "\\<" not in out.getvalue()                                 # nothing written in `ascii`
         return out.getvalue().splitlines()
@@ -542,7 +544,7 @@ def test_the_two_spellings_are_kept_apart():
     out = io.StringIO()
     p.print_fields(0, out, M.RECALL, 1)
     assert out.getvalue() == "'α t = \"'α list\" / \"λxs ys. set xs ≠ set ys ∨ ε = ε\" morphisms ρ α⇩1\nGreek\n"
-    out = io.StringIO()
+    out = tree_output(p)
     p.emit(0, out)
     assert out.getvalue().splitlines()[1:3] == ["quotient_type 'α t = \"'α list\" / \"λxs ys. set xs ≠ set ys ∨ ε = ε\"",
                                                 "  morphisms ρ α⇩1"]
@@ -603,8 +605,8 @@ async def test_a_quotient_type_is_defined_its_setup_closed_and_a_proof_checked(s
     recorded keywords, and read back whole by Isabelle; then the proof
     check for real (§7): a product on the inner theorem and one on
     `fset`'s goal, both `PASSED` under `checks: "blocking"`, `fset` at
-    `valid definition` with no owing line and `by aoa` emitted.  Last,
-    the callback alone: `[[], [nil, nil]]` on the wire."""
+    `valid definition` with no owing line and `by stored_proof` emitted.
+    Last, the callback alone: `[[], [hash, [nil, nil]]]` on the wire."""
     forest = std_conversation.forest
     async with std_conversation.client() as session:
         result = await session.call_tool("edit", {
@@ -655,7 +657,8 @@ async def test_a_quotient_type_is_defined_its_setup_closed_and_a_proof_checked(s
         [one, two, three] = fenced_blocks(QT, "5.")
         zint = [re.sub(r"\bint\b", "zint", line) for line in two]                  # §5's `int`, run here as `zint`
         for block in (one[:10], one[-3:], zint, three):
-            assert "".join(ascii_of_unicode(line) + "\n" for line in block).replace(" by aoa\n", " sorry\n") in file, file
+            assert "".join(ascii_of_unicode(line) + "\n" for line in block).replace(
+                " by stored_proof\n", " sorry\n") in file, file
         assert "(overloaded)" not in file
         await read_back(std_harness, file, tmp_path)
         # the proof check for real (§7; COMMON §3): a product on the inner theorem and one on `fset`'s goal, replayed
@@ -668,16 +671,16 @@ async def test_a_quotient_type_is_defined_its_setup_closed_and_a_proof_checked(s
         assert fset.check_outcome() is PASSED and inner.check_outcome() is PASSED
         assert fset.mark(M.BRIEFING, 0) == "valid definition" and fset.owing_line() is None
         assert inner.mark(M.BRIEFING, 0) == "valid statement, proven"
-        out = io.StringIO()
+        out = tree_output(fset)
         fset.emit_beginning(0, out)
-        assert out.getvalue().splitlines()[3] == "  by aoa"
-        # the callback alone: what the two steps yielded, `[[], [nil, nil]]` (COMMON §3)
+        assert out.getvalue().splitlines()[3] == "  by stored_proof"
+        # the callback alone: the goal's hash and what the two steps yielded, `[[], [hash, [nil, nil]]]` (COMMON §3)
         for node in (fset, fract):
             messages, what = await isabelle_driver.call(
                 forest.conversation, "TAT.QuotientType.evaluate",
                 (node.state.to_msgpack(), node.goal_state.to_msgpack(), node.operation_slots(M.Operation_Name.BEGINNING)[1].to_msgpack(),
                  node.message()))
-            assert (messages, what) == ([], [None, None]), node.name
+            assert (messages, what) == ([], [A_HASH, [None, None]]), node.name
 
 
 @pytest.mark.isabelle(deadline=600)

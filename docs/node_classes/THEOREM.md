@@ -14,8 +14,9 @@ it.
 A `Theorem` states a fact and never proves it in the tree (ARCHITECTURE
 §2.1): every evaluation admits it with `sorry`; its construction job,
 the proof construction, finds a proof, which its evaluation job, the
-proof check, replays in the current context, and which the emitted
-theory carries as `by aoa`. It is a `Leaf`, the first node class of the
+proof check, replays in the current context, and which the compiled
+theory names by `stored_proof`, the proof in the theory's store
+(COMMON.md §3). It is a `Leaf`, the first node class of the
 plugin `Isabelle_Std`, deriving from the plugin's `Proof_Obligation`
 (COMMON.md §3), whose job classes `Proof_Job` and
 `Proof_Check` are `Proof_Obligation`'s: its Python half is
@@ -300,7 +301,7 @@ lemma rev_length:
   fixes xs :: "'a list"
   assumes ne: "xs ≠ []"
   shows "length (rev xs) = length xs"
-  by aoa
+  by stored_proof
 ```
 
 - The `text` line's lead: the kind capitalised and the name in a
@@ -328,16 +329,17 @@ lemma comm:
   fixes G and x and y
   assumes comm_group_G: "comm_group (G :: 'a comm_group)" (structure) and hx: "x ∈ carrier" and "y ∈ carrier"
   shows "x * y = y * x"
-  by aoa
+  by stored_proof
 ```
 
 - Every piece of Isabelle text — a name, a variable's type, a term —
   but an abbreviation's name, which Isabelle takes only bare, is written
   through the theory's `print_name` (SESSION_AND_THEORY §2): `lemma "open":`, `fixes "for"`, `assumes "if":`; `fixes xs :: "'a"`
   quoted, a conclusion `True` bare, `"P x"` quoted.
-- The terminal proof, `by aoa` or `sorry`, is `Proof_Obligation`'s
-  `proof_text()` (COMMON.md §3); the `aoa` method's import is the
-  plugin's (PLUGIN_SYSTEM §1; SESSION_AND_THEORY §2).
+- The terminal proof, `by stored_proof`, `by (stored_proof ID<N>)` or
+  `sorry`, is `Proof_Obligation`'s `proof_text()` (COMMON.md §3); the
+  `stored_proof` method's import is the plugin's (PLUGIN_SYSTEM §1;
+  SESSION_AND_THEORY §2).
 - The text in the `unicode` spelling; the file takes the `\<name>` form
   from the compile's conversion (COMPILATION.md §2) and reads as Unicode
   in jEdit all the same.

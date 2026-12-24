@@ -154,6 +154,12 @@ def insert(f, parent, index, raws):
     return run(locked(f, edit.insert(parent, index, raws)))
 
 
+def tree_output(node) -> M.Tree_Output:
+    """A `Tree_Output` of the node's tree, as a compile gives `emit`
+    (COMPILATION.md §3): what a test that calls `emit` writes into."""
+    return M.Tree_Output(node if isinstance(node, Theory) else node.enclosing(Theory))
+
+
 def arith():
     """Sessions > [session_Arith > [theory_X, theory_Y > [t_a]]]."""
     f = Forest_Under_Test()
@@ -412,9 +418,8 @@ def test_a_tree_emits_its_header_its_nodes_and_its_end(tmp_path):
     `end`, every line whole.  `can_emit` reads the stored statuses, so a
     loaded tree, every instant status `not_evaluated`, answers as before
     the restart; a `Session` emits no Isar."""
-    import io
     def text(tree):
-        out = io.StringIO()
+        out = tree_output(tree)
         assert tree.emit(0, out) == 0
         return out.getvalue()
     path = tmp_path / "TAT.sqlite"

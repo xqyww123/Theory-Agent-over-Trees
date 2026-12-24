@@ -6,13 +6,16 @@ review and the owner's rulings on it (ai-artifacts/COMPILATION_REVIEW.md
 what `emit` may read, §4's `keywords`, §5's hook;
 ai-artifacts/review/NODE_CLASS_RULINGS.md), and 2026-10-25 with the
 prose translator (§3's prose, cartouche marks and comment translation;
-ai-artifacts/PROSE_TRANSLATION_PLAN.md). A sentence ending in *(decided)* carries the owner's ruling, of
-2026-09-30, 2026-10-01, 2026-10-02 or 2026-10-03;
+ai-artifacts/PROSE_TRANSLATION_PLAN.md), and 2026-12-24 with the proofs a
+compiled theory carries (§2's `theories/`, §3's stores, §5's compile
+callbacks and Isabelle's check; ai-artifacts/PROOF_TEXT_PLAN.md). A
+sentence ending in *(decided)* carries the owner's ruling, of
+2026-09-30, 2026-10-01, 2026-10-02, 2026-10-03 or 2026-10-30;
 every other sentence is the author's; §7 holds the approved wording and
 names. The document was approved on 2026-10-02. It is implemented
 (ai-artifacts/COMPILATION_IMPLEMENTATION_PLAN.md) but for what the
 construction jobs bring (ai-artifacts/CONSTRUCT_IMPLEMENTATION_PLAN.md):
-§4's stored check, and the plugin's compile hook (§5).
+§4's stored check.
 
 Compile is turning the forest into `.thy` files and a ROOT on disk; emit
 is a node writing its own Isar text (ARCHITECTURE §1). TAT is the compiler
@@ -20,7 +23,7 @@ and owns the files. Isabelle never reads them during a conversation —
 every change reaches Isabelle by evaluation — and they exist for whoever
 builds the Isabelle sessions afterwards; the one reading Isabelle makes
 of them under TAT is the compile's own check of what it wrote (§2).
-Emission renders evaluation's results; it decides nothing and runs
+Emission renders evaluation's results; it decides nothing and evaluates
 nothing.
 
 ## 1. When: one entry, `isabelle TAT_compile`
@@ -34,13 +37,16 @@ a sibling Isabelle tool of `TAT_new` and `TAT_mcp` (§5) *(decided)*.
 The command evaluates nothing *(decided)*. It runs on a directory no
 conversation holds: the working directory's lock refuses it otherwise,
 as it refuses a second conversation (MODULE_STRUCTURE §4.6). It starts
-an Isabelle process only to load the plugins,
+an Isabelle process to load the plugins,
 whose Python packages are named by their theories' registrations
 (MODULE_STRUCTURE §2.6), loads the forest from the database, writes
-what the stored statuses allow (§4), and exits. Its ML command carries
-the framework's `TAT.log_directory` and no class's callback, so nothing
-it does can run anything in Isabelle *(decided)*. A large forest is compiled in the
-time it takes to write it.
+what the stored statuses allow (§4) with what the plugins write beside
+a tree's file (§3), has Isabelle check it (§2), and exits. Its ML
+command carries the framework's `TAT.log_directory` and
+`TAT.check_output` and the plugins' compile callbacks (§5), none made
+from an `env`, so a compile evaluates nothing by construction
+*(decided)*. A large forest is compiled in the time it takes to write
+it.
 
 A compile is not a conversation: its call into Python returns, it serves
 no agent, and it runs no evaluation. What the two share is what the
@@ -50,22 +56,28 @@ before its server: the lock, the log, the ending object, the
 `Conversation`, the store, the plugins and the forest (MODULE_STRUCTURE
 §4.6; the glossary's amendments, §6).
 
-Three layers, each an entry to the one below (§5): the Python function
-`compile(forest, hooks)`; the RPC procedure `compile_TAT`, which the ML
-side calls as it calls `launch_TAT`; and the Isabelle tool, which starts
-the process, hands the result back through `TAT.finished`, and has
-Isabelle read what was written.
+Three layers, each an entry to the one below (§5): the Python coroutine
+`compile(forest)`; the RPC procedure `compile_TAT`, which the ML side
+calls as it calls `launch_TAT`; and the Isabelle tool, which starts the
+process, answers Isabelle's check of what was written
+(`TAT.check_output`), and hands the result back through
+`TAT.finished`.
 
 ## 2. What is written
 
-Under the working directory (FIRST_END_TO_END §1): a ROOT at its top,
-holding one entry per `Session`; and one folder per `Session`, named
-after it, holding one `<short name>.thy` per tree written. A tree's file
-path, `<Session name>/<short name>.thy`, is one method of `Theory` (§7
-for its name), which also gives the `master_dir` its header is evaluated
-under (model.py, `Theory._beginning_opr_call`), so that AoA's store, the
-compile and the compile hooks name the same file. The forest stores no
-path; it moves machines by being compiled on another directory.
+Under `theories/` in the working directory, a directory TAT owns whole
+*(decided)*: a ROOT at its top, holding one entry per `Session`; and one
+folder per `Session`, named after it, holding one `<short name>.thy` per
+tree written, and beside each what the tree's emission writes there —
+the plugin `Isabelle_Std`'s `<short name>.proof-store`, the store its
+`stored_proof` reads (§3; node_classes/COMMON.md §3). A tree's file
+path, `<Session name>/<short name>.thy`, relative to `theories/`, is one
+method of `Theory` (§7 for its name), which also gives the `master_dir`
+its header is evaluated under (model.py, `Theory._beginning_opr_call`),
+its folder relative to the working directory. The forest stores no
+path; it moves machines by being compiled on another directory. The
+host's pipeline builds with `isabelle build -D <working
+directory>/theories`.
 
 **Which trees.** A tree is written when every node in it agrees to emit —
 `can_emit()`, §3 — and every forest tree it imports is written
@@ -223,63 +235,54 @@ the wrong type, a cycle through `parent_session` or through the derived
   `Session` the call keeps or adds before this one is settled on the
   Python side first (SESSION_AND_THEORY §1) and passed as not to be
   asked. Its ML half reuses `Loader.is_known_session`.
-- `TAT_compile`, after writing, has Isabelle read what it wrote:
-  `Sessions.deps(structure.selection(<the working directory's sessions>))
-  .check_errors`, the steps `isabelle build` takes before building,
-  which read the ROOT and the theory headers and evaluate nothing
-  *(decided)*. On an error the tool prints Isabelle's message after the
-  report and exits `2`. This catches what creation cannot see: a cycle a
-  later edit made, a session layout that changed between the
+- The compile, after writing, has Isabelle read what it wrote, before
+  the output takes `theories/`'s place: `Sessions.deps` of the sessions
+  under it, `.check_errors`, the steps `isabelle build` takes before
+  building, which read the ROOT and the theory headers and evaluate
+  nothing *(decided)*. Isabelle refusing, the compile ends with
+  Isabelle's message as its error, prints no report line and exits `2`,
+  the output not put in place. This catches what creation cannot see: a
+  cycle a later edit made, a session layout that changed between the
   conversation and the compile.
 
-**The directory after a compile.** Every `.thy` under the working
-directory, at any depth, and the ROOT at its top are TAT's: compile
-removes them all, writes the forest's `.thy` files, runs the compile
-hooks (§5), removes the folders left empty, then writes the ROOT
-*(decided)*. Compile makes the folder of
-every `Session` before it writes, and removes only the empty folders it
-did not make, so that every ROOT entry's directory exists *(decided)*.
-Nothing the disk step does — the `.thy` files, the ROOT and the folders
-— enters a folder whose name begins with a dot or follows a symbolic
-link, so a `.git`, a client's dot-folder, and anything a link points at
-are out of reach *(decided)*; the lock file and the log under `.tat/`,
-which a compile shares with a conversation (§1), it opens as a
-conversation does. Every removal, the hooks' included, goes through one
-path listing (§5) that keeps this rule, and every file a compile writes
-is created afresh at a path the forest gives, under a `Session` folder
-that is a directory. A `Session`'s folder that is a symbolic link is
-refused before anything is removed, and the compile did not complete
-*(decided)*. The same holds for anything else at its path that is not a
-directory, a file for instance: the folder is a directory or absent.
-And a folder at a path the compile will create — a tree's file, the
-ROOT, the ROOT's temporary sibling (§5) — is refused the same way,
-before anything is removed *(decided)*: the `.thy` removal takes no
-folder, and the file could not be created afresh.
-The consequence to know: a
-`.thy` anyone else puts under the working directory — the agent's client
-runs there (CLIENT_HOOKS.md) — is gone at the next compile. Files of
-other kinds a compile never touches; a plugin's compile hook handles
-its own, AoA's `<Theory>.proof-store` beside the `.thy` being the first
-case (§5): that store appears during the conversation, written by a
-`Proof_Obligation`'s construction through AoA (node_classes/COMMON.md §3), and a compile
-leaves it where it is.
+**The directory after a compile.** The compile writes into
+`theories.new/`, a sibling of `theories/`, has Isabelle check it there
+(above), then puts it in the place of `theories/`, the previous output
+renamed aside to `theories.old/` and then removed; all while it holds
+the working directory's lock *(decided)*. Siblings a compile that did
+not complete left, a refused output among them, are removed at the next
+compile's start; one that finds `theories/` absent and `theories.old/`
+present, left by a compile stopped between its two renames, first
+renames that back. A reader finds the previous output or the new one,
+or, for an instant between the two renames, none — never a mixture —,
+and an output Isabelle refuses replaces nothing *(decided)*. `theories`
+being a symbolic link, or anything but a directory, refuses the compile
+before anything is removed, and the compile did not complete
+*(decided)*; otherwise it is replaced whole. Nothing outside
+`theories/` and its two siblings is touched *(decided)*: a `.thy`
+elsewhere under the working directory stays, and so does the store
+AoA's construction calls write during a conversation beside the
+`master_dir` (node_classes/COMMON.md §3), which no compiled file reads;
+the lock file and the log under `.tat/`, which a compile shares with a
+conversation (§1), it opens as a conversation does. Every file a
+compile writes is created afresh in the new output.
 
-**The report and the exit code.** The command prints one line per tree,
-in tree order, with the messages of the operation that refused, then the
-ROOT's line, then one line per file or folder removed and not written
-again; and exits `0` when every tree was written, `1` when the compile
-completed and some tree was not, `2` when it did not complete
-*(decided)*. Not completing is: refused before writing (the lock held, a
-database of another schema version, a plugin that did not load, a
-`Session` folder's path holding something other than a directory), the
-boot failing to load TAT's theory, the base heap failing to build, a
-usage error, a bug midway, the Isabelle process gone, or Isabelle
+**The report and the exit code.** Once the output stands at
+`theories/`, the command prints one line per tree, in tree order, with
+the messages of the operation that refused, then the ROOT's line; and
+exits `0` when every tree was written, `1` when the compile completed
+and some tree was not, `2` when it did not complete *(decided)*. Not
+completing is: refused before writing (the lock held, a database of
+another schema version, a plugin that did not load, `theories` holding
+something other than a directory), the boot failing to load TAT's
+theory, the base heap failing to build, a usage error, a bug midway, a
+tree's store not written, the Isabelle process gone, or Isabelle
 refusing what was written. `130` is Isabelle's own, for an interrupt
 before the Isabelle process started and outside the base heap's build;
 an interrupt during that build stops it and the tool exits `2` with
 Isabelle's `Failed to build Isabelle/<BASE>`. A
-pipeline builds on `0` and `1`, and on `2` the directory may be the
-previous compile's or a mixture. The lines (§7):
+pipeline builds on `0` and `1`; on `2` `theories/` holds the previous
+compile's output, if there was one. The lines (§7):
 
 ```
 Sorting/Sorting.thy written
@@ -292,16 +295,14 @@ Sorting/Odd.thy not written: section_Old does not emit
 Sorting/Early.thy not written: it imports Sorting.Late, which is placed after it
 Sorting/Late.thy written
 ROOT written
-removed Old/Stale.thy
-removed Old/
 ```
 
 `failed` and `is not evaluated` are read off the node's stored statuses
 (§4), the messages under `failed` are the status's own (§4), and `does
 not emit` is a class's own refusal (§3) on a node whose operations are
 `Ready`; the line of kind 3 says `it imports itself` when the tree named
-is the line's own. The path is the file's, relative to the working
-directory; the node's name is its id (MCP_SPECIFICATION §2.1); the
+is the line's own. The path is the file's, relative to `theories/`; the
+node's name is its id (MCP_SPECIFICATION §2.1); the
 tree's qualified name is `<session>.<short name>`.
 
 ## 3. What a node writes: the contract
@@ -318,7 +319,7 @@ class Node:
         with `super().can_emit() and …`, or replaces it."""
 
     @abstractmethod
-    def emit(self, indent: int, out: TextIO) -> int:
+    def emit(self, indent: int, out: Tree_Output) -> int:
         """Write the node at `indent`, whole lines each ending in a newline;
         return the indent in effect after it."""
 ```
@@ -352,10 +353,10 @@ class StdBlock(NonLeaf_Node):
         return self.emit_ending(indent, out)  # the block's own indent, not the last child's
 
     @abstractmethod
-    def emit_beginning(self, indent: int, out: TextIO) -> int:
+    def emit_beginning(self, indent: int, out: Tree_Output) -> int:
         """The beginning command at `indent`; returns the indent the children get."""
 
-    def emit_ending(self, indent: int, out: TextIO) -> int:
+    def emit_ending(self, indent: int, out: Tree_Output) -> int:
         """The ending command at the block's own `indent`; returns the indent
         in effect after the block.  Default: no ending command, the indent
         unchanged."""
@@ -380,6 +381,21 @@ loader does *(decided)*.
 `Session` and the forest root are on neither path: a `Session` emits no
 Isar, its output is the ROOT entry (§2) and the folder, produced by
 `compile` from its fields.
+
+**The tree's output.** `out` is the tree's `Tree_Output` (model.py), one
+made fresh for each written tree: the text stream `emit` writes to, its
+`tree`, and `data(cls)`, the tree's one instance of a class of the
+plugin's own, made as `cls(out)` on first use and kept for the tree's
+whole emission, as `Theory_Data` keeps a theory's data — the framework
+knows nothing of it. Such a per-tree object may define `async def
+emit_auxiliary(self, folder)`, which the compile awaits after the
+tree's file is written into `folder`, the tree's folder in the new
+output, to write what goes beside the file; anything it raises ends the
+compile, which did not complete. The plugin `Isabelle_Std`'s
+`Proof_Keys` is one: the keys of the proofs the tree's file names by
+`stored_proof`, and the store holding them, which its `emit_auxiliary`
+writes through the compile callback `TAT.Proof_Obligation.append_proof`
+(§5; node_classes/COMMON.md §3).
 
 **Prose.** Prose (PLUGIN_SYSTEM §2) is written into a file through
 `latex_of` (prose.py), as LaTeX in which Isabelle's document presentation
@@ -907,7 +923,7 @@ is: authored fields; recorded fields the class stores; its `Theory`'s
 stored `keywords`, through `print_name` (node_classes/SESSION_AND_THEORY.md
 §2); `last_evaluation_statuses()`, a tuple, the messages of a status
 included (§4); and the check's outcome through its accessor (§4), which
-`Proof_Obligation`'s choice between `by aoa` and `sorry` reads
+`Proof_Obligation`'s choice between `stored_proof` and `sorry` reads
 (node_classes/COMMON.md §3).
 Reading an instant status there — `evaluation_statuses()`, `is_finished()`,
 the default `mark` — is a class bug: on a loaded forest every instant
@@ -924,7 +940,7 @@ stored form — each status's kind and its messages' `unicode`, as
 stored check and the same `can_emit`, and the same result of compile's
 first step as text — every file's text keyed by its path, the ROOT's
 included, and the report as `report_lines` renders it, which names
-nodes by id, its `removed` empty since the disk step alone fills it. A recorded field read by emission but not stored —
+nodes by id. A recorded field read by emission but not stored —
 `import_sessions`, `keywords` (node_classes/SESSION_AND_THEORY.md §2) —
 fails it at once.
 
@@ -1052,9 +1068,15 @@ changed environment after a restart is not detected *(decided)*. A
 rerun stores whatever result it finds, and a tree the walk does not
 enter keeps its stored statuses and checks, whether or not a rerun
 elsewhere found a different result *(decided)*. So another Isabelle,
-another AFP or a changed plugin is found only where the walk runs; the
-trees it does not enter keep what the last run found until an edit or
-a walk reaches them, and the build of what compile writes finds it.
+another AFP or a changed plugin is found only where the walk runs, and
+even there a stored check stands when the change leaves its
+obligations' keys and goals' hashes alone (node_classes/COMMON.md §3);
+the trees it does not enter keep what the last run found until an edit
+or a walk reaches them, and the build of what compile writes finds it:
+it fails at a proof's `stored_proof` where the proof no longer replays
+and, in a tree the walk has not entered, also where the change moved
+the goal's hash, since a bare `stored_proof` finds its record by the
+hash the build computes.
 After a restart a call that evaluates to a tree's end reruns the tree
 and invalidates nothing but, with `ignore_error` unset, what follows a
 stop; one that evaluates to a node inside it
@@ -1069,9 +1091,9 @@ restored at load from the `check` row and written by `_store_node`. It
 is cleared exactly when the stored status of an operation the node's
 jobs depend on (CONSTRUCT_INTERACTION §3.1) leaves `Ready`, and
 when a construction job starts on the node — which stores the node,
-below — or another evaluation job is attached in its place, or the
-node's class clears it in an answer hook that has recorded
-other obligations (node_classes/COMMON.md §3); a rerun
+below — or another evaluation job is attached in its place, or an
+answer hook has recorded open obligations, or goals' hashes, other than
+the stored ones (node_classes/COMMON.md §3); a rerun
 that confirms a `Ready` over a `Ready` does not clear it by itself,
 whatever its messages, nor does the conversation's ending, nor a write of an
 operation the jobs do not depend on *(decided)*. The clearing
@@ -1168,7 +1190,7 @@ beside the store-mirror helper.
 forest, this is to writing it.
 
 ```python
-def compile(forest: Forest, hooks: Sequence[Callable[[Forest], None]]) -> Compile_Report
+async def compile(forest: Forest) -> tuple[tuple[Theory, Reason | None], ...]   # tree order; None: written
 
 @dataclass(frozen=True)
 class Does_Not_Emit:
@@ -1182,92 +1204,44 @@ class Import_Not_Written:
 class Order_Constraint:
     tree: Theory                  # the forest tree it imports that is placed after it, or itself (§2)
 
-class Entry(NamedTuple):          # one entry under the working directory, as the path listing yields it
-    path: Path                    # relative to the working directory
-    kind: Literal["file", "folder", "link"]      # as `lstat` reads it
-
-@dataclass(frozen=True)
-class Compile_Report:
-    trees: tuple[tuple[Theory, Does_Not_Emit | Import_Not_Written | Order_Constraint | None], ...]  # tree order; None: written
-    removed: tuple[Entry, ...]    # removed and not written again
+Reason = Does_Not_Emit | Import_Not_Written | Order_Constraint
 ```
 
-Synchronous, no round trip, and under no lock: its one caller holds the
+A coroutine under no lock of the forest's: its one caller holds the
 working directory's lock on a `Forest` of its own with no server, so
-nothing changes the forest meanwhile. Two steps. The first is a
-function of the stored forest alone and touches no disk: decide each
-tree by §2's rule, render every written tree's text and the ROOT's text
-in memory, and run the conversion of §2; it is one function,
-`render(forest)`, which the
-store-mirror helper of §3 calls too. The second is the disk, in this
-order: refuse, as a `TAT_StartupError` (§7 for its sentences), a
-`Session` folder's path that `lstat` shows holding anything but a
-directory, and a folder at a path it will create — a tree's file, the
-ROOT, the ROOT's temporary sibling; remove the ROOT; remove every `.thy` the path listing
-yields; make every `Session`'s folder; write each tree's file in place;
-run the hooks it is given, those `load` returned; remove the empty
-folders compile did not make; write the ROOT last, to a temporary
-sibling with the `.thy` suffix, and `os.replace` it into place — a
-sibling a killed compile left behind is removed by the next compile's
-removal of every `.thy`, and the ROOT takes a temporary file because
-Isabelle's `parse_root` accepts a ROOT cut off between two entries. The
-ROOT is thus the one mark that a compile finished its disk work, the
-hooks' files included: a compile killed or failing after removing the
-ROOT leaves none, which Isabelle refuses, and the next compile removes
-any partial `.thy`; one refused before that, and a failure in the
-first step, leave the directory as the previous compile left it. The path listing is one generator in `compile.py` (§7 for its
-name), yielding every entry under the working directory, relative to
-it, with its kind as `lstat` reads it — a file, a folder or a symbolic
-link: it yields a link without entering it, and neither yields nor
-enters a folder whose name begins with a dot. The `.thy` removal
-removes every yielded entry whose name ends in `.thy`, a link
-included; the empty-folder removal takes the yielded folders, each
-after what it holds, and removes each that is empty and is not a
-`Session`'s folder — which is all "the folders compile did not make"
-means, so no record of them is kept; every hook finds its paths
-through the listing and nothing else. Every file a compile writes —
-each tree's file, the ROOT's temporary sibling — is created afresh,
-with `O_EXCL`, so that nothing still at the path, a link included, is
-written through; a refusal there is a bug, exit 2. `removed` is every
-path the path listing yields at the start of the disk step and no
-longer yields at its end, a folder after what it held: no record is
-kept, nothing is asked of the hooks, and a path removed and written
-again — a tree's file, the ROOT — is left out. The rendering of the
-report into §2's lines is a function beside it, `report_lines`, so the
-report holds nodes, not text.
+nothing changes the forest meanwhile, and every disk change is made
+while it does. Two steps. The first is a function of the stored forest
+alone and touches no disk: decide each tree by §2's rule, render every
+written tree's text, through its own `Tree_Output` (§3), and the ROOT's
+text in memory, and run the conversion of §2; it is one function,
+`render(forest)`, which the store-mirror helper of §3 calls too. The
+second is the disk, in this order:
 
-**Compile hooks.** A plugin registers a function, not a class: a
-module-level function under the decorator `TAT_compile_hook` (§7 for
-the name), of one argument, the forest root, returning nothing
-*(decided)*. Like `emit`, it reads stored fields (§3); it also reads
-the trees, `forest.trees()`, and the working directory, which
-`forest.conversation` gives it. Importing
-registers it, as `TAT_node` registers a class (PLUGIN_SYSTEM §1)
-*(decided)*. The registry is a process-wide one of its own,
-`compile_hooks`, kept in registration order, which holds a hook exactly
-while its defining module is in `sys.modules`; the sweep at the start
-of `plugin.load` clears both registries of entries whose module is
-gone, and `load` returns the hooks the listed packages define beside
-its kind table. The loader checks a plain function of one positional
-argument, neither a coroutine nor a generator — either would be made and
-never run. `compile` calls the hooks it is given after
-its files are written, in registration order, removes the empty
-folders after them, and writes the ROOT last *(decided)*. A hook
-removes only paths the path listing yields, writes only beside a tree's
-file, creating each file afresh, and never touches a `.thy` or the
-ROOT; it knows a tree's folder by `identity(path)` of `compile.py`, as
-the compile knows a `Session`'s, since the folder's spelling on disk may
-differ from the session's name; anything it raises is the
-plugin's bug, and the compile did not complete. The plugin `Isabelle_Std`
-registers one (`common.py`, node_classes/COMMON.md §3) for AoA's
-`<Theory>.proof-store`, the proof cache AoA
-keeps beside a theory's file: today, to remove each `<T>.proof-store`
-and `<T>.proof-store.*` the path listing yields whose `<folder>/<T>.thy` is
-no tree's file path — the lock file `with_file_lock` creates and never
-removes, a temporary file a killed process left — without which the
-folder never empties. The stores themselves are written during the
-conversation, by the constructions' AoA calls (node_classes/COMMON.md §3), not by
-the hook; a build's `by aoa` replays them.
+1. refuse, as a `TAT_StartupError` (§7 for its sentences), `theories`
+   when `lstat` shows a symbolic link or anything but a directory there,
+   before anything is removed;
+2. where `theories` is absent and `theories.old` is there, rename that
+   back to `theories`;
+3. remove both siblings, `theories.new` and `theories.old`: with the
+   lock held, no other compile is using them;
+4. into `theories.new`, write the ROOT, make each `Session`'s folder,
+   and write each written tree's file, then await its per-tree objects'
+   `emit_auxiliary` (§3) on the tree's folder;
+5. ask Isabelle's check of the new output (§2), `TAT.check_output`,
+   through `isabelle_driver.check_output`;
+6. on a refusal, raise `TAT_StartupError` with Isabelle's message as its
+   whole text, before any rename; the refused output stays in its
+   sibling until the next compile's start removes it;
+7. on a pass, rename `theories`, when present, to `theories.old` and
+   `theories.new` to `theories` — the compile's commit, after which
+   nothing fails it —, remove `theories.old`, a failure there not
+   escaping `compile`, and answer the trees' decisions.
+
+The two siblings' names derive from `THEORIES` (model.py). Every file a
+compile writes is created afresh in the new output, the ROOT and each
+tree's file with `O_EXCL`. The rendering of the
+decisions into §2's lines is a function beside it, `report_lines`, so
+the decisions hold nodes, not text.
 
 **`toplevel.py`**: a second procedure beside `launch_TAT`.
 
@@ -1288,18 +1262,29 @@ function a conversation uses; the lock file
 holds its pid line alone *(decided)*. The lock's other line, the port,
 is a conversation's; nothing reads it during a compile (MODULE_STRUCTURE
 §4.6). A bug escaping a compile enters its ending object, which writes
-the `ending` record of the compile's log (LOGGING.md §5). It calls
-`compile` with the hooks the `Loaded` yields; and returns whether every
-tree was written, and the report's lines. It writes nothing to the
-database: its store is opened read-only, a database `TAT_new` made and
-no conversation has set up read as the empty forest; and its one call
-over the connection is `TAT.log_directory`.
+the `ending` record of the compile's log (LOGGING.md §5). It awaits
+`compile`, and returns, once the output stands at `theories/`, whether
+every tree was written, and the report's lines. It writes nothing to
+the database: its store is opened read-only, a database `TAT_new` made
+and no conversation has set up read as the empty forest; and its calls
+over the connection are `TAT.log_directory`, `TAT.check_output` and the
+plugins' compile callbacks.
 
 **`TAT_Framework.ML`**: a compile's call builds no state slot table, no
-theory table and no environment; its command record carries the
-framework's `TAT.log_directory` and no class's callback, so "compile
-evaluates nothing" holds by construction — a class's callback is answered
-as unknown.
+theory table and no environment. Its command record carries the framework's `TAT.log_directory` and
+`TAT.check_output` and the plugins' compile callbacks, none made from
+an `env`, so a compile evaluates nothing by construction *(decided)*: a
+class's callback is answered as unknown. A compile callback, registered
+with `TAT_Framework.register_compile_callback`, is one a compile's
+command carries and a conversation's does not, which answers it as
+unknown; two callbacks of one name are refused as a conversation's are.
+`TAT.check_output` answers none, or Isabelle's message, from the Scala
+function of the same name (below). The plugin `Isabelle_Std` registers
+one compile callback, `TAT.Proof_Obligation.append_proof`
+(`TAT_Proof_Obligation.ML`), which appends a tree's records, each a key
+and a proof, to the tree's store in the folder it is given, through
+auto_sledgehammer's `Phi_Proof_Store.append_store_file`, the key as the
+record's id (node_classes/COMMON.md §3); a failed write raises.
 Step 2 of MODULE_STRUCTURE §2.6, which collects the packages, is one
 function every entry calls. The protocol command, `TAT.compile`, shares
 `TAT.worker`'s handler as one ML function — the forked plain thread,
@@ -1326,11 +1311,15 @@ It builds the base heap, starts an Isabelle process, loads TAT's theory,
 sends `TAT.compile`, and waits for `TAT.finished` — meanwhile printing the log's path once
 `TAT.log_directory` names it, and each `warning` record (LOGGING.md §7)
 — prints its lines — with `progress.echo` on `0` and `1`,
-as errors otherwise — then, on `0` or `1`, has Isabelle read what was
-written (§2) and exits `2` with Isabelle's message if it is refused,
-else with the code. The functions `TAT.reserved_name` and
-`TAT.check_options` (§2) live in the same jar. The directory's lock, the plugins' loading and the base heap
-are the conversation's own mechanisms, so nothing is added for them.
+as errors otherwise — and exits with the code. Meanwhile its process
+answers `TAT.check_output`, a threaded Scala function, with Isabelle's
+reading of the directory it is given (§2): `Sessions.load_structure` on
+the tool's own options and `-d` directories, the directory selected,
+then `Sessions.deps` and `check_errors`, a refusal answered with its
+message. The functions `TAT.reserved_name`, `TAT.check_options` and
+`TAT.check_output` live in the same jar. The directory's lock, the
+plugins' loading and the base heap are the conversation's own
+mechanisms, so nothing is added for them.
 
 ## 6. Amendments to the other documents, by the rule each replaces
 
@@ -1618,7 +1607,7 @@ passage it replaces by section, quoted as it stands.
 
 ## 7. Wording and names
 
-Items 1 to 5 approved on 2026-10-02 *(decided)*.
+Items 1 to 4 approved on 2026-10-02 *(decided)*.
 
 1. The report's lines are §2's, read by the pipeline or on a terminal;
    the order-constraint line's variant is `it imports itself`.
@@ -1638,29 +1627,22 @@ Items 1 to 5 approved on 2026-10-02 *(decided)*.
    The field `options[1]` is not accepted by Isabelle: Unknown option "documnet".
    ```
 
-4. Names: the decorator `TAT_compile_hook`; the exception class behind
-   the session's reserved-name sentence, `ReservedSessionName`; the
-   stored check's attribute `_check_outcome` and accessor
-   `check_outcome()` (`_check` is `Construction_Job`'s hook); the
-   accessor `last_evaluation_statuses()`; `Theory`'s file-path method
-   `file_path()`; the path listing in `compile.py`,
-   `paths(working_directory)` — public, since every hook calls it to
-   find its paths and a plugin touches no underscored name
-   (PLUGIN_SYSTEM §2); the module-level clean `Ready()` instance (§4),
+4. Names: the exception class behind the session's reserved-name
+   sentence, `ReservedSessionName`; the stored check's attribute
+   `_check_outcome` and accessor `check_outcome()` (`_check` is
+   `Construction_Job`'s hook); the accessor
+   `last_evaluation_statuses()`; `Theory`'s file-path method
+   `file_path()`; the module-level clean `Ready()` instance (§4),
    `READY_CLEAN`, a value and never a kind.
-5. The refusal of a `Session` folder's path (§2, §5), printed to the
-   pipeline's log as an error:
+5. The refusal of `theories` (§2, §5), printed to the pipeline's log as
+   an error, approved on 2026-12-23:
 
    ```
-   TAT cannot compile into <working directory>: <Session name>/ is a symbolic link; a session's folder must be a directory or absent
-   TAT cannot compile into <working directory>: <Session name>/ is not a directory; a session's folder must be a directory or absent
-   TAT cannot compile into <working directory>: <path>/ is a folder; compile writes a file there
+   TAT cannot compile into <working directory>: theories/ is a symbolic link; it must be a directory or absent
+   TAT cannot compile into <working directory>: theories/ is not a directory; it must be a directory or absent
    ```
 
-   The third, approved on 2026-10-04, for a folder at a path the
-   compile will create (§2), `<path>` relative to the working directory.
-
-6. The same folder refused in a conversation, when a theory of the
+6. A `Session`'s folder refused in a conversation, when a theory of the
    `Session` begins and the folder cannot be made (MODULE_STRUCTURE
    §4.1; EXCEPTIONS §1): the conversation ends and the launcher prints
    one of these, approved on 2026-10-04 *(decided)*:
@@ -1670,3 +1652,8 @@ Items 1 to 5 approved on 2026-10-02 *(decided)*.
    TAT cannot use <working directory> as its working directory: <Session name>/ is not a directory; a session's folder must be a directory or absent
    TAT cannot use <working directory> as its working directory: <Session name>/ cannot be made: <the system's message>
    ```
+
+7. The name `TAT_Framework.register_compile_callback` (§5), and
+   `isabelle TAT_compile`'s usage text saying it writes `into
+   WORKING_DIRECTORY/theories, which it replaces whole`, approved on
+   2026-12-23.

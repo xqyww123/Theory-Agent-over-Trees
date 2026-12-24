@@ -27,6 +27,7 @@ import test_session_theory as ts
 from std_forest import KINDS, assert_a_missing_row_is_refused_at_start, field_check, forest, insert, inv, refused, reloaded
 from test_descriptions import descriptions
 from test_model import run
+from test_session_theory import tree_output
 
 table = ts.table                    # the fake state slot table and the fake wire, per test
 CO = DOCS / "node_classes" / "CONCEPT.md"
@@ -232,7 +233,7 @@ def test_the_emitted_text_is_section_5_s():
     (c,) = x.sub_nodes
     x.keywords = frozenset()
     c.parenthesised_conclusions, c.rule_attributes = (False,), (None,)
-    out = io.StringIO()
+    out = tree_output(c)
     c.emit_beginning(0, out)
     c.emit_ending(0, out)
     assert out.getvalue().splitlines() == lines
@@ -241,11 +242,11 @@ def test_the_emitted_text_is_section_5_s():
     (d,) = y.sub_nodes
     y.keywords = frozenset()
     d.parenthesised_conclusions, d.rule_attributes = (), ()
-    out = io.StringIO()
+    out = tree_output(d)
     d.emit_beginning(0, out)
     assert out.getvalue().splitlines()[1] == "concept (no_type_reuse) 'a comm_group = \"'a group\""
     c.rule_attributes = ('rule_format, simplifier_relation "eq"',)
-    out = io.StringIO()
+    out = tree_output(c)
     c.emit_beginning(0, out)
     assert '  + assumes mono [rule_format, simplifier_relation "eq"]: ' in out.getvalue()
     # an axiom's abbreviations: sent after its marks, written as the clause's `where` after its `for`
@@ -256,7 +257,7 @@ def test_the_emitted_text_is_section_5_s():
     z.keywords = frozenset()
     e.parenthesised_conclusions, e.rule_attributes = (False,), (None,)
     assert e.declaration_wire()[5][0][5] == [("?u", "x * z")] and c.declaration_wire()[5][0][5] == []
-    out = io.StringIO()
+    out = tree_output(e)
     e.emit_beginning(0, out)
     (line,) = [line for line in out.getvalue().splitlines() if line.startswith("  + assumes mono")]
     assert line.endswith(' for x y z where ?u = "x * z"'), line
@@ -338,7 +339,7 @@ def test_an_axiom_s_marks_are_stored_sent_written_and_recalled(tmp_path):
     x.keywords = frozenset()
     c.parenthesised_conclusions = (False,) * 3
     c.rule_attributes = ('cong "eqm p"', 'simplifier_relation "eq"', None)
-    out = io.StringIO()
+    out = tree_output(c)
     c.emit_beginning(0, out)
     heads = [line.split(": ")[0] for line in out.getvalue().splitlines() if line.startswith("  + assumes ")]
     assert heads == ['  + assumes mono [simp, cong "eqm p"]', '  + assumes eq_equiv [simplifier_relation "eq"]',

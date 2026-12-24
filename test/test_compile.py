@@ -1,13 +1,13 @@
 """`compile.py` (COMPILATION.md §2, §5) on fake node classes and a real
-working directory, without Isabelle: which trees are written and why not,
-the files' and the ROOT's text, the directory after a compile, the report.
+working directory, without Isabelle, Isabelle's check faked: which trees
+are written and why not, the files' and the ROOT's text, `theories/`
+after a compile, the report.
 Run: python -m pytest test/test_compile.py
 """
 
 import os
 from pathlib import Path
 
-import msgpack
 import pytest
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
 
@@ -83,7 +83,22 @@ def insert(f, parent, index, raws):
 
 
 def listing(directory):
-    return [(str(e.path), e.kind) for e in C.paths(directory)]
+    """Every entry under `directory`, relative to it, sorted, with its kind
+    as `lstat` reads it; a link is not entered."""
+    entries = []
+    for root, folders, files in os.walk(directory):
+        for name in folders + files:
+            path = Path(root, name)
+            entries.append((str(path.relative_to(directory)),
+                            "link" if path.is_symlink() else "folder" if path.is_dir() else "file"))
+    return sorted(entries)
+
+
+def compiled(monkeypatch, f, refusal=None):
+    """`compile` on `f`, Isabelle's check faked to answer `refusal`: the
+    trees' decisions, and the calls of the ML side."""
+    calls = stand_ins.callbacks(monkeypatch, {"TAT.check_output": lambda directory: refusal})
+    return run(C.compile(f)), calls
 
 
 def sorting(directory):
@@ -109,42 +124,46 @@ def sorting(directory):
 
 # --- the document's example ---------------------------------------------------
 
-def test_the_report_and_the_root_of_compilation_md_section_2(tmp_path):
+def test_the_report_and_the_root_of_compilation_md_section_2(tmp_path, monkeypatch):
     directory = tmp_path / "work"
     f = sorting(directory)
     (directory / "Old").mkdir()
     (directory / "Old" / "Stale.thy").write_text("theory Stale imports Main begin end\n")
     root_example, report_example = fenced_blocks(DOCS / "COMPILATION.md", "2.")
 
-    report = C.compile(f, [])
-    assert C.report_lines(report) == report_example
-    assert (directory / "ROOT").read_text() == ascii_of_unicode("\n".join(root_example) + "\n")
-    assert "\\<open>Sorting, verified.\\<close>" in (directory / "ROOT").read_text()
+    trees, calls = compiled(monkeypatch, f)
+    theories = directory / "theories"
+    assert C.report_lines(trees) == report_example
+    assert (theories / "ROOT").read_text() == ascii_of_unicode("\n".join(root_example) + "\n")
+    assert "\\<open>Sorting, verified.\\<close>" in (theories / "ROOT").read_text()
+    assert calls == [("TAT.check_output", str(directory / "theories.new"))]
 
-    by_name = {tree.name: reason for tree, reason in report.trees}
-    assert [tree.name for tree, _ in report.trees] == [
+    by_name = {tree.name: reason for tree, reason in trees}
+    assert [tree.name for tree, _ in trees] == [
         "Sorting", "Merge", "Sum", "Perm", "Uses", "Odd", "Early", "Late"]      # tree order
     assert by_name["Sorting"] is by_name["Merge"] is by_name["Late"] is None
-    trees = {t.name: t for t in f.trees()}
-    assert by_name["Sum"] == C.Does_Not_Emit(trees["Sum"].sub_nodes[0])
-    assert by_name["Perm"] == C.Does_Not_Emit(trees["Perm"].sub_nodes[0])
-    assert by_name["Uses"] == C.Import_Not_Written(trees["Sum"])
-    assert by_name["Odd"] == C.Does_Not_Emit(trees["Odd"].sub_nodes[0])
-    assert by_name["Early"] == C.Order_Constraint(trees["Late"])
-    # the directory: the written trees' files, the ROOT, nothing else; a
-    # tree imported by an unwritten one is written all the same
-    assert listing(directory) == [
-        ("ROOT", "file"), ("Sorting/Late.thy", "file"), ("Sorting/Merge.thy", "file"),
-        ("Sorting/Sorting.thy", "file"), ("Sorting", "folder")]
-    assert (directory / "Sorting" / "Merge.thy").read_text() == (
+    named = {t.name: t for t in f.trees()}
+    assert by_name["Sum"] == C.Does_Not_Emit(named["Sum"].sub_nodes[0])
+    assert by_name["Perm"] == C.Does_Not_Emit(named["Perm"].sub_nodes[0])
+    assert by_name["Uses"] == C.Import_Not_Written(named["Sum"])
+    assert by_name["Odd"] == C.Does_Not_Emit(named["Odd"].sub_nodes[0])
+    assert by_name["Early"] == C.Order_Constraint(named["Late"])
+    # `theories/`: the written trees' files and the ROOT; a tree imported by an
+    # unwritten one is written all the same; nothing outside it touched
+    assert listing(theories) == [
+        ("ROOT", "file"), ("Sorting", "folder"), ("Sorting/Late.thy", "file"), ("Sorting/Merge.thy", "file"),
+        ("Sorting/Sorting.thy", "file")]
+    assert (theories / "Sorting" / "Merge.thy").read_text() == (
         'theory "Merge"\n  imports "Sorting" "HOL-Library.Multiset"\nbegin\nend\n')
-    assert report.removed == (C.Entry(C.Path("Old/Stale.thy"), "file"), C.Entry(C.Path("Old"), "folder"))
-    # a second compile changes nothing and removes nothing
-    again = C.compile(f, [])
-    assert again.removed == () and C.report_lines(again) == report_example[:-2]
+    assert (directory / "Old" / "Stale.thy").read_text() == "theory Stale imports Main begin end\n"
+    # a second compile writes the same
+    before = {path: (theories / path).read_bytes() for path, kind in listing(theories) if kind == "file"}
+    again, _ = compiled(monkeypatch, f)
+    assert C.report_lines(again) == report_example
+    assert {path: (theories / path).read_bytes() for path, kind in listing(theories) if kind == "file"} == before
 
 
-def test_a_files_text_is_converted_once_and_ends_every_line(tmp_path):
+def test_a_files_text_is_converted_once_and_ends_every_line(tmp_path, monkeypatch):
     f = forest(tmp_path / "work", session("S", theory("A") | {"children": [
         lemma("x"), {"kind": "block", "name": "B", "children": [lemma("y")]}]}))
     run(f.evaluate_to(None, False))
@@ -159,8 +178,8 @@ def test_a_files_text_is_converted_once_and_ends_every_line(tmp_path):
                     'text \\<open>end of B\\<close>\n'
                     'end\n')
     assert "‹" not in text and ascii_of_unicode(text) == text           # idempotent
-    C.compile(f, [])
-    assert (tmp_path / "work" / "S" / "A.thy").read_text() == text
+    compiled(monkeypatch, f)
+    assert (tmp_path / "work" / "theories" / "S" / "A.thy").read_text() == text
 
 
 def test_the_store_mirror_catches_what_a_compile_could_not_read(tmp_path):
@@ -217,7 +236,7 @@ def test_the_store_mirror_catches_what_a_compile_could_not_read(tmp_path):
 
 # --- which trees, and why not --------------------------------------------------
 
-def test_an_import_cycle_writes_no_member(tmp_path):
+def test_an_import_cycle_writes_no_member(tmp_path, monkeypatch):
     """A tree reached again while its own decision is being made lies on
     an import cycle and is not written, whatever its nodes answer; the
     chain of reasons ends at the member that breaks the order
@@ -227,11 +246,11 @@ def test_an_import_cycle_writes_no_member(tmp_path):
         theory("C", "B", kind="willing"), theory("Self", "Self", kind="willing"),
         theory("Free", kind="willing")))
     a, b, c, itself, free = f.trees()
-    report = C.compile(f, [])
-    assert dict(report.trees) == {a: C.Order_Constraint(b), b: C.Import_Not_Written(a),
-                                  c: C.Import_Not_Written(b), itself: C.Order_Constraint(itself),
-                                  free: None}
-    assert C.report_lines(report) == [
+    trees, _ = compiled(monkeypatch, f)
+    assert dict(trees) == {a: C.Order_Constraint(b), b: C.Import_Not_Written(a),
+                           c: C.Import_Not_Written(b), itself: C.Order_Constraint(itself),
+                           free: None}
+    assert C.report_lines(trees) == [
         "S/A.thy not written: it imports S.B, which is placed after it",
         "S/B.thy not written: it imports S.A, which is not written",
         "S/C.thy not written: it imports S.B, which is not written",
@@ -293,13 +312,13 @@ def test_which_tree_a_reason_names(tmp_path):
         theory("U") | {"children": [lemma("u", fail=True)]}))
     p, q, importer, early, earlier, w1, w2, u = f.trees()
     run(f.evaluate_to(None, True))
-    report = C.Compile_Report(C.render(f).trees, ())
-    reasons = dict(report.trees)
+    trees = C.render(f).trees
+    reasons = dict(trees)
     assert reasons[w1] is reasons[w2] is None
     assert reasons[importer] == C.Import_Not_Written(q)         # the first of its `imports`, not of the trees
     assert reasons[early] == C.Order_Constraint(u)              # the first that is not written
     assert reasons[earlier] == C.Order_Constraint(w2)           # all written: the first of its `imports`
-    assert C.report_lines(report)[4:9] == [
+    assert C.report_lines(trees)[4:9] == [
         "S/Importer.thy not written: it imports S.Q, which is not written",
         "S/Early.thy not written: it imports S.U, which is placed after it",
         "S/Earlier.thy not written: it imports S.W2, which is placed after it",
@@ -316,7 +335,7 @@ def test_the_report_gives_a_status_message_by_its_text(tmp_path):
     u.sub_nodes[0]._last_evaluation_statuses[0] = M.CannotEvaluate((
         M.Status_Message(IsaTerm.from_agent("why\n  deeper"), "Hint:", (0, "Probe: why")),
         IsaTerm.from_agent("bare")))
-    assert C.report_lines(C.Compile_Report(C.render(f).trees, ()))[:4] == [
+    assert C.report_lines(C.render(f).trees)[:4] == [
         "S/U.thy not written: lemma_u failed", "  why", "    deeper", "  bare"]
 
 
@@ -335,13 +354,13 @@ def test_a_nesting_node_is_met_at_its_beginning_when_that_did_not_pass(tmp_path)
     reasons = dict(C.render(f).trees)
     assert reasons[opening] == C.Does_Not_Emit(opening.sub_nodes[0])    # the block, not `inside`
     assert reasons[closing] == C.Does_Not_Emit(closing.sub_nodes[0].sub_nodes[0])
-    assert C.report_lines(C.Compile_Report(C.render(f).trees, ()))[0] == \
+    assert C.report_lines(C.render(f).trees)[0] == \
         "S/Opening.thy not written: block_B failed"
 
 
 # --- the ROOT -------------------------------------------------------------------
 
-def test_the_roots_clauses_and_quoting(tmp_path):
+def test_the_roots_clauses_and_quoting(tmp_path, monkeypatch):
     f = forest(
         tmp_path / "work",
         session("HOL-Extras", theory("A", "Main", "HOL-Library.Multiset", "HOL-Algebra.Group",
@@ -363,8 +382,8 @@ def test_the_roots_clauses_and_quoting(tmp_path):
     assert a.import_sessions == ["HOL", "HOL-Library", "HOL-Algebra", "HOL-Library"]
     assert (own.import_sessions, failing.import_sessions, unrun.import_sessions) == \
         (["HOL-Extras"], ["ZF"], [])
-    C.compile(f, [])
-    assert (tmp_path / "work" / "ROOT").read_text() == ascii_of_unicode(
+    compiled(monkeypatch, f)
+    assert (tmp_path / "work" / "theories" / "ROOT").read_text() == ascii_of_unicode(
         'session "HOL-Extras" in "HOL-Extras" = "HOL" +\n'
         '  description ‹A ‹quoted› word \\<open>and\\<close> a second line\nhere "›\n'
         '  options ["document" = "pdf", "document_tags" = "a\\"b\\\\c"]\n'
@@ -382,120 +401,184 @@ def test_the_roots_clauses_and_quoting(tmp_path):
         '    "HOL-Extras"\n'
         '  theories\n'
         '    "B"\n')
-    assert (tmp_path / "work" / "Bare").is_dir()             # and so does its folder, which compile makes
+    assert (tmp_path / "work" / "theories" / "Bare").is_dir()    # and so does its folder, which compile makes
 
 
-def test_the_empty_forest_compiles_to_a_root_with_no_entry(tmp_path):
+def test_the_empty_forest_compiles_to_a_root_with_no_entry(tmp_path, monkeypatch):
     f = forest(tmp_path / "work")
-    report = C.compile(f, [])
-    assert listing(tmp_path / "work") == [("ROOT", "file")]
-    assert (tmp_path / "work" / "ROOT").read_text() == "" and C.report_lines(report) == ["ROOT written"]
+    trees, _ = compiled(monkeypatch, f)
+    assert listing(tmp_path / "work" / "theories") == [("ROOT", "file")]
+    assert (tmp_path / "work" / "theories" / "ROOT").read_text() == "" and C.report_lines(trees) == ["ROOT written"]
 
 
-# --- the directory ----------------------------------------------------------------
+# --- `theories/` ------------------------------------------------------------------
 
-def test_the_path_listing(tmp_path):
+def previous(directory):
+    """`theories/` as a previous compile left it, a file of its own in it."""
+    (directory / "theories" / "S").mkdir(parents=True)
+    (directory / "theories" / "S" / "Gone.thy").write_text("the previous compile's")
+
+
+def test_the_check_reads_the_new_output_and_a_pass_puts_it_in_place(tmp_path, monkeypatch):
+    """COMPILATION.md §2, §5: Isabelle's check is asked of `theories.new`,
+    which holds the new output while `theories/` still holds the previous
+    one; on a pass the new output takes `theories/`'s place whole, both
+    siblings gone, and nothing outside them touched."""
     directory = tmp_path / "work"
-    for folder in ("a/b", ".git/objects", "c/.cache", "empty"):
-        (directory / folder).mkdir(parents=True)
-    for file in ("a/b/x.thy", "a/y", ".git/z.thy", "c/.cache/w", ".hidden", "top.thy"):
-        (directory / file).write_text("")
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "o.thy").write_text("")
-    (directory / "a" / "link").symlink_to(outside)
-    (directory / "dangling.thy").symlink_to(tmp_path / "nowhere")
-    assert listing(directory) == [
-        (".hidden", "file"),                         # a file may begin with a dot; a folder is skipped
-        ("a/b/x.thy", "file"), ("a/b", "folder"),    # a folder after what it holds
-        ("a/link", "link"),                          # yielded, not entered
-        ("a/y", "file"), ("a", "folder"),
-        ("c", "folder"),                             # its dot-folder neither yielded nor entered
-        ("dangling.thy", "link"), ("empty", "folder"), ("top.thy", "file")]
-
-
-def test_the_directory_after_a_compile(tmp_path):
-    """Every `.thy` under the working directory and the ROOT are TAT's;
-    nothing a compile does enters a dot-folder or follows a link; the
-    empty folders compile did not make go, a `Session`'s stays."""
-    directory, outside = tmp_path / "work", tmp_path / "outside"
-    f = forest(directory, session("S", theory("A")), session("Empty"))
+    f = forest(directory, session("S", theory("A")))
     run(f.evaluate_to(None, False))
-    outside.mkdir()
-    (outside / "kept.thy").write_text("outside")
-    # `notes/S`: a folder is a `Session`'s by what it is, not by its last name
-    for folder in ("S/deep/er", ".git", "notes/S", "hollow/inner", "keeps/.dot"):
-        (directory / folder).mkdir(parents=True)
-    for file in ("S/deep/er/old.thy", ".git/config.thy", "notes/readme.txt", "S/A.proof-store",
-                 "stray.thy", "keeps/.dot/x.thy"):
-        (directory / file).write_text("stale")
-    (directory / "ROOT").write_text("stale")
-    (directory / "linked").symlink_to(outside)
-    (directory / "link.thy").symlink_to(outside / "kept.thy")
-    report = C.compile(f, [])
-    assert listing(directory) == [
-        ("Empty", "folder"), ("ROOT", "file"),
-        ("S/A.proof-store", "file"), ("S/A.thy", "file"), ("S", "folder"),
-        ("keeps", "folder"),                         # not empty: it holds a dot-folder
-        ("linked", "link"), ("notes/readme.txt", "file"), ("notes", "folder")]
-    assert (directory / ".git" / "config.thy").read_text() == "stale"
-    assert (directory / "keeps" / ".dot" / "x.thy").read_text() == "stale"
-    assert (outside / "kept.thy").read_text() == "outside"          # the link went, not its target
-    assert [str(e.path) for e in report.removed] == [
-        "S/deep/er/old.thy", "S/deep/er", "S/deep", "hollow/inner", "hollow", "link.thy", "notes/S",
-        "stray.thy"]
-    assert C.report_lines(report)[-8:] == [
-        "removed S/deep/er/old.thy", "removed S/deep/er/", "removed S/deep/", "removed hollow/inner/",
-        "removed hollow/", "removed link.thy", "removed notes/S/", "removed stray.thy"]
+    previous(directory)
+    (directory / "S").mkdir()
+    (directory / "S" / "A.proof-store").write_text("AoA's, beside the master_dir")
+    (directory / "stray.thy").write_text("not TAT's")
+    seen = []
+
+    def check(new):
+        seen.append((listing(Path(new)), listing(directory / "theories")))
+    stand_ins.callbacks(monkeypatch, {"TAT.check_output": check})
+    trees = run(C.compile(f))
+    assert seen == [([("ROOT", "file"), ("S", "folder"), ("S/A.thy", "file")],
+                     [("S", "folder"), ("S/Gone.thy", "file")])]
+    assert C.report_lines(trees) == ["S/A.thy written", "ROOT written"]
+    assert listing(directory / "theories") == [("ROOT", "file"), ("S", "folder"), ("S/A.thy", "file")]
+    assert not (directory / "theories.new").exists() and not (directory / "theories.old").exists()
+    assert (directory / "S" / "A.proof-store").read_text() == "AoA's, beside the master_dir"
+    assert (directory / "stray.thy").read_text() == "not TAT's"
 
 
-def test_a_removed_name_that_is_not_utf_8_is_spelled_so_that_the_report_travels(tmp_path):
-    """A name the file system holds that is not valid UTF-8 arrives with a
-    lone surrogate; its line carries the escape the log writes (LOGGING.md
-    §5), and the RPC host can pack the answer."""
+def test_a_refusal_leaves_theories_as_it_was_and_its_output_until_the_next_compile(tmp_path, monkeypatch):
+    """COMPILATION.md §2, §5: Isabelle refusing the new output, the compile
+    raises `TAT_StartupError` with Isabelle's message as its whole text,
+    `theories/` untouched; the refused output stays in `theories.new`
+    until the next compile's start removes it."""
     directory = tmp_path / "work"
-    f = forest(directory)
-    os.mkdir(os.fsencode(directory) + b"/Old-caf\xe9")
-    lines = C.report_lines(C.compile(f, []))
-    assert lines == ["ROOT written", "removed Old-caf\\udce9/"]
-    msgpack.packb((True, lines))
+    f = forest(directory, session("S", theory("A")))
+    run(f.evaluate_to(None, False))
+    previous(directory)
+    refusal = 'Duplicate session "S"'
+    with pytest.raises(TAT_StartupError) as e:
+        compiled(monkeypatch, f, refusal)
+    assert str(e.value) == refusal
+    assert listing(directory / "theories") == [("S", "folder"), ("S/Gone.thy", "file")]
+    assert (directory / "theories.new" / "S" / "A.thy").exists()
+    compiled(monkeypatch, f)
+    assert listing(directory / "theories") == [("ROOT", "file"), ("S", "folder"), ("S/A.thy", "file")]
+    assert not (directory / "theories.new").exists()
 
 
-def test_what_is_refused_before_anything_is_removed(tmp_path):
-    """COMPILATION.md §2, §5: a `Session` folder's path holding anything
-    but a directory, and a folder at a path the compile will create — a
-    tree's file, the ROOT, the ROOT's sibling — each with §7's sentence,
-    the directory as the previous compile left it."""
-    _, (a_link, not_a_directory, a_folder), _ = fenced_blocks(DOCS / "COMPILATION.md", "7.")
-    def link(p): p.symlink_to(tmp_path)
-    def file(p): p.write_text("a file")
-    def folder(p): p.mkdir(parents=True)
-    for case, make, path, sentence in (
-            ("link", link, "Taken", a_link),
-            ("file", file, "Taken", not_a_directory),
-            ("tree", folder, "Good/A.thy", a_folder),
-            ("root", folder, "ROOT", a_folder),
-            ("sibling", folder, "ROOT.new.thy", a_folder)):
+def test_theories_that_is_no_directory_is_refused_before_anything_is_removed(tmp_path, monkeypatch):
+    """COMPILATION.md §2, §5: a symbolic link, or a file, at `theories` —
+    each with §7's sentence, before anything is removed, the siblings a
+    compile that did not complete left among it, and no check asked."""
+    _, (a_link, not_a_directory), _ = fenced_blocks(DOCS / "COMPILATION.md", "7.")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    for case, make, sentence in (("link", lambda p: p.symlink_to(elsewhere), a_link),
+                                 ("file", lambda p: p.write_text("a file"), not_a_directory)):
         directory = tmp_path / case
-        f = forest(directory, session("Good", theory("A")), session("Taken"))
+        f = forest(directory, session("S", theory("A")))
         run(f.evaluate_to(None, False))
-        if path != "ROOT":
-            (directory / "ROOT").write_text("the previous compile's")
-        (directory / "stray.thy").write_text("stale")
-        make(directory / path)
+        make(directory / "theories")
+        for sibling in ("theories.new", "theories.old"):
+            (directory / sibling).mkdir()
         before = listing(directory)
+        calls = stand_ins.callbacks(monkeypatch, {"TAT.check_output": lambda new: None})
         with pytest.raises(TAT_StartupError) as e:
-            C.compile(f, [])
-        assert str(e.value) == (sentence.replace("<working directory>", str(directory))
-                                .replace("<Session name>", "Taken").replace("<path>", path))
-        assert listing(directory) == before                 # the directory as the previous compile left it
-        if path != "ROOT":
-            assert (directory / "ROOT").read_text() == "the previous compile's"
+            run(C.compile(f))
+        assert str(e.value) == sentence.replace("<working directory>", str(directory))
+        assert listing(directory) == before and calls == []
+    assert listing(elsewhere) == []
+
+
+def test_the_leftovers_go_and_a_set_aside_output_comes_back(tmp_path, monkeypatch):
+    """COMPILATION.md §5: a compile's start removes both siblings an
+    earlier compile left; where `theories` is absent and
+    `theories.old` is there, left between the two renames, that is put
+    back first — and then replaced as any previous output is."""
+    directory = tmp_path / "work"
+    f = forest(directory, session("S", theory("A")))
+    run(f.evaluate_to(None, False))
+    previous(directory)
+    (directory / "theories.new" / "Partial").mkdir(parents=True)
+    (directory / "theories.old" / "Stale").mkdir(parents=True)
+    seen = []
+    stand_ins.callbacks(monkeypatch, {"TAT.check_output": lambda new: seen.append(
+        (listing(Path(new)), listing(directory / "theories")))})
+    run(C.compile(f))
+    assert seen[0] == ([("ROOT", "file"), ("S", "folder"), ("S/A.thy", "file")],
+                       [("S", "folder"), ("S/Gone.thy", "file")])     # no `Partial`; nothing put back, nor `Stale`
+    (directory / "theories").rename(directory / "theories.old")    # stopped between the two renames
+    run(C.compile(f))
+    assert seen[1][1] == [("ROOT", "file"), ("S", "folder"), ("S/A.thy", "file")]     # put back
+    assert not (directory / "theories.old").exists()
+
+
+class Beside:
+    """A per-tree object (COMPILATION.md §3): the names its tree's nodes
+    gave it, written beside the tree's file — which stands there by then
+    — into `<short name>.beside`."""
+    def __init__(self, out):
+        self.tree, self.names = out.tree, []
+
+    async def emit_auxiliary(self, folder):
+        assert (folder / f"{self.tree.name}.thy").is_file()
+        C._create(folder / f"{self.tree.name}.beside", " ".join(self.names))
+
+
+class Failing_Beside(Beside):
+    async def emit_auxiliary(self, folder):
+        raise OSError("the store could not be written")
+
+
+class Lemma_Beside(Lemma):
+    beside = Beside
+
+    def emit(self, indent, out):
+        out.data(self.beside).names.append(self.name)
+        return super().emit(indent, out)
+
+
+class Lemma_Failing_Beside(Lemma_Beside):
+    beside = Failing_Beside
+
+
+def test_a_per_tree_object_writes_beside_its_tree_and_its_failure_ends_the_compile(tmp_path, monkeypatch):
+    """COMPILATION.md §3, §5: each written tree's per-tree objects, one per
+    class, made on first use, are awaited after its file is written, on the
+    tree's folder in the new output; one that raises ends the compile with
+    its exception, `theories/` untouched and no check asked."""
+    kinds = KINDS | {"beside": Lemma_Beside, "failing": Lemma_Failing_Beside}
+    directory = tmp_path / "work"
+    f = forest(directory, session("S", theory("A") | {"children": [
+        {"kind": "beside", "name": "x"}, {"kind": "beside", "name": "y"}]}, theory("B")), kinds=kinds)
+    run(f.evaluate_to(None, False))
+    compiled(monkeypatch, f)
+    assert (directory / "theories" / "S" / "A.beside").read_text() == "x y"
+    assert not (directory / "theories" / "S" / "B.beside").exists()        # a tree that made none
+    before = listing(directory / "theories")
+    g = forest(directory, session("T", theory("C") | {"children": [{"kind": "failing", "name": "z"}]}),
+               kinds=kinds)
+    run(g.evaluate_to(None, False))
+    calls = stand_ins.callbacks(monkeypatch, {"TAT.check_output": lambda new: None})
+    with pytest.raises(OSError, match="the store could not be written"):
+        run(C.compile(g))
+    assert listing(directory / "theories") == before and calls == []
+
+
+def test_every_file_is_created_afresh(tmp_path):
+    """A compile writes through nothing: a path that still holds something
+    when a file is created is a refusal."""
+    target = tmp_path / "target"
+    target.write_text("untouched")
+    (tmp_path / "planted").symlink_to(target)
+    with pytest.raises(FileExistsError):
+        C._create(tmp_path / "planted", "written through")
+    assert target.read_text() == "untouched"
 
 
 def test_making_a_session_folder(tmp_path):
-    """The function the compile and a theory's beginning share: it makes
-    the folder when absent, and answers the reason when it cannot."""
+    """The function a theory's beginning calls: it makes the folder when
+    absent, and answers the reason when it cannot."""
     directory = tmp_path / "work"
     directory.mkdir()
     assert M.make_session_folder(directory, Path("S")) is None and (directory / "S").is_dir()
@@ -517,100 +600,6 @@ def test_a_session_folder_the_system_will_not_make(tmp_path):
             "New/ cannot be made: Permission denied"
     finally:
         os.chmod(directory, 0o700)
-
-
-def test_the_root_goes_through_a_sibling_the_next_compile_removes(tmp_path, monkeypatch):
-    """COMPILATION.md §5: the ROOT is written to a temporary sibling with
-    the `.thy` suffix, created afresh, and moved into place — so a compile
-    that fails at any point before the move leaves no ROOT, and what it
-    left of the sibling goes with the next compile's `.thy` removal."""
-    directory = tmp_path / "work"
-    f = forest(directory, session("S", theory("A")))
-    run(f.evaluate_to(None, False))
-
-    def killed(src, dst):
-        raise KeyboardInterrupt("killed before the move")
-    with monkeypatch.context() as patch:
-        patch.setattr(os, "replace", killed)
-        with pytest.raises(KeyboardInterrupt):
-            C.compile(f, [])
-    assert not (directory / "ROOT").exists()
-    assert ("ROOT.new.thy", "file") in listing(directory)           # whole, and not the ROOT
-    report = C.compile(f, [])
-    assert C.report_lines(report) == ["S/A.thy written", "ROOT written", "removed ROOT.new.thy"]
-
-    create = C._create
-    def cut_off(path, text):
-        if path.name.startswith("ROOT"):
-            create(path, text[:9])
-            raise KeyboardInterrupt("killed in the middle of the ROOT's text")
-        create(path, text)
-    with monkeypatch.context() as patch:
-        patch.setattr(C, "_create", cut_off)
-        with pytest.raises(KeyboardInterrupt):
-            C.compile(f, [])
-    assert not (directory / "ROOT").exists()            # Isabelle would read a ROOT cut off as whole
-
-    target = tmp_path / "target"
-    target.write_text("untouched")
-    def plants_a_link(forest):
-        (directory / "ROOT.new.thy").symlink_to(target)
-    with pytest.raises(FileExistsError):
-        C.compile(f, [plants_a_link])
-    assert target.read_text() == "untouched" and not (directory / "ROOT").exists()
-
-
-def test_every_file_is_created_afresh(tmp_path):
-    """A compile writes through nothing: a path that still holds something
-    when a file is created — here one a hook planted — is a refusal, and
-    the compile ends without a ROOT, which Isabelle refuses."""
-    directory = tmp_path / "work"
-    f = forest(directory, session("S", theory("A")))
-    run(f.evaluate_to(None, False))
-    C.compile(f, [])
-    def plants_a_folder(forest):
-        (directory / "S" / "A.thy").unlink()
-        (directory / "S" / "A.thy").mkdir()
-    with pytest.raises(FileExistsError):
-        C.compile(f, [plants_a_folder, lambda forest: C._create(directory / "S" / "A.thy", "")])
-    assert not (directory / "ROOT").exists()
-    (directory / "S" / "A.thy").rmdir()
-    target = tmp_path / "target"
-    target.write_text("untouched")
-    (directory / "planted").symlink_to(target)
-    with pytest.raises(FileExistsError):
-        C._create(directory / "planted", "written through")
-    assert target.read_text() == "untouched"
-
-
-def test_a_hook_runs_after_the_files_and_before_the_empty_folders_and_the_root(tmp_path):
-    directory = tmp_path / "work"
-    f = forest(directory, session("S", theory("A")))
-    run(f.evaluate_to(None, False))
-    (directory / "hollow").mkdir()
-    (directory / "S").mkdir()
-    (directory / "S" / "Gone.proof-store").write_text("of a theory that is gone")
-    seen = []
-    def first(forest):
-        seen.append(("first", forest is f, (directory / "S" / "A.thy").exists(),
-                     (directory / "ROOT").exists(), (directory / "hollow").exists()))
-        (directory / "S" / "A.proof-store.lock").write_text("")
-        (directory / "S" / "Gone.proof-store").unlink()
-    def second(forest):
-        seen.append(("second", (directory / "S" / "A.proof-store.lock").exists()))
-        (directory / "S" / "A.proof-store.lock").unlink()
-    report = C.compile(f, [first, second])
-    assert seen == [("first", True, True, False, True), ("second", True)]     # in the order given
-    assert listing(directory) == [("ROOT", "file"), ("S/A.thy", "file"), ("S", "folder")]
-    # `removed` is read off the directory: what a hook removed is in it, unasked
-    assert report.removed == (C.Entry(Path("S/Gone.proof-store"), "file"),
-                              C.Entry(Path("hollow"), "folder"))
-    assert C.report_lines(report)[-2:] == ["removed S/Gone.proof-store", "removed hollow/"]
-    def broken(forest):
-        raise ZeroDivisionError("the plugin's bug")
-    with pytest.raises(ZeroDivisionError):
-        C.compile(f, [broken])
-    assert not (directory / "ROOT").exists()                # the compile did not complete
 
 
 def test_a_theorys_description_is_a_text_block_before_the_header(tmp_path):

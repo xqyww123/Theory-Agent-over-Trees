@@ -27,12 +27,14 @@ from isabelle_theory_agent.jobs import NOT_STARTED, PASSED, Failed, Succeeded
 from isabelle_theory_agent.std import common, concept, concept_instance, statement
 from isabelle_theory_agent.std.concept_instance import ConceptFamily, ConceptInstance
 from ml_process import read_back
-from std_forest import KINDS, assert_a_missing_row_is_refused_at_start, field_check, forest, insert, inv, refused, reloaded
+from std_forest import (
+    HASH, KINDS, assert_a_missing_row_is_refused_at_start, assert_goal_hashes_stored, field_check, forest, insert, inv,
+    refused, reloaded)
 from test_concept import CCOMM_GROUP, CGROUP, CMONOID, ORDERED_GROUP, constant, declared
 from test_descriptions import descriptions
 from test_lifting_context import block as lifting_context
 from test_model import locked, run
-from test_session_theory import Forest_Under_Test, session, theory
+from test_session_theory import Forest_Under_Test, session, theory, tree_output
 from test_theorem import PROVED, assert_the_eleven_ways, with_proof
 from test_typedef import definition as typedef, lift
 
@@ -62,7 +64,7 @@ def printed(node, mode=M.RECALL, depth=0) -> list[str]:
 
 
 def emitted(node) -> list[str]:
-    out = io.StringIO()
+    out = tree_output(node)
     node.emit(0, out)
     return out.getvalue().splitlines()
 
@@ -222,6 +224,7 @@ def test_the_fields_are_stored_and_a_missing_row_is_refused_at_start(tmp_path):
     assert_a_missing_row_is_refused_at_start(tmp_path / "TAT.sqlite", after[0].identity, (
         "english", "name", "concept", "parameters", "conditions", "where", "full_name"))
     assert_a_missing_row_is_refused_at_start(tmp_path / "TAT.sqlite", after[2].identity, ("english", "name"))
+    assert_goal_hashes_stored(tmp_path / "hashes.sqlite", full, [HASH])
 
 
 # --- the place (§6, §9) ----------------------------------------------------------
@@ -256,8 +259,8 @@ def test_the_notices_are_section_6_s(monkeypatch):
     stays None where the command refuses."""
     a = ascii_of_unicode
     own = ("group.sub", a("'a group ⇒ 'a set ⇒ 'a group"), a('("sub⇘𝒮⇙")'))
-    answers = {"normal": [[], [[[a(m) for m in UNMARKED], []], ["group.sub", own, None]]],
-               "int": [[], [[[], ["p", "q"]], ["int.group", None, ["comm_group", "group", "int.group"]]]],
+    answers = {"normal": [[], [HASH, [[[a(m) for m in UNMARKED], []], ["group.sub", own, None]]]],
+               "int": [[], [HASH, [[[], ["p", "q"]], ["int.group", None, ["comm_group", "group", "int.group"]]]]],
                "no": [["Isabelle's words"], None]}
     f = Forest_Under_Test(kinds=KINDS)
     (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [
@@ -354,10 +357,10 @@ def test_the_emitted_text_is_section_5_s_and_section_9_s():
     for node in (p, inherits, marked):
         with_proof(node, M.READY_CLEAN, PROVED, PASSED)
     assert emitted(p) == text
-    assert emitted(inherits)[1:] == ['concept_instance int: "int group"', "  by aoa"]
+    assert emitted(inherits)[1:] == ['concept_instance int: "int group"', "  by stored_proof"]
     assert emitted(marked)[1:] == [
         "concept_instance m: \"'a group\"", '  where monoid.one = "0"', "    others = K (transparent)",
-        "  if group_K: \"group (K :: 'a group)\" (structure)", "  for K :: \"'a group\" and n", "  by aoa"]
+        "  if group_K: \"group (K :: 'a group)\" (structure)", "  for K :: \"'a group\" and n", "  by stored_proof"]
     assert emitted(family) == family_text
     x.keywords = frozenset({"int"})
     assert emitted(inherits)[1] == 'concept_instance "int": "int group"' and emitted(family)[1] == 'concept_family "int"'

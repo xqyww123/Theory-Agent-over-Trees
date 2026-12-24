@@ -19,7 +19,8 @@ from IsaMini.AoA.task import StdTask, aoa_task
 
 from ..exceptions import series
 from ..model import (
-    INDENT, NON_EMPTY, RECALL, Isar_State_Slot, Leaf, Operation_Call, Theory, emit_lines, print_name, status_of_errors)
+    INDENT, NON_EMPTY, RECALL, Isar_State_Slot, Leaf, Operation_Call, Theory, Tree_Output, emit_lines, print_name,
+    status_of_errors)
 from ..plugin import TAT_node
 from .common import (
     CONSTANT_DEFS, MIXFIX_DEFS, TERM_DESCRIPTION, Construction_Setup, Defining_Constants, Variable_With_Syntax,
@@ -269,7 +270,7 @@ class Define(Defining_Constants, Leaf):
     # --- the store (§1): the authored fields in the `unicode` spelling, the construct's shape, and the recorded
     #     ones; every row read with `get`, so that a missing one is refused at start
 
-    def to_store(self, rows):
+    def _fields_to_store(self, rows):
         rows.put("english", self.english)
         rows.put("constants", [c.image() for c in self.constants])
         rows.put("equations", [e.image() for e in self.equations])
@@ -282,7 +283,7 @@ class Define(Defining_Constants, Leaf):
                  if self.subscript_syntaxes is not None else None)
 
     @classmethod
-    def from_store(cls, config, rows):
+    def _fields_from_store(cls, config, rows):
         syntaxes = rows.get("subscript_syntaxes")
         return cls(config.parent, config.state, rows.get("english"),
                    tuple(Variable_With_Syntax.of_image(c) for c in rows.get("constants")),
@@ -389,15 +390,14 @@ class Define(Defining_Constants, Leaf):
     def _opr_answer(self, answer):
         """The messages make the node an obstacle, the records untouched;
         none records the form — decided on this run when none was recorded,
-        the recorded one otherwise —, the two methods and the constants'
-        subscript syntaxes.  Methods other than the stored ones clear the
-        stored check, which answered for other obligations (COMMON.md §3)."""
+        the recorded one otherwise —, the two methods, the open goals'
+        hashes (COMMON.md §3) and the constants' subscript syntaxes."""
         messages, what = answer
         if not messages:
-            form, completeness, termination, syntaxes = what
-            if (completeness, termination) != (self.completeness_method, self.termination_method):
-                self._clear_check()
+            form, (completeness, completeness_hash), (termination, termination_hash), syntaxes = what
+            stored = self.open_obligations()
             self.form, self.completeness_method, self.termination_method = form, completeness, termination
+            self._record_goal_hashes(stored, [h for h in (completeness_hash, termination_hash) if h is not None])
             self.subscript_syntaxes = tuple(IsaTerm.from_isabelle(s) if s is not None else None for s in syntaxes)
         return status_of_errors(messages)
 
@@ -433,15 +433,15 @@ class Define(Defining_Constants, Leaf):
         assert self.form is not None                      # a node written is one an evaluation recorded (`can_emit`)
         return "fun" if self.form == SEQUENTIAL and not self.open_obligations() else self.form
 
-    def _proof_lines(self, obligation: Obligation) -> list[str]:
+    def _proof_lines(self, obligation: Obligation, out: Tree_Output) -> list[str]:
         """The proof after an obligation's command (§5): the recorded method's
-        `by`, or `proof_text()` for an open one, after `apply
+        `by`, or `proof_text` for an open one, after `apply
         pat_completeness` where that split the goal."""
         method = self._closed_by(obligation)
         if method is not None:
             return [f"  by {method}"]
         split = obligation == PATTERN_COMPLETENESS and self.completeness_method == SPLIT
-        return [*([f"  apply {SPLIT}"] if split else []), f"  {self.proof_text()}"]
+        return [*([f"  apply {SPLIT}"] if split else []), f"  {self.proof_text(out, obligation)}"]
 
     def emit(self, indent, out):
         """§5: the `text` line; the command `_command()` names, every piece
@@ -456,7 +456,8 @@ class Define(Defining_Constants, Leaf):
         lines = [f"{command} {fixes_text(self.constants, write)} where"]
         lines += [("  " if i == 0 else "| ") + e.text(write) for i, e in enumerate(self.equations)]
         if command not in (DEFINITION, "fun"):
-            lines += [*self._proof_lines(PATTERN_COMPLETENESS), "termination", *self._proof_lines(TERMINATION)]
+            lines += [*self._proof_lines(PATTERN_COMPLETENESS, out), "termination",
+                      *self._proof_lines(TERMINATION, out)]
         if self.form == DEFINITION and self.auto_reduction:
             lines.append(f"declare {write(names[0] + '_def')} [simp]")
         elif self.form != DEFINITION and not self.auto_reduction:

@@ -75,7 +75,8 @@ session itself nor its `parent_session` (each tree's `import_sessions`,
 Every name in the entry is written in double quotes. Its `name` prefixes
 its trees' qualified names (EVALUATOR_DESIGN §7). It runs no Isabelle
 commands: evaluation is transparent to it (ARCHITECTURE §3.5); it emits no
-Isar, and `compile` makes its folder beside its entry. `parent_session` is
+Isar, and `compile` makes its folder beside its entry, both under
+`theories/` (COMPILATION.md §2). `parent_session` is
 transcribed: the prover sits on the base heap regardless (ARCHITECTURE
 §8), and an import the heap lacks is loaded from source when the Isabelle
 session layout knows its file.
@@ -192,9 +193,10 @@ evaluation runs before any keyword is recorded; a string token is one
 token under every table.
 
 The qualified name is `<Session name>.<name>`, computed, never stored; the
-tree's file path, `<Session name>/<name>.thy` relative to the working
-directory, is `file_path()`, which gives both the `master_dir` the header
-is evaluated under and the file `compile` writes (COMPILATION.md §2).
+tree's file path, `<Session name>/<name>.thy`, is `file_path()`, which
+gives both the `master_dir` the header is evaluated under, its folder
+relative to the working directory, and the file `compile` writes, the
+path relative to `theories/` (COMPILATION.md §2).
 `Theory.gen` checks: the parent is a `Session` (`BadTheoryNodeParent`); the
 theory name's grammar (`InvalidName`); the short name, through
 `check_new_theory_short_name`, against what Isabelle has loaded

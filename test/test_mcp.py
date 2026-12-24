@@ -96,7 +96,7 @@ def loaded(kinds) -> plugin.Loaded:
     constructions = plugin._job_classes(classes, lambda cls: cls.construction_job_class)
     schema = EDIT_SCHEMA if not constructions else {
         **EDIT_SCHEMA, "properties": {**EDIT_SCHEMA["properties"], "auto_construct": plugin.AUTO_CONSTRUCT_PROPERTY}}
-    return plugin.Loaded(kinds, schema, (), constructions,
+    return plugin.Loaded(kinds, schema, constructions,
                          plugin._job_classes(classes, lambda cls: cls.evaluation_job_class))
 
 

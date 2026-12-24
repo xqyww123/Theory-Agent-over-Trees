@@ -172,10 +172,11 @@ handler runs `REPL.disable_output ()`, so its `output` field is always empty.
 `.thy` (`REPL.ML:472-485`, `:521-528`). TAT is the compiler; two writers is one
 too many.
 
-## 5. The `aoa` proof method
+## 5. The `stored_proof` proof method
 
-The `aoa` proof method is defined in `Minilang_AoA.Minilang_AoA`, which
-the plugin's `TAT_Std.TAT_Std` imports (PLUGIN_SYSTEM §1). §2 holds only
+The `stored_proof` proof method is defined in auto_sledgehammer's
+`Auto_Sledgehammer`, which the plugin's `TAT_Std.TAT_Std` reaches
+through `Minilang_AoA.Minilang_AoA` (PLUGIN_SYSTEM §1). §2 holds only
 if that theory is in the base heap, so a working directory that uses the
 plugin `Isabelle_Std` is launched on the base heap `TAT_Std`
 (MODULE_STRUCTURE §4.5), which holds it.

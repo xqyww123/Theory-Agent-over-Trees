@@ -269,7 +269,7 @@ text ‹Lemma ‹rev_rev›. Reversing twice gives the list back.›
 lemma rev_rev:
   fixes xs :: "'a list"
   shows "rev (rev xs) = xs"
-  by aoa
+  by stored_proof
 
 subsection ‹Length is preserved›
 
@@ -277,7 +277,7 @@ text ‹Lemma ‹rev_length›. Reversal keeps the length.›
 lemma rev_length:
   fixes xs :: "'a list"
   shows "length (rev xs) = length xs"
-  by aoa
+  by stored_proof
 ```
 
 ```

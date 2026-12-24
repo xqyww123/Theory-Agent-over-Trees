@@ -38,6 +38,7 @@ those arguments and records them as `fixed_parameters` (§1, §6).
 | `inductive_rules` | `list[Inductive_Rule]` (§2), non-empty: each a `name`, `IsaTerm`, and a `statement`, statement.py's `Statement` (THEOREM.md §2), its premises without names | authored |
 | `fixed_parameters` | `list[IsaTerm] \| None`: the names of the arguments the command fixes with `for`, in order, empty when it fixes none; `None` until an evaluation has recorded them — found by every evaluation that goes through and recorded for the file alone (§6, COMMON.md §5); stored, since the command is written from a loaded forest (COMPILATION.md §3), and read back with `rows.get`, so that a missing row is refused at start (`TAT_StartupError`) | recorded |
 | `monos` | `Monos \| None`: the monotonicity facts the evaluation supplied (§6) — the equations' names, `list[IsaTerm]`, and the lemmas, `list[Mono_Lemma]`, the empty set when the definition needed none; `None` until an evaluation has recorded them — recorded by the first evaluation that goes through and run as recorded by every later one while it works, decided again when it no longer does (§6); carried with the outcome by an amend (§4); stored, read back with `rows.get` | recorded |
+| `goal_hashes` | the hash of each lemma's goal, in record order, recorded with `monos` (§6); none before any evaluation; `With_Proof_Obligations`'s, stored by it (COMMON.md §3) | recorded |
 | `failed_obligation` | `str \| None`: the goal of the lemma the construction's last run did not prove — its variables with their types and its statement, `Mono_Lemma.goal()` —, set by every run from its report (§7); stored, read back with `rows.get` | recorded |
 | `subscript_syntaxes` | `list[IsaTerm \| None] \| None`: for each constant, how it is written with the structure of the concept's block that defines it, or none (COMMON.md §4); `None` until an evaluation has recorded them, set by every evaluation that goes through (§6); stored, read back with `rows.get` | recorded |
 
@@ -305,9 +306,10 @@ inductive path :: "('a × 'a) set ⇒ 'a list ⇒ bool" for E where
 - Between the `text` line and the command, each lemma `monos` records,
   in record order, in `Theorem`'s long form (THEOREM.md §5) — `lemma`,
   its name, `fixes` and its variables each with its type, `shows` and
-  its statement — and the terminal proof `proof_text()`: `by aoa` for
-  every lemma when the proof stands, `sorry` for every one otherwise
-  (COMMON.md §3).
+  its statement — and the terminal proof `proof_text(out, goal)`: for
+  every lemma when the proof stands, its proof by `stored_proof` under
+  the lemma's goal's hash or its `ID<N>`, `sorry` for every one
+  otherwise (COMMON.md §3).
 - The command: the kind, then the constants as `fixes_text` writes them
   (COMMON.md §4); then, when `fixed_parameters` is non-empty, `for` and
   the fixed parameters as `fixes_text` writes them, each with the first
@@ -624,13 +626,15 @@ with them: the node is an obstacle, and its `fixed_parameters` and
 Otherwise the callback answers no messages, the parameters it ran, the
 notice's variables, the `monos` record, the same or one
 decided again, each constant's subscript syntax or none, read from
-the state after the definition (COMMON.md §4), and THEOREM.md §6's
-messages on what no structure reads; `_opr_answer` stores the
-parameters, the record and the syntaxes and returns `Ready` with those
-messages, then the notice when there are variables for it,
-`READY_CLEAN` when there is neither. A record other than the stored
-one clears the stored check, which answered for other lemmas (COMMON.md
-§3), so that §7's check runs on the new record. At theory level these
+the state after the definition (COMMON.md §4), THEOREM.md §6's
+messages on what no structure reads, and the hashes of the record's
+lemmas' goals in record order, each goal as the opening function opens
+it; `_opr_answer` stores the parameters, the
+record, the syntaxes and the hashes, in `goal_hashes`, and returns
+`Ready` with those messages, then the notice when there are variables
+for it, `READY_CLEAN` when there is neither. Whether the stored check
+still answers is COMMON.md §3's comparison of the open obligations —
+the lemmas' goals — and their goals' hashes. At theory level these
 are the steps the hand-written text takes; inside a `Context` or a concept's block the definition is made in
 that context. When a rule of a definition in a concept's block uses `𝒮`,
 every predicate of the definition takes `𝒮` as its first argument,

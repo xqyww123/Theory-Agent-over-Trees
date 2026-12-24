@@ -20,7 +20,7 @@ command takes effect: a `lemma`'s statement, a `typedef`'s non-emptiness,
 an `instance`'s class axioms. The tree holds no proof (ARCHITECTURE
 §2.1): a class whose commands open one discharges it the way `Theorem`
 does — a construction job finds the proof, an evaluation job checks it,
-emission writes `by aoa` or `sorry` (CONSTRUCT_INTERACTION §3) — through
+emission writes `by stored_proof` or `sorry` (CONSTRUCT_INTERACTION §3) — through
 `Proof_Obligation`, for the classes COMMON.md §3 names; how exactly
 each class discharges its own is its own document's. What every class
 of the plugin shares besides — the `english`

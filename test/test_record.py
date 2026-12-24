@@ -30,7 +30,7 @@ from ml_process import read_back
 from test_concept import CMONOID
 from test_descriptions import descriptions
 from test_model import locked, run
-from test_session_theory import Forest_Under_Test, session, theory
+from test_session_theory import Forest_Under_Test, session, theory, tree_output
 
 table = ts.table                    # the fake state slot table and the fake wire, per test
 RD = DOCS / "node_classes" / "RECORD.md"
@@ -330,7 +330,7 @@ def test_the_emitted_text_is_section_5_s():
 
     def emitted(node) -> list[str]:
         """In `unicode` (§5); the file's `\\<name>` form is the compile's conversion (COMPILATION §2)."""
-        out = io.StringIO()
+        out = tree_output(node)
         assert node.emit(1, out) == 1
         assert "\\<" not in out.getvalue()                                 # nothing written in `ascii`
         return out.getvalue().splitlines()
@@ -376,7 +376,7 @@ def test_the_two_spellings_are_kept_apart():
     out = io.StringIO()
     p.print_fields(0, out, M.RECALL, 1)
     assert out.getvalue() == "('α :: linorder) t = \"'α ε\" + x⇩1 :: 'α\nGreek\n"
-    out = io.StringIO()
+    out = tree_output(p)
     p.emit(0, out)
     assert out.getvalue().splitlines()[1:] == ["record ('α :: linorder) t = \"'α ε\" +", "  x⇩1 :: \"'α\""]
 

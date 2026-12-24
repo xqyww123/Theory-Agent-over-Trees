@@ -196,7 +196,7 @@ class ConceptInstance(Proof_Obligation, Leaf):
     #     `where` None for the string, and the recorded one; every row read with `get`, so that a missing one is
     #     refused at start
 
-    def to_store(self, rows):
+    def _fields_to_store(self, rows):
         rows.put("english", self.english)
         rows.put("name", self.written_name)
         rows.put("concept", self.concept.unicode)
@@ -206,7 +206,7 @@ class ConceptInstance(Proof_Obligation, Leaf):
         rows.put("full_name", self.full_name)
 
     @classmethod
-    def from_store(cls, config, rows):
+    def _fields_from_store(cls, config, rows):
         where: list[ComponentSpec_RawAST] | None = rows.get("where")
         return cls(config.parent, config.state, rows.get("english"), rows.get("name"),
                    IsaTerm.from_agent(rows.get("concept")), variables_of(rows.get("parameters")),
@@ -301,7 +301,7 @@ class ConceptInstance(Proof_Obligation, Leaf):
                  *(("  if " if i == 0 else "    and ") + c
                    for i, c in enumerate(self._condition_texts(write, "(structure)"))),
                  *(["  for " + variables_text(self.parameters, write)] if self.parameters else []),
-                 "  " + self.proof_text()]
+                 "  " + self.proof_text(out, None)]
         emit_lines(indent, out, text_line(self.english))
         emit_lines(indent, out, "\n".join(lines))
         return indent

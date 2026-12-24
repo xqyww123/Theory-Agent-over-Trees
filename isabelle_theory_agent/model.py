@@ -381,6 +381,36 @@ def emit_lines(indent: int, out: TextIO, text: str) -> None:
     out.write("".join(line + "\n" for line in _indented(indent, text)))
 
 
+_P = TypeVar("_P")
+
+
+class Tree_Output(io.StringIO):
+    """A tree's `.thy` text, as `emit` writes it, and what its emission
+    shares (COMPILATION.md §3): the per-tree objects `data` makes, each a
+    plugin's own, of which the framework knows only that one may define
+    `async def emit_auxiliary(self, folder)`."""
+
+    def __init__(self, tree: Theory) -> None:
+        super().__init__()
+        self.tree = tree
+        self._data: dict[Callable[[Tree_Output], Any], Any] = {}
+
+    def data(self, cls: Callable[[Tree_Output], _P]) -> _P:
+        """This tree's one instance of the class `cls`, made as `cls(self)`
+        on first use."""
+        if cls not in self._data:
+            self._data[cls] = cls(self)
+        return self._data[cls]
+
+    async def emit_auxiliary(self, folder: Path) -> None:
+        """Each per-tree object's `emit_auxiliary`, in the order they were
+        made: what the compile awaits once the tree's `.thy` is written
+        into `folder`."""
+        for obj in list(self._data.values()):
+            if (emit_auxiliary := getattr(obj, "emit_auxiliary", None)) is not None:
+                await emit_auxiliary(folder)
+
+
 def string_token(text: str) -> str:
     """`text` as Isabelle's outer-syntax string token, by the rule of
     `Symbol_Pos.quote_string_qq` (COMPILATION.md §3): Isabelle symbols left
@@ -1410,10 +1440,10 @@ class Node(ABC):
         return all(isinstance(s, Ready) for s in self._last_evaluation_statuses)
 
     @abstractmethod
-    def emit(self, indent: int, out: TextIO) -> int:
+    def emit(self, indent: int, out: Tree_Output) -> int:
         """Write the node at `indent`, whole lines each ending in a newline;
         return the indent in effect after it.  Called only on the nodes of
-        a tree every node of which answered `can_emit`."""
+        a tree every node of which answered `can_emit`, `out` the tree's."""
 
     # --- Event hooks (MODULE_STRUCTURE §4.1), empty by default, driven by
     # the framework; three more, on_removing_child, on_adding_child and
@@ -1887,11 +1917,11 @@ class StdBlock(NonLeaf_Node):
         return self.emit_ending(indent, out)      # the block's own indent, not the last child's
 
     @abstractmethod
-    def emit_beginning(self, indent: int, out: TextIO) -> int:
+    def emit_beginning(self, indent: int, out: Tree_Output) -> int:
         """The beginning command at `indent`; returns the indent the
         children get."""
 
-    def emit_ending(self, indent: int, out: TextIO) -> int:
+    def emit_ending(self, indent: int, out: Tree_Output) -> int:
         """The ending command at the block's own `indent`; returns the indent
         in effect after the block.  Default: no ending command, the indent
         unchanged — a class overrides it exactly when it overrides
@@ -2839,36 +2869,39 @@ def is_valid_session_name(name: str) -> bool:
     return bool(_SESSION_NAME.fullmatch(name)) and not name.endswith(("-", "_"))
 
 
-# A `Session`'s folder, `Session.folder()` under the working directory
-# (COMPILATION.md §2): a compile writes the session's files into it, and a
-# theory's header is evaluated under it.  The two functions answer a
-# reason, and each caller puts its own opening before it (COMPILATION.md
-# §7).
+# A `Session`'s folder, `Session.folder()` under the working directory: a
+# theory's header is evaluated under it.  `session_folder_refusal` answers
+# what holds a folder's place that cannot be one, and each caller builds
+# its own sentence from it: `make_session_folder` and the compile's check
+# of `theories` (COMPILATION.md §7).
 
-def session_folder_refusal(working_directory: Path, folder: Path) -> str | None:
-    """Why the path cannot be a session's folder, or None: the folder is a
+def session_folder_refusal(working_directory: Path, folder: Path
+                           ) -> Literal["a symbolic link", "not a directory"] | None:
+    """What the path is, when it cannot be a folder; None when it is a
     directory or absent."""
     try:
         mode = os.lstat(working_directory / folder).st_mode
     except FileNotFoundError:
         return None
     if stat.S_ISLNK(mode):
-        return f"{folder}/ is a symbolic link; a session's folder must be a directory or absent"
+        return "a symbolic link"
     if not stat.S_ISDIR(mode):
-        return f"{folder}/ is not a directory; a session's folder must be a directory or absent"
+        return "not a directory"
     return None
 
 
 def make_session_folder(working_directory: Path, folder: Path) -> str | None:
     """Make a `Session`'s folder when it is absent.  Answers None, or the
-    reason it cannot be made: `session_folder_refusal`'s, or the system's."""
-    reason = session_folder_refusal(working_directory, folder)
-    if reason is None:
-        try:
-            (working_directory / folder).mkdir(exist_ok=True)
-        except OSError as e:
-            reason = f"{folder}/ cannot be made: {e.strerror}"
-    return reason
+    reason it cannot be made: what `session_folder_refusal` finds there, or
+    the system's."""
+    kind = session_folder_refusal(working_directory, folder)
+    if kind is not None:
+        return f"{folder}/ is {kind}; a session's folder must be a directory or absent"
+    try:
+        (working_directory / folder).mkdir(exist_ok=True)
+    except OSError as e:
+        return f"{folder}/ cannot be made: {e.strerror}"
+    return None
 
 
 class CannotUseWorkingDirectory(TAT_StartupError):
@@ -2915,6 +2948,9 @@ class Session_RawAST(TypedDict):
     parent_session: str
     options: NotRequired[list[Session_Option]]
     description: NotRequired[str]
+
+
+THEORIES = Path("theories")     # where a compile writes, under the working directory (COMPILATION.md §2)
 
 
 class Session(Unchained_Node):

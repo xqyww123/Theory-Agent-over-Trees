@@ -1650,6 +1650,13 @@ CONSTRUCT_INTERACTION §10, OPEN_QUESTIONS §2, ARCHITECTURE §2.1, §3.1,
   directory now gains `.proof-store` files during a conversation, not
   only at a compile (「确认，誊进文档」). The check keeps reading nothing
   from the store; §11's clause is superseded in that part only.
+  *Superseded in part (2026-10-26 and 2026-10-29, PROOF_TEXT_PLAN.md §1,
+  §5; 2026-10-30, its §6):* emission writes `by stored_proof`, or `by
+  (stored_proof ID<N>)`, auto_sledgehammer's method, which replays the
+  proof the construction found; each compile writes each tree's
+  `.proof-store` from TAT's database, beside the tree's file under
+  `theories/` (node_classes/COMMON.md §3); a compile removes no `.thy`
+  and no store outside `theories/`.
 - The driver and the per-run budget are Isabelle's configuration
   (`AoA_driver`; Minilang's default budget), TAT adding no setting
   (「沿用 Isabelle 的配置」).

@@ -1,33 +1,33 @@
 """Writing the forest (COMPILATION.md §2, §5): what `edit.py` is to changing
 the forest, this is to writing it — one `.thy` per tree that may be
-written and a ROOT with one entry per `Session`, under the working
-directory.
+written, with what its per-tree objects write beside it, and a ROOT with
+one entry per `Session`, into `theories/` under the working directory.
 
 Two steps.  `render` is a function of the stored forest alone and touches
 no disk: it decides each tree, and renders every written tree's text and
-the ROOT's.  `compile` then does the disk, ending on the ROOT, the one mark
-that a compile finished.  Synchronous, no round trip, and under no lock of
-the forest's: the caller holds the working directory's lock on a `Forest`
-of its own with no server.
+the ROOT's.  `compile` then writes them beside `theories/`, has Isabelle
+check what it wrote, and puts it in the place of `theories/`.  Under no
+lock of the forest's: the caller holds the working directory's lock on a
+`Forest` of its own with no server, and every disk change is made while
+it does.
 """
 
 from __future__ import annotations
 
-import io
 import os
+import shutil
 import stat
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, NamedTuple
 
 from Isabelle_RPC_Host.unicode import ascii_of_unicode
 
+from . import isabelle_driver
 from .exceptions import TAT_InternalError, TAT_StartupError
 from .model import (
-    INDENT, CannotEvaluate, EvaluationStatus, Forest, Node, NotEvaluated, Ready, Session,
-    StdBlock, Theory, _indented, _option_value, make_session_folder, message_text, session_folder_refusal,
-    string_token)
+    INDENT, THEORIES, CannotEvaluate, EvaluationStatus, Forest, Node, NotEvaluated, Ready, Session,
+    StdBlock, Theory, Tree_Output, _indented, _option_value, message_text, session_folder_refusal, string_token)
 from .prose import _cartouche
 
 
@@ -52,28 +52,17 @@ class Order_Constraint:
 Reason = Does_Not_Emit | Import_Not_Written | Order_Constraint
 
 
-class Entry(NamedTuple):
-    """One entry under the working directory, as `paths` yields it."""
-    path: Path                    # relative to the working directory
-    kind: Literal["file", "folder", "link"]      # as `lstat` reads it
-
-
-@dataclass(frozen=True)
-class Compile_Report:
-    trees: tuple[tuple[Theory, Reason | None], ...]   # tree order; None: written
-    removed: tuple[Entry, ...]    # removed and not written again, a folder after what it held
-
-
 # ---------------------------------------------------------------------------
 # The first step: the stored forest alone
 
 @dataclass(frozen=True)
 class Rendering:
-    """What `render` answers: each tree's decision, every written tree's
-    text by its file path, and the ROOT's text — both texts in Isabelle's
-    `\\<name>` form."""
+    """What `render` answers: each tree's decision in tree order, None for
+    a written tree; every written tree's text and its output by its file
+    path; and the ROOT's text — both texts in Isabelle's `\\<name>` form."""
     trees: tuple[tuple[Theory, Reason | None], ...]
     files: dict[Path, str]
+    outputs: dict[Path, Tree_Output]
     root: str
 
 
@@ -87,13 +76,13 @@ def render(forest: Forest) -> Rendering:
     written = _decide(forest, trees, table)
     decided = tuple((tree, None if written[tree] else _reason(forest, tree, written, table))
                     for tree in trees)
-    files: dict[Path, str] = {}
+    outputs: dict[Path, Tree_Output] = {}
     for tree in trees:
         if written[tree]:
-            out = io.StringIO()
+            outputs[tree.file_path()] = out = Tree_Output(tree)
             tree.emit(0, out)
-            files[tree.file_path()] = ascii_of_unicode(out.getvalue())
-    return Rendering(decided, files, ascii_of_unicode(_root(forest, written)))
+    files = {path: ascii_of_unicode(out.getvalue()) for path, out in outputs.items()}
+    return Rendering(decided, files, outputs, ascii_of_unicode(_root(forest, written)))
 
 
 def _decide(forest: Forest, trees: list[Theory], table: dict[str, Theory]) -> dict[Theory, bool]:
@@ -201,39 +190,11 @@ def _root(forest: Forest, written: dict[Theory, bool]) -> str:
 # ---------------------------------------------------------------------------
 # The second step: the disk
 
-def paths(working_directory: Path) -> Iterator[Entry]:
-    """Every entry under the working directory, relative to it, with its
-    kind as `lstat` reads it (COMPILATION.md §5): a link is yielded and not
-    entered, a folder whose name begins with a dot is neither yielded nor
-    entered, and a folder comes after what it holds.  Everything a compile
-    removes, a hook's removals included, it finds here."""
-    def under(folder: Path, relative: Path) -> Iterator[Entry]:
-        for name in sorted(os.listdir(folder)):
-            mode = os.lstat(folder / name).st_mode
-            if stat.S_ISLNK(mode):
-                yield Entry(relative / name, "link")
-            elif stat.S_ISDIR(mode):
-                if not name.startswith("."):
-                    yield from under(folder / name, relative / name)
-                    yield Entry(relative / name, "folder")
-            else:
-                yield Entry(relative / name, "file")
-    yield from under(working_directory, Path())
-
-
 def _create(path: Path, content: str | bytes, mode: int = 0o666) -> None:
     """Create a file afresh, so that nothing still at the path, a link
     included, is written through; a text in UTF-8, as it is."""
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "wb") as file:
         file.write(content.encode("utf-8") if isinstance(content, str) else content)
-
-
-def identity(path: Path) -> tuple[int, int]:
-    """What the file system says a path is, so that a folder is known for
-    a `Session`'s whatever spelling its name has on disk; a compile hook
-    knows a tree's folder the same way."""
-    status = os.lstat(path)
-    return status.st_dev, status.st_ino
 
 
 def _is_folder(path: Path) -> bool:
@@ -243,60 +204,68 @@ def _is_folder(path: Path) -> bool:
         return False
 
 
+def _remove(path: Path) -> None:
+    """Remove what stands at the path, a folder with what it holds."""
+    if _is_folder(path):
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+
+
 ROOT = Path("ROOT")
-ROOT_SIBLING = Path("ROOT.new.thy")   # the ROOT's temporary sibling; the next compile's `.thy` removal takes one left behind
+NEW = THEORIES.with_suffix(".new")      # the new output, until Isabelle has checked it
+OLD = THEORIES.with_suffix(".old")      # the previous output, set aside for the swap
 
 
-def compile(forest: Forest, hooks: Sequence[Callable[[Forest], None]]) -> Compile_Report:
-    """Write the forest under its working directory and answer the report
-    (COMPILATION.md §5).  Refused before anything is removed
-    (`TAT_StartupError`): a `Session` folder's path holding anything but a
-    directory, and a folder at a path the compile will create; a failure
-    after that leaves no ROOT, which Isabelle refuses."""
+async def compile(forest: Forest) -> tuple[tuple[Theory, Reason | None], ...]:
+    """Write the forest into `theories/` under its working directory and
+    answer each tree's decision (COMPILATION.md §5), every disk change made
+    while the caller holds the working directory's lock.  Refused before
+    anything is removed (`TAT_StartupError`): `theories` a link or not a
+    directory.  A set-aside output is put back where `theories` is absent,
+    and the leftovers of a compile that did not complete are removed; the
+    output is written into `theories.new`, each tree's per-tree objects
+    writing beside its `.thy`, and checked by Isabelle — a refusal is a
+    `TAT_StartupError` whose whole text is Isabelle's message, with
+    `theories/` untouched.  On a pass the new output takes the place of
+    `theories/`, the previous one set aside and then removed: nothing after
+    the rename fails the compile."""
     rendering = render(forest)
-    directory = forest.conversation.working_directory
-    folders = [s.folder() for s in forest.sub_nodes if isinstance(s, Session)]
-    for folder in folders:
-        reason = session_folder_refusal(directory, folder)
-        if reason is not None:
-            raise TAT_StartupError(f"TAT cannot compile into {directory}: {reason}")
-    for path in (*rendering.files, ROOT, ROOT_SIBLING):
-        if _is_folder(directory / path):
-            raise TAT_StartupError(
-                f"TAT cannot compile into {directory}: {path}/ is a folder; compile writes a file there")
-    before = list(paths(directory))
-    (directory / ROOT).unlink(missing_ok=True)
-    for entry in before:                                  # every `.thy`, a link included
-        if entry.path.name.endswith(".thy") and entry.kind != "folder":
-            (directory / entry.path).unlink()
-    for folder in folders:
-        reason = make_session_folder(directory, folder)
-        if reason is not None:                            # the system's refusal: a bug midway
-            raise OSError(f"TAT cannot compile into {directory}: {reason}")
-    made = {identity(directory / folder) for folder in folders}
+    conversation = forest.conversation
+    directory = conversation.working_directory
+    theories, new, old = directory / THEORIES, directory / NEW, directory / OLD
+    kind = session_folder_refusal(directory, THEORIES)
+    if kind is not None:
+        raise TAT_StartupError(
+            f"TAT cannot compile into {directory}: {THEORIES}/ is {kind}; it must be a directory or absent")
+    if not theories.exists() and old.exists():
+        old.rename(theories)
+    _remove(new)
+    _remove(old)
+    new.mkdir()
+    _create(new / ROOT, rendering.root)
+    for session in forest.sub_nodes:
+        if isinstance(session, Session):
+            (new / session.folder()).mkdir()
     for path, text in rendering.files.items():
-        _create(directory / path, text)
-    for hook in hooks:
-        hook(forest)
-    for entry in list(paths(directory)):                  # each folder after what it holds
-        if (entry.kind == "folder" and identity(directory / entry.path) not in made
-                and not os.listdir(directory / entry.path)):
-            (directory / entry.path).rmdir()
-    # The ROOT last, through its sibling: Isabelle accepts a ROOT cut off
-    # between two entries.
-    _create(directory / ROOT_SIBLING, rendering.root)
-    os.replace(directory / ROOT_SIBLING, directory / ROOT)
-    after = {entry.path for entry in paths(directory)}
-    return Compile_Report(rendering.trees,
-                          tuple(entry for entry in before if entry.path not in after))
+        _create(new / path, text)
+        await rendering.outputs[path].emit_auxiliary((new / path).parent)
+    refusal = await isabelle_driver.check_output(conversation, new)
+    if refusal is not None:
+        raise TAT_StartupError(refusal)
+    if theories.exists():
+        theories.rename(old)
+    new.rename(theories)
+    shutil.rmtree(old, ignore_errors=True)
+    return rendering.trees
 
 
-def report_lines(report: Compile_Report) -> list[str]:
-    """The report as COMPILATION.md §2's lines: one per tree in tree
-    order, with the messages of the operation that refused; the ROOT's;
-    one per entry removed and not written again."""
+def report_lines(trees: Sequence[tuple[Theory, Reason | None]]) -> list[str]:
+    """The report as COMPILATION.md §2's lines, each path relative to
+    `theories/`: one per tree in tree order, with the messages of the
+    operation that refused; the ROOT's."""
     lines: list[str] = []
-    for tree, reason in report.trees:
+    for tree, reason in trees:
         forest = tree.forest()
         line = f"{tree.file_path()} "
         messages: tuple[str, ...] = ()
@@ -323,14 +292,4 @@ def report_lines(report: Compile_Report) -> list[str]:
         for message in messages:
             lines.extend(_indented(1, message.rstrip("\n")))
     lines.append("ROOT written")
-    for entry in report.removed:
-        lines.append(f"removed {_spelled(entry.path)}" + ("/" if entry.kind == "folder" else ""))
     return lines
-
-
-def _spelled(path: Path) -> str:
-    """A path as the report spells it.  A name that is not valid UTF-8
-    comes from the listing with lone surrogates, which no line that
-    travels can hold: each is written as its `\\udXXX` escape, as the log
-    writes one (LOGGING.md §5)."""
-    return str(path).encode("utf-8", "backslashreplace").decode("utf-8")

@@ -16,6 +16,8 @@ Run: python -m pytest test/test_common.py
 
 import io
 import re
+from pathlib import Path
+
 import jsoncomment
 import pytest
 
@@ -23,7 +25,7 @@ import stand_ins
 import test_model as tm
 import test_session_theory as ts
 from baselines import DOCS, composed_refusal, fenced_blocks, fenced_lines, table_rows
-from isabelle_theory_agent import edit, model as M, plugin
+from isabelle_theory_agent import edit, jobs, model as M, plugin
 from isabelle_theory_agent.exceptions import GRAMMARS, InvalidField, InvalidName
 from isabelle_theory_agent.std import (
     common, concept, concept_context, concept_instance, datatype, define, inductive, lift_definition, lifting_context, quotient_type,
@@ -32,6 +34,7 @@ from isabelle_theory_agent.std.common import (
     Binder, Infix, Lifting_Block, Lifting_Closing, Proof_Obligation, Template, Type_Definition, Type_Parameter,
     Variable_With_Syntax, english_cartouche, lifting_closing_text,
     text_line)
+from isabelle_theory_agent.std.inductive import Monos
 from Isabelle_RPC_Host.unicode import IsaTerm
 from ml_process import BUILD_READER, ROOT, ml_process, ml_string
 from test_concept import ORDERED_GROUP
@@ -43,7 +46,8 @@ from test_lifting_context import FSET_SIZE
 from test_model import locked, run, run_operation
 from test_quotient_type import FSET
 from test_record import POINT
-from test_session_theory import Forest_Under_Test, session, theory
+from std_forest import HASH, forest
+from test_session_theory import Forest_Under_Test, session, theory, tree_output
 from test_theorem import lemma
 from test_typedef import DLIST
 
@@ -247,11 +251,13 @@ class Stand_In(theorem.Theorem):
 def test_proof_obligation_reads_the_class_s_own_words_callback_message_and_records(monkeypatch):
     """§3: the operation calls the class's own `evaluation_callback` with the
     three slots and its `message()`, and reads its answer, the messages and
-    what the two steps yielded: the messages make the node an obstacle,
-    the class's `record_from_evaluation` not called; none is `Ready`
-    carrying what `record_from_evaluation` answers, given the pair; the
-    default, `QuotientType`'s, records nothing and answers `()`.  The mark's
-    first slot is the class's `valid_word` or `invalid_word`."""
+    the goal's hash with what the two steps yielded: the messages make the
+    node an obstacle, the class's `record_from_evaluation` not called and
+    no hash recorded; none records the hash, the one entry of
+    `goal_hashes`, and is `Ready` carrying what `record_from_evaluation`
+    answers, given the pair; the default, `QuotientType`'s, records nothing
+    and answers `()`.  The mark's first slot is the class's `valid_word` or
+    `invalid_word`."""
     kinds = {**ts.KINDS, "lemma": Stand_In}
     f = Forest_Under_Test(kinds=kinds)
     (s,) = run(locked(f, edit.insert(f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [
@@ -259,7 +265,8 @@ def test_proof_obligation_reads_the_class_s_own_words_callback_message_and_recor
     (x,) = s.sub_nodes
     p, q = x.sub_nodes
     calls = stand_ins.callbacks(monkeypatch, {"TAT.Stand_In.evaluate": lambda args:
-                                              [["no"], None] if args[3] == q.message() else [[], ["opened", "admitted"]]})
+                                              [["no"], None] if args[3] == q.message()
+                                              else [[], [HASH, ["opened", "admitted"]]]})
     run(x.evaluate_to(None, False))
     assert [name for name, _ in calls] == ["TAT.Stand_In.evaluate"] * 2
     assert [args[:3] for _, args in calls] == [
@@ -267,11 +274,11 @@ def test_proof_obligation_reads_the_class_s_own_words_callback_message_and_recor
     assert [args[3] for _, args in calls] == [p.message(), q.message()] == [("stand_in", "p"), ("stand_in", "q")]
     (status,) = p.evaluation_statuses()
     assert isinstance(status, M.Ready) and [m.unicode for m in status.messages] == ["recorded opened and admitted"]
-    assert p.recorded == ["opened", "admitted"]
+    assert p.recorded == ["opened", "admitted"] and p.goal_hashes == (HASH,)
     assert p.mark(M.BRIEFING, 0) == "valid definition, proof not started"
     (status,) = q.evaluation_statuses()
     assert isinstance(status, M.CannotEvaluate) and [m.unicode for m in status.messages] == ["no"]
-    assert q.recorded is None
+    assert q.recorded is None and q.goal_hashes is None
     assert q.mark(M.BRIEFING, 0) == "invalid definition"
     assert "record_from_evaluation" not in vars(quotient_type.QuotientType)
     assert Proof_Obligation.record_from_evaluation(p, [None, None]) == ()
@@ -297,6 +304,10 @@ class Block_Stand_In(common.Beginning_Proof_Obligation, tm.Block):
     def message(self):
         return ("block_stand_in", self.name)
 
+    # the fake block's store hooks, under the base's (§3)
+    _fields_to_store = tm.Block.to_store
+    _fields_from_store = classmethod(tm.Block.from_store.__func__)
+
 
 BLOCK_KINDS = {**tm.KINDS, "block_stand_in": Block_Stand_In}
 
@@ -317,7 +328,7 @@ def goal_call(monkeypatch):
         _, goal, result, _ = args
         tm.TABLE.values[goal] = "goal"
         tm.TABLE.values[result] = "admitted"
-        return [[], [None, None]]
+        return [[], [HASH, [None, None]]]
     return stand_ins.callbacks(monkeypatch, {"TAT.Block_Stand_In.evaluate": evaluate})
 
 
@@ -420,6 +431,58 @@ def test_a_proof_obligation_takes_its_goal_s_hooks_from_the_class_that_sets_its_
     assert not takes_its_hooks_from_the_class_that_sets_its_job_operation(Overriding)
 
 
+# --- the proofs a tree's file carries (§3): the keys `Proof_Keys` gives, and the store it writes
+
+def test_each_proof_takes_its_key_as_the_file_reaches_it(monkeypatch):
+    """§3, without Isabelle: a proof under a hash no other proof took is
+    `by stored_proof`, its key the hash, and so is the same proof text
+    under a taken hash; another proof under a taken hash, and a node that
+    records no hash, take `ID<N>`, N counted from 1 in the file's order; a
+    `Define` with two obligations writes two keys, one whose completeness
+    goal was split `apply pat_completeness` then its key; an `Inductive`
+    one key per lemma.  Each key is recorded once with its proof, the
+    records sent to the tree's store in one call in the file's order; a
+    second emission of the same tree gives the same keys."""
+    from test_define import COMMON_FACTOR, PROVED_BOTH, SEQUENTIAL, evaluated as define_evaluated
+    from test_inductive import CHOOSE, EV, MYORF_LEMMA, PROOF, evaluated as inductive_evaluated
+    from test_theorem import PROVED, with_proof
+    f, x = forest(lemma("a"), lemma("b"), lemma("c"), lemma("d"), SUM_UPTO, COMMON_FACTOR, EV)
+    x.keywords = frozenset()
+    a, b, c, d, sum_upto, common_factor, ev = x.sub_nodes
+    other = jobs.Succeeded({"text": "by auto", "thread_cpu": 7, "wall": 9})
+    define_evaluated(sum_upto, SEQUENTIAL)                              # both obligations open
+    define_evaluated(common_factor, "function", "pat_completeness", "lexicographic_order")     # split, open
+    inductive_evaluated(ev, Monos((), (MYORF_LEMMA, CHOOSE)))
+    for node, hashes, outcome in (
+            (a, ("1" * 16,), PROVED), (b, ("1" * 16,), PROVED), (c, ("1" * 16,), other), (d, None, PROVED),
+            (sum_upto, ("2" * 16, "3" * 16), PROVED_BOTH), (common_factor, ("4" * 16,), PROVED_BOTH),
+            (ev, ("5" * 16, "6" * 16), jobs.Succeeded({MYORF_LEMMA.goal(): PROOF, CHOOSE.goal(): PROOF}))):
+        with_proof(node, M.READY_CLEAN, outcome, jobs.PASSED)
+        node.goal_hashes = hashes
+
+    def emitted():
+        out = tree_output(x)
+        for node in x.sub_nodes:
+            node.emit(0, out)
+        return [line.strip() for line in out.getvalue().splitlines() if "stored_proof" in line], out
+    proofs, out = emitted()
+    assert proofs == ["by stored_proof", "by stored_proof", "by (stored_proof ID1)", "by (stored_proof ID2)",
+                      "by stored_proof", "by stored_proof", "by stored_proof", "by stored_proof", "by stored_proof"]
+    text = out.getvalue()
+    assert "apply pat_completeness\n  by stored_proof\ntermination" in text       # the split goal's key after the split
+    simp, auto = ("by simp", 3, 5), ("by auto", 7, 9)
+    termination, completeness = (common.proof_wire(PROVED_BOTH.product[k]) for k in (define.TERMINATION,
+                                                                                     define.PATTERN_COMPLETENESS))
+    lemma_proof = common.proof_wire(PROOF)
+    records = [("1" * 16, simp), ("ID1", auto), ("ID2", simp), ("2" * 16, completeness), ("3" * 16, termination),
+               ("4" * 16, completeness), ("5" * 16, lemma_proof), ("6" * 16, lemma_proof)]
+    calls = stand_ins.callbacks(monkeypatch, {"TAT.Proof_Obligation.append_proof": lambda args: None})
+    run(out.emit_auxiliary(Path("/the/folder")))
+    assert calls == [("TAT.Proof_Obligation.append_proof", ("/the/folder", "X", records))]
+    again, out = emitted()
+    assert again == proofs and out.data(common.Proof_Keys).records == records
+
+
 # --- Lifting_Closing (§6): the ending's call and its emission together, its place among a class's bases
 
 def test_lifting_closing_defines_the_ending_s_call_and_its_emission_and_comes_after_the_class_that_sets_job_operation():
@@ -454,10 +517,10 @@ def test_lifting_closing_text_writes_section_6_s_two_lines_and_the_ending_writes
     f = Forest_Under_Test(kinds=kinds)
     (s,) = run(locked(f, edit.insert(f, 0, [session("Arith", theory("X") | {"children": [FSET]})])))
     (p,) = s.sub_nodes[0].sub_nodes
-    out = io.StringIO()
+    out = tree_output(p)
     assert p.emit_ending(1, out) == 1 and out.getvalue() == "\n  lifting_update fset.lifting\n  lifting_forget fset.lifting\n"
     monkeypatch.setattr(common, "lifting_closing_text", lambda name: f"closing {name}")
-    out = io.StringIO()
+    out = tree_output(p)
     p.emit_ending(0, out)
     assert out.getvalue() == "\nclosing fset\n"
 
@@ -675,6 +738,140 @@ def test_mixfix_text_and_mixfix_wire_write_section_4_s_examples():
     assert of({"form": "infix", "symbol": "a\r\nb", "priority": 1}) == Infix("infix", IsaTerm.from_agent("a b"), 1)
 
 
+# --- the parity of what a compile writes with what a build reads (§3; COMPILATION.md §2, §3), end to end
+
+def proved(text):
+    """A product as the construction reports it: the method and its times."""
+    return {"text": text, "thread_cpu": 2000, "wall": 2000}
+
+
+@pytest.mark.isabelle(deadline=900)
+async def test_a_compiled_proof_replays_from_the_store_written_beside_its_file(std_harness, request, tmp_path):
+    """§3: a forest holding one proof of each obligation kind at top level,
+    a `Define` whose completeness goal is split, and a `Theorem` inside
+    each block class, its products fabricated as closing methods and
+    checked; after evaluation every open obligation has its goal's hash.
+    `isabelle TAT_compile` writes it with the stores beside the files
+    (`TAT_new -P`, as test_theorem's compile does), each file with exact
+    counts of the bare `by stored_proof`, of `by (stored_proof ID…)` and of
+    `sorry`, so that no proven obligation is written as `sorry`; each file
+    read back as a build reads it, its master directory its folder: every
+    proof whose hash no other proof took is the bare `by stored_proof` and
+    replays, so does `by (stored_proof ID1)`; the stores removed, every
+    file fails.
+    The forest leaves out no std class with proof obligations or blocks."""
+    from harness import text_of
+    from test_concept import CMONOID
+    from test_concept_instance import MOD
+    from test_define import COMMON_FACTOR
+    from test_inductive import EV5, MYOR, MYORF
+    from test_launcher import compiled, tat_new
+    from test_quotient_type import FSET_WITH_LEMMA
+    from test_typedef import DLIST_WITH_LEMMA
+    simple = dict(premises=(), for_any=())
+    theories = {
+        "TAT_Parity_A": [lemma("parity_rev"), lemma("parity_rev_auto"), lemma("parity_rev_again"), SUM_UPTO,
+                         COMMON_FACTOR, {"kind": "section", "name": "s", "title": "S",
+                                         "children": [lemma("in_section", conclusion="True", **simple)]},
+                         MYOR, MYORF, EV5],
+        "TAT_Parity_T": [DLIST_WITH_LEMMA],
+        "TAT_Parity_Q": [FSET_WITH_LEMMA, FSET_SIZE],
+        "TAT_Parity_C": [CMONOID | {"children": [lemma("in_concept", conclusion="one = one", **simple)]},
+                         {"kind": "concept_context", "target": "cmonoid",
+                          "children": [lemma("in_context", conclusion="one = one", **simple)]},
+                         MOD]}
+    products = {
+        "parity_rev": proved("simp"), "parity_rev_auto": proved("auto"), "parity_rev_again": proved("simp"),
+        "sum_upto": {define.TERMINATION: proved('(relation "measure (\\<lambda>(i, N). N + 1 - i)", auto)')},
+        "common_factor": {define.PATTERN_COMPLETENESS: proved("(auto intro!: Suc_lessI)")},
+        "in_section": proved("simp"),
+        "ev": proved("(cases P1; cases Q1; cases P2; cases Q2; simp add: le_bool_def)"),     # the one lemma, below
+        "dlist": proved('(rule exI[of _ "[]"], simp)'), "dl_rev": proved("simp"), "dl_length": proved("-"),
+        "dl_length_rev": proved("(transfer, simp)"),
+        "fset": proved("(auto intro!: equivpI reflpI sympI transpI)"), "fmember_fempty": proved("(transfer, simp)"),
+        "fcard_fempty": proved("(transfer, simp)"),
+        "in_concept": proved("(rule refl)"), "in_context": proved("(rule refl)"),
+        "int_mod_cmonoid": proved("(simp add: pos)")}
+    wd = tmp_path / "wd"
+    wd.mkdir()
+    assert tat_new("-P", std_harness.plugin, str(wd)).returncode == 0
+    handle = await std_harness.converse(wd, request.node.nodeid)
+    try:
+        async with handle.client() as session:
+            result = await session.call_tool("edit", {
+                "action": "append", "target_id": "Sessions", "evaluate": True,
+                "constructs": [ts.session("TAT_Parity", *(ts.theory(name) | {"children": children}
+                                                          for name, children in theories.items()))]})
+            assert not result.is_error and "Error:" not in text_of(result), text_of(result)
+            nodes = [n for t in handle.forest.trees() for n in t._tree_order()]
+            owing = [n for n in nodes if isinstance(n, common.With_Proof_Obligations)]
+            for node in owing:                                  # every open obligation hashed
+                assert node.goal_hashes is not None and len(node.goal_hashes) == len(node.open_obligations()), node.name
+            std = {c for c in handle.forest.kinds.values() if c not in M.FRAMEWORK_NODE_CLASSES}
+            assert {c for c in std if issubclass(c, common.With_Proof_Obligations)} <= {type(n) for n in owing}
+            assert {c for c in std if issubclass(c, M.StdBlock)} <= {
+                type(n) for n in nodes if isinstance(n, M.StdBlock) and any(isinstance(c, theorem.Theorem)
+                                                                             for c in n.sub_nodes)}
+            used = set()
+            for node in owing:
+                product = products.get(node.name)
+                if isinstance(node, inductive.Inductive):
+                    (goal,) = node.open_obligations()
+                    product = {goal: product}
+                if product is not None:
+                    node.job().outcome = jobs.Succeeded(product)
+                    used.add(node.name)
+            assert used == set(products), set(products) - used
+            for tree in handle.forest.trees():
+                result = await session.call_tool("evaluate_to", {"node_id": f"theory_{tree.name}", "checks": "blocking"})
+                assert not result.is_error, text_of(result)
+            for node in owing:
+                if isinstance(node.job().outcome, jobs.Succeeded):
+                    assert node.check_outcome() is jobs.PASSED, (node.name, node.check_outcome())
+    finally:
+        await std_harness.await_ending()
+    r = await compiled(std_harness, str(wd))
+    assert r.returncode == 0 and r.stderr == "", r
+    folder = wd / "theories" / "TAT_Parity"
+    files = {name: (folder / f"{name}.thy").read_text() for name in theories}
+    proofs = [line.strip() for text in files.values() for line in text.splitlines() if "stored_proof" in line]
+    assert proofs.count("by (stored_proof ID1)") == 1 and "ID2" not in "".join(proofs), proofs
+    counts = {name: (text.count("by stored_proof"), text.count("by (stored_proof ID"), text.count("sorry"))
+              for name, text in files.items()}
+    assert counts == {"TAT_Parity_A": (6, 1, 0), "TAT_Parity_T": (4, 0, 0), "TAT_Parity_Q": (3, 0, 3),
+                      "TAT_Parity_C": (3, 0, 0)}, files
+    assert "apply pat_completeness\n  by stored_proof\n" in files["TAT_Parity_A"], files["TAT_Parity_A"]
+    assert all((folder / f"{name}.proof-store").is_file() for name in theories)
+
+    async def read(names):
+        """Each file read as a build of its session reads it: its theory
+        begun from its header on its imports, its folder the master
+        directory."""
+        ml = f"""
+          fun as_built name =
+            let
+              val folder = Path.explode {ml_string(str(folder))};
+              val text = File.read (Path.ext "thy" (Path.append folder (Path.basic name)));
+              val header = Thy_Header.read Position.start text;
+              val thy : Resources.thy =
+                {{name = {{node = "", master_dir = folder, theory = "TAT_Parity." ^ name}}, pos = Position.none,
+                  imports = [], options = [], keywords = #keywords header, condition_bad = (false, ""),
+                  errors = [], initiators = []}};
+              val theory = Resources.begin_theory thy (map (Build.get_theory o fst) (#imports header));
+            in read_as_built_in folder theory text end;
+        """ + "".join(f"val _ = writeln ({ml_string(name)} ^ \": \" ^ verdict (fn () => as_built {ml_string(name)}));\n"
+                      for name in names)
+        r = await ml_process(std_harness, ml, logic="TAT_Std", base="TAT_Std.TAT_Std",
+                             options=("quick_and_dirty",))
+        assert r.returncode == 0, (r.stdout, r.stderr)
+        return dict(line.split(": ", 1) for line in r.stdout.splitlines() if line.split(": ", 1)[0] in names)
+    assert await read(theories) == {name: "ok" for name in theories}
+    for name in theories:
+        (folder / f"{name}.proof-store").unlink()
+    refused = await read(theories)
+    assert all(verdict.startswith("refused: ") for verdict in refused.values()) and set(refused) == set(theories), refused
+
+
 # --- TAT_Proof_Obligation.decide (§3), on a raw ML process of the heap the plugin runs on, the theory `Probe` begun on
 #     the heap's top theory — the structure's file names AoA's structures —, the framework's ML from source
 
@@ -829,9 +1026,9 @@ def test_lifting_closing_s_sentences_are_section_6_s_and_a_base_whose_setup_is_n
         assert run_operation(node, M.Operation_Name.ENDING) == M.READY_CLEAN
     assert [args[2] for _, args in calls] == ["fset"]
     assert ("copy", (unmade._state_before_ending.name, unmade.resulting_state().name)) in tm.TABLE.calls
-    out = io.StringIO()
+    out = tree_output(made)
     assert made.emit_ending(1, out) == 1 and out.getvalue() == "\n  lifting_update fset.lifting\n  lifting_forget fset.lifting\n"
-    out = io.StringIO()
+    out = tree_output(unmade)
     assert unmade.emit_ending(1, out) == 1 and out.getvalue() == ""
 
 

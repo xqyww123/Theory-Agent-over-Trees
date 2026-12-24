@@ -1796,7 +1796,6 @@ def test_the_check_row_of_a_node_with_no_construction_job_is_restored():
 def test_a_framework_member_overridden_higher_up_is_refused(monkeypatch):
     import test_plugin as tp
     monkeypatch.setattr(plugin, "registry", {})
-    monkeypatch.setattr(plugin, "compile_hooks", {})
     monkeypatch.setattr(M, "FRAMEWORK_NODE_CLASSES", [])
 
     class Overriding(Proof):

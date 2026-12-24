@@ -237,7 +237,7 @@ concept_instance normal: "'a group"
   if subgroup: "group (sub N :: 'a group)"
     and conj: "⋀g n. g ∈ carrier ⟹ n ∈ N ⟹ g * n * inv g ∈ N"
   for N :: "'a set"
-  by aoa
+  by stored_proof
 ```
 
 - An entry is written `(transparent)` unless its `transparent` is false.

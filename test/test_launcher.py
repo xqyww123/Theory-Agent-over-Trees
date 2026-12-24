@@ -39,7 +39,8 @@ import harness as H
 import stand_ins
 from harness import (
     base_heap, client, deadline, group, named, place_of, placed, proc, run_tool, running, text_of, tool, until)
-from isabelle_theory_agent import edit, store
+from isabelle_theory_agent import edit, isabelle_driver, store
+from isabelle_theory_agent.exceptions import TAT_IsabelleError
 from isabelle_theory_agent.mcp_server import (
     AGENTS, HOST, Claude_Code_Server, Codex_Server, agent_directory, stopped_for)
 from isabelle_theory_agent.toplevel import DATABASE, LOG, _held
@@ -240,13 +241,20 @@ async def leave(harness, request, wd, session, *theories, evaluate):
         await harness.await_ending()
 
 
+def files(directory: Path) -> dict[str, bytes]:
+    """Every file under `directory`, relative to it, with its bytes."""
+    return {str(p.relative_to(directory)): p.read_bytes() for p in sorted(directory.rglob("*")) if p.is_file()}
+
+
 @pytest.mark.isabelle(deadline=300)
 async def test_a_compile_writes_what_a_conversation_left_and_isabelle_reads_it(
         harness, request, tmp_path):
-    """COMPILATION.md §2, §5: the `Log:` line, the report, exit 0, and the
-    files; then the same directory under a session layout that changed —
-    Isabelle refuses what was written, after the report, and the tool
-    exits 2."""
+    """COMPILATION.md §2, §5: the `Log:` line, the report, exit 0, the
+    output in place under `theories/`, its log recording Isabelle's check
+    after `TAT.log_directory`, both returned; then the same directory under
+    a session layout that changed — Isabelle refuses the new output: exit
+    2, nothing on the standard error, after `Log:` only errors, Isabelle's
+    message among them, no report line, and `theories/` as it was."""
     wd = tmp_path / "wd"
     wd.mkdir()
     await leave(harness, request, wd, "TAT_C",
@@ -255,23 +263,26 @@ async def test_a_compile_writes_what_a_conversation_left_and_isabelle_reads_it(
     assert r.returncode == 0 and r.stderr == "", r
     log, *report = r.stdout.splitlines()
     assert log == f"Log: {sorted((wd / '.tat' / 'log').iterdir())[-1]}"
-    [told] = [r["data"] for r in stand_ins.records("isabelle", Path(log.removeprefix("Log: ")))
-              if r["event"] == "callback"]
-    assert (told["name"], told["outcome"]) == ("TAT.log_directory", "returned")
+    told = [(r["data"]["name"], r["data"]["outcome"])
+            for r in stand_ins.records("isabelle", Path(log.removeprefix("Log: "))) if r["event"] == "callback"]
+    assert told == [("TAT.log_directory", "returned"), ("TAT.check_output", "returned")]
     assert report == ["TAT_C/TAT_C_A.thy written", "TAT_C/TAT_C_B.thy written", "ROOT written"]
-    assert (wd / "ROOT").read_text() == \
+    assert (wd / "theories" / "ROOT").read_text() == \
         'session "TAT_C" in "TAT_C" = "HOL" +\n  theories\n    "TAT_C_A"\n    "TAT_C_B"\n'
-    assert (wd / "TAT_C" / "TAT_C_B.thy").read_text() == \
+    assert (wd / "theories" / "TAT_C" / "TAT_C_B.thy").read_text() == \
         'theory "TAT_C_B"\n  imports "TAT_C_A"\nbegin\nend\n'
     assert (wd / "tat.lock").read_bytes() == b""
 
+    before = files(wd / "theories")
     extra = tmp_path / "extra"
     extra.mkdir()
     (extra / "ROOT").write_text('session TAT_C in "TAT_C" = HOL +\n')
     r = await compiled(harness, "-d", str(extra), str(wd))
-    assert r.returncode == 2, r
-    assert r.stdout.splitlines()[1:] == report
-    assert r.stderr.startswith('*** Duplicate session "TAT_C"'), r.stderr
+    assert r.returncode == 2 and r.stderr == "", r
+    log, *refused = r.stdout.splitlines()
+    assert log.startswith("Log: ") and refused and all(line.startswith("*** ") for line in refused), r.stdout
+    assert any('Duplicate session "TAT_C"' in line for line in refused), r.stdout
+    assert files(wd / "theories") == before
 
 
 async def test_a_theory_that_is_not_written_exits_1(harness, request, tmp_path):
@@ -288,8 +299,33 @@ async def test_a_theory_that_is_not_written_exits_1(harness, request, tmp_path):
         "TAT_D/TAT_D_A.thy written",
         "TAT_D/TAT_D_B.thy not written: theory_TAT_D_B is not evaluated",
         "ROOT written"]
-    assert (wd / "ROOT").read_text() == 'session "TAT_D" in "TAT_D" = "HOL" +\n  theories\n    "TAT_D_A"\n'
-    assert not (wd / "TAT_D" / "TAT_D_B.thy").exists()
+    assert (wd / "theories" / "ROOT").read_text() == \
+        'session "TAT_D" in "TAT_D" = "HOL" +\n  theories\n    "TAT_D_A"\n'
+    assert not (wd / "theories" / "TAT_D" / "TAT_D_B.thy").exists()
+
+
+async def test_a_compile_calls_the_compile_callbacks_and_no_conversation_s_callback(harness, request, tmp_path):
+    """MODULE_STRUCTURE §2.5, §2.6: on a directory made with the test plugin,
+    the compile carries the plugin's compile callback, which the per-tree
+    object of a tree holding a note calls, and answers the plugin's
+    conversation callback `TAT_test.is_toplevel` as unknown."""
+    wd = tmp_path / "wd"
+    wd.mkdir()
+    assert tat_new("-P", harness.plugin, str(wd)).returncode == 0
+    await leave(harness, request, wd, "TAT_K", theory("TAT_K_A", "Main") | {"children": [
+        {"kind": "note", "name": "n", "text": "a note", "work": "pass"}]}, evaluate=1)
+    r = await compiled(harness, str(wd))
+    assert r.returncode == 0 and r.stderr == "", r
+    assert (wd / "theories" / "TAT_K" / "compiled").read_text().endswith(
+        "Unknown callback: TAT_test.is_toplevel"), r
+
+
+async def test_a_conversation_answers_a_compile_callback_as_unknown(conversation):
+    """MODULE_STRUCTURE §2.5: a compile callback is no conversation's."""
+    with pytest.raises(TAT_IsabelleError, match="Unknown callback: TAT_test.compiled"):
+        await isabelle_driver.call(conversation.forest.conversation, "TAT_test.compiled",
+                                   (str(conversation.working_directory), "never written"))
+    assert not (conversation.working_directory / "compiled").exists()
 
 
 async def test_a_compile_is_refused_while_a_conversation_holds_the_directory(harness, conversation):
@@ -304,7 +340,7 @@ async def test_a_compile_is_refused_while_a_conversation_holds_the_directory(har
     assert lines[-1].endswith(
         f"{wd} is held by another TAT conversation or compile"
         f" (its Python process is pid {os.getpid()})"), r.stdout
-    assert not (wd / "ROOT").exists()
+    assert not any((wd / name).exists() for name in ("theories", "theories.new", "theories.old"))
 
 
 # --- harness.py's `tool`: its contract, on processes of the test's own ------------

@@ -308,8 +308,9 @@ launcher prints. The next conversation tells its own directory to the fresh
 log; an evaluation job writes
 into the log current when it was forked, so a job that a reset
 cancels ends in its own conversation's log. A compile tells it the
-directory too, `TAT.log_directory` being the one framework callback its
-command carries (COMPILATION.md §5).
+directory too: its command carries `TAT.log_directory`,
+`TAT.check_output` and the plugins' compile callbacks (COMPILATION.md
+§5).
 
 ## 6. Reading
 

@@ -24,8 +24,9 @@ proof store read and written on AoA's own path, the product and its
 times returned; the check replays the product on the same goal; the
 driver and the budget are Isabelle's configuration; the bound on
 concurrent runs and the experience switches are TAT's
-(CONFIGURATION.md); emission keeps
-`by aoa`. What remains of the round: the kinds of question the search
+(CONFIGURATION.md); emission writes `by stored_proof` with the theory's
+proof store, each proof under the hash of its goal that the evaluation
+records (node_classes/COMMON.md §3). What remains of the round: the kinds of question the search
 asks — AoA's `request` tool, which today lets the AoA agent add subgoals
 in AoA's own global environment, reports instead to the TAT agent that
 drives the job, as a question that agent answers (CONSTRUCT_INTERACTION
@@ -34,11 +35,8 @@ meanwhile; AoA being told that it runs under TAT and given a way to
 talk to TAT; and whether a construction job continues through a context
 change and repairs its stored proof — today the default
 `_on_context_change` cancels it and the construction is started again.
-To measure at implementation: cancellation on the AoA side; that
-TAT's process serves `IsaMini.AoA`; and whether the store's key, a hash
-of the goal, survives a context change that leaves the goal unchanged,
-so that a proof carried across an amend and checked again is found by
-a build's `by aoa`. What `product` holds is decided: the
+To measure at implementation: cancellation on the AoA side; and that
+TAT's process serves `IsaMini.AoA`. What `product` holds is decided: the
 method text AoA writes to its proof store with its times
 (node_classes/COMMON.md §3); the proof check replays it under limits derived from those times
 (node_classes/COMMON.md §3).
@@ -50,7 +48,7 @@ method text AoA writes to its proof store with its times
 (`contrib/Isabelle2026/src/Pure/thm_deps.ML:35-36`) finds it. In TAT's
 own process every `Theorem` carries that oracle, since evaluation always
 admits the statement (THEOREM.md §6); the account would have to be taken
-of a build of the emitted files, where `by aoa` proves the theorems again
+of a build of the emitted files, where `stored_proof` replays the proofs
 (ARCHITECTURE §2.1). Asking
 Isabelle there whether any theorem carries the oracle is an account of
 completeness independent of TAT's own, and the two disagreeing would mean

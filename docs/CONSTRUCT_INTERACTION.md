@@ -1159,8 +1159,9 @@ times beside the text — forked through `fork_job`, the proof store read and
 written on AoA's own path, the product returned with its times —, the
 driver and the budget from Isabelle's configuration, the bound on
 concurrent runs and the experience switches from TAT's configuration
-(§3.2, CONFIGURATION.md), the function AoA
-exports for the replay of one record, and emission keeping `by aoa`.
+(§3.2, CONFIGURATION.md), the function auto_sledgehammer
+exports for the replay of one record, and emission writing `by
+stored_proof` with the theory's proof store (node_classes/COMMON.md §3).
 
 Still the round's: the question kinds — AoA's `request` tool, which
 today lets the AoA agent add subgoals in AoA's own global environment,

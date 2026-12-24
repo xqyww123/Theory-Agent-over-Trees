@@ -255,14 +255,16 @@ async def launch_TAT(arg: tuple[list[str], str, int, str, list[tuple[str, str]],
 async def compile_TAT(arg: tuple[list[str], str, list[tuple[str, str]]],
                       connection: Connection) -> tuple[bool, list[str]]:
     """`arg` as `TAT_Framework.compile` packs it: the packages, the working
-    directory, the `TAT_` variables as `launch_TAT`'s.  The stored forest written under the working directory
-    (COMPILATION.md §5): whether every tree was written, and the report's
-    lines.  Its one call over the connection is `TAT.log_directory`, and
-    its store cannot write."""
+    directory, the `TAT_` variables as `launch_TAT`'s.  The stored forest
+    written into `theories/` under the working directory (COMPILATION.md
+    §5): whether every tree was written, and the report's lines, answered
+    once the output stands there.  Its calls over the connection are
+    `TAT.log_directory`, `TAT.check_output` and the plugins' compile
+    callbacks, and its store cannot write."""
     python_packages, working_directory, environment = arg
     async with conversation(read_configuration(environment), Path(working_directory), connection.server.logger,
                             partial(isabelle_driver.log_directory, connection), read_only=True) as (conv, store, _):
         conv.connect(connection)
-        forest, loaded = await _forest(conv, store, python_packages)
-        report = compile(forest, loaded.compile_hooks)
-        return all(reason is None for _, reason in report.trees), report_lines(report)
+        forest, _ = await _forest(conv, store, python_packages)
+        trees = await compile(forest)
+        return all(reason is None for _, reason in trees), report_lines(trees)

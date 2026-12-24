@@ -6,8 +6,9 @@ by `definition`, or by `function (sequential, no_partials)` or plain `function` 
 `termination` with each goal closed as `fun` closes it -- `pat_completeness auto`,
 `lexicographic_order` -- or, when the method fails, admitted, the open goal kept in
 the node's slot for it, the completeness goal split by `pat_completeness` first; the
-command and the two methods recorded.  The proof construction and the proof check are
-`TAT_Proof_Obligation`'s, one call each for the open obligations.
+command, the two methods and each open goal's hash recorded.  The proof construction
+and the proof check are `TAT_Proof_Obligation`'s, one call each for the open
+obligations.
 *)
 
 structure TAT_Define =
@@ -34,10 +35,12 @@ val unpack_definition =
                   unpackList (unpackPair (unpackString, unpackOption unpackString)))),
                 unpackBool, unpackOption unpackString)
 
-(*the records (DEFINE.md §1): the form -- the command run --, the method that each
-  goal was closed or split by, or NONE, and each constant's subscript syntax*)
+(*the records (DEFINE.md §1): the form -- the command run --; for each goal, the
+  method that closed or split it, or NONE, with the open goal's `goal_hash`, NONE
+  when it is closed; each constant's subscript syntax*)
+val pack_obligation = packPair (packOption packString, packOption packString)
 val pack_records =
-  packTuple4 (packString, packOption packString, packOption packString, packList (packOption packString))
+  packTuple4 (packString, pack_obligation, pack_obligation, packList (packOption packString))
 
 (*the methods tried on each goal (DEFINE.md §6): `by`, what `fun` runs on it
   (fun.ML, gen_add_fun), which closes it; `split`, applied where that fails*)
@@ -181,11 +184,12 @@ fun declare_transition facts attributes =
 
 (*the goal `st` holds open, closed by the method `by` as a terminal proof, or, that
   failing, admitted, the goal left in `slot` -- as `split` leaves it, where there
-  is one and it applies --; with the method that went through, NONE when none did.
-  The slot is empty before, and stays so where the goal is closed*)
+  is one and it applies --; with the method that went through, NONE when none did,
+  and the hash of the goal left open, NONE when none is.  The slot is empty
+  before, and stays so where the goal is closed*)
 fun close slot ({by, split} : methods) st =
   (case TAT_Framework.apply_transition (by_transition by st) st of
-    Accepted st' => Accepted (st', SOME by)
+    Accepted st' => Accepted (st', (SOME by, NONE))
   | Refused _ =>
       let
         val (open_st, method) =
@@ -193,7 +197,8 @@ fun close slot ({by, split} : methods) st =
             SOME (m, Accepted st') => (st', SOME m)
           | _ => (st, NONE))
         val _ = #put slot (SOME open_st)
-      in TAT_Proof_Obligation.admit open_st |> TAT_Framework.map_answer (rpair method) end)
+        val hash = TAT_Proof_Obligation.goal_hash (TAT_Proof_Obligation.goal_of open_st)
+      in TAT_Proof_Obligation.admit open_st |> TAT_Framework.map_answer (rpair (method, SOME hash)) end)
 
 (*from the input state to the state after the definition's commands, with the
   records; both slots emptied first, the evaluation alone writing them.  The
@@ -214,7 +219,7 @@ fun run (definition as (constants, equations, auto_reduction, mode) : definition
     fun by_definition st =
       apply (definition_transition definition) st
       |> TAT_Framework.bind_answer (declare (if auto_reduction then [the_single names ^ "_def"] else []) "[simp]")
-      |> TAT_Framework.map_answer (rpair ("definition", NONE, NONE))
+      |> TAT_Framework.map_answer (rpair ("definition", (NONE, NONE), (NONE, NONE)))
     fun opened command st = apply (function_transition command definition) st
     fun finished command st_open =
       close completeness completeness_methods st_open

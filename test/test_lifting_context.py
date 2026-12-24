@@ -38,7 +38,7 @@ from test_descriptions import descriptions
 from test_lift_definition import definition as lift
 from test_model import locked, run, run_operation
 from test_quotient_type import FEMPTY, definition as quotient
-from test_session_theory import Forest_Under_Test, session, theory
+from test_session_theory import Forest_Under_Test, session, theory, tree_output
 from test_theorem import PROVED, lemma, with_proof
 
 table = ts.table                    # the fake state slot table and the fake wire, per test
@@ -277,7 +277,7 @@ def test_the_ending_calls_close_with_the_slot_after_the_last_child_the_resulting
     stand_ins.callbacks(monkeypatch, {"TAT.LiftingContext.close": lambda args: ["Interrupt"]})
     status = run_operation(both, M.Operation_Name.ENDING)
     assert isinstance(status, M.CannotEvaluate) and [m.unicode for m in status.messages] == ["Interrupt"]
-    out = io.StringIO()
+    out = tree_output(both)
     assert both.emit_ending(2, out) == 2
     assert out.getvalue() == "\n    end\n    lifting_update int.lifting\n    lifting_forget int.lifting\n"
     (fresh,) = insert(f, x, 2, [block("fresh", ("int",))])
@@ -359,7 +359,7 @@ def test_the_emitted_text_is_section_5_s():
 
     def emitted(node, indent=1) -> list[str]:
         """In `unicode` (§5); the file's `\\<name>` form is the compile's conversion (COMPILATION §2)."""
-        out = io.StringIO()
+        out = tree_output(node)
         assert node.emit(indent, out) == indent
         assert "\\<" not in out.getvalue()                                 # nothing written in `ascii`
         return out.getvalue().splitlines()
@@ -411,7 +411,7 @@ def test_the_two_spellings_are_kept_apart(monkeypatch):
     assert run_operation(p, M.Operation_Name.ENDING) == M.READY_CLEAN
     assert calls[-1][1][2] == ["\\<alpha>", "\\<beta>\\<^sub>1"]
     assert p.caption(M.RECALL, 1) == "α and β⇩1"
-    out = io.StringIO()
+    out = tree_output(p)
     p.emit(0, out)
     assert out.getvalue() == ("context includes α.lifting and β⇩1.lifting begin\n\nend\n"
                               "lifting_update α.lifting\nlifting_forget α.lifting\n"

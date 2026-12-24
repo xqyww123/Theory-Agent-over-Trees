@@ -285,7 +285,7 @@ class Inductive(Defining_Constants, Leaf):
     # --- the store (§1): the authored fields in the `unicode` spelling, and the recorded ones; every row read with
     #     `get`, so that a missing one is refused at start
 
-    def to_store(self, rows):
+    def _fields_to_store(self, rows):
         rows.put("english", self.english)
         rows.put("constants", [c.image() for c in self.constants])
         rows.put("inductive_rules", [r.image() for r in self.inductive_rules])
@@ -297,7 +297,7 @@ class Inductive(Defining_Constants, Leaf):
                  if self.subscript_syntaxes is not None else None)
 
     @classmethod
-    def from_store(cls, config, rows):
+    def _fields_from_store(cls, config, rows):
         fixed, monos, syntaxes = rows.get("fixed_parameters"), rows.get("monos"), rows.get("subscript_syntaxes")
         return cls(config.parent, config.state, rows.get("english"),
                    tuple(Variable_With_Syntax.of_image(c) for c in rows.get("constants")),
@@ -382,20 +382,18 @@ class Inductive(Defining_Constants, Leaf):
 
     def _opr_answer(self, answer):
         """The messages make the node an obstacle, the records untouched;
-        none records the parameters run, `monos` and the constants'
-        subscript syntaxes, and the status is `Ready` with the messages on
-        what no structure reads (THEOREM.md §6), then the notice when there
-        are variables for it.  A `monos` other than the stored one clears
-        the stored check, which answered for other lemmas (COMMON.md §3)."""
+        none records the parameters run, `monos`, its lemmas' goals' hashes
+        (COMMON.md §3) and the constants' subscript syntaxes, and the status
+        is `Ready` with the messages on what no structure reads (THEOREM.md
+        §6), then the notice when there are variables for it."""
         messages, what = answer
         if messages:
             return status_of_errors(messages)
-        parameters, variables, monos, syntaxes, structures = what
-        record = Monos.of_wire(monos)
-        if record != self.monos:
-            self._clear_check()
+        parameters, variables, monos, syntaxes, structures, hashes = what
+        stored = self.open_obligations()
         self.fixed_parameters = tuple(IsaTerm.from_isabelle(p) for p in parameters)
-        self.monos = record
+        self.monos = Monos.of_wire(monos)
+        self._record_goal_hashes(stored, hashes)
         self.subscript_syntaxes = tuple(IsaTerm.from_isabelle(s) if s is not None else None for s in syntaxes)
         notices = [IsaTerm.from_isabelle(m) for m in structures]
         if variables:
@@ -420,7 +418,7 @@ class Inductive(Defining_Constants, Leaf):
 
     def emit(self, indent, out):
         """§5: the `text` line; each lemma in `Theorem`'s long form with
-        `proof_text()`; the command, the fixed parameters after `for` each
+        its `proof_text`; the command, the fixed parameters after `for` each
         with its first type, each rule, a marked premise with `(structure)`
         after it, its `for_any` less the fixed parameters, then its
         abbreviations, with its `english` as a formal comment under it, then
@@ -434,7 +432,7 @@ class Inductive(Defining_Constants, Leaf):
         write = self.enclosing(Theory).print_name
         for lemma in self.monos.lemmas:
             emit_lines(indent, out, long_form("lemma", lemma.name, lemma.variables, (), lemma.statement,
-                                              self.proof_text(), write))
+                                              self.proof_text(out, lemma.goal()), write))
         parameters = [Variable(p, self._first_type(p)) for p in self.fixed_parameters]
         lines = [" ".join([self.kind, fixes_text(self.constants, write),
                            *(["for " + variables_text(parameters, write)] if parameters else []), "where"])]

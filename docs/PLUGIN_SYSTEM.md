@@ -15,9 +15,9 @@ schema (TOOL_SCHEMAS.md §1). The ML side of registration is
 MODULE_STRUCTURE §2.5; the conversation start that collects the packages,
 §2.6.
 
-**What TAT trusts.** A plugin is trusted code: its node classes, its
-compile hooks and the theories its package names run with the
-framework's own authority, and TAT does not defend itself against them.
+**What TAT trusts.** A plugin is trusted code: its node classes, the
+per-tree objects its emission makes, its compile callbacks and the
+theories its package names run with the framework's own authority, and TAT does not defend itself against them.
 What the loader checks (§5) turns a mistake into an early refusal that
 names it, where that is cheap; a mistake it does not check for surfaces
 where it happens, as the plugin's bug (EXCEPTIONS.md §1) — a class that
@@ -50,21 +50,21 @@ module under the package counting — and the assembled `edit` schema, so a
 second conversation in the same process reads the registry rather than
 registering again (MODULE_STRUCTURE §4.4).
 
-A package may also register compile hooks: a module-level function under
-`@TAT_compile_hook`, of one positional argument, the forest root,
-returning nothing, which a compile runs after it has written its files
-(COMPILATION.md §5). The decorator registers it as `TAT_node` registers a
-class, at import, into a registry of its own, `compile_hooks`, kept in
-registration order, which holds a hook exactly while its defining module
-is in `sys.modules`; the sweep at the start of `load` clears both
-registries of entries whose module is gone, and `load` returns the hooks
-the listed packages define beside the kind table.
+What a plugin writes beside a tree's file, it writes through a per-tree
+object of its own, `out.data(cls)` of the tree's `Tree_Output`, whose
+`emit_auxiliary(folder)` the compile awaits after the tree's file is
+written (COMPILATION.md §3); what that needs of Isabelle it asks through
+the compile callbacks its theory registers with
+`TAT_Framework.register_compile_callback` (MODULE_STRUCTURE §2.5), the
+only callbacks a compile's command carries besides the framework's
+(COMPILATION.md §5). `Isabelle_Std` writes each tree's proof store so
+(node_classes/COMMON.md §3).
 
 A plugin's package may also declare imports: theories that the forest's
 theories import besides what the agent wrote — `Isabelle_Std`'s declares
 `TAT_Std.TAT_Std`, the one theory of TAT's session `TAT_Std`, which
-imports `Minilang_AoA.Minilang_AoA`, where the `aoa` method is defined,
-and `Concept.Concept`, where the `concept` command is defined
+imports `Minilang_AoA.Minilang_AoA`, through which the `stored_proof`
+method is reached, and `Concept.Concept`, where the `concept` command is defined
 (node_classes/CONCEPT.md),
 registers the AoA tasks `Define`'s and `Inductive`'s constructions run
 under (node_classes/COMMON.md §3, DEFINE.md §7, INDUCTIVE.md §7), and
@@ -72,9 +72,9 @@ sets the configuration
 options `typedef_overloaded` (node_classes/COMMON.md §4) and
 `concept_strict_mode` (below); a finished forest builds on that session. The declaration is a module-level call
 `TAT_import(<theory name>)`, the name in the `imports` field's qualified
-shape, registered at import as a compile hook is, into a registry of its
+shape, registered at import as a node class is, into a registry of its
 own, swept the same way, and returned by `load` for the listed packages
-beside the hooks, each theory once. How `Theory` adds them to a theory
+beside the kind table, each theory once. How `Theory` adds them to a theory
 that imports no theory of the forest is node_classes/SESSION_AND_THEORY.md §2.
 
 A plugin's theory may also register, with
@@ -594,20 +594,15 @@ schema function returned, is checked as the tools are built: within the
 grammar of MODULE_STRUCTURE §4.4, and, with the description, in NFKC form
 (TOOL_SCHEMAS.md).
 
-A compile hook (§1) is checked at registration too: a plain function of
-one positional argument, neither a coroutine nor a generator. A compile runs on a forest
-loaded from the database and never evaluated, every instant status
-`not_evaluated`, so `can_emit`, `emit` and a hook read only what is
-stored — authored fields, the recorded fields the class stores, its
-`Theory`'s stored `keywords` through the theory's `print_name`, which
-translates the formal comments in the Isabelle text it writes,
-`last_evaluation_statuses()`, `check_outcome()` and `job()`
-(COMPILATION.md §3).
-A hook finds its paths through `paths(working_directory)` of
-`compile.py`, the one framework function it calls for them; it removes
-only paths that listing yields, writes only beside a tree's file,
-creating each file afresh, and never touches a `.thy` or the ROOT
-(COMPILATION.md §5).
+A compile runs on a forest loaded from the database and never
+evaluated, every instant status `not_evaluated`, so `can_emit`, `emit`
+and a per-tree object read only what is stored — authored fields, the
+recorded fields the class stores, its `Theory`'s stored `keywords`
+through the theory's `print_name`, which translates the formal comments
+in the Isabelle text it writes, `last_evaluation_statuses()`,
+`check_outcome()` and `job()` (COMPILATION.md §3). A per-tree object's
+`emit_auxiliary` writes only into the folder it is given, beside the
+tree's file, and never the `.thy` or the ROOT (COMPILATION.md §5).
 
 ## 6. Where
 

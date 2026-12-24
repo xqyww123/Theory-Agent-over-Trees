@@ -220,7 +220,7 @@ definition with its proof:
 
 ```
 text ‹Reversal of a list without repetition.›
-lift_definition dl_rev :: "'a dlist ⇒ 'a dlist" is rev by aoa
+lift_definition dl_rev :: "'a dlist ⇒ 'a dlist" is rev by stored_proof
 ```
 
 and, with a syntax, then with the recorded `with_code_dt` true, then a
@@ -229,17 +229,17 @@ terminal proof:
 
 ```
 text ‹Insertion at the front, unless the element is already there.›
-lift_definition dl_cons :: "'a ⇒ 'a dlist ⇒ 'a dlist" (infixr "##" 65) is "λx xs. if x ∈ set xs then xs else x # xs" by aoa
+lift_definition dl_cons :: "'a ⇒ 'a dlist ⇒ 'a dlist" (infixr "##" 65) is "λx xs. if x ∈ set xs then xs else x # xs" by stored_proof
 ```
 
 ```
 text ‹The tail of a list without repetition, if any.›
-lift_definition (code_dt) dl_tl_opt :: "'a dlist ⇒ 'a dlist option" is "λxs. if xs = [] then None else Some (tl xs)" by aoa
+lift_definition (code_dt) dl_tl_opt :: "'a dlist ⇒ 'a dlist option" is "λxs. if xs = [] then None else Some (tl xs)" by stored_proof
 ```
 
 ```
 text ‹The length of a list without repetition.›
-lift_definition dl_length :: "'a dlist ⇒ nat" is length by aoa
+lift_definition dl_length :: "'a dlist ⇒ nat" is length by stored_proof
 ```
 
 - The `text` line: `english` alone, no lead (COMMON.md §2).
@@ -255,10 +255,10 @@ lift_definition dl_length :: "'a dlist ⇒ nat" is length by aoa
   helper of lift_definition.py, which §8's lines use too, given the
   writer of each piece: here the theory's `print_name`; `is` stands
   between them.
-- The terminal proof, `by aoa` or `sorry`, after the term on the same
-  line, is `Proof_Obligation`'s `proof_text()` (COMMON.md §3); the `aoa`
-  method's import is the plugin's (PLUGIN_SYSTEM §1; SESSION_AND_THEORY
-  §2).
+- The terminal proof, `by stored_proof`, `by (stored_proof ID<N>)` or
+  `sorry`, after the term on the same line, is `Proof_Obligation`'s
+  `proof_text()` (COMMON.md §3); the `stored_proof` method's import is
+  the plugin's (PLUGIN_SYSTEM §1; SESSION_AND_THEORY §2).
 - Every piece of Isabelle text — the name, the type, the term — is
   written through the theory's `print_name` (SESSION_AND_THEORY §2):
   `dl_rev`, `rev` and `length` bare, `"open"`, `"'a dlist ⇒ 'a dlist"`
@@ -516,7 +516,8 @@ command first tries to prove the statement by itself, and when it
 succeeds — a type copy, a function from the subtype to a type without
 it, such as `dl_length :: "'a dlist ⇒ nat" is length` — the goal opens with
 no subgoal: to `Proof_Obligation` a goal like any other (COMMON.md §3),
-whose construction costs no search and whose file text is `by aoa`.
+whose construction costs no search and whose file text is `by
+stored_proof`.
 
 The admission — the half of `sorry` that ends a toplevel goal, applied
 by `Proof_Obligation`'s callback between the two steps — runs the

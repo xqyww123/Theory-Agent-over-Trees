@@ -38,10 +38,12 @@ from isabelle_theory_agent.std.inductive import Inductive, Inductive_Rule, Mono_
 from isabelle_theory_agent.std.statement import Premise, Statement, Variable
 from isabelle_theory_agent.store import Forest_Store
 from ml_process import AFTER, ROOT, ml_process, ml_string, read_back
-from std_forest import KINDS, assert_a_missing_row_is_refused_at_start, field_check, forest, insert, inv, refused, reloaded
+from std_forest import (
+    HASH, KINDS, assert_a_missing_row_is_refused_at_start, assert_goal_hashes_stored, field_check, forest, insert, inv,
+    refused, reloaded)
 from test_descriptions import descriptions
 from test_model import locked, run
-from test_session_theory import Forest_Under_Test, session, theory
+from test_session_theory import Forest_Under_Test, session, theory, tree_output
 from test_theorem import BAD, INVALID, lemma, with_proof
 
 table = ts.table                    # the fake state slot table and the fake wire, per test
@@ -113,7 +115,7 @@ def fields(node, mode, depth) -> tuple[bool, list[str]]:
 
 def emitted(node) -> list[str]:
     """In `unicode` (§5); the file's `\\<name>` form is the compile's conversion (COMPILATION §2)."""
-    out = io.StringIO()
+    out = tree_output(node)
     assert node.emit(1, out) == 1
     assert "\\<" not in out.getvalue()
     return [line[2:] for line in out.getvalue().splitlines()]
@@ -289,6 +291,7 @@ def test_the_definition_is_stored_and_read_back_as_it_was(tmp_path):
     assert_a_missing_row_is_refused_at_start(path, star.identity, ("english", "constants", "inductive_rules",
                                                                    "fixed_parameters", "monos", "failed_obligation",
                                                                    "subscript_syntaxes"))
+    assert_goal_hashes_stored(tmp_path / "hashes.sqlite", STAR, [HASH, "fedcba9876543210"])
 
 
 def test_a_node_stored_with_a_bad_field_loads_and_the_field_check_refuses_it(tmp_path):
@@ -342,7 +345,7 @@ def test_the_operation_sends_the_definition_and_records_the_parameters(monkeypat
         if constants[0][0] in refused:
             return [[ascii_of_unicode(refusal)], None]                        # Isabelle's spelling
         parameters, variables = answers[constants[0][0]]
-        return [[], [parameters, variables, NO_MONOS, [None for _ in constants], structures.get(constants[0][0], [])]]
+        return [[], [parameters, variables, NO_MONOS, [None for _ in constants], structures.get(constants[0][0], []), []]]
     calls = stand_ins.callbacks(monkeypatch, {"TAT.Inductive.evaluate": evaluate})
     star.fixed_parameters, star.monos = (term("x"),), Monos((), ())            # an earlier run's record
     sent = star.message()
@@ -440,7 +443,7 @@ def test_the_two_spellings_are_kept_apart(monkeypatch):
                                                     ("x", None)], [])], None, [])
     stand_ins.callbacks(monkeypatch, {"TAT.Inductive.evaluate": lambda args: [
         [], [["\\<rho>"], ["\\<sigma>"], [["myor_def"], [MYORF_LEMMA.wire()]], ["star\\<^bsub>\\<S>\\<^esub>"],
-             ["`\\<otimes>` is not read"]]]})
+             ["`\\<otimes>` is not read"], [HASH]]]})
     run(x.evaluate_to(None, False))
     assert p.fixed_parameters is not None and p.fixed_parameters[0].unicode == "ρ"
     assert [m.unicode for m in p._status.messages] == ["`⊗` is not read", inductive.notice([term("σ")], [term("star")])]
@@ -450,6 +453,7 @@ def test_the_two_spellings_are_kept_apart(monkeypatch):
     assert f.store.fields(p.identity)["fixed_parameters"] == ["ρ"]
     assert MYORF_LEMMA.wire()[1] == "\\<lbrakk>P1 \\<le> Q1; P2 \\<le> Q2\\<rbrakk> \\<Longrightarrow> myorf P1 P2 \\<le> myorf Q1 Q2"
     assert p.monos == Monos((term("myor_def"),), (MYORF_LEMMA,)) and p.message()[4] == (["myor_def"], [MYORF_LEMMA.wire()])
+    assert p.goal_hashes == (HASH,)                                  # the lemmas' goals', in record order
     assert f.store.fields(p.identity)["monos"]["lemmas"][0]["statement"] == "⟦P1 ≤ Q1; P2 ≤ Q2⟧ ⟹ myorf P1 P2 ≤ myorf Q1 Q2"
     assert f.store.fields(p.identity)["inductive_rules"][0]["statement"]["for_any"][0] == {"name": "ρ", "type": "'α ⇒ 'α ⇒ bool"}
     assert f.render(p, M.RECALL, stand_ins.agent(f.conversation)).splitlines()[1:4] == [
@@ -841,19 +845,28 @@ def test_a_record_decided_again_keeps_a_lemma_by_its_goal_not_its_name(monkeypat
 
 def test_a_record_decided_again_after_a_restart_clears_the_check(tmp_path, monkeypatch):
     """§6, COMMON §3: a node proved and checked under one lemma, the store
-    reopened, the evaluation deciding the record again with a second lemma:
-    the stored check is cleared and the check runs, with the stored proof
-    and none for the new lemma; a record that stands keeps `PASSED`, and
-    nothing but the evaluation is called."""
-    for decided_again in (True, False):
-        path = tmp_path / f"{decided_again}.sqlite"
+    reopened, an evaluation leaving lemmas other than the stored ones —
+    their goals, the keys, or their goals' hashes —: the stored check is
+    cleared and the check runs, with the stored proof where the product
+    has one.  A second lemma; the same record with another hash; a lemma
+    whose goal text differs under the same hash, sent with no proof.  The
+    same record and hashes keep `PASSED`, and so does a record differing
+    only in its equations; nothing but the evaluation is called then."""
+    other = replace(MYORF_LEMMA, variables=tuple(Variable(v.name, term("nat ⇒ bool")) for v in MYORF_LEMMA.variables))
+    for k, (monos, hashes, sent) in enumerate((
+            (Monos((), (MYORF_LEMMA, CHOOSE)), [HASH, "1" * 16], [True, False]),     # a second lemma
+            (Monos((), (MYORF_LEMMA,)), ["2" * 16], [True]),                          # another hash
+            (Monos((), (other,)), [HASH], [False]),                                   # another goal, the same hash
+            (Monos((), (MYORF_LEMMA,)), [HASH], None),                                # the same
+            (Monos((term("myor_def"),), (MYORF_LEMMA,)), [HASH], None))):             # only the equations differ
+        path = tmp_path / f"{k}.sqlite"
         f = Forest_Under_Test(store=Forest_Store(path, ts.stand_ins.log()), kinds=KINDS)
         (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [EV]})])
         x = s.sub_nodes[0]
         (p,) = x.sub_nodes
-        answer = {"monos": Monos((), (MYORF_LEMMA,))}
+        answer = {"monos": Monos((), (MYORF_LEMMA,)), "hashes": [HASH]}
         calls = stand_ins.callbacks(monkeypatch, {
-            "TAT.Inductive.evaluate": lambda args: ([], ([], [], answer["monos"].wire(), [None], [])),
+            "TAT.Inductive.evaluate": lambda args: ([], ([], [], answer["monos"].wire(), [None], [], answer["hashes"])),
             "TAT.Inductive.check": lambda args: None})
         run(x.evaluate_to(None, False))
         p.job().outcome, p._check_outcome = PROVED_EV, PASSED
@@ -865,17 +878,17 @@ def test_a_record_decided_again_after_a_restart_clears_the_check(tmp_path, monke
         (q,) = x2.sub_nodes
         assert q.check_outcome() is PASSED
         calls.clear()
-        if decided_again:
-            answer["monos"] = Monos((), (MYORF_LEMMA, CHOOSE))
+        answer["monos"], answer["hashes"] = monos, hashes
         run(x2.evaluate_to(stand_ins.agent(f2.conversation), False, "quick"))
-        if decided_again:
-            assert [name for name, _ in calls] == ["TAT.Inductive.evaluate", "TAT.Inductive.check"]
+        assert q.goal_hashes == tuple(hashes), k
+        if sent is not None:
+            assert [name for name, _ in calls] == ["TAT.Inductive.evaluate", "TAT.Inductive.check"], k
             [(_, ((_, record, proofs), _))] = calls[1:]
-            assert record == q.monos.wire() and [proof is not None for proof in proofs] == [True, False]
+            assert record == q.monos.wire() and [proof is not None for proof in proofs] == sent, k
             q.drop_evaluation_job("ending")
         else:
-            assert [name for name, _ in calls] == ["TAT.Inductive.evaluate"]
-            assert q.check_outcome() is PASSED and q.mark(M.BRIEFING, 0) == "valid definition"
+            assert [name for name, _ in calls] == ["TAT.Inductive.evaluate"], k
+            assert q.check_outcome() is PASSED and q.mark(M.BRIEFING, 0) == "valid definition", k
         f2.store.close()
 
 
@@ -965,8 +978,8 @@ def test_the_jobs_blocks_and_the_owing_line_print_as_section_8_shows():
 
 def test_the_emitted_lemmas_and_monos_line_are_section_5_s():
     """§5's second block: the lemma in `Theorem`'s long form, `sorry` until
-    the proof stands, `by aoa` for every lemma then; the `monos` line, the
-    equations first, inside a `Concept_Block`, a concept's block or a
+    the proof stands, `by stored_proof` for every lemma then; the `monos`
+    line, the equations first, inside a `Concept_Block`, a concept's block or a
     `ConceptContext`, each lemma in its local form; under the empty set no
     `monos` line."""
     [_, block, _, _] = fenced_blocks(DI, "5.")
@@ -974,13 +987,16 @@ def test_the_emitted_lemmas_and_monos_line_are_section_5_s():
     (p,) = x.sub_nodes
     x.keywords = frozenset()
     evaluated(p, Monos((term("myor_def"),), (MYORF_LEMMA,)))
+    p.goal_hashes = (HASH,)                                          # recorded by the evaluation
     assert emitted(p) == block
     with_proof(p, M.READY_CLEAN, PROVED_EV, PASSED)
-    assert emitted(p) == [*block[:4], "  by aoa", *block[5:]]
+    assert emitted(p) == [*block[:4], "  by stored_proof", *block[5:]]
     evaluated(p, Monos((), (MYORF_LEMMA, CHOOSE)))
+    p.goal_hashes = (HASH, "1" * 16)
+    with_proof(p, M.READY_CLEAN, Succeeded({**PROVED_EV.product, CHOOSE.goal(): PROOF}), PASSED)
     lines = emitted(p)
     assert lines[5:9] == ["lemma ev_mono_2_:", "  fixes c1 :: bool and P :: bool and Q :: bool and c3 :: bool",
-                          '  shows "P ≤ Q ⟹ choose c1 P c3 ≤ choose c1 Q c3"', "  by aoa"]
+                          '  shows "P ≤ Q ⟹ choose c1 P c3 ≤ choose c1 Q c3"', "  by stored_proof"]
     assert lines[-1] == "monos ev_mono_ ev_mono_2_"
     for concept_block in insert(f, x, 1, [CONCEPT_BLOCK | {"children": [EV5]},
                                           {"kind": "concept_context", "target": "monoid", "children": [EV5]}]):
@@ -1100,7 +1116,7 @@ RUN_CASES = r"""
     let val definition = ("inductive", map (fn (n, T) => (n, SOME T, NONE)) constants, rules, NONE, [])
     in writeln (label ^ ": " ^
       ((case TAT_Inductive.run definition st of
-         TAT_Framework.Accepted (_, (run, notice, _, _, _)) => "Accepted [" ^ commas run ^ "] [" ^ commas notice ^ "]"
+         TAT_Framework.Accepted (_, (run, notice, _, _, _, _)) => "Accepted [" ^ commas run ^ "] [" ^ commas notice ^ "]"
        | TAT_Framework.Refused messages => "Refused " ^ space_implode " | " messages)
        handle ERROR m => "ERROR " ^ m))
     end;
@@ -1227,7 +1243,7 @@ MONOS_CASES = r"""
     (case typ of SOME T => " :: " ^ T | NONE => "");
   fun show label kind (a as (cs, rules)) monos st =
     (case TAT_Inductive.run (definition kind cs rules monos) st of
-      TAT_Framework.Accepted (_, (_, _, (eqs, lemmas), _, _)) =>
+      TAT_Framework.Accepted (_, (_, _, (eqs, lemmas), _, _, _)) =>
         writeln (cat_lines ((label ^ ": Accepted [" ^ commas eqs ^ "]") :: map lemma_line lemmas))
     | TAT_Framework.Refused messages =>
         writeln (label ^ ": Refused, " ^
@@ -1275,7 +1291,7 @@ MONOS_CASES = r"""
   val _ = show "W" "inductive" (one "myorf (ev n) (ev n)") (SOME ([], [lemma_about "myorg"])) st1;
   val _ = show "X" "inductive" (one "myor (ev n) False") (SOME ([], [lemma_about "myor"])) st1;
   val _ = show "Y" "inductive" (one "myor (ev n) False") (SOME ([], [])) st1;
-  val TAT_Framework.Accepted (_, (_, _, (_, K_lemmas), _, _)) =
+  val TAT_Framework.Accepted (_, (_, _, (_, K_lemmas), _, _, _)) =
     TAT_Inductive.run (let val (cs, rules) = two "myall (\<lambda>m. ev m) [n]" "myall (\<lambda>b. b \<and> ev n) [True]"
                        in definition "inductive" cs rules NONE end) st1;
   val TAT_Framework.Accepted (K_goals, _) = TAT_Inductive.open_lemmas K_lemmas st1;
@@ -1399,7 +1415,7 @@ CONCEPT_CASES = r"""
     "  " ^ name ^ ": " ^ statement ^ " | " ^ head ^ " at " ^ commas (map string_of_int positions);
   fun tried label st d =
     ((case TAT_Inductive.run d st of
-       TAT_Framework.Accepted (st', (params, notice, (equations, lemmas), syntaxes, _)) =>
+       TAT_Framework.Accepted (st', (params, notice, (equations, lemmas), syntaxes, _, _)) =>
          (writeln (cat_lines ((label ^ ": Accepted [" ^ commas params ^ "] [" ^ commas notice ^ "] [" ^
             commas equations ^ "]") :: map lemma_line lemmas @ [syntax_line syntaxes]));
           SOME (st', (params, (equations, lemmas))))
@@ -1474,7 +1490,7 @@ CONCEPT_CASES = r"""
   (*the symbols no structure reads (THEOREM.md §6): the sentences after a refused read*)
   fun hinted label st d =
     (case TAT_Inductive.run d st of
-      TAT_Framework.Accepted (_, (_, _, _, _, notices)) =>
+      TAT_Framework.Accepted (_, (_, _, _, _, notices, _)) =>
         writeln (cat_lines ((label ^ ": Accepted") :: map (prefix "  notice ") notices))
     | TAT_Framework.Refused (message :: sentences) =>
         writeln (cat_lines ((label ^ ": Refused " ^ hd (split_lines message)) :: map (prefix "  sentence ") sentences))
@@ -1864,8 +1880,9 @@ async def test_the_lemmas_are_recorded_constructed_checked_and_emitted(std_conve
     `myorf`, `fun`'s, recorded; the line `unverified definition, proof not
     started`; the file as §5 shows, read back whole.  `construct` proves the
     lemma — Sledgehammer's automation closes it —, the check passes, the
-    line `valid definition`, the file `by aoa`.  `construct` on a node owing
-    nothing starts nothing, and automatic construction neither.  A later
+    line `valid definition`, the file `by stored_proof`.  `construct` on a
+    node owing nothing starts nothing, and automatic construction neither.
+    A later
     evaluation runs the record; an upstream change removing `myor_def` has
     the record decided again, a lemma about `myor` now, and the stored
     proof, which lacks it, fails its check; an amend changing a rule starts
@@ -1913,7 +1930,7 @@ async def test_the_lemmas_are_recorded_constructed_checked_and_emitted(std_conve
         await until(lambda: job.outcome is not RUNNING, "the proof construction's outcome", 600.0)
         assert isinstance(job.outcome, Succeeded) and set(job.outcome.product) == {MYORF_LEMMA.goal()}, job.outcome
         assert ev.check_outcome() is PASSED and ev.mark(M.BRIEFING, 0) == "valid definition" and ev.is_finished()
-        assert emitted(ev) == [*block[:4], "  by aoa", *block[5:]]
+        assert emitted(ev) == [*block[:4], "  by stored_proof", *block[5:]]
         result = await session.call_tool("construct", {"node_ids": ["concept_group.inductive_p"]})
         assert not result.is_error, text_of(result)
         await until(lambda: p.job().outcome is not RUNNING, "the outcome in the concept's block", 600.0)

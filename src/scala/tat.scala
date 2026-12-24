@@ -146,6 +146,35 @@ object TAT {
 
 
 
+  /** Isabelle's check of a compile's output, for the ML side to ask (docs/COMPILATION.md §5) **/
+
+  /* what `isabelle build` reads of the directory before building, which
+     evaluates nothing, under the options and the -d directories of the
+     session that asks -- TAT_Process's, whose -d directories a
+     `Session_Dirs` keeps: the answer is empty when Isabelle accepts, else
+     its message */
+
+  trait Session_Dirs { def dirs: List[Path] }
+
+  object Check_Output extends Scala.Fun("TAT.check_output", thread = true) {
+    val here = Scala_Project.here
+    override def invoke(session: Session, args: List[Bytes]): List[Bytes] = {
+      val dirs = session match { case s: Session_Dirs => s.dirs }
+      Exn.capture {
+        val structure =
+          Sessions.load_structure(session.session_options, dirs = dirs,
+            select_dirs = List(Path.explode(Library.the_single(args).text)))
+        Sessions.deps(structure.selection(Sessions.Selection.empty)).check_errors
+      } match {
+        case Exn.Res(_) => Nil
+        case Exn.Exn(ERROR(msg)) => List(Bytes(Protocol_Message.clean_output(msg)))
+        case Exn.Exn(exn) => throw exn
+      }
+    }
+  }
+
+
+
   /** the configuration, for the ML side to ask (docs/CONFIGURATION.md) **/
 
   /* the variables, names and values in turn, of the environment the
@@ -911,8 +940,8 @@ Usage: isabelle TAT_compile [OPTIONS] WORKING_DIRECTORY
     -o OPTION    as Isabelle's -o: override an Isabelle system option
 
   Write the theories of WORKING_DIRECTORY as .thy files, and a ROOT that
-  declares its sessions, into WORKING_DIRECTORY. No TAT conversation may
-  be running on it.
+  declares its sessions, into WORKING_DIRECTORY/theories, which it
+  replaces whole. No TAT conversation may be running on it.
 
   Exit code 0: every theory was written. 1: some theory was not written,
   and the report says which and why. 2: the compile did not complete.
@@ -921,23 +950,7 @@ Usage: isabelle TAT_compile [OPTIONS] WORKING_DIRECTORY
 
         val dir = working_directory_argument(getopts, args)
 
-        val progress = new Console_Progress()
-        val rc = TAT_Process.compile(progress, dir, base)
-        if (Process_Result.RC.regular(rc)) {
-          // Isabelle reads what was written: the steps `isabelle build` takes
-          // before building, which evaluate nothing; a refusal is an ERROR,
-          // and so is an interrupt -- 130 is for one before the process starts
-          try {
-            progress.interrupt_handler {
-              val structure =
-                Sessions.load_structure(base.options, dirs = base.dirs, select_dirs = List(dir))
-              Sessions.deps(structure.selection(Sessions.Selection.empty), progress = progress).
-                check_errors
-            }
-          }
-          catch { case Exn.Interrupt() => error("Interrupt") }
-        }
-        exit(rc)
+        exit(TAT_Process.compile(new Console_Progress(), dir, base))
       })
 
 
@@ -999,10 +1012,10 @@ object TAT_Process {
 
   /* the process's session: non-interactive, its Resources and theory loader
      PIDE_Loader's (Isabelle_RPC), through whose PIDE document every theory
-     not in the base heap loads */
+     not in the base heap loads; the -d directories kept for TAT.check_output */
 
-  class TAT_Session(options: Options, background: Sessions.Background)
-    extends PIDE_Loader.Session(options, background)
+  class TAT_Session(options: Options, background: Sessions.Background, val dirs: List[Path])
+    extends PIDE_Loader.Session(options, background) with Session_Dirs
 
   val own_theory: String = "Theory_Agent_over_Trees.Theory_Agent_over_Trees"
 
@@ -1040,7 +1053,7 @@ object TAT_Process {
         true
       }))
 
-    private val session = new TAT_Session(base.options, base.session_background)
+    private val session = new TAT_Session(base.options, base.session_background, base.dirs)
 
     session.init_protocol_handler(new Session.Protocol_Handler {
       override val functions: Session.Protocol_Functions = Isabelle_Launch.this.functions
@@ -1127,4 +1140,5 @@ class TAT_Tools
   extends Isabelle_Scala_Tools(TAT.tat_tool, TAT.tat_new_tool, TAT.tat_mcp_tool,
     TAT.tat_compile_tool, TAT.tat_worker_tool)
 
-class TAT_Functions extends Scala.Functions(TAT.Reserved_Name, TAT.Check_Options, TAT.Environment)
+class TAT_Functions
+  extends Scala.Functions(TAT.Reserved_Name, TAT.Check_Options, TAT.Check_Output, TAT.Environment)

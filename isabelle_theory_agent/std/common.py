@@ -6,8 +6,8 @@ operation, or a block's beginning through `Beginning_Proof_Obligation`
 (§3); `Defining_Constants`, the base of a class
 whose command defines constants, which shows their subscript syntax (§4); the
 shared `$defs` with their readers and writers, the type parameter's
-checks, and the checks of a name (§4, §5); the package's compile hook for AoA's proof
-stores (§3; COMPILATION.md §5); `Type_Definition`, the marker of the
+checks, and the checks of a name (§4, §5); `Proof_Keys`, a tree's keys of the proofs its
+file carries and the writer of its store (§3); `Type_Definition`, the marker of the
 type-defining classes, and `MOVE_IT_OUT`, the remedy of §1;
 `Lifting_Block`, the plugin's `StdBlock` inside which a Lifting setup
 is open, and on it `Lifting_Closing`, the block whose ending closes a type's Lifting setup, its ML half
@@ -22,23 +22,24 @@ import re
 from abc import abstractmethod
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from typing import Any, ClassVar, Literal, NotRequired, TypedDict, cast, final, overload
+from pathlib import Path
+from typing import Any, ClassVar, Literal, NotRequired, Self, TypedDict, cast, final, overload
 
 import IsaMini.AoA  # noqa: F401  # the remote procedure `IsaMini.AoA`, served by this process (§3)
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode, is_identifier, pretty_unicode, symbol_explode
 
 from .. import isabelle_driver, jobs
-from ..compile import identity, paths
 from ..exceptions import ID_NAME_TEXT, Id_Name_Grammar, InvalidField, InvalidName, TAT_InternalError, series
 from ..jobs import PASSED, RUNNING, Failed, Succeeded, with_message
 from ..model import (
-    BRIEFING, RECALL, CannotEvaluate, Forest, Isar_State_Slot, JSON_Schema, Node, NonLeaf_Node, Operation_Call,
-    Operation_Name, Ready, StdBlock, Theory, emit_lines, print_name, status_of_errors, string_token)
-from ..plugin import TAT_compile_hook, TAT_import
+    BRIEFING, RECALL, CannotEvaluate, Isar_State_Slot, JSON_Schema, Node, NodeConfig, NonLeaf_Node, Operation_Call,
+    Operation_Name, Ready, StdBlock, Theory, Tree_Output, emit_lines, print_name, status_of_errors, string_token)
+from ..plugin import TAT_import
 from ..prose import latex_of
+from ..store import Node_Rows
 
-# every theory of the forest imports it: the `aoa` method, the plugin's AoA tasks and the configuration option
-# `typedef_overloaded` (§3, §4)
+# every theory of the forest imports it: the method `stored_proof`, the plugin's AoA tasks and the configuration
+# option `typedef_overloaded` (§3, §4)
 TAT_import("TAT_Std.TAT_Std")
 
 
@@ -804,12 +805,50 @@ class Proof_Check(jobs.Evaluation_Job):
         await isabelle_driver.call(self.conversation, callback, (arguments, self.id))
 
 
+# --- the proofs a tree's file carries (§3; COMPILATION.md §3)
+
+class Proof_Keys:
+    """A tree's proof keys, `out.data(Proof_Keys)` (§3): each proof the
+    tree's file carries takes its key as `proof_text` writes it, and the
+    record under each key — the key and the proof — is recorded once, in
+    emit order, so that the file and its store come from one object."""
+
+    def __init__(self, out: Tree_Output):
+        self.tree = out.tree
+        self.taken: dict[str, str] = {}         # each hash taken, with the proof text stored under it
+        self.counter = 0                        # the last N of `ID<N>`
+        self.records: list[tuple[str, tuple[Any, ...]]] = []    # each key with its proof, `proof_wire`'s
+
+    def proof_text(self, hash_: str | None, proof: dict[str, Any]) -> str:
+        """A standing proof's terminal proof, its goal's hash None when the
+        node records none: `by stored_proof` under a hash no other proof
+        took, its key the hash, or under one the same proof took; else `by
+        (stored_proof ID<N>)`, N counted from 1 in the file's order."""
+        text = proof["text"]
+        if hash_ is not None and self.taken.get(hash_, text) == text:
+            if hash_ not in self.taken:
+                self.taken[hash_] = text
+                self.records.append((hash_, proof_wire(proof)))
+            return "by stored_proof"
+        self.counter += 1
+        key = f"ID{self.counter}"
+        self.records.append((key, proof_wire(proof)))
+        return f"by (stored_proof {key})"
+
+    async def emit_auxiliary(self, folder: Path) -> None:
+        """The records, in emit order, appended to the tree's store in
+        `folder` by `TAT.Proof_Obligation.append_proof`, in one round trip;
+        a failed write ends the compile."""
+        await isabelle_driver.call(self.tree.forest().conversation, "TAT.Proof_Obligation.append_proof",
+                                   (str(folder), self.tree.name, self.records))
+
+
 # --- the words of the mark (§3), one computation for every class whose line
 #     reads `(<status>, <proof>)`, `With_Proof_Obligations.mark`
 
 def proven(node: Node) -> bool:
     """Whether the node's proof stands: `proof` `SUCCEEDED` and the proof
-    check `PASSED` (§3) — what `by aoa` and `valid definition` need."""
+    check `PASSED` (§3) — what `by stored_proof` and `valid definition` need."""
     job = node.job()
     assert job is not None
     return isinstance(job.outcome, Succeeded) and node.check_outcome() is PASSED
@@ -869,12 +908,15 @@ class With_Proof_Obligations(Node):
     `construct_call()` and `check_call()`, and what the proofs' standing
     decides: the mark's three words and the two-slot `mark`, the terminal
     proof `proof_text()`, the amend's carry by `goal_structure()`,
-    `owes_proof()`, and `_unfinished` by it.  A class whose evaluation
-    records its obligations clears the stored check when it records other
-    ones (§3).  It, or a base derived from it, is taken before the framework
-    base: `class Define(Defining_Constants, Leaf)`.  Derives from `Node`, so
-    that the abstract methods are enforced at the class's first
-    instantiation."""
+    `owes_proof()`, and `_unfinished` by it.  It records the open
+    obligations' goals' hashes, `goal_hashes`, through
+    `_record_goal_hashes`, and stores them around the class's own fields:
+    the open obligations an evaluation leaves — their keys and their goals'
+    hashes, in command order — are compared with the stored ones, and a
+    check made for other obligations answers for none of them (§3).  It, or
+    a base derived from it, is taken before the framework base: `class
+    Define(Defining_Constants, Leaf)`.  Derives from `Node`, so that the
+    abstract methods are enforced at the class's first instantiation."""
 
     construction_job_class = Proof_Job
     evaluation_job_class = Proof_Check
@@ -885,6 +927,9 @@ class With_Proof_Obligations(Node):
 
     failed_obligation: str | None = None    # recorded by the construction (§3): the key of the obligation its last run
                                             # did not prove; None after a success and a failure naming none
+    goal_hashes: tuple[str, ...] | None = None  # recorded by the evaluation that records the obligations (§3): the
+                                                # open obligations' goals' hashes in `open_obligations()` order;
+                                                # stored; None before any evaluation
 
     @abstractmethod
     def goal_structure(self) -> Any:
@@ -914,6 +959,44 @@ class With_Proof_Obligations(Node):
         """The callback that forks the check loop over the open obligations'
         goals and its arguments (§3); `proofs` are the goals' proofs in
         order, each `proof_wire`'s, None for one the product lacks."""
+
+    def _record_goal_hashes(self, stored: Sequence[str | None] | None, hashes: Sequence[str]) -> None:
+        """Record the open obligations' goals' hashes, in `open_obligations()`
+        order, for the class's answer hook once it has recorded the
+        obligations, `stored` what `open_obligations()` answered before it
+        recorded anything; the stored check cleared when the open
+        obligations — their keys and their goals' hashes — differ from the
+        stored ones (§3).  A node stored with no hashes is so checked
+        again."""
+        hashes = tuple(hashes)
+        if (stored, self.goal_hashes) != (self.open_obligations(), hashes):
+            self._clear_check()
+        self.goal_hashes = hashes
+
+    @abstractmethod
+    def _fields_to_store(self, rows: Node_Rows) -> None:
+        """The class's `to_store`: its own fields."""
+
+    @classmethod
+    @abstractmethod
+    def _fields_from_store(cls, config: NodeConfig, rows: Node_Rows) -> Self:
+        """The class's `from_store`: the node from its own fields."""
+
+    @final
+    def to_store(self, rows):
+        """The class's fields, then `goal_hashes`."""
+        self._fields_to_store(rows)
+        rows.put("goal_hashes", list(self.goal_hashes) if self.goal_hashes is not None else None)
+
+    @final
+    @classmethod
+    def from_store(cls, config, rows):
+        """The class's node, then `goal_hashes`, None on a node stored
+        before the field."""
+        node = cls._fields_from_store(config, rows)
+        hashes = rows.fields().get("goal_hashes")
+        node.goal_hashes = tuple(hashes) if hashes is not None else None
+        return node
 
     def owes_proof(self) -> bool:
         """Whether the node has a proof to owe (§3): an obligation open."""
@@ -947,11 +1030,20 @@ class With_Proof_Obligations(Node):
         words (§3)."""
         return proof_mark(self)
 
-    def proof_text(self) -> str:
-        """The terminal proof after the class's command (§3): `by aoa` when
-        the proof stands, `sorry` otherwise; a build finds the proof in the
-        theory's proof store."""
-        return "by aoa" if proven(self) else "sorry"
+    def proof_text(self, out: Tree_Output, obligation: str | None) -> str:
+        """The terminal proof of an open obligation after its command, `out`
+        the tree's (§3): while the proof stands, the obligation's proof
+        under its key in the tree's `Proof_Keys` — `by stored_proof` or `by
+        (stored_proof ID<N>)` —, which a build finds in the theory's store;
+        `sorry` otherwise."""
+        if not proven(self):
+            return "sorry"
+        job, obligations = self.job(), self.open_obligations()
+        assert job is not None and isinstance(job.outcome, Succeeded) and obligations is not None
+        proof = proof_in(job.outcome.product, obligation)
+        assert proof is not None                    # the check passed: every open obligation has its proof
+        hash_ = self.goal_hashes[obligations.index(obligation)] if self.goal_hashes is not None else None
+        return out.data(Proof_Keys).proof_text(hash_, proof)
 
 
 class Defining_Constants(With_Proof_Obligations):
@@ -1010,7 +1102,8 @@ class Proof_Obligation(With_Proof_Obligations):
     in `Beginning_Proof_Obligation`.  Taken before the framework base: `class
     Theorem(Proof_Obligation, Leaf)`.  The tree holds no
     proof: every evaluation admits the goal, the proof construction finds
-    the proof, the proof check replays it, and the file carries `by aoa`."""
+    the proof, the proof check replays it, and the file carries `by
+    stored_proof`."""
 
     job_operation = Operation_Name.THE_OPERATION
 
@@ -1064,12 +1157,15 @@ class Proof_Obligation(With_Proof_Obligations):
 
     @final
     def _goal_answer(self, answer: Any) -> Ready | CannotEvaluate:
-        """The answer is the messages and, when there are none, what the two
-        steps yielded: the messages make the operation an obstacle; none is
-        `Ready` carrying what `record_from_evaluation` answers."""
+        """The answer is the messages and, when there are none, the goal's
+        hash and what the two steps yielded: the messages make the
+        operation an obstacle; none records the hash and is `Ready`
+        carrying what `record_from_evaluation` answers."""
         messages, what = answer
         if messages:
             return status_of_errors(messages)
+        hash_, what = what
+        self._record_goal_hashes(self.open_obligations(), [hash_])
         return Ready(self.record_from_evaluation(what))
 
     @final
@@ -1156,7 +1252,7 @@ class Lifting_Closing(Lifting_Block, Type_Definition):
         the file, the module-level one for the agent)."""
 
     @abstractmethod
-    def proof_text(self) -> str:
+    def proof_text(self, out: Tree_Output, obligation: str | None) -> str:
         """The class's, from `Proof_Obligation` (§3): the terminal proof."""
 
     def print_fields(self, indent, out, mode, depth):
@@ -1169,12 +1265,12 @@ class Lifting_Closing(Lifting_Block, Type_Definition):
         emit_lines(indent, out, "\n".join([" ".join(filter(None, (definition, morphisms))), self.english]))
         return False
 
-    def _command_lines(self, write: Callable[[str | IsaTerm], str]) -> list[str]:
+    def _command_lines(self, write: Callable[[str | IsaTerm], str], out: Tree_Output) -> list[str]:
         """The class's §5: the command, the `morphisms` line when given, the
-        terminal proof."""
+        terminal proof, `out` the tree's."""
         head, body, morphisms = self._definition(write)
         return [f"{self.kind} {head} = {body}", *([f"  {morphisms}"] if morphisms is not None else []),
-                f"  {self.proof_text()}"]
+                f"  {self.proof_text(out, None)}"]
 
     @final
     def emit_beginning(self, indent, out):
@@ -1182,7 +1278,7 @@ class Lifting_Closing(Lifting_Block, Type_Definition):
         line when the block has children — the framework writes the empty
         lines between siblings."""
         emit_lines(indent, out, text_line(self.english))
-        emit_lines(indent, out, "\n".join(self._command_lines(self.enclosing(Theory).print_name)))
+        emit_lines(indent, out, "\n".join(self._command_lines(self.enclosing(Theory).print_name, out)))
         if self.sub_nodes:
             out.write("\n")
         return indent
@@ -1225,25 +1321,3 @@ class Lifting_Closing(Lifting_Block, Type_Definition):
         out.write("\n")
         emit_lines(indent, out, lifting_closing_text(self.name))
         return indent
-
-
-# --- the compile hook (§3; COMPILATION.md §5)
-
-_PROOF_STORE = re.compile(r"(.+?)\.proof-store(?:\..*)?", re.DOTALL)   # `<T>.proof-store`, `<T>.proof-store.*`
-
-
-@TAT_compile_hook
-def remove_proof_stores_of_no_tree(forest: Forest) -> None:
-    """The package's compile hook (§3; COMPILATION.md §5): AoA keeps a
-    theory's proofs in `<T>.proof-store` beside its file, with
-    `<T>.proof-store.*` — its lock and temporary files among them.  Each
-    such entry the path listing yields, not a folder, whose folder and `T`
-    are no tree's is removed, and nothing else; the folder by its identity,
-    as the compile knows its own, since its spelling on disk may differ
-    from the session's."""
-    directory = forest.conversation.working_directory
-    trees = {(identity(directory / tree.file_path().parent), tree.name) for tree in forest.trees()}
-    for entry in list(paths(directory)):
-        if (entry.kind != "folder" and (found := _PROOF_STORE.fullmatch(entry.path.name))
-                and (identity(directory / entry.path.parent), found[1]) not in trees):
-            (directory / entry.path).unlink()

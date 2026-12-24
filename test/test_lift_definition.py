@@ -36,10 +36,12 @@ from isabelle_theory_agent.std.common import Infix, Template
 from isabelle_theory_agent.std.lift_definition import OWING_LINE, LiftDefinition
 from isabelle_theory_agent.store import Forest_Store
 from ml_process import AFTER, ROOT, ml_process, ml_string, read_back
-from std_forest import KINDS, assert_a_missing_row_is_refused_at_start, field_check, forest, insert, inv, refused
+from std_forest import (
+    A_HASH, HASH, KINDS, assert_a_missing_row_is_refused_at_start, assert_goal_hashes_stored, field_check, forest, insert,
+    inv, refused)
 from test_descriptions import descriptions
 from test_model import locked, run
-from test_session_theory import Forest_Under_Test, session, theory
+from test_session_theory import Forest_Under_Test, session, theory, tree_output
 from test_theorem import BAD, PROVED, assert_the_eleven_ways, lemma, with_proof
 from test_typedef import DLIST
 
@@ -200,6 +202,7 @@ def test_the_definition_is_stored_and_a_missing_row_is_refused_at_start(tmp_path
     f2.store.close()
     # a row missing — an authored field's, the None-valued one's or the recorded one's — is refused at start (§1)
     assert_a_missing_row_is_refused_at_start(path, nodes[0].identity, ("is", "syntax", "code_dt", "with_code_dt"))
+    assert_goal_hashes_stored(tmp_path / "hashes.sqlite", DL_REV, [HASH])
 
 
 # --- the message, the status and the recorded field (§6), the mark (§7) -------
@@ -226,7 +229,7 @@ def test_the_operation_sends_the_definition_and_records_what_the_steps_yielded(m
             return [["\n".join(quot_thm)], None]
         # under a recorded value that value; under None the decision: dl_rev and dl_cons, `code_dt` false, without the
         # option; dl_tl_opt undecided and its trial passing; dl_wrap without effect
-        return [[], [recorded if recorded is not None else function == "dl_tl_opt", None]]
+        return [[], [HASH, [recorded if recorded is not None else function == "dl_tl_opt", None]]]
     calls = stand_ins.callbacks(monkeypatch, {"TAT.LiftDefinition.evaluate": evaluate})
     suc.with_code_dt = True                                 # as an earlier evaluation recorded it (COMMON §5)
     run(x.evaluate_to(None, False))
@@ -265,16 +268,16 @@ def test_the_recorded_field_reaches_the_store_and_the_option_is_emitted_from_it_
     (x,) = s.sub_nodes
     cons, tl_opt, wrap = x.sub_nodes
     stand_ins.callbacks(monkeypatch, {
-        "TAT.LiftDefinition.evaluate": lambda args: [[], [args[3][0][0] == "dl_tl_opt", None]]})
+        "TAT.LiftDefinition.evaluate": lambda args: [[], [HASH, [args[3][0][0] == "dl_tl_opt", None]]]})
     run(x.evaluate_to(None, False))
     rows = {n.name: f.store.fields(n.identity) for n in (cons, tl_opt, wrap)}
     assert [rows[n]["with_code_dt"] for n in ("dl_cons", "dl_tl_opt", "dl_wrap")] == [False, True, False]
     assert_store_mirrors(f, shape=ts.shape)
-    out = io.StringIO()
+    out = tree_output(wrap)
     wrap.emit(0, out)
     assert (wrap.code_dt, wrap.with_code_dt) == (True, False)
     assert out.getvalue().splitlines()[1] == 'lift_definition dl_wrap :: "\'a dlist ⇒ \'a dlist dlist" is "λxs. [xs]" sorry'
-    out = io.StringIO()
+    out = tree_output(tl_opt)
     tl_opt.emit(0, out)
     assert out.getvalue().splitlines()[1].startswith("lift_definition (code_dt) dl_tl_opt ::")
 
@@ -358,7 +361,7 @@ def test_the_emitted_text_is_section_5_s():
 
     def emitted(node) -> list[str]:
         """In `unicode` (§5); the file's `\\<name>` form is the compile's conversion (COMPILATION §2)."""
-        out = io.StringIO()
+        out = tree_output(node)
         assert node.emit(1, out) == 1
         assert "\\<" not in out.getvalue()                                 # nothing written in `ascii`
         return out.getvalue().splitlines()
@@ -367,10 +370,10 @@ def test_the_emitted_text_is_section_5_s():
         return ["  " + line for line in unicode_lines]
 
     def admitted(block):
-        """The block with `sorry` for `by aoa`: the proof not standing."""
-        return expected(block[0], block[1].replace(" by aoa", " sorry"))
+        """The block with `sorry` for `by stored_proof`: the proof not standing."""
+        return expected(block[0], block[1].replace(" by stored_proof", " sorry"))
     with pytest.raises(AssertionError):                                # nothing recorded: never written (`can_emit`; COMMON §5)
-        p.emit(1, io.StringIO())
+        p.emit(1, tree_output(p))
     p.with_code_dt = r.with_code_dt = False                            # as an evaluation recorded them
     no_option = [three[0], three[1].replace("(code_dt) ", "")]         # `code_dt` authored, `with_code_dt` recorded false
     assert emitted(p) == admitted(one) and emitted(r) == admitted(no_option)
@@ -383,12 +386,12 @@ def test_the_emitted_text_is_section_5_s():
         assert emitted(p) == admitted(one), (outcome, check)
     with_proof(p, M.READY_CLEAN, PROVED, PASSED)
     x.keywords = frozenset({"dl_rev", "rev", "dl_cons", "length"})               # keywords: quoted (§5)
-    assert emitted(p) == expected(one[0], 'lift_definition "dl_rev" :: "\'a dlist ⇒ \'a dlist" is "rev" by aoa')
+    assert emitted(p) == expected(one[0], 'lift_definition "dl_rev" :: "\'a dlist ⇒ \'a dlist" is "rev" by stored_proof')
     assert emitted(q)[1] == ('  lift_definition "dl_cons" :: "\'a ⇒ \'a dlist ⇒ \'a dlist" (infixr "##" 65)'
-                             ' is "λx xs. if x ∈ set xs then xs else x # xs" by aoa')
-    assert emitted(t)[1] == '  lift_definition dl_length :: "\'a dlist ⇒ nat" is "length" by aoa'
+                             ' is "λx xs. if x ∈ set xs then xs else x # xs" by stored_proof')
+    assert emitted(t)[1] == '  lift_definition dl_length :: "\'a dlist ⇒ nat" is "length" by stored_proof'
     x.keywords = frozenset()
-    assert emitted(t)[1] == '  lift_definition dl_length :: "\'a dlist ⇒ nat" is length by aoa'
+    assert emitted(t)[1] == '  lift_definition dl_length :: "\'a dlist ⇒ nat" is length by stored_proof'
     t.english = "Sums of n²"                                      # prose through `latex_of` (COMPILATION.md §3)
     assert emitted(t)[0] == "  text ‹Sums of ‹n²›.›"
 
@@ -410,7 +413,7 @@ def test_the_two_spellings_are_kept_apart():
     out = io.StringIO()
     p.print_fields(0, out, M.RECALL, 1)
     assert out.getvalue() == 'dl_mem :: "\'α ⇒ \'α dlist ⇒ bool" (infix "∈⇩d" 50) is "λx xs. x ∈ set xs"\nMembership\n'
-    out = io.StringIO()
+    out = tree_output(p)
     p.with_code_dt = False
     p.emit(0, out)
     assert out.getvalue().splitlines()[1] == 'lift_definition dl_mem :: "\'α ⇒ \'α dlist ⇒ bool" (infix "∈⇩d" 50) is "λx xs. x ∈ set xs" sorry'
@@ -436,7 +439,7 @@ async def test_a_function_is_lifted_the_option_tried_and_a_proof_constructed(std
     with both setups open —, `dl_pair`, undecided — a constructor step, no
     composition — and its trial refused, the option dropped, nothing said.  Then the
     callback alone under a recorded `with_code_dt`: the command run as
-    recorded, `[[], [a, nil]]` on the wire, a refused admission the
+    recorded, `[[], [hash, [a, nil]]]` on the wire, a refused admission the
     refusal; `code_dt` false with nothing recorded, neither the verdict
     nor the trial.  Last, the recorded choice kept (COMMON §5):
     `dl_tl_opt` with `False` as an earlier evaluation would have recorded
@@ -494,7 +497,8 @@ async def test_a_function_is_lifted_the_option_tried_and_a_proof_constructed(std
         file = rendered.files[C.Path("TAT_Suite/X.thy")]
         assert file.startswith('theory "X"\n  imports "Main" "TAT_Std.TAT_Std"\nbegin\n') and file.endswith("end\n")
         for block in fenced_blocks(LD, "5."):
-            assert "".join(ascii_of_unicode(line) + "\n" for line in block).replace(" by aoa\n", " sorry\n") in file, file
+            assert "".join(ascii_of_unicode(line) + "\n" for line in block).replace(
+                " by stored_proof\n", " sorry\n") in file, file
         assert ascii_of_unicode('lift_definition dl_wrap :: "\'a dlist ⇒ \'a dlist dlist" is "λxs. [xs]" sorry\n') in file, file
         assert "(code_dt) dl_wrap" not in file
         await read_back(std_harness, file, tmp_path)
@@ -513,21 +517,22 @@ async def test_a_function_is_lifted_the_option_tried_and_a_proof_constructed(std
         assert text_of(recalled).splitlines() == [
             "- lift_definition_dl_length (valid definition)", '  dl_length :: "\'a dlist ⇒ nat" is length',
             "  The length of a list without repetition"], text_of(recalled)
-        out = io.StringIO()
+        out = tree_output(length)
         length.emit(0, out)
-        assert out.getvalue().splitlines()[-1] == 'lift_definition dl_length :: "\'a dlist ⇒ nat" is length by aoa'
+        assert out.getvalue().splitlines()[-1] == 'lift_definition dl_length :: "\'a dlist ⇒ nat" is length by stored_proof'
         # the callback alone, on slots beside the tree's (COMMON §3, §5): under a recorded `with_code_dt` the command run
-        # as recorded, alone, `[[], [a, nil]]`; a refused admission the refusal, never a switch
+        # as recorded, alone, `[[], [hash, [a, nil]]]`; a refused admission the refusal, never a switch
         async def evaluate(node, recorded, definition=None):
             goal, resulting = (M.Isar_State_Slot.assign(forest.conversation) for _ in range(2))
             return await isabelle_driver.call(
                 forest.conversation, "TAT.LiftDefinition.evaluate",
                 (node.state.to_msgpack(), goal.to_msgpack(), resulting.to_msgpack(),
                  (definition or node.message()[0], recorded)))
-        assert await evaluate(tl_opt, True) == [[], [True, None]]
-        assert await evaluate(tl_opt, False) == [[], [False, None]]
+        assert await evaluate(tl_opt, True) == [[], [A_HASH, [True, None]]]
+        assert await evaluate(tl_opt, False) == [[], [A_HASH, [False, None]]]
         name, syntax, _, *goal = tl_opt.message()[0]
-        assert await evaluate(tl_opt, None, (name, syntax, False, *goal)) == [[], [False, None]]   # `code_dt` false, nothing
+        assert await evaluate(tl_opt, None, (name, syntax, False, *goal)) == [[], [A_HASH, [False, None]]]   # `code_dt`
+                                                                                                         # false, nothing
         # recorded: neither the verdict nor the trial (§6)
         messages, what = await evaluate(wrap, True)
         assert what is None and messages == ["Composition of abstract types has not been implemented yet."], messages

@@ -35,7 +35,6 @@ SHIPPED = list(M.FRAMEWORK_NODE_CLASSES)
 @pytest.fixture(autouse=True)
 def fresh_registry(monkeypatch):
     monkeypatch.setattr(plugin, "registry", {})
-    monkeypatch.setattr(plugin, "compile_hooks", {})
     monkeypatch.setattr(plugin, "tools", [])
     monkeypatch.setattr(plugin, "instructions", [])
     monkeypatch.setattr(plugin, "skills", [])
@@ -1436,49 +1435,6 @@ def test_the_table_holds_the_listed_packages_classes_only(two_packages, monkeypa
     assert list(plugin.load([]).kinds) == ["section"]
 
 
-def test_a_compile_hook_is_checked_and_registered_at_import_and_returned_by_load(tmp_path, monkeypatch):
-    """PLUGIN_SYSTEM §1, §5: a module-level function under
-    `@TAT_compile_hook` — a plain function of one positional argument, not
-    a coroutine — joins `compile_hooks` in registration order when its
-    module is imported; `load` returns those the listed packages define,
-    and sweeps the hooks of a module that is gone."""
-    def hook_module(*names):
-        return ("from isabelle_theory_agent import plugin\n"
-                + "".join(f"@plugin.TAT_compile_hook\ndef {n}(forest): return None\n" for n in names))
-    pkg = tmp_path / "hooked_tat_pkg"
-    pkg.mkdir()
-    (pkg / "__init__.py").write_text("from . import hooks\n" + hook_module("tidy"))
-    (pkg / "hooks.py").write_text(hook_module("first", "second"))
-    (tmp_path / "other_hooks_pkg.py").write_text(hook_module("elsewhere"))
-    monkeypatch.syspath_prepend(str(tmp_path))
-    for module in ("hooked_tat_pkg", "hooked_tat_pkg.hooks", "other_hooks_pkg"):
-        monkeypatch.delitem(sys.modules, module, raising=False)
-    monkeypatch.setattr(M, "FRAMEWORK_NODE_CLASSES", [Sec])
-
-    loaded = plugin.load(["other_hooks_pkg", "hooked_tat_pkg"])
-    names = lambda hooks: [h.__name__ for h in hooks]         # noqa: E731
-    assert names(plugin.compile_hooks) == ["elsewhere", "first", "second", "tidy"]   # as imported
-    assert names(loaded.compile_hooks) == ["elsewhere", "first", "second", "tidy"]
-    assert names(plugin.load(["hooked_tat_pkg"]).compile_hooks) == ["first", "second", "tidy"]
-    assert plugin.load([]).compile_hooks == () and len(plugin.compile_hooks) == 4    # nothing twice
-    monkeypatch.delitem(sys.modules, "other_hooks_pkg")                 # the module is gone
-    assert names(plugin.load(["hooked_tat_pkg"]).compile_hooks) == ["first", "second", "tidy"]
-    assert names(plugin.compile_hooks) == ["first", "second", "tidy"]
-
-    async def awaited(forest): ...
-    def yielding(forest): yield
-    async def yielding_awaited(forest): yield
-    def two(forest, more): ...
-    def keyword(*, forest): ...
-    for hook, reason in ((awaited, "not a coroutine"), (yielding, "not a generator"),
-                         (yielding_awaited, "not a generator"), (two, "one positional argument"),
-                         (keyword, "one positional argument"), (print, "a plain function")):
-        with pytest.raises(CannotLoadPlugin, match=reason) as e:
-            plugin.TAT_compile_hook(hook)
-        assert isinstance(e.value, TAT_StartupError)
-    assert names(plugin.compile_hooks) == ["first", "second", "tidy"]    # a refused hook registers nothing
-
-
 def test_a_package_that_fails_its_checks_fails_the_load(tmp_path, monkeypatch):
     (tmp_path / "broken_tat_pkg.py").write_text(
         "from isabelle_theory_agent import model, plugin\n"
@@ -1579,7 +1535,7 @@ def test_edit_takes_auto_construct_when_a_class_names_a_construction_job_class_i
 
 def test_a_package_declares_the_theories_the_forests_theories_import(monkeypatch):
     """PLUGIN_SYSTEM §1: `TAT_import(<session>.<short name>)` at import,
-    registered as a compile hook is and returned by `load` for the listed
+    registered as a node class is and returned by `load` for the listed
     packages; a name outside the shape is refused."""
     monkeypatch.setattr(plugin, "imports", [])
     plugin.TAT_import("Minilang_AoA.Minilang_AoA")

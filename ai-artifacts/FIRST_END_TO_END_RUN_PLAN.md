@@ -18,15 +18,19 @@ compilation to `.thy` files (docs/COMPILATION.md) are outside this plan.
 ## 1. The working directory *(approved 2026-09-04)*
 
 TAT starts on one directory, the **working directory** (ARCHITECTURE §1),
-and its layout is fixed:
+and its layout is fixed *(the compile's output under `theories/`:
+2026-10-30, PROOF_TEXT_PLAN.md §6)*:
 
 ```
 <working directory>/
-  TAT.sqlite               made by `isabelle TAT_new`: the plugins it records (MODULE_STRUCTURE §5) and the forest (§2), read at start
-  tat.lock                 held by the conversation or the compile on this directory (MODULE_STRUCTURE §4.6)
-  ROOT                     every Session's entry, written by `isabelle TAT_compile` (COMPILATION.md §1, §2)
-  <session name>/          one folder per Session, named after it
-    <theory name>.thy      one file per tree written, named after the theory's short name (COMPILATION.md §2)
+  TAT.sqlite                    made by `isabelle TAT_new`: the plugins it records (MODULE_STRUCTURE §5) and the forest (§2), read at start
+  tat.lock                      held by the conversation or the compile on this directory (MODULE_STRUCTURE §4.6)
+  <session name>/               one folder per Session, made when one of its theories begins; it holds the proof store AoA's construction writes
+  theories/                     the compile's output, written by `isabelle TAT_compile` (COMPILATION.md §1, §2)
+    ROOT                        every Session's entry
+    <session name>/             one folder per Session, named after it
+      <theory name>.thy         one file per tree written, named after the theory's short name (COMPILATION.md §2)
+      <theory name>.proof-store the proofs that file names, beside a file that names one (node_classes/COMMON.md §3)
 ```
 
 - A `Session`'s directory is its name, not an attribute.
@@ -36,15 +40,15 @@ and its layout is fixed:
   `<working directory>/<session name>` as the `master_dir`; the Python side
   keeps it in the `Conversation` (MODULE_STRUCTURE §4.1) and writes the files
   and the forest there.
-- TAT owns the files: every `.thy` under the working directory and the
-  ROOT are removed and written again at each compile, so deleting a tree
-  or a `Session` takes effect on the directory at the next compile
-  (COMPILATION.md §2).
+- TAT owns `theories/` whole: each compile replaces it, so deleting a
+  tree or a `Session` takes effect there at the next compile. Nothing
+  outside `theories/` and its two siblings, `theories.new/` and
+  `theories.old/`, is touched (COMPILATION.md §2).
 
 The `.thy` files and the ROOT are written by one command, `isabelle
-TAT_compile`, a step of the host's pipeline after the conversation; a
-plugin's compile hook handles its own files beside a tree's
-(COMPILATION.md §1, §5). Nothing is ever loaded from under the working
+TAT_compile`, a step of the host's pipeline after the conversation;
+what goes beside a tree's file, its proof store among it, is written by
+the tree's per-tree objects (COMPILATION.md §1, §3). Nothing is ever loaded from under the working
 directory *(2026-09-23, FOREST_WALK_PLAN.md §1 item 1)*, so a `.thy` left
 behind is never a second theory.
 

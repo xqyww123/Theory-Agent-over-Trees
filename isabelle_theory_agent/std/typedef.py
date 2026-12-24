@@ -121,7 +121,7 @@ class Typedef(Beginning_Proof_Obligation, Lifting_Closing):
     # --- the store (§1): the authored fields in the `unicode` spelling and the recorded one, a field left out and a
     #     value not yet recorded a None-valued row; every row read with `get`, so that a missing one is refused at start
 
-    def to_store(self, rows):
+    def _fields_to_store(self, rows):
         rows.put("english", self.english)
         rows.put("type_parameters", [p.image() for p in self.type_parameters])
         rows.put("type_name", self.name)
@@ -132,7 +132,7 @@ class Typedef(Beginning_Proof_Obligation, Lifting_Closing):
         rows.put("lifting", self.lifting)
 
     @classmethod
-    def from_store(cls, config, rows):
+    def _fields_from_store(cls, config, rows):
         syntax: TypeMixfix_RawAST | None = rows.get("syntax")
         return cls(config.parent, config.state, rows.get("english"), type_parameters_of(rows.get("type_parameters")),
                    rows.get("type_name"), mixfix_of(syntax) if syntax is not None else None,
@@ -191,9 +191,9 @@ class Typedef(Beginning_Proof_Obligation, Lifting_Closing):
                                      write)
         return head, write(self.set), morphisms
 
-    def _command_lines(self, write):
+    def _command_lines(self, write, out):
         """§5: the base's lines, then `setup_lifting` when the recorded
         `lifting` is true."""
         assert self.lifting is not None     # a node written is one an evaluation recorded (`can_emit`)
-        return [*super()._command_lines(write),
+        return [*super()._command_lines(write, out),
                 *([f"setup_lifting {write(f'type_definition_{self.name}')}"] if self.lifting else [])]

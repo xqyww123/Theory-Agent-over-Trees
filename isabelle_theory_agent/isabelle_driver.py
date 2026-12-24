@@ -20,6 +20,7 @@ import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeAlias
 
 from Isabelle_RPC_Host import Connection, IsabelleError
@@ -225,6 +226,14 @@ async def check_session(conversation: Conversation, name: str, parent_session: s
             return Parent_Unknown()
         case answer:
             raise TAT_IsabelleError(f"the ML callback TAT.check_session answered {answer!r}")
+
+
+async def check_output(conversation: Conversation, directory: Path) -> str | None:
+    """Isabelle's check of a compile's output in `directory` (COMPILATION.md
+    §5): what `isabelle build` reads before building, which evaluates
+    nothing, under the compile's `-d` and `-o`; Isabelle's message when it
+    refuses, None when it accepts."""
+    return await call(conversation, "TAT.check_output", str(directory))
 
 
 async def job_cancel(conversation: Conversation, ids: list[int]) -> None:

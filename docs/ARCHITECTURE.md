@@ -37,7 +37,7 @@ language. A concept that needs a name gets one here first.
 | **conversation** | one run of TAT on a working directory, from the taking of the directory's lock to its release; it ends when its user ends it, when the major is lost, or when a bug, a `TAT_DisasterError` or a `TAT_StartupError` refusing the client (§9) ends it from inside; one per working directory (§9); a compile (§4) is not one |
 | **launcher** | the Isabelle tools of `tat.scala` a user runs: `TAT_new`, which makes a working directory; `TAT` and `TAT_mcp`, which start the RPC host — `TAT` making the working directory first when needed, and starting the agent client once the conversation is served; and `TAT_compile`, which starts an Isabelle process (§9) |
 | **boot** | the loading of TAT's own theory into an Isabelle process, through its session's PIDE document, before it is sent `TAT.worker` or `TAT.compile` (MODULE_STRUCTURE §5) |
-| **working directory** | the one directory TAT is started on; it holds the forest's database, the lock file that claims it for one conversation or one compile (§4, §9), each conversation's or compile's log (LOGGING.md), the ROOT, one folder per `Session` for its trees' `.thy` files (§4), and the agent directory; with their own tools the agents read and write nothing of it but the agent directory, short of the gaps listed at the end of CLIENT_HOOKS.md §5 |
+| **working directory** | the one directory TAT is started on; it holds the forest's database, the lock file that claims it for one conversation or one compile (§4, §9), each conversation's or compile's log (LOGGING.md), `theories/`, the compile's output — the ROOT and one folder per `Session` for its trees' `.thy` files and their proof stores (§4) —, and the agent directory; with their own tools the agents read and write nothing of it but the agent directory, short of the gaps listed at the end of CLIENT_HOOKS.md §5 |
 | **agent directory** | `<working directory>/TAT.agents/`, the directory the agent client is started in: it holds the client's files, which the server's `configure` writes at launch — the guidance the plugins and the framework register among them (PLUGIN_SYSTEM §1) — and whatever the agents write, and apart from it the agents' shell and file tools read and write no file of the user's, short of the gaps listed at the end of CLIENT_HOOKS.md §5; `TAT_new` does not make it |
 | **edit** | any change to the forest — the `edit`, `move` and `delete` tools all make edits; the tool named `edit` (MCP_SPECIFICATION §1) is the narrow sense |
 | **construct** | what the agent submits to become a node: a JSON object whose `kind` names the node class and whose other fields are the class's own (TOOL_SCHEMAS.md); in the code it is a `RawAST` |
@@ -124,21 +124,25 @@ context that state holds (THEOREM.md §6).
 
 ### 2.1 The trees are pure declarations *(decided)*
 
-No proof structure enters a tree. Every proof is emitted as the `aoa` proof
-method — Sledgehammer first, falling back to the AoA proof agent when it
-times out; while a node has no proof, or its stored check is not
-`PASSED`, it emits `sorry` instead (§2.2). A build of the emitted file
-finds the proof in the theory's proof store, `<short name>.proof-store`
-beside the file, where the node's construction recorded it
-(node_classes/COMMON.md §3), so `by aoa` there replays and searches nothing. A `Theorem` node carries what is claimed,
-never a proof subtree; the proof its construction job found is that job's
-product — the method text AoA writes to its proof store, such as `(simp
-add: …)` or `aoa_replay "…"` (§3.6, node_classes/COMMON.md §3) — which the framework
+No proof structure enters a tree. Every proof is emitted as the
+`stored_proof` proof method, `by stored_proof` or `by (stored_proof
+ID<N>)`, which replays the proof the node's construction found; while a
+node has no proof, or its stored check is not `PASSED`, it emits `sorry`
+instead (§2.2). The compile writes each proof, from the database, into
+the theory's proof store, `<short name>.proof-store` beside the file
+(node_classes/COMMON.md §3), so a build of the file replays it and
+searches nothing. A `Theorem` node carries what is claimed, never a
+proof subtree; the proof its construction job found is that job's
+product — the method text AoA answers, such as `(simp add: …)` or
+`aoa_replay "…"` (§3.6, node_classes/COMMON.md §3) — which the framework
 stores on the node (CONSTRUCT_INTERACTION §3.1).
 
-Throughout this repository, `aoa` in code font is that proof method. AoA in
-plain text is the agent system the method falls back to, and the one a
-`Theorem`'s construction job drives to find its proof.
+Throughout this repository, `stored_proof` in code font is that proof
+method, auto_sledgehammer's; `aoa` in code font is Minilang_AoA's
+method that searches — Sledgehammer first, falling back to the AoA
+proof agent when it times out —, the search a construction job runs.
+AoA in plain text is the agent system the search falls back to, and the
+one a `Theorem`'s construction job drives to find its proof.
 
 ### 2.2 Node classes *(decided)*
 
@@ -160,7 +164,7 @@ laying out a theory costs nothing. `construct` starts the construction
 job, and so does an evaluation that reaches a node whose automatic
 construction is on, when the node needs it (`edit`'s, `construct`'s and
 `cancel_construct`'s `auto_construct`, CONSTRUCT_INTERACTION §3.3). A
-node emits **`by aoa`** when
+node emits its proof by **`stored_proof`** when
 `proof` is `SUCCEEDED` and the proof check's stored outcome is `PASSED`,
 and **`sorry`** otherwise; its evaluator never runs a proof: it admits the statement with
 `global_skip_proof` every time (§3.6, THEOREM.md §6). A failing proof would
@@ -181,7 +185,8 @@ decided during evaluation and recorded on the node as `form`, so emission
 needs no further enquiry. Under `function` the goals `fun`'s own methods
 could not close, pattern completeness and termination, are proof
 obligations: the evaluation admits them, the proof construction proves
-each by its own `aoa` call, and the file carries `by aoa` for each.
+each by its own AoA call, and the file names each proof by its own
+`stored_proof`.
 
 **`Session`** and **`Theory`**, the two classes that carry the forest's
 structure, are specified in
@@ -549,8 +554,8 @@ walk and would otherwise be kept.
 ### 3.6 Work that outlives a call
 
 Evaluation is synchronous: a loop that submits one command and waits. It never
-searches for a proof, never replays one, and never runs `by aoa`, which
-exists only in emitted files (§2.1): `Theorem`'s evaluator runs the statement
+searches for a proof, never replays one, and never runs `stored_proof`,
+which exists only in emitted files (§2.1): `Theorem`'s evaluator runs the statement
 alone and admits it (THEOREM.md §6). Work that outlives a call is a **job**
 (CONSTRUCT_INTERACTION §3), of two kinds. A **construction job** is the
 only thing that starts a search; an agent starts it with `construct`,
@@ -586,10 +591,11 @@ WORKING_DIRECTORY` (§9), a step of the host's pipeline after the
 conversation; no tool, no edit and no ending of a conversation writes a
 `.thy` or the ROOT. A compile evaluates nothing: it loads the forest from
 the database and writes what the stored statuses allow (§3.2,
-COMPILATION.md). It writes under the working directory (§1): at its top a
-ROOT holding every `Session`'s entry, and under one folder per `Session`,
-named after it, its trees' `.thy` files. The forest stores no path, so it
-moves machines by being compiled on another directory.
+COMPILATION.md). It writes under `theories/` in the working directory
+(§1): at its top a ROOT holding every `Session`'s entry, and under one
+folder per `Session`, named after it, its trees' `.thy` files and,
+beside each that carries a proof, its proof store. The forest stores
+no path, so it moves machines by being compiled on another directory.
 
 A node writes its own text through `emit(indent, out)`, which writes whole
 lines to `out` and returns the indent in effect after it; a nesting node's
@@ -597,14 +603,14 @@ lines to `out` and returns the indent in effect after it; a nesting node's
 `emit_ending` around the children (§6, COMPILATION.md §3). The `indent`
 passed in is a proposal; a node class that opens or closes an Isabelle
 block returns the value it actually leaves behind. Emission reads the
-stored statuses and stored fields and runs nothing, so it renders decisions
-already made rather than proposing any.
+stored statuses and stored fields and evaluates nothing, so it renders
+decisions already made rather than proposing any.
 
 Whether a node emits is `can_emit`, one method whose default answers yes
 when every stored status of the node is a `Ready`; a class narrows or
 replaces it. `Theorem` keeps the default and emits a text line, `text
 ‹Lemma ‹<name>›. <english>›` (node_classes/COMMON.md §2, THEOREM.md §5),
-the statement, and `by aoa` for a proof that is
+the statement, and `by stored_proof` for a proof that is
 `SUCCEEDED` and `PASSED` by its check, `sorry` otherwise (THEOREM.md §5).
 A `Theory` with a `description` emits it as a `text ‹…›` block before its
 `theory` line (node_classes/SESSION_AND_THEORY.md §2). `Define` will not
@@ -617,14 +623,14 @@ file may hold `sorry`; building it then needs Isabelle's `quick_and_dirty`
 option, which is the builder's business, not TAT's: compile adds no option
 and reports a tree with `sorry` as written.
 
-After a compile the directory holds the forest's files and nothing else of
-TAT's: compile removes every `.thy` under the working directory and the
-ROOT, makes every `Session`'s folder, writes the trees' files, runs the
-plugins' compile hooks, removes the folders left empty that it did not
-make, and writes the ROOT last. Every removal goes through one path
-listing, which enters no folder whose name begins with a dot and follows
-no symbolic link; a `Session`'s folder that is not a directory is refused
-before anything is removed (COMPILATION.md §2, §5).
+A compile writes its output into a sibling of `theories/`, has Isabelle
+check it there, and only then puts it in the place of `theories/`,
+which it replaces whole: a reader finds the previous output or the new
+one, or, for an instant between two renames, none — never a mixture —,
+and an output Isabelle refuses replaces nothing.
+Nothing outside `theories/` and its two siblings is touched; `theories`
+being a symbolic link, or anything but a directory, is refused before
+anything is removed (COMPILATION.md §2, §5).
 
 ### 4.1 Persistence
 
@@ -774,7 +780,7 @@ The framework and the evaluators are needed only by TAT's own process. Generated
 theories never name them, so they are loaded into that process at start (§8)
 and appear in no tree's imports.
 
-Anything the generated text does name — the `aoa` proof method, any syntax or
+Anything the generated text does name — the `stored_proof` proof method, any syntax or
 attribute a node emits — must be imported by the trees that use it, and is a
 real dependency of the finished forest.
 

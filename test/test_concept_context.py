@@ -34,7 +34,7 @@ from test_concept import CGROUP, CMONOID, IN_CARRIER, ORDERED_GROUP
 from test_concept_instance import C_NORMAL, instance
 from test_descriptions import descriptions
 from test_model import locked, run
-from test_session_theory import Forest_Under_Test, session, theory
+from test_session_theory import Forest_Under_Test, session, theory, tree_output
 from test_theorem import PROVED, lemma, with_proof
 from test_typedef import definition as typedef
 
@@ -295,7 +295,7 @@ def test_the_emitted_text_is_section_5_s():
     with_proof(closed, M.READY_CLEAN, PROVED, PASSED)
 
     def emitted(node) -> list[str]:
-        out = io.StringIO()
+        out = tree_output(node)
         node.emit(0, out)
         return out.getvalue().splitlines()
     assert emitted(p) == text

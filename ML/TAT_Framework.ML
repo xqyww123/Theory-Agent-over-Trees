@@ -92,6 +92,11 @@ sig
     {python_packages : string list} ->
     (env -> ('a, 'b) Remote_Procedure_Calling.callback) -> theory -> theory
                                           (*the one callback of the record*)
+  val register_compile_callback :
+    {python_packages : string list} ->
+    ('a, 'b) Remote_Procedure_Calling.callback -> theory -> theory
+    (*a callback a compile's command carries and a conversation's does not;
+      made without an env, so it reaches no state slot, theory table or job*)
   val register_theory_setup : (theory -> theory) -> theory -> theory
                                           (*a setup begin_theory applies to every
                                             theory a conversation begins (§2.4); the
@@ -793,7 +798,8 @@ structure Registrations = Theory_Data
 (
   type T =
     (serial *
-     {python_packages : string list, make : env -> Remote_Procedure_Calling.callback' list}) list
+     {python_packages : string list, make : env -> Remote_Procedure_Calling.callback' list,
+      compile : Remote_Procedure_Calling.callback' list}) list
   val empty = []
   val merge = Library.merge (eq_fst op =)
 )
@@ -827,10 +833,15 @@ fun record_callback name =
   in finish end
 
 fun register_callbacks {python_packages} make =
-  Registrations.map (cons (serial (), {python_packages = python_packages, make = make}))
+  Registrations.map (cons (serial (), {python_packages = python_packages, make = make, compile = []}))
 
 fun register_callback packages f =
   register_callbacks packages (single o Remote_Procedure_Calling.mk_callback o f)
+
+fun register_compile_callback {python_packages} callback =
+  Registrations.map (cons (serial (),
+    {python_packages = python_packages, make = K [],
+     compile = [Remote_Procedure_Calling.mk_callback callback]}))
 
 (*The setups of the theories a conversation begins (§2.4) ride on the theory
   as registrations do.*)
@@ -868,8 +879,8 @@ fun pack_session_answer answer =
 (*The Python side names the log directory, absolute (LOGGING.md §5, §7):
   the records held so far go there, and the tool that started this process
   is told, as TAT.finished tells it: TAT_compile follows the directory, and
-  nothing else hears the message.  The one framework callback a compile's
-  command carries too (COMPILATION.md §5).*)
+  nothing else hears the message.  A compile's command carries it too
+  (COMPILATION.md §5).*)
 val log_directory =
   Remote_Procedure_Calling.mk_callback
     {name = \<^unchecked_name>\<open>TAT.log_directory\<close>,
@@ -880,6 +891,32 @@ val log_directory =
        (Log.tell (Log.get_current ()) (Path.explode directory);
         Output.protocol_message [Markup.function \<^unchecked_name>\<open>TAT.log_directory\<close>] [XML.Encode.string directory]),
      timeout = NONE}
+
+(*Isabelle's check of a compile's output (COMPILATION.md §5): what `isabelle
+  build` reads of the directory before building, which evaluates nothing, by the
+  Scala function TAT.check_output of lib/tat.jar (§5) under the -d directories
+  and the options of the TAT_compile that started this process; Isabelle's
+  message when it refuses, NONE when it accepts.  Carried by a compile's command
+  alone.*)
+val check_output =
+  Remote_Procedure_Calling.mk_callback
+    {name = \<^unchecked_name>\<open>TAT.check_output\<close>,
+     on_interrupt = Remote_Procedure_Calling.Reraise,
+     arg_schema = unpackString,
+     ret_schema = packOption packString,
+     function = fn directory =>
+       (case \<^scala>\<open>TAT.check_output\<close> [directory] of
+         [] => NONE
+       | [message] => SOME message
+       | answer => raise Fail ("TAT.check_output answered " ^ commas_quote answer)),
+     timeout = NONE}
+
+(*the callbacks of a command, refused when two share a name: the dispatch table
+  would silently keep one of them*)
+fun distinct_callbacks callbacks =
+  (case duplicates (op =) (map #name callbacks) of
+    [] => callbacks
+  | names => error ("Callback registered twice: " ^ commas_quote names))
 
 (*The end of a conversation on this process: every job's future cancelled
   first, both tables emptied, recorded into this conversation's log, which a
@@ -1009,11 +1046,8 @@ fun with_callbacks theories body =
       Theory.begin_theory ("TAT_Plugins", Position.none) theories
       |> Context.Theory |> SOME |> Toplevel.make_state)
     val callbacks =
-      maps (fn (_, {make, ...}) => make env) regs @ framework_callbacks slots theory_table jobs plugins
-    (*the dispatch table would silently keep one of two same-named callbacks*)
-    val _ = (case duplicates (op =) (map #name callbacks)
-              of [] => ()
-               | names => error ("Callback registered twice: " ^ commas_quote names))
+      distinct_callbacks
+        (maps (fn (_, {make, ...}) => make env) regs @ framework_callbacks slots theory_table jobs plugins)
   in \<^try>\<open>body (packages, callbacks) finally reset slots theory_table jobs\<close> end
 
 (*Both entries say how many threads this Isabelle has: the cores of the
@@ -1046,18 +1080,19 @@ fun worker theories =
       call_python command (getenv "TAT_WORKER_PLACE", packages, Multithreading.max_threads ())
     end)
 
-(*The compile's command carries the framework's TAT.log_directory and no
-  class's callback: nothing a compile does can run anything in Isabelle
-  (docs/COMPILATION.md §5).*)
+(*The compile's command carries the framework's TAT.log_directory and
+  TAT.check_output and the registrations' compile callbacks, none made from an
+  env, so a compile evaluates nothing by construction (docs/COMPILATION.md §5).*)
 fun compile theories working_directory =
   let
-    val (_, packages) = collect theories
+    val (regs, packages) = collect theories
     val command
           : (string list * string * (string * string) list, bool * string list)
               Remote_Procedure_Calling.command =
       {name = "compile_TAT", arg_schema = packTuple3 (packList packString, packString, pack_environment),
        ret_schema = unpackPair (unpackBool, unpackList unpackString),
-       callback = [log_directory], timeout = NONE}
+       callback = distinct_callbacks ([log_directory, check_output] @ maps (#compile o #2) regs),
+       timeout = NONE}
   in call_python command (packages, working_directory, tat_environment ()) end
 
 end

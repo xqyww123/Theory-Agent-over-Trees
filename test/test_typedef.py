@@ -36,10 +36,11 @@ from isabelle_theory_agent.std.typedef import LIFTING_NOTICE, OWING_LINE, Typede
 from isabelle_theory_agent.store import Forest_Store
 from ml_process import read_back
 from std_forest import (
-    CLEAN, KINDS, assert_a_missing_row_is_refused_at_start, field_check, forest, insert, inv, refused, reloaded)
+    A_HASH, CLEAN, HASH, KINDS, assert_a_missing_row_is_refused_at_start, assert_goal_hashes_stored, field_check, forest,
+    insert, inv, refused, reloaded)
 from test_descriptions import descriptions
 from test_model import locked, run, run_operation
-from test_session_theory import Forest_Under_Test, session, theory
+from test_session_theory import Forest_Under_Test, session, theory, tree_output
 from test_theorem import BAD, INVALID, PROVED, lemma, with_proof
 
 table = ts.table                    # the fake state slot table and the fake wire, per test
@@ -263,6 +264,7 @@ def test_the_definition_is_stored_and_a_missing_row_is_refused_at_start(tmp_path
     assert loaded[0].goal_state.name != nodes[0].goal_state.name and loaded[0].goal_state in loaded[0]._states_inside()
     f2.store.close()
     assert_a_missing_row_is_refused_at_start(path, nodes[0].identity, ROWS)      # every row (§1)
+    assert_goal_hashes_stored(tmp_path / "hashes.sqlite", ZERO_ONLY, [HASH])
 
 
 def test_a_definition_with_a_bad_field_is_stored_and_loads_as_it_was(tmp_path):
@@ -299,7 +301,8 @@ def test_the_beginning_sends_the_definition_and_records_what_the_steps_yielded(m
     `lifting`; the three slots on the wire — the beginning's input slot,
     `goal_state`, and the beginning's resulting slot, the first child's
     input or the slot before the ending with no child; of the pair the two
-    steps yielded, `[[], [nil, b]]`, `b` recorded as `lifting`, the `Ready`
+    steps yielded after the goal's hash, `[[], [hash, [nil, b]]]`, `b`
+    recorded as `lifting` and the hash as the one entry of `goal_hashes`, the `Ready`
     carrying the notice exactly when `lifting` is false; Isabelle's
     messages an obstacle, the children `not_evaluated`, the ending `Ready`
     by the copy, the recorded `lifting` untouched — under a recorded value
@@ -321,7 +324,7 @@ def test_the_beginning_sends_the_definition_and_records_what_the_steps_yielded(m
             return [['Not a set type: "\'a list \\<Rightarrow> bool"\nThe error(s) above occurred in typedef "bad"'], None]
         if recorded is True and type_name == "poly":    # `setup_lifting` refused under a recorded true: the failure (§6)
             return [['Duplicate fact declaration "X.poly.domain" vs. "X.domain"'], None]
-        return [[], [None, type_name == "dlist"]]                   # `open_goal` yields nothing; poly: lifting refused
+        return [[], [HASH, [None, type_name == "dlist"]]]           # `open_goal` yields nothing; poly: lifting refused
     calls = fake_wire(monkeypatch, beginning)
     r.lifting = True                                            # as an earlier successful evaluation recorded it (§6)
     run(x.evaluate_to(None, False))
@@ -376,7 +379,7 @@ def test_the_recorded_lifting_reaches_the_store_and_the_mirror_catches_an_emit_o
     (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [DLIST, POLY]})])
     (x,) = s.sub_nodes
     p, q = x.sub_nodes
-    fake_wire(monkeypatch, lambda message: [[], [None, message[0][0] == "dlist"]])
+    fake_wire(monkeypatch, lambda message: [[], [HASH, [None, message[0][0] == "dlist"]]])
     run(x.evaluate_to(None, False))
     rows = {n.name: f.store.fields(n.identity) for n in (p, q)}
     assert rows["dlist"]["lifting"] is True and rows["poly"]["lifting"] is False
@@ -414,7 +417,7 @@ def test_a_block_whose_lifting_is_false_refuses_children(monkeypatch):
     p, other = x.sub_nodes
     (c,) = p.sub_nodes
     assert p.is_lifting_setup_made() is True and p.refuses_children() is False and p.cannot_hold(c, 1) is None   # none recorded
-    calls = fake_wire(monkeypatch, lambda message: [[], [None, False]])
+    calls = fake_wire(monkeypatch, lambda message: [[], [HASH, [None, False]]])
     run(x.evaluate_to(None, False))
     assert p.lifting is False and p.is_lifting_setup_made() is False and p.refuses_children() is True
     assert p.cannot_hold(c, 1) == LIFTING_REFUSAL
@@ -456,7 +459,7 @@ def test_a_block_whose_lifting_is_false_refuses_children(monkeypatch):
     (p2,) = run(locked(f, edit.amend(p, [FM])))
     assert p2.lifting is None and p2.is_lifting_setup_made() is True and p2.refuses_children() is False
     (c2,) = insert(f, p2, 0, [FM_EMPTY])
-    fake_wire(monkeypatch, lambda message: [[], [None, True]])
+    fake_wire(monkeypatch, lambda message: [[], [HASH, [None, True]]])
     run(x.evaluate_to(None, False))
     assert p2.lifting is True and c2._status == M.READY_CLEAN and p2.evaluation_status_ending == M.READY_CLEAN
     assert_store_mirrors(f, shape=ts.shape)           # the fake wire writes no slot: the mirror alone
@@ -595,7 +598,7 @@ def test_the_emitted_text_is_section_5_s():
 
     def emitted(node) -> list[str]:
         """In `unicode` (§5); the file's `\\<name>` form is the compile's conversion (COMPILATION §2)."""
-        out = io.StringIO()
+        out = tree_output(node)
         assert node.emit(1, out) == 1
         assert "\\<" not in out.getvalue()                                 # nothing written in `ascii`
         return out.getvalue().splitlines()
@@ -624,10 +627,11 @@ def test_the_emitted_text_is_section_5_s():
     x.keywords = frozenset({"dlist", "list_of_dlist", "dlist_of_list", "zero", "UNIV", "type_definition_dlist"})   # keywords: quoted (§5)
     lines = emitted(p)
     assert lines[:5] == expected("text ‹Lists without repetition.›", 'typedef \'a "dlist" = "{xs :: \'a list. distinct xs}"',
-                                 '  morphisms "list_of_dlist" "dlist_of_list"', "  by aoa", 'setup_lifting "type_definition_dlist"')
+                                 '  morphisms "list_of_dlist" "dlist_of_list"', "  by stored_proof",
+                                 'setup_lifting "type_definition_dlist"')
     assert lines[-2:] == expected("lifting_update dlist.lifting", "lifting_forget dlist.lifting")   # the bundle's name bare
     assert emitted(q)[1] == '  typedef \'a poly = "{f :: nat ⇒ \'a::zero. ∀⇩∞ n. f n = 0}"'
-    assert emitted(r)[1:3] == expected('typedef \'a errorable ("_⇩⊥" [21] 21) = "UNIV :: \'a option set"', "  by aoa")
+    assert emitted(r)[1:3] == expected('typedef \'a errorable ("_⇩⊥" [21] 21) = "UNIV :: \'a option set"', "  by stored_proof")
     z, u = insert(f, x, 4, [ZERO_ONLY, definition("u", "UNIV", "All", type_parameters=())])
     z.lifting = u.lifting = False                                                    # recorded, as emission presupposes
     assert emitted(z)[1:] == expected('typedef (\'a :: "zero") zero_only = "{x :: \'a. x = 0}"', "  sorry")   # a sort quoted
@@ -663,7 +667,7 @@ def test_the_two_spellings_are_kept_apart():
     out = io.StringIO()
     p.print_fields(0, out, M.RECALL, 1)
     assert out.getvalue() == "('α :: linorder) t = \"{x :: 'α. x ≠ ε}\" morphisms ρ α⇩1\nGreek\n"
-    out = io.StringIO()
+    out = tree_output(p)
     p.lifting = False                                                   # recorded, as emission presupposes
     p.emit(0, out)
     assert out.getvalue().splitlines()[1:3] == ["typedef ('α :: linorder) t = \"{x :: 'α. x ≠ ε}\"", "  morphisms ρ α⇩1"]
@@ -729,7 +733,7 @@ async def test_a_subtype_is_defined_lifting_set_up_and_the_block_closed(std_conv
     shows, under the recorded keywords, `t2`'s `typedef` alone, and read
     back whole by Isabelle; then the proof check for real (§7): a product
     on the inner theorem and one on `dlist`'s goal, both `PASSED` under
-    `checks: "blocking"`.  Last, the callback alone: `[[], [nil, b]]` on
+    `checks: "blocking"`.  Last, the callback alone: `[[], [hash, [nil, b]]]` on
     the wire; and the recorded `lifting`'s rule (COMMON §5) through it, on
     slots beside the tree's: true runs `setup_lifting` once, a refusal the
     failure; false runs nothing."""
@@ -812,7 +816,8 @@ async def test_a_subtype_is_defined_lifting_set_up_and_the_block_closed(std_conv
               ["text ‹The zero alone.›", 'typedef (\'a :: zero) zero_only = "{x :: \'a. x = 0}"', "  sorry",
                "setup_lifting type_definition_zero_only", "", "lifting_update zero_only.lifting", "lifting_forget zero_only.lifting"]]
     for block in blocks:
-        assert "".join(ascii_of_unicode(line) + "\n" for line in block).replace(" by aoa\n", " sorry\n") in file, file
+        assert "".join(ascii_of_unicode(line) + "\n" for line in block).replace(
+            " by stored_proof\n", " sorry\n") in file, file
     assert "setup_lifting type_definition_t2" not in file and "t2.lifting" not in file
     await read_back(std_harness, file, tmp_path)
     async with std_conversation.client() as session:
@@ -826,23 +831,23 @@ async def test_a_subtype_is_defined_lifting_set_up_and_the_block_closed(std_conv
         assert dlist.check_outcome() is PASSED and inner.check_outcome() is PASSED
         assert dlist.mark(M.BRIEFING, 0) == "valid definition" and dlist.owing_line() is None
         assert inner.mark(M.BRIEFING, 0) == "valid statement, proven"
-        out = io.StringIO()
+        out = tree_output(dlist)
         dlist.emit_beginning(0, out)
-        assert out.getvalue().splitlines()[3] == "  by aoa"
-    # the callback alone: the pair the two steps yielded, `[[], [nil, b]]` (COMMON §3)
+        assert out.getvalue().splitlines()[3] == "  by stored_proof"
+    # the callback alone: the goal's hash and the pair the two steps yielded, `[[], [hash, [nil, b]]]` (COMMON §3)
     for node, recorded in ((poly, True), (t2, False)):
         messages, what = await isabelle_driver.call(
             forest.conversation, "TAT.Typedef.evaluate",
             (node.state.to_msgpack(), node.goal_state.to_msgpack(), node.operation_slots(M.Operation_Name.BEGINNING)[1].to_msgpack(),
              node.message()))
-        assert (messages, what) == ([], [None, recorded]), node.name
+        assert (messages, what) == ([], [A_HASH, [None, recorded]]), node.name
     # under a recorded `lifting`, on slots beside the tree's (COMMON §5): false, `setup_lifting` not run — `dlist`'s would be
     # accepted —; true on `t2`, whose `setup_lifting` Isabelle refuses, the definition's failure with Isabelle's message
     goal, resulting = (M.Isar_State_Slot.assign(forest.conversation) for _ in range(2))
     messages, what = await isabelle_driver.call(
         forest.conversation, "TAT.Typedef.evaluate",
         (dlist.state.to_msgpack(), goal.to_msgpack(), resulting.to_msgpack(), (dlist.message()[0], False)))
-    assert (messages, what) == ([], [None, False])
+    assert (messages, what) == ([], [A_HASH, [None, False]])
     messages, what = await isabelle_driver.call(
         forest.conversation, "TAT.Typedef.evaluate",
         (t2.state.to_msgpack(), goal.to_msgpack(), resulting.to_msgpack(), (t2.message()[0], True)))

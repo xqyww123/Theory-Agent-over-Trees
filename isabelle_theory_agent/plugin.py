@@ -7,8 +7,8 @@ of a submitted construct, each against its schema (MODULE_STRUCTURE
 declare.
 
 Importing a plugin's package is what registers its classes, into the
-process-wide `registry`, and its compile hooks, imports and guidance, into
-registries of their own; `load` imports every package it is given,
+process-wide `registry`, and its imports and guidance, into registries of
+their own; `load` imports every package it is given,
 after the framework's own classes and guidance, and selects
 this conversation's kind table and the rest from the registries
 (MODULE_STRUCTURE §4.4), so a second conversation in the process
@@ -47,8 +47,8 @@ from .jobs import Construction_Job, Evaluation_Job
 from .exceptions import (
     IncompatibleFields, InvalidField, MissingField, RawASTError, TAT_InternalError, TAT_StartupError,
     UnexpectedField)
-from .model import (NON_EMPTY, Forest, JSON_Schema, Leaf, Node, NonLeaf_Node, StdBlock,
-                    Unchained_Node, is_valid_name)
+from .model import (NON_EMPTY, JSON_Schema, Leaf, Node, NonLeaf_Node, StdBlock, Unchained_Node,
+                    is_valid_name)
 from .store import CONSTRUCT_FRAMEWORK_FIELDS, FRAMEWORK_FIELDS
 
 
@@ -91,38 +91,6 @@ def TAT_node(cls: type[_N]) -> type[_N]:
     itself, so that `isinstance` narrows to it."""
     registry[cls] = _check_class(cls)            # nothing is written before the checks pass
     return cls
-
-
-# A compile hook (COMPILATION.md §5): a function of the forest root, which
-# a compile runs after it has written its files.
-Compile_Hook: TypeAlias = Callable[[Forest], None]
-
-# The process-wide registry of compile hooks, in registration order
-# (PLUGIN_SYSTEM §1), each once; like `registry`, it holds a hook exactly
-# while the module defining it is in `sys.modules`.
-compile_hooks: dict[Compile_Hook, None] = {}
-
-
-def TAT_compile_hook(hook: Compile_Hook) -> Compile_Hook:
-    """Function decorator: check the hook (PLUGIN_SYSTEM §5) — a plain
-    function of one positional argument, neither a coroutine nor a
-    generator, either of which a call would make and never run — and
-    register it."""
-    def refuse(reason: str) -> CannotLoadPlugin:
-        return CannotLoadPlugin(getattr(hook, "__module__", None),
-                                getattr(hook, "__name__", repr(hook)), reason)
-    if not inspect.isfunction(hook):
-        raise refuse("a compile hook is a plain function")
-    if inspect.iscoroutinefunction(hook):
-        raise refuse("a compile hook is not a coroutine; a compile is synchronous")
-    if inspect.isgeneratorfunction(hook) or inspect.isasyncgenfunction(hook):
-        raise refuse("a compile hook is not a generator")
-    parameters = list(inspect.signature(hook).parameters.values())
-    if len(parameters) != 1 or parameters[0].kind not in (
-            inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD):
-        raise refuse("a compile hook takes one positional argument, the forest root")
-    compile_hooks[hook] = None
-    return hook
 
 
 # What the module-level calls below register (PLUGIN_SYSTEM §1), each
@@ -272,13 +240,11 @@ class Guidance:
 @dataclass(frozen=True)
 class Loaded:
     """What `load` hands the conversation, or the compile: its kind table —
-    what `edit` dispatches on and `Forest` rebuilds nodes with — the `edit`
-    tool's schema with its `$defs` filled in from the table's classes
-    (PLUGIN_SYSTEM §4), and the compile hooks the listed packages define,
-    in registration order."""
+    what `edit` dispatches on and `Forest` rebuilds nodes with — and the
+    `edit` tool's schema with its `$defs` filled in from the table's
+    classes (PLUGIN_SYSTEM §4)."""
     kinds: dict[str, type[Node]]
     edit_schema: JSON_Schema
-    compile_hooks: tuple[Compile_Hook, ...] = ()
     # the job classes the loaded classes name, each once, by title: what the
     # construct tools' existence and descriptions follow (CONSTRUCT_INTERACTION §3.1, §5)
     construction_job_classes: tuple[type[Construction_Job], ...] = ()
@@ -301,8 +267,6 @@ def load(python_packages: list[str], configuration: Configuration = Configuratio
     # what it registered before it failed goes with it
     for cls in [c for c in registry if c.__module__ not in sys.modules]:
         del registry[cls]
-    for hook in [h for h in compile_hooks if h.__module__ not in sys.modules]:
-        del compile_hooks[hook]
     def retain(entries: list[_R]) -> None:
         entries[:] = [r for r in entries if r[0] in sys.modules]
     retain(imports)
@@ -341,7 +305,6 @@ def load(python_packages: list[str], configuration: Configuration = Configuratio
         chosen[tool.name] = tool
     framework = list(FRAMEWORK_GUIDANCE_MODULES)
     return Loaded({kind: cls for cls in classes for kind in registry[cls]}, edit_schema(classes),
-                  tuple(h for h in compile_hooks if _defined_in(h, python_packages)),
                   _job_classes(classes, lambda cls: cls.construction_job_class),
                   _job_classes(classes, lambda cls: cls.evaluation_job_class),
                   tuple(dict.fromkeys(theory for _, theory in selected(imports, python_packages))),
@@ -357,8 +320,8 @@ def _job_classes(classes: list[type[Node]], named_by: Callable[[type[Node]], Any
     return tuple(sorted(named, key=lambda job_class: job_class.title()))
 
 
-def _defined_in(defined: type | Compile_Hook, packages: list[str]) -> bool:
-    """Whether a class or a hook belongs to one of `packages`."""
+def _defined_in(defined: type, packages: list[str]) -> bool:
+    """Whether a class belongs to one of `packages`."""
     return _module_in(defined.__module__, packages)
 
 

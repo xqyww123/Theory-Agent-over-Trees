@@ -19,9 +19,10 @@ a proof obligation (INDEX.md). It
 never proves one in the tree (ARCHITECTURE §2.1): the evaluation admits
 each obligation, the construction job, the proof construction, finds the
 proofs — one AoA call per obligation, since each is proved at its own
-command and replayed at its own `by aoa` —, the evaluation job, the proof
-check, replays them in the current context, and the emitted theory
-carries each as `by aoa`. It is a `Leaf` of the plugin `Isabelle_Std`
+command and replayed at its own `stored_proof` —, the evaluation job,
+the proof check, replays them in the current context, and the compiled
+theory names each by `stored_proof`, its proof in the theory's store
+(COMMON.md §3). It is a `Leaf` of the plugin `Isabelle_Std`
 deriving from the plugin's `Defining_Constants` (COMMON.md §4), the
 base of the classes whose commands define constants, a
 `With_Proof_Obligations` (COMMON.md §3) — `class
@@ -58,6 +59,7 @@ is updated with this document).
 | `completeness_method` | `str \| None`: under `form = function (sequential, no_partials)` or `function`, the method of the evaluation that went through on the pattern-completeness goal (§6): `pat_completeness auto`, which closed it; `pat_completeness`, which split it, what it left standing open; `None` when neither did and the goal stands open as the command opened it. `None` under `definition` | recorded |
 | `termination_method` | `str \| None`: the method that closed the termination goal, `None` when it stands open | recorded |
 | `subscript_syntaxes` | for each constant the subscript syntax by which a concept's block writes it, or none (COMMON.md §4); none at all before any evaluation | recorded |
+| `goal_hashes` | the hash of each open obligation's goal, in command order, recorded with the methods (§6); none before any evaluation; `With_Proof_Obligations`'s, stored by it (COMMON.md §3) | recorded |
 | `failed_obligation` | `pattern_completeness` \| `termination` \| `None`: the obligation the last proof construction did not prove, for the construction's sentences (§7); `None` until a run fails, and again when one succeeds; carried by an amend with the outcome (§7); stored | recorded by the construction |
 
 What the last evaluation reported travels on the status the evaluation
@@ -321,7 +323,7 @@ function (sequential, no_partials) sum_upto :: "nat ⇒ nat ⇒ nat" where
   "sum_upto i N = (if N < i then 0 else i + sum_upto (Suc i) N)" for i :: nat and N :: nat
   by pat_completeness auto
 termination
-  by aoa
+  by stored_proof
 declare sum_upto.simps [simp del]
 ```
 
@@ -335,7 +337,7 @@ function common_factor :: "nat ⇒ nat ⇒ bool" where
 | "common_factor (Suc m) n = False" if "gcd (Suc m) n = 1" for m :: nat and n :: nat
 | "common_factor (Suc m) n = True" if "1 < gcd (Suc m) n" for m :: nat and n :: nat
   apply pat_completeness
-  by aoa
+  by stored_proof
 termination
   by lexicographic_order
 ```
@@ -368,11 +370,12 @@ termination
   spaces: `by pat_completeness auto`
   when the evaluation closed it; otherwise, after a line `apply
   pat_completeness` where that method split the goal (§6),
-  `Define`'s `proof_text` for the obligation (§7) — `by aoa` when the
-  construction's proof of it stands checked, `sorry` otherwise. Then
-  `termination` at the left margin and, indented two spaces, the
-  terminal proof of termination the same way: `by lexicographic_order`
-  when the evaluation closed it, `by aoa` or `sorry` otherwise.
+  `Define`'s `proof_text` for the obligation (§7) — `by stored_proof`
+  or `by (stored_proof ID<N>)` when the construction's proof of it
+  stands checked, `sorry` otherwise. Then `termination` at the left
+  margin and, indented two spaces, the terminal proof of termination the
+  same way: `by lexicographic_order` when the evaluation closed it, its
+  proof by `stored_proof` or `sorry` otherwise.
 - `declare twice_def [simp]` after a `definition` when `auto_reduction`
   is true, nothing when false; `declare fib.simps [simp del]`, one
   `<name>.simps [simp del]` per constant, after a `fun` or after `termination` when
@@ -388,12 +391,14 @@ termination
   from the compile's conversion (COMPILATION.md §2) and reads as Unicode
   in jEdit all the same.
 
-A build of the file replays each `by aoa` from the theory's proof store,
-`<short name>.proof-store` beside the file, where the construction's
-AoA call recorded that obligation's proof under its own goal (§7); the
-`aoa` method is `Minilang_AoA.Minilang_AoA`'s, which `TAT_Std` imports,
-the theory the plugin has every theory of the forest import
-(PLUGIN_SYSTEM §1; SESSION_AND_THEORY §2).
+A build of the file replays each obligation's proof from the theory's
+store, `<short name>.proof-store` beside the file, which the compile
+writes with the file, the proof under its goal's hash or its `ID<N>`
+(COMMON.md §3); after `apply pat_completeness` the hash is that of the
+goals the split left, which `stored_proof` computes on the same state
+(§6). The method is `Auto_Sledgehammer`'s, which `TAT_Std` reaches
+through `Minilang_AoA.Minilang_AoA`, the theory the plugin has every
+theory of the forest import (PLUGIN_SYSTEM §1; SESSION_AND_THEORY §2).
 
 ## 6. Evaluation
 
@@ -533,7 +538,10 @@ the obligation is open; the evaluation alone writes them, and empties
 both when a rerun of a `ready` node fails, a rewrite that releases
 nothing. The termination goal is the one the emitted `termination`
 command opens: the function data the `relation` method reads are in its
-context, as in a hand-written theory.
+context, as in a hand-written theory. An open goal's hash (COMMON.md §3)
+is taken of the state its slot holds, where it is admitted — after the
+split when `pat_completeness` made one, as `stored_proof` takes it in a
+build after the file's `apply pat_completeness`.
 
 **The answer.** A failure anywhere empties both slots and writes no
 state into the resulting slot; the callback answers the messages and
@@ -541,23 +549,25 @@ nothing to record, and `_opr_answer` returns `CannotEvaluate` with them:
 the node is an obstacle, and its records stay what
 the last successful evaluation recorded, which `can_emit` keeps out of a
 file (ARCHITECTURE §6.1). Otherwise the callback answers no messages
-and the four records — the form, the two methods, and each constant's
-subscript syntax or none (COMMON.md §4) —, `_opr_answer` stores them and
-returns `Ready` with no messages: an open obligation is no notice; the
-mark and the owing line under it say what the node owes (§7). Methods
-other than the stored ones clear the stored check, which answered for
-other obligations (COMMON.md §3). At theory level these are the steps
+and the four records — the form, the two methods, each with its goal's
+hash exactly when that goal stands open, and each constant's subscript
+syntax or none (COMMON.md §4) —, `_opr_answer` stores them, the hashes
+in `goal_hashes` in command order, and returns `Ready` with no
+messages: an open obligation is no notice; the mark and the owing line
+under it say what the node owes (§7). Whether the stored check still
+answers is COMMON.md §3's comparison of the open obligations and their
+goals' hashes. At theory level these are the steps
 the hand-written text takes; inside a `Context` or a concept's block the definition is
 made in that context, as ARCHITECTURE §2 promises.
 
 ## 7. The jobs and the mark
 
 **One proof per obligation.** An obligation is proved at its own
-command and replayed, in a build, by its own `by aoa`, which looks the
-proof up in AoA's proof store by a hash of its own goal; so the proofs
-of the two obligations are two records in the store, and the
-construction makes one AoA call per open obligation, pattern
-completeness first.
+command and replayed, in a build, by its own `stored_proof`, which finds
+the proof in the theory's store by the hash of its own goal or by its
+`ID<N>` (COMMON.md §3); so the proofs of the two obligations are two
+records in the store, and the construction makes one AoA call per open
+obligation, pattern completeness first.
 
 **The jobs** are `Proof_Job` and `Proof_Check` (COMMON.md §3).
 `open_obligations()` answers the names of the obligations left open:
@@ -709,12 +719,13 @@ termination is proven.`, `The definition is unverified until pattern
 completeness and termination are proven.`; under the other words there
 is none.
 
-**The emission.** `proof_text()` is the terminal proof the node writes
-for an open obligation (§5): `by aoa` when `proof` is `SUCCEEDED` and
-the proof check's stored outcome is `PASSED`, `sorry` otherwise —
-`With_Proof_Obligations`'s rule, asked for each open obligation; the
-check being one outcome for the node, both obligations are written `by
-aoa` or neither.
+**The emission.** `proof_text(out, obligation)` is the terminal proof
+the node writes for an open obligation (§5): the obligation's proof by
+`stored_proof` when `proof` is `SUCCEEDED` and the proof check's stored
+outcome is `PASSED`, `sorry` otherwise — `With_Proof_Obligations`'s
+rule (COMMON.md §3), asked for each open obligation with its goal's
+hash; the check being one outcome for the node, both obligations are
+written with `stored_proof` or neither.
 
 ## 8. What it prints
 

@@ -11,10 +11,11 @@ be told that line 47 failed; an agent that edits a tree is told which
 declaration failed and, for a declaration that produces several commands,
 which of them.
 
-The trees are pure declarations. Every proof is emitted as the `AoA` proof
-method — Sledgehammer first, falling back to the AoA proof agent when it
-times out — so TAT decides what is claimed and how a theory is organised, never
-how a claim is established. That divides the work with
+The trees are pure declarations. Every proof is found by a search —
+Sledgehammer first, falling back to the AoA proof agent when it times
+out — and emitted as `stored_proof`, which replays what the search
+found, so TAT decides what is claimed and how a theory is organised,
+never how a claim is established. That divides the work with
 [AoA](../Isa-Mini/IsaMini/AoA/) (Agent over AST), which works at proof level
 inside a single theorem.
 
@@ -61,8 +62,9 @@ Then:
 `-P` records the plugin of Isabelle's standard commands (`Theorem` among
 them) in WORKING_DIRECTORY: this launch and every later one load it,
 giving `-P` again changes nothing, and nothing removes it. `-l` names the
-base heap holding the `aoa` method the plugin's proofs use; the working
-directory does not record it, so it is given at every launch, and this
+base heap holding the `stored_proof` method the plugin's proofs use and
+the AoA search that finds them; the working directory does not record
+it, so it is given at every launch, and this
 one command line serves for every launch. Without the plugin the forest
 holds sessions and theories only. The command creates WORKING_DIRECTORY
 if needed, starts a TAT conversation on it, and starts the agent client
@@ -74,4 +76,4 @@ the client; the forest stays in WORKING_DIRECTORY for the next one.
 Lower-level commands: `isabelle TAT_new` creates a working directory;
 `isabelle TAT_mcp` serves a conversation on it over HTTP, for a client
 started by hand; `isabelle TAT_compile` writes its theories and a ROOT
-into it. Each prints its usage when run without arguments.
+into `WORKING_DIRECTORY/theories`, which it replaces whole. Each prints its usage when run without arguments.

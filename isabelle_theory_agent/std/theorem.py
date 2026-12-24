@@ -2,9 +2,9 @@
 (node_classes/THEOREM.md): a fact stated and admitted, never proved in
 the tree — a `Proof_Obligation` (COMMON.md §3), whose evaluation opens
 the goal and admits it, whose proof construction finds a proof and whose
-proof check replays it, the emitted theory carrying `by aoa`.  The fact
-carries the agent's marks, which the evaluation writes as Isabelle
-attributes (§6)."""
+proof check replays it, the emitted theory carrying `by stored_proof`.
+The fact carries the agent's marks, which the evaluation writes as
+Isabelle attributes (§6)."""
 
 from __future__ import annotations
 
@@ -76,7 +76,7 @@ class Theorem(Proof_Obligation, Leaf):
         """§4's field check: the statement by the shared check."""
         check_statement(self.statement, "statement")
 
-    def to_store(self, rows):
+    def _fields_to_store(self, rows):
         rows.put("name", self.name)
         rows.put("statement", self.statement.image())
         rows.put("attributes", self.attributes.image())
@@ -84,7 +84,7 @@ class Theorem(Proof_Obligation, Leaf):
         rows.put("cong_rule_attribute", _unicode(self.cong_rule_attribute))
 
     @classmethod
-    def from_store(cls, config, rows):
+    def _fields_from_store(cls, config, rows):
         def recorded(field: str) -> IsaTerm | None:
             text = rows.get(field)
             return IsaTerm.from_agent(text) if text is not None else None
@@ -145,7 +145,7 @@ class Theorem(Proof_Obligation, Leaf):
         attributes = [*(["simp"] if self.attributes.simp else []),
                       *(a.unicode for a in (self.concept_rule_attribute, self.cong_rule_attribute) if a is not None)]
         emit_lines(indent, out, long_form(self.kind, self.name, s.for_any, tuple(zip(s.premise_names(), s.premises)),
-                                          s.conclusion, self.proof_text(), print_name, attributes, s.abbrevs))
+                                          s.conclusion, self.proof_text(out, None), print_name, attributes, s.abbrevs))
         return indent
 
 

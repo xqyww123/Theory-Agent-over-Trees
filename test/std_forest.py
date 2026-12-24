@@ -1,10 +1,14 @@
 """A forest of the plugin `Isabelle_Std`'s classes against the fake state
 slot table (not a pytest module): the kind table of the fake framework
-classes and every class the plugin registers, and the seven helpers the
+classes and every class the plugin registers, and the nine helpers the
 plugin's test modules share — `insert`, `forest`, `inv`, `refused`,
-`field_check`, `reloaded`, `assert_a_missing_row_is_refused_at_start`;
-and `CLEAN`, the callbacks of a case's bystanders.  A new class of the
+`field_check`, `reloaded`, `remove_row`,
+`assert_a_missing_row_is_refused_at_start`, `assert_goal_hashes_stored`;
+`CLEAN`, the callbacks of a case's bystanders, `HASH`, a goal's hash as
+they answer it, and `A_HASH`, equal to any.  A new class of the
 plugin adds its kinds here."""
+
+import re
 
 import pytest
 
@@ -37,9 +41,25 @@ KINDS = {**ts.KINDS,
          **{kind: concept_instance.ConceptInstance for kind in concept_instance.KINDS},
          **{kind: concept_instance.ConceptFamily for kind in concept_instance.FAMILY_KINDS}}
 
+# A goal's hash as the ML side answers it (COMMON.md §3): the hex of 64 bits
+HASH = "0123456789abcdef"
+
+
+class _A_Hash:
+    """Equal to any goal's hash: what an Isabelle-backed case compares an
+    answer's hash with."""
+    def __eq__(self, other):
+        return isinstance(other, str) and re.fullmatch(r"[0-9a-f]{16}", other) is not None
+
+    def __repr__(self):
+        return "A_HASH"
+
+
+A_HASH = _A_Hash()
+
 # What `stand_ins.callbacks` is given for the nodes a case is not about: each answers clean, with nothing to record
-CLEAN = {"TAT.Theorem.evaluate": lambda args: [[], [[None, None, None, []], None]],
-         "TAT.LiftDefinition.evaluate": lambda args: [[], [False, None]],
+CLEAN = {"TAT.Theorem.evaluate": lambda args: [[], [HASH, [[None, None, None, []], None]]],
+         "TAT.LiftDefinition.evaluate": lambda args: [[], [HASH, [False, None]]],
          "TAT.Lifting_Closing.close": lambda args: []}
 
 
@@ -93,23 +113,50 @@ def reloaded(path, *constructs, kinds=KINDS) -> tuple[list, list]:
     return x.sub_nodes, f2.sub_nodes[0].sub_nodes[0].sub_nodes
 
 
+def remove_row(path, identity, field):
+    """The node's row `field` removed from the store at `path`, as a store
+    written before the field holds it: its value."""
+    store = Forest_Store(path, ts.stand_ins.log())
+    rows = store.fields(identity)
+    with store.transaction():
+        store.delete_node(identity)
+        for name, value in rows.items():
+            if name != field:
+                store.put(identity, name, value)
+    store.close()
+    return rows[field]
+
+
 def assert_a_missing_row_is_refused_at_start(path, identity, fields, kinds=KINDS):
     """A class's rows are read with `get`: the store at `path` reopened with
     one of the node's `fields` missing is refused at start with
     `TAT_StartupError` naming the row, each field in turn, the row put back
     after each."""
     for field in fields:
-        store = Forest_Store(path, ts.stand_ins.log())
-        rows = store.fields(identity)
-        with store.transaction():
-            store.delete_node(identity)
-            for name, value in rows.items():
-                if name != field:
-                    store.put(identity, name, value)
-        store.close()
+        value = remove_row(path, identity, field)
         with pytest.raises(TAT_StartupError, match=field):
             Forest_Under_Test(store=Forest_Store(path, ts.stand_ins.log()), kinds=kinds)
         store = Forest_Store(path, ts.stand_ins.log())
         with store.transaction():
-            store.put(identity, field, rows[field])
+            store.put(identity, field, value)
         store.close()
+
+
+def assert_goal_hashes_stored(path, construct, hashes, kinds=KINDS):
+    """COMMON.md §3: the one construct inserted under `forest()`'s theory,
+    stored at `path` with `hashes` as its `goal_hashes`, loads with them;
+    stored without the row, as before the field, it loads with None."""
+    f, x = forest(construct, store=Forest_Store(path, ts.stand_ins.log()), kinds=kinds)
+    (node,) = x.sub_nodes
+    node.goal_hashes = tuple(hashes)
+    with f.store.transaction():
+        f._store_node(node)
+    f.store.close()
+
+    def loaded():
+        f2 = Forest_Under_Test(store=Forest_Store(path, ts.stand_ins.log()), kinds=kinds)
+        f2.store.close()
+        return f2.sub_nodes[0].sub_nodes[0].sub_nodes[0]
+    assert loaded().goal_hashes == tuple(hashes)
+    remove_row(path, node.identity, "goal_hashes")
+    assert loaded().goal_hashes is None

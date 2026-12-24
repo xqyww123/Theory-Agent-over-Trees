@@ -333,13 +333,13 @@ two commands that close the type's Lifting setup:
 text ‹Finite sets, as lists up to order and repetition.›
 quotient_type 'a fset = "'a list" / "λxs ys. set xs = set ys"
   morphisms list_of_fset fset_of_list
-  by aoa
+  by stored_proof
 
 text ‹The empty finite set.›
-lift_definition fempty :: "'a fset" is "[]" by aoa
+lift_definition fempty :: "'a fset" is "[]" by stored_proof
 
 text ‹Membership.›
-lift_definition fmember :: "'a ⇒ 'a fset ⇒ bool" is "λx xs. x ∈ set xs" by aoa
+lift_definition fmember :: "'a ⇒ 'a fset ⇒ bool" is "λx xs. x ∈ set xs" by stored_proof
 
 lifting_update fset.lifting
 lifting_forget fset.lifting
@@ -351,7 +351,7 @@ and, with no child, no parameter and no function name given, then with
 ```
 text ‹The integers, as pairs of naturals up to a common summand.›
 quotient_type int = "nat × nat" / "λ(a, b) (c, d). a + d = c + b"
-  by aoa
+  by stored_proof
 
 lifting_update int.lifting
 lifting_forget int.lifting
@@ -360,7 +360,7 @@ lifting_forget int.lifting
 ```
 text ‹Rational numbers, as fractions with a non-zero denominator.›
 quotient_type 'a fract ("_ ratio" [21] 21) = "'a :: idom × 'a" / partial: "λ(a, b) (c, d). b ≠ 0 ∧ d ≠ 0 ∧ a * d = c * b"
-  by aoa
+  by stored_proof
 
 lifting_update fract.lifting
 lifting_forget fract.lifting
@@ -387,9 +387,10 @@ lifting_forget fract.lifting
   this clause are assembled by one private helper of quotient_type.py,
   which §8's line uses too, given the writer of each piece: here the
   theory's `print_name`.
-- The terminal proof, `by aoa` or `sorry`, indented two spaces, is
-  `Proof_Obligation`'s `proof_text()` (COMMON.md §3); the `aoa` method's
-  import is the plugin's (PLUGIN_SYSTEM §1; SESSION_AND_THEORY §2).
+- The terminal proof, `by stored_proof`, `by (stored_proof ID<N>)` or
+  `sorry`, indented two spaces, is `Proof_Obligation`'s `proof_text()`
+  (COMMON.md §3); the `stored_proof` method's import is the plugin's
+  (PLUGIN_SYSTEM §1; SESSION_AND_THEORY §2).
 - The children's text is their own, each class's `emit`, at the block's
   indent: the block opens no Isabelle scope, and the file reads as the
   library's do.

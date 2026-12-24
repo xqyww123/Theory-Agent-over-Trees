@@ -503,25 +503,49 @@ in
 end
 \<close>
 
+setup \<open>
+(*a compile callback (docs/MODULE_STRUCTURE.md §2.5), which the per-tree object of
+  a tree holding a note calls at a compile: the text into the file `compiled` of
+  the folder*)
+let open MessagePackBinIO.Pack MessagePackBinIO.Unpack in
+  TAT_Framework.register_compile_callback {python_packages = ["tat_test_plugin"]}
+    {name = \<^unchecked_name>\<open>TAT_test.compiled\<close>,
+      on_interrupt = Remote_Procedure_Calling.Reraise,
+      arg_schema = unpackPair (unpackString, unpackString),
+      ret_schema = packUnit,
+      function = fn (folder, text) => File.write (Path.append (Path.explode folder) (Path.basic "compiled")) text,
+      timeout = NONE}
+end
+\<close>
+
 ML \<open>
-(*a duplicated callback wire name is rejected before anything starts*)
+(*a duplicated callback wire name is rejected before anything starts: a
+  conversation's, and a compile's, a framework callback's name among them*)
 let
-  fun dup _ =
-    {name = \<^unchecked_name>\<open>TAT_test.dup\<close>,
+  fun dup name =
+    {name = name,
       on_interrupt = Remote_Procedure_Calling.Reraise,
       arg_schema = MessagePackBinIO.Unpack.unpackUnit,
       ret_schema = MessagePackBinIO.Pack.packUnit, function = I, timeout = NONE}
-  fun one thy = TAT_Framework.register_callback {python_packages = []} dup thy
+  val dup_name = \<^unchecked_name>\<open>TAT_test.dup\<close>
+  fun one thy = TAT_Framework.register_callback {python_packages = []} (K (dup dup_name)) thy
   fun two thy = TAT_Framework.register_callbacks {python_packages = []}
-    (replicate 2 o Remote_Procedure_Calling.mk_callback o dup) thy
-  fun check register =
-    (case Exn.capture_body (fn () => TAT_Framework.start' "never_called" [register \<^theory>] "" 0 "") of
+    (K (replicate 2 (Remote_Procedure_Calling.mk_callback (dup dup_name)))) thy
+  fun compiled name thy = TAT_Framework.register_compile_callback {python_packages = []} (dup name) thy
+  fun check entry register =
+    (case Exn.capture_body (fn () => entry (register \<^theory>)) of
       Exn.Exn (ERROR msg) =>
         if String.isSubstring "Callback registered twice" msg then ()
         else raise Fail ("wrong rejection: " ^ msg)
     | Exn.Exn e => Exn.reraise e
     | Exn.Res _ => raise Fail "duplicate callback name was not rejected")
-in List.app check [one #> one, two] end
+  fun start thy = TAT_Framework.start' "never_called" [thy] "" 0 ""
+  fun compile thy = ignore (TAT_Framework.compile [thy] "")
+in
+  List.app (check start) [one #> one, two];
+  List.app (check compile) [compiled dup_name #> compiled dup_name,
+    compiled \<^unchecked_name>\<open>TAT.log_directory\<close>]
+end
 \<close>
 
 end

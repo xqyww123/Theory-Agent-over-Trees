@@ -131,7 +131,7 @@ class QuotientType(Beginning_Proof_Obligation, Lifting_Closing):
     # --- the store (§1): the authored fields in the `unicode` spelling, a field left out a None-valued row and
     #     `partial` false; every row read with `get`, so that a missing one is refused at start
 
-    def to_store(self, rows):
+    def _fields_to_store(self, rows):
         rows.put("english", self.english)
         rows.put("type_parameters", [p.name.unicode for p in self.type_parameters])
         rows.put("type_name", self.name)
@@ -143,7 +143,7 @@ class QuotientType(Beginning_Proof_Obligation, Lifting_Closing):
         rows.put("abs_function_name", self.abs_function_name.unicode if self.abs_function_name is not None else None)
 
     @classmethod
-    def from_store(cls, config, rows):
+    def _fields_from_store(cls, config, rows):
         syntax: TypeMixfix_RawAST | None = rows.get("syntax")
         return cls(config.parent, config.state, rows.get("english"), type_variables_of(rows.get("type_parameters")),
                    rows.get("type_name"), mixfix_of(syntax) if syntax is not None else None,

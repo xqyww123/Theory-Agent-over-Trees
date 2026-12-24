@@ -5,14 +5,14 @@ nothing class-specific: the twin is loaded with the forest's own kind
 table.
 
 A compile runs on a forest loaded from the database and never evaluated,
-so `can_emit`, `emit` and a compile hook may read only what is stored.  A
+so `can_emit` and `emit` may read only what is stored.  A
 class that reads an instant status there, or a recorded field it does not
 store, answers differently on the loaded forest, and fails here at once.
 """
 
 from __future__ import annotations
 
-from .compile import Compile_Report, render, report_lines
+from .compile import render, report_lines
 from .model import Forest, _status_to_store
 
 
@@ -39,7 +39,7 @@ def assert_store_mirrors(forest: Forest) -> None:
         _require(there.files.get(path) == here.files.get(path),
                  f"{path}: the loaded forest writes another text")
     _require(there.root == here.root, "ROOT: the loaded forest writes another text")
-    lines, other_lines = (report_lines(Compile_Report(r.trees, ())) for r in (here, there))
+    lines, other_lines = (report_lines(r.trees) for r in (here, there))
     _require(other_lines == lines, f"the report: {lines}, and {other_lines} once loaded")
 
 

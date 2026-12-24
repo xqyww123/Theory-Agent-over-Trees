@@ -96,7 +96,7 @@ class LiftDefinition(Proof_Obligation, Leaf):
     #     `with_code_dt` not yet recorded each a None-valued row; every row read with `get`, so that a missing one is
     #     refused at start
 
-    def to_store(self, rows):
+    def _fields_to_store(self, rows):
         rows.put("english", self.english)
         rows.put("name", self.name)
         rows.put("type", self.type.unicode)
@@ -106,7 +106,7 @@ class LiftDefinition(Proof_Obligation, Leaf):
         rows.put("with_code_dt", self.with_code_dt)
 
     @classmethod
-    def from_store(cls, config, rows):
+    def _fields_from_store(cls, config, rows):
         syntax: Mixfix_RawAST | None = rows.get("syntax")
         return cls(config.parent, config.state, rows.get("english"), rows.get("name"),
                    IsaTerm.from_agent(rows.get("type")), mixfix_of(syntax) if syntax is not None else None,
@@ -175,5 +175,5 @@ class LiftDefinition(Proof_Obligation, Leaf):
         write = self.enclosing(Theory).print_name
         command = f"{self.kind} (code_dt)" if self.with_code_dt else self.kind
         constant, term = self._definition(write)
-        emit_lines(indent, out, f"{command} {constant} is {term} {self.proof_text()}")
+        emit_lines(indent, out, f"{command} {constant} is {term} {self.proof_text(out, None)}")
         return indent

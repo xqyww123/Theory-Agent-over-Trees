@@ -273,14 +273,14 @@ subtype's Lifting setup — nothing at all when `lifting` is false:
 text ‹Lists without repetition.›
 typedef 'a dlist = "{xs :: 'a list. distinct xs}"
   morphisms list_of_dlist dlist_of_list
-  by aoa
+  by stored_proof
 setup_lifting type_definition_dlist
 
 text ‹Reversal of a list without repetition.›
-lift_definition dl_rev :: "'a dlist ⇒ 'a dlist" is rev by aoa
+lift_definition dl_rev :: "'a dlist ⇒ 'a dlist" is rev by stored_proof
 
 text ‹The length of a list without repetition.›
-lift_definition dl_length :: "'a dlist ⇒ nat" is length by aoa
+lift_definition dl_length :: "'a dlist ⇒ nat" is length by stored_proof
 
 lifting_update dlist.lifting
 lifting_forget dlist.lifting
@@ -294,7 +294,7 @@ set up (§6):
 text ‹Polynomials, as their coefficient sequences.›
 typedef 'a poly = "{f :: nat ⇒ 'a::zero. ∀⇩∞ n. f n = 0}"
   morphisms coeff Abs_poly
-  by aoa
+  by stored_proof
 setup_lifting type_definition_poly
 
 lifting_update poly.lifting
@@ -304,7 +304,7 @@ lifting_forget poly.lifting
 ```
 text ‹A type with an error value added.›
 typedef 'a errorable ("_⇩⊥" [21] 21) = "UNIV :: 'a option set"
-  by aoa
+  by stored_proof
 setup_lifting type_definition_errorable
 
 lifting_update errorable.lifting
@@ -314,7 +314,7 @@ lifting_forget errorable.lifting
 ```
 text ‹Finite maps from naturals to naturals, as a type of their own.›
 typedef fm = "UNIV :: (nat, nat) fmap set"
-  by aoa
+  by stored_proof
 ```
 
 - The `text` line: `english` alone, no lead (COMMON.md §2).
@@ -335,9 +335,10 @@ typedef fm = "UNIV :: (nat, nat) fmap set"
   The head, the set and this clause are assembled by one private helper
   of typedef.py, which §8's line uses too, given the writer of each
   piece: here the theory's `print_name`.
-- The terminal proof, `by aoa` or `sorry`, indented two spaces, is
-  `Proof_Obligation`'s `proof_text()` (COMMON.md §3); the `aoa` method's
-  import is the plugin's (PLUGIN_SYSTEM §1; SESSION_AND_THEORY §2).
+- The terminal proof, `by stored_proof`, `by (stored_proof ID<N>)` or
+  `sorry`, indented two spaces, is `Proof_Obligation`'s `proof_text()`
+  (COMMON.md §3); the `stored_proof` method's import is the plugin's
+  (PLUGIN_SYSTEM §1; SESSION_AND_THEORY §2).
 - `setup_lifting type_definition_dlist` at the block's indent, the
   theorem named after `type_name`, when the recorded `lifting` is true
   (§6), nothing otherwise: it sets the Lifting and Transfer packages up

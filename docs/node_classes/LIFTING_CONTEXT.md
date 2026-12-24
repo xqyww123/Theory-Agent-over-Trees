@@ -247,12 +247,12 @@ type the block opened:
 context includes fset.lifting begin
 
 text ‹The number of elements of a finite set.›
-lift_definition fcard :: "'a fset ⇒ nat" is "λxs. card (set xs)" by aoa
+lift_definition fcard :: "'a fset ⇒ nat" is "λxs. card (set xs)" by stored_proof
 
 text ‹Lemma ‹fcard_fempty›. The empty finite set has no element.›
 lemma fcard_fempty:
   shows "fcard fempty = 0"
-  by aoa
+  by stored_proof
 
 end
 lifting_update fset.lifting
