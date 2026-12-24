@@ -869,6 +869,7 @@ async def test_an_rpc_host_killed_during_an_operation(launcher, tmp_path):
         assert await h.exited == 2
         await asyncio.wait({call})
         assert call.exception() is not None         # the client's own, its server gone
-    assert h.stdout.splitlines()[2:] == ["*** TAT's RPC host terminated: return code 137 (KILL SIGNAL)"]
+    # what follows is the end of its log
+    assert h.stdout.splitlines()[2] == "*** TAT's RPC host terminated: return code 137 (KILL SIGNAL)"
     await nothing_left(wd, 30)
     assert not running(process)

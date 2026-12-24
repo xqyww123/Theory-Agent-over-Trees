@@ -240,10 +240,8 @@ Usage: isabelle TAT_new [OPTIONS] WORKING_DIRECTORY
 
     // strict: a base heap that does not build is an ERROR
     def build(progress: Progress): Unit =
-      progress.interrupt_handler {
-        Build.build_logic(options, logic, build_heap = true, progress = progress, dirs = dirs,
-          strict = true)
-      }
+      Build.build_logic(options, logic, build_heap = true, progress = progress, dirs = dirs,
+        strict = true)
 
     // built and up to date, as build_logic tests it
     def is_current: Boolean =
@@ -605,14 +603,16 @@ Usage: isabelle TAT_new [OPTIONS] WORKING_DIRECTORY
      line; its standard input is the launcher's life, and carries one line,
      the answer to build_base_heap.  A plain process, as the client is:
      Isabelle's Bash.process would kill it with the JVM, and it ends a
-     conversation by itself.  Its standard error goes to the file `errors`. */
+     conversation by itself.  Its log is `log_file`, its argument, where its
+     standard error goes too; -u, because it exits without writing out what
+     Python still buffers. */
 
   class Host_Launch(
     progress: Progress,
     base: Base_Heap,
     launch: JSON.Object.T,
     client: Option[Client],
-    errors: Path
+    log_file: Path
   ) extends Launch(progress, client) {
     private def terminated(rc: Int, lines: List[String]): String =
       cat_lines(("TAT's RPC host terminated: " + Process_Result.RC.print(rc)) :: lines)
@@ -620,9 +620,10 @@ Usage: isabelle TAT_new [OPTIONS] WORKING_DIRECTORY
     private val process: Process = {
       val builder =
         isabelle.setup.Environment.process_builder(
-          List(python(), "-m", "isabelle_theory_agent.host").asJava, null, null, false).nn
+          List(python(), "-u", "-m", "isabelle_theory_agent.host",
+            File.platform_path(log_file)).asJava, null, null, false).nn
       builder.environment().nn.put("TAT_LAUNCH", JSON.Format(launch))
-      builder.redirectError(errors.file)
+      builder.redirectError(ProcessBuilder.Redirect.appendTo(log_file.file))
       Exn.capture(builder.start().nn) match {
         case Exn.Res(process) => process
         case Exn.Exn(exn) =>
@@ -688,7 +689,8 @@ Usage: isabelle TAT_new [OPTIONS] WORKING_DIRECTORY
       }
 
     // on a thread of its own, so that the channel is heard meanwhile; an
-    // interrupt, wherever this runs, stops a build under way
+    // interrupt stops a build under way, and during the check before it is
+    // `interrupt` above
     private def build_base_heap(): Unit =
       Isabelle_Thread.fork(name = "TAT.build_base_heap", daemon = true) {
         Exn.capture(base.build(progress)) match {
@@ -717,8 +719,13 @@ Usage: isabelle TAT_new [OPTIONS] WORKING_DIRECTORY
         (rc, is_end)
       }
 
+    // never fails: the channel's end is told after it
     private def host_failure(rc: Int): String =
-      terminated(rc, Library.trim_split_lines(File.read(errors)).takeRight(20))
+      terminated(rc,
+        Exn.capture(File.read(log_file)) match {
+          case Exn.Res(text) => Library.trim_split_lines(text).takeRight(20)
+          case Exn.Exn(exn) => List(Exn.message(exn))
+        })
 
 
     /* the end: the host's standard input closed, which it takes for the
@@ -742,8 +749,8 @@ Usage: isabelle TAT_new [OPTIONS] WORKING_DIRECTORY
       val (rc, is_end) = reader.join
       val machines = channel.value.machines
       log.drain()
-      // 130: the interrupt that is the end reached a host still in the
-      // terminal's process group, which it leaves first of all
+      // 130: the interrupt that is the end also ended a host that was still
+      // importing TAT, in the terminal's process group, with nothing started
       if (!is_end && !killed && rc != Process_Result.RC.ok && rc != Process_Result.RC.interrupt) {
         progress.echo_error_message(host_failure(rc))
       }
@@ -756,9 +763,14 @@ Usage: isabelle TAT_new [OPTIONS] WORKING_DIRECTORY
       }
     }
 
-    // by its handle: Process.destroyForcibly would close the channel, and
-    // with it what the host has said
-    protected def kill(): Unit = process.toHandle.nn.destroyForcibly()
+    // the host's process group, and so what it has started; then the host
+    // alone, which may still be in the terminal's, by its handle:
+    // Process.destroyForcibly would close the channel, and with it what the
+    // host has said
+    protected def kill(): Unit = {
+      isabelle.setup.Environment.kill_process(process.pid.toString, "KILL")
+      process.toHandle.nn.destroyForcibly()
+    }
   }
 
 
@@ -783,10 +795,11 @@ Usage: isabelle TAT_new [OPTIONS] WORKING_DIRECTORY
         "directories" -> base.dirs.map(_.absolute.implode),
         "options" -> base.option_texts,
         "plugins" -> plugins)
-    exit(
-      Isabelle_System.with_tmp_file("TAT_host", ext = "log") { errors =>
-        new Host_Launch(progress, base, launch, client, errors).run()
-      })
+    val time = Date.now().format(Date.Format("uuuu-MM-dd'T'HH-mm-ss"))
+    val log_file =
+      Isabelle_System.make_directory(Path.explode("$ISABELLE_HOME_USER/log")) +
+        Path.basic("TAT_host_" + ProcessHandle.current().nn.pid + "_" + time + ".log")
+    exit(new Host_Launch(progress, base, launch, client, log_file).run())
   }
 
 

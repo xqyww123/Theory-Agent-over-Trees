@@ -15,6 +15,7 @@ import asyncio
 import json
 import os
 import pty
+import re
 import shutil
 import signal
 import threading
@@ -46,10 +47,11 @@ UNDECODED = "*** A message of TAT's RPC host could not be decoded: "
 # does, and then takes the steps of STAND_IN_STEPS in turn; its report says
 # what it was given, how many steps it has taken and what it read.
 HOST = r'''
-import json, os, signal, sys, time
+import json, os, signal, subprocess, sys, time
 
 report = {"pid": os.getpid(), "argv": sys.argv[1:], "launch": json.loads(os.environ["TAT_LAUNCH"]),
-          "steps": 0, "answers": [], "end_of_file": False}
+          "logs": os.path.join(os.environ["ISABELLE_HOME_USER"], "log"),
+          "steps": 0, "answers": [], "end_of_file": False, "children": []}
 
 def write_report():
     path = os.environ["STAND_IN_REPORT"]
@@ -73,8 +75,16 @@ def wait_for(path):
 def complain(text):
     print(text, file=sys.stderr, flush=True)
 
+def lose_the_log():
+    os.unlink(sys.argv[-1])
+
+def start_a_child():
+    child = subprocess.Popen(["sleep", "600"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+    report["children"].append(child.pid)
+
 steps = {"say": say, "answer": answer, "end_of_file": end_of_file, "wait_for": wait_for,
-         "complain": complain, "leave_group": os.setsid, "pause": signal.pause, "exit": sys.exit}
+         "complain": complain, "lose_the_log": lose_the_log, "start_a_child": start_a_child,
+         "leave_group": os.setsid, "pause": signal.pause, "exit": sys.exit}
 sys.stdout.reconfigure(encoding="utf-8")
 write_report()
 for name, *arguments in json.loads(os.environ["STAND_IN_STEPS"]):
@@ -175,7 +185,10 @@ async def the_command_line_and_the_client(c: Case):
     finally:
         os.close(master)
         os.close(slave)
-    assert c.host["argv"] == ["-m", "isabelle_theory_agent.host"]
+    *command, log = c.host["argv"]
+    assert command == ["-u", "-m", "isabelle_theory_agent.host"]
+    assert os.path.dirname(log) == c.host["logs"]
+    assert re.fullmatch(r"TAT_host_\d+_\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.log", os.path.basename(log)), log
     assert c.host["launch"] == {
         "working_directory": str(wd), "port": 8191, "client": "claude-code", "logic": "Pure",
         "directories": [str(sessions)], "options": ["timeout_scale=2", "document"],
@@ -227,6 +240,15 @@ async def the_host_ends_without_ending(c: Case):
 
 
 @case
+async def the_hosts_log_is_gone(c: Case):
+    """The end is told all the same, with why the log could not be read."""
+    async with c.tat_mcp(("lose_the_log",), ("exit", 3)) as h:
+        assert await h.exited == 2
+    first, second = h.stdout.splitlines()
+    assert first == TERMINATED + "3" and second.startswith("*** ") and c.host["argv"][-1] in second, h.stdout
+
+
+@case
 async def the_host_cannot_start(c: Case):
     missing = "/nonexistent/python"
     async with c.tat_mcp(ISABELLE_RPC_PYTHON=missing) as h:
@@ -273,6 +295,16 @@ async def an_interrupt_without_a_client(c: Case):
 
 
 @case
+async def an_interrupt_while_the_base_heap_is_checked(c: Case):
+    """The end, as at any other time without a client."""
+    async with c.tat_mcp(say(build_base_heap=True), say(line="checking"), END_OF_FILE, ending("Interrupt")) as h:
+        await h.line("stdout", lambda line: line == "checking")
+        h.signal_group(signal.SIGINT)
+        assert await h.exited == 2
+    assert h.stdout.splitlines() == ["checking", "*** Interrupt"]
+
+
+@case
 async def an_interrupt_that_reaches_the_host_too(c: Case):
     """A host still in the terminal's process group dies of the interrupt,
     of which nothing more is said."""
@@ -286,16 +318,19 @@ async def an_interrupt_that_reaches_the_host_too(c: Case):
 
 @case
 async def an_interrupt_during_the_clean_up(c: Case):
-    """The host killed, and the machines of its last `machines` named."""
-    async with c.tat_mcp(say(machines=["vm-1"]), ending("one"), END_OF_FILE, say(cleaning_up=True),
-                         say(machines=["vm-1", "vm-2"]), ("pause",)) as h:
+    """The host killed, with what it has started, and the machines of its
+    last `machines` named."""
+    async with c.tat_mcp(("start_a_child",), say(machines=["vm-1"]), ending("one"), END_OF_FILE,
+                         say(cleaning_up=True), say(machines=["vm-1", "vm-2"]), ("pause",)) as h:
         await h.line("stdout", lambda line: line.startswith(CLEANING_UP))
-        await until(lambda: c.host["steps"] == 6, "the stand-in's last message")
+        await until(lambda: c.host["steps"] == 7, "the stand-in's last message")
         h.signal_group(signal.SIGINT)
         assert await h.exited == 2
     assert h.stdout.splitlines() == ["*** one", CLEANING_UP + "; machines may then be left running.",
                                      LEFT_RUNNING + "vm-1, vm-2"]
     await c.host_exits()
+    (child,) = c.host["children"]
+    await until(lambda: not running(child), "the end of the stand-in's child")
 
 
 @case
@@ -410,13 +445,16 @@ async def outcomes(anyio_backend, request, tmp_path_factory) -> dict[Any, BaseEx
     async def run(function: Callable[[Case], Awaitable[None]]) -> None:
         directory = root / function.__name__
         directory.mkdir()
+        c = Case(directory, fakes, host, f"http://127.0.0.1:{server.server_port}/mcp")
         async with slots:
             try:
                 with deadline(CASE_DEADLINE, function.__name__):
-                    await function(Case(directory, fakes, host, f"http://127.0.0.1:{server.server_port}/mcp"))
+                    await function(c)
                 found[function] = None
             except Exception as failure:
                 found[function] = failure
+        if c.report_path.exists():          # the log the launcher made for the stand-in
+            Path(c.host["argv"][-1]).unlink(missing_ok=True)
 
     collected = [item.callspec.params["function"] for item in request.session.items
                  if item.module is request.module and hasattr(item, "callspec")]
