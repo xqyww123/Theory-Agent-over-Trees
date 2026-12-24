@@ -469,6 +469,9 @@ Usage: isabelle TAT_new [OPTIONS] WORKING_DIRECTORY
     // whatever thread comes first, every other waiting for it
     protected def stop(): Unit
 
+    // the same, when the JVM is ended from outside
+    protected def stop_from_outside(): Unit = stop()
+
     // an interrupt while `stop` waits: what this hears from is killed
     protected def kill(): Unit
 
@@ -568,7 +571,7 @@ Usage: isabelle TAT_new [OPTIONS] WORKING_DIRECTORY
         Isabelle_System.create_shutdown_hook {
           finish(Process_Result.RC.failure, Nil)
           end_client()
-          stop()
+          stop_from_outside()
         }
       try {
         Exn.Interrupt.signal_handler(interrupt()) {
@@ -1056,6 +1059,11 @@ object TAT_Process {
 
     protected def stop(): Unit = stopped
     private lazy val stopped: Unit = session.stop()
+
+    // a SIGTERM or a hangup of the tool's process group ends Isabelle's
+    // bash_process too, the process's parent: the session takes that for the
+    // process's end and would wait for as long as an ML computation runs
+    override protected def stop_from_outside(): Unit = { process.terminate(); stop() }
 
     protected def kill(): Unit = process.terminate()
   }
