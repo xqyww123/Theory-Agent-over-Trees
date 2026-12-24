@@ -577,3 +577,30 @@ By others:
   changes and not when `transparent` does; a failure carried over the same way, its header naming the instance
   before the node is evaluated again;
 - printing in each mode; emission; a file that evaluates as the nodes did.
+
+### A trial by a real model (2026-12-24)
+
+What a model does with the texts of §11, which the tests cannot show. Approved by the owner as a plan of five
+steps (「同意」); its files are `ai-artifacts/probes/concept_instance/trial/`, never committed.
+
+- How: the whole `isabelle TAT -l TAT_Std -c codex <working directory> exec "<task>"` on TAT 746c75d and a real
+  Isabelle, Codex 0.179.0 with the login's defaults, `gpt-6.3-astra` at effort `medium`. The working directory
+  holds the concepts `monoid`, `group` and `comm_group` beforehand. Each task is one sentence of mathematics that
+  names no field; proofs are left out (`construct` forbidden).
+- Tasks, each run twice. Written from the task: the group of the integers; the family `int` with three members;
+  `zmod n`; the opposite group of `G`; the product of two groups of one type; `sub H` in the context of `group`.
+  Corrected from a mistaken instance left in the theory: one accepted with T15's notice, one refused with the
+  sentence that names the structure, one refused with T14.
+- Result: 18 sessions, each right with one `edit`: the six written tasks accepted at the first call, the three
+  mistaken instances corrected by one amend after the agent had read the sentence. `use_syntax` was never left
+  out. In 9 of the 10 sessions that use a structure's symbols the agent wrote every subscript, with `use_syntax`
+  true in five and false in four; in one it set `use_syntax` and wrote none, as the sentence says. Members were
+  named in full, `int.group`; the last member said `inherit from family`; `others` was not used in a written task.
+- Not covered: another model or effort; proofs; larger tasks, or ones that do not name the constant; an instance
+  in a `Typedef` block; `ConceptContext`. Two runs a task do not bound how often a model errs.
+- Seen while preparing it, each told to "TAT concept", whose functions make the sentences:
+  - the sentence prints the predicate with its theory, `Group_Basics.group G`, where HOL has a constant of the
+    same short name;
+  - two conditions with `use_syntax` true on structures of one type, and no subscript: accepted, every symbol
+    read as the first structure's, and nothing is said;
+  - where no condition names a structure, a bare symbol gets T14 and a bare name (`one`) Isabelle's text alone.
