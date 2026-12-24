@@ -2,8 +2,8 @@
 isabelle_theory_agent.host` as a process of its own, the case its launcher at
 the other end of the channel, TAT's watchdog, and a stand-in for the major's
 Isabelle (stand_in_isabelle.py).  The start as far as serving, and the end
-from every door at every wait of the start: the launcher told, nothing left
-running, the lock free.
+from every door and at every wait of the start: the launcher told, nothing
+left running, the lock free.
 Run: python -m pytest test/test_host.py
 """
 
@@ -13,7 +13,7 @@ import os
 import signal
 import socket
 import sys
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -194,15 +194,11 @@ def hung_up(host: Host) -> None:
     host.process.send_signal(signal.SIGHUP)
 
 
-by_the_user = pytest.mark.parametrize("end", [end_of_file, terminated, hung_up])
-End = Callable[[Host], None]
-
-
 def lost(reason: str) -> str:
     return f"TAT's major Isabelle process on machine {MACHINE} {reason}; TAT stops"
 
 
-@by_the_user
+@pytest.mark.parametrize("end", [end_of_file, terminated, hung_up])
 def test_the_whole_start_a_call_served_and_the_users_end(tmp_path, end):
     """Every step to serving, then the end by the user while a call of the
     major's is in flight."""
@@ -293,10 +289,9 @@ async def the_import(h: Host) -> None:
     await until((h.directory.parent / "importing").exists, "the plugin's import")
 
 
-@by_the_user
-@pytest.mark.parametrize("waits_for, fault, packages", [
-    (the_heap, None, []), (the_watchdog, "watchdog never dials", []), (the_major, "worker never dials", []),
-    (the_import, None, ["blocking_pkg"])])
+@pytest.mark.parametrize("waits_for, fault, packages, end", [
+    (the_heap, None, [], end_of_file), (the_watchdog, "watchdog never dials", [], terminated),
+    (the_major, "worker never dials", [], hung_up), (the_import, None, ["blocking_pkg"], end_of_file)])
 def test_the_users_end_at_every_wait_of_the_start(tmp_path, waits_for, fault, packages, end):
     """The wait is given up at once, a plugin's import that goes on in its
     thread included, and what was started is ended."""

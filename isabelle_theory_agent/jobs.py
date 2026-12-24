@@ -514,8 +514,8 @@ class Construction_Job(ABC):
         product, None when it yielded none.  The fork is the run's, from
         whichever task of the run calls: `cancel` takes the run's forks out
         of the table and cancels their works; the call's own failure does
-        the same for its fork — except on the ending's path, where
-        `TAT.reset` cancels every work."""
+        the same for its fork — except on the ending's path, where the ML
+        side cancels every work as TAT's call ends."""
         conversation, run = self._conversation, current_run()
         assert conversation is not None and run is not None and run.job is self   # a run's
         fork = _Fork(conversation)

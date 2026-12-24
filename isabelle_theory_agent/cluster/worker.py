@@ -5,9 +5,13 @@ worker keep open."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import os
+import socket
 from collections.abc import Coroutine, Sequence
 from contextlib import suppress
 from enum import Enum
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from Isabelle_RPC_Host import Connection
@@ -23,6 +27,13 @@ class Isabelle(NamedTuple):
     threads: int
 
 
+def _conversation_part(working_directory: Path) -> str:
+    """The first part of a conversation's places, the same at its next
+    start."""
+    key = os.fsencode(f"{socket.gethostname()}\0{working_directory.resolve()}")
+    return "tat-" + hashlib.sha256(key).hexdigest()[:12]
+
+
 class Machine:
     """A computer workers run on: what a driver starts, stops and pays for."""
 
@@ -30,6 +41,7 @@ class Machine:
         self.driver = driver
         self.name = name                    # its part of a place
         self.label = label                  # its name in the texts
+        self.place = f"{_conversation_part(driver.conversation.working_directory)}/{name}"
         self._awaited = False               # its watchdog may still be accepted
         self._accepted = asyncio.Event()    # its watchdog is
         self._watchdog: Connection | None = None    # the accepted one's
@@ -57,6 +69,7 @@ class Worker:
     def __init__(self, machine: Machine):
         self.id = len(machine.driver.workers)
         self.machine = machine
+        self.place = f"{machine.place}/{len(machine.workers) + 1}"
         self.state = Worker_State.STARTING
         self.cores = 0                              # its Isabelle's `threads`, once it has connected
         self.python_packages: list[str] = []        # likewise

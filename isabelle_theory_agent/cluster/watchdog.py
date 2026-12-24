@@ -278,18 +278,23 @@ def _runs(pid: int) -> bool:
     return True
 
 
-def _open_log() -> None:
-    """From here on this process's standard error, which its workers inherit,
-    is a file under `$ISABELLE_HOME_USER/log/`.  The files older than 7 days
-    whose process is gone are removed, as RPC.ML removes an attached host's."""
-    directory = Path(os.environ["ISABELLE_HOME_USER"], "log")
-    directory.mkdir(parents=True, exist_ok=True)
+def remove_old_logs(directory: Path, program: str) -> None:
+    """Removes the files `TAT_<program>_<pid>_<time>.log` older than 7 days
+    whose process is gone, as RPC.ML removes an attached host's."""
     for old in directory.iterdir():
-        named = re.fullmatch(r"TAT_watchdog_(\d+)_.*\.log", old.name)
+        named = re.fullmatch(rf"TAT_{program}_(\d+)_.*\.log", old.name)
         if named is not None and not _runs(int(named[1])):
-            with suppress(FileNotFoundError):           # another watchdog removed it
+            with suppress(FileNotFoundError):           # another process removed it
                 if old.stat().st_mtime < time.time() - LOG_LIFE:
                     old.unlink()
+
+
+def _open_log() -> None:
+    """From here on this process's standard error, which its workers inherit,
+    is a file under `$ISABELLE_HOME_USER/log/`."""
+    directory = Path(os.environ["ISABELLE_HOME_USER"], "log")
+    directory.mkdir(parents=True, exist_ok=True)
+    remove_old_logs(directory, "watchdog")
     name = f"TAT_watchdog_{os.getpid()}_{time.strftime('%Y-%m-%dT%H-%M-%S')}.log"
     with (directory / name).open("a") as file:
         os.dup2(file.fileno(), 2)

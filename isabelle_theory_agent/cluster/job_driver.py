@@ -22,15 +22,6 @@ S = TypeVar("S", bound=Job_Driver_Settings)
 EXPLANATION_BOUND = 10.0                # the seconds `explain_loss` has
 
 
-# A loss, a failed start among them: what the sentence of the worker lost says of it
-
-CONNECTION_CLOSED = "was lost: connection closed"
-
-
-def cannot_be_started(reason: str) -> str:
-    return f"cannot be started: {reason}"
-
-
 def did_not_connect(seconds: float) -> str:
     return f"did not connect within {seconds:g} {'second' if seconds == 1 else 'seconds'}"
 
@@ -74,14 +65,17 @@ class Job_Driver(ABC, Generic[S]):
 
     # -- the services ------------------------------------------------------------
 
-    def _lost(self, worker: Worker, loss: str = CONNECTION_CLOSED) -> None:
+    def _lost(self, worker: Worker, reason: str = "connection closed", head: str | None = None) -> None:
         """The one path of every loss and every failed start of the major,
-        which ends the conversation.  Acts once per worker."""
+        which ends the conversation.  Acts once per worker.  The line says
+        `head`, by default what the worker's state tells, then `reason`."""
         if worker.state in (Worker_State.RELEASED, Worker_State.LOST):
             return
+        if head is None:
+            head = "cannot be started: " if worker.state is Worker_State.STARTING else "was lost: "
         worker.state = Worker_State.LOST
-        line = f"TAT's major Isabelle process on machine {worker.machine.label} {loss}; TAT stops"
-        self.conversation.log.cluster.worker_lost(id=worker.id, reason=loss, message=line)
+        line = f"TAT's major Isabelle process on machine {worker.machine.label} {head}{reason}; TAT stops"
+        self.conversation.log.cluster.worker_lost(id=worker.id, reason=reason, message=line)
         if worker._connection is not None:
             worker._connection.close()
 

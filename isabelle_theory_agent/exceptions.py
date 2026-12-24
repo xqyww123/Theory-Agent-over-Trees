@@ -110,9 +110,8 @@ class TAT_IsabelleError(TAT_InternalError):
 
 class TAT_StartupError(Exception):
     """TAT cannot start in this environment -- the working directory, its
-    database.  Raised before any tool boundary exists, out of `launch_TAT`
-    into the ML call that started the conversation; never rendered to the
-    agent (EXCEPTIONS.md §1)."""
+    database.  Reaches the user as a bug does; never rendered to the agent
+    (EXCEPTIONS.md §1)."""
 
 
 class TAT_DisasterError(Exception):

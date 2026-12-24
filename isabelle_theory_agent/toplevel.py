@@ -211,8 +211,9 @@ async def served(working_directory: str, port: int, client: str, environment: It
     Whoever holds the block serves it.
 
     `server` is the RPC host's.  `caller` is the Isabelle that called
-    `TAT_Framework.start`, if one did: on this machine it is the major;
-    elsewhere TAT starts one, as it does without a caller."""
+    `TAT_Framework.start`, if one did: on this machine it is the major; one
+    elsewhere is refused before anything is touched when the variables hold
+    no `TAT_LAUNCH`."""
     environment = list(environment)
     configuration = read_configuration(environment)
     launch = Launch.read(environment)

@@ -15,30 +15,19 @@ import logging
 import os
 import signal
 import sys
-import time
 import traceback
 from contextlib import suppress
 from pathlib import Path
 
 from Isabelle_RPC_Host import Server, end_host, mk_logger_
 
+from .cluster.watchdog import remove_old_logs
 from .exceptions import TAT_StartupError
 from .launcher import Channel, Launch
 from .toplevel import served
 
 ADDRESS = "127.0.0.1:0"                 # the RPC host's own listener, at a port the system assigns
-LOG_LIFE = 7 * 24 * 3600                # the seconds a log of an earlier RPC host is kept
 UNWIND = 30                             # the seconds the major's other requests have to clean up, as an attached host's
-
-
-def _logger(log: Path) -> logging.Logger:
-    """The RPC library's logger into this host's file; the files of earlier
-    ones removed, once nothing was written to them for 7 days."""
-    for old in log.parent.glob("TAT_host_*.log"):
-        with suppress(FileNotFoundError):           # another host removed it
-            if old.stat().st_mtime < time.time() - LOG_LIFE:
-                old.unlink()
-    return mk_logger_(ADDRESS, str(log))
 
 
 async def run(from_launcher: int, to_launcher: int, log: Path) -> None:
@@ -53,7 +42,8 @@ async def run(from_launcher: int, to_launcher: int, log: Path) -> None:
     launch = Launch.read(environment)
     assert launch is not None, "the launcher sets TAT_LAUNCH"
     try:
-        server = Server(ADDRESS, _logger(log))
+        remove_old_logs(log.parent, "host")
+        server = Server(ADDRESS, mk_logger_(ADDRESS, str(log)))
         try:
             await server.start()
         except OSError as e:
@@ -75,7 +65,7 @@ async def run(from_launcher: int, to_launcher: int, log: Path) -> None:
 
 
 def main() -> None:
-    os.setsid()     # out of reach of a signal to the terminal's process group, and its children with it
+    os.setsid()     # from here on out of reach of a signal to the terminal's process group, and its children with it
     # The launcher's pipes to descriptors that no child inherits; in their places /dev/null and the log
     from_launcher, to_launcher = os.dup(0), os.dup(1)
     with open(os.devnull, "rb") as null:

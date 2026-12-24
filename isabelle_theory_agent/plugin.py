@@ -8,8 +8,8 @@ declare.
 
 Importing a plugin's package is what registers its classes, into the
 process-wide `registry`, and its compile hooks, imports and guidance, into
-registries of their own; `load` imports every package `launch_TAT`
-received, after the framework's own classes and guidance, and selects
+registries of their own; `load` imports every package it is given,
+after the framework's own classes and guidance, and selects
 this conversation's kind table and the rest from the registries
 (MODULE_STRUCTURE §4.4), so a second conversation in the process
 registers nothing again.  Every check

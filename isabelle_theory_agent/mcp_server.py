@@ -304,13 +304,6 @@ class Over:
                 f"over the client's limit of {self.limit:,}; the client does not pass it to the model whole.")
 
 
-def connection_went(ended_by: BaseException) -> bool:
-    """Whether what ended the conversation is an Isabelle going: the major
-    lost, the connection error a dead wire answers a round trip with, or the
-    RPC host's cancellation of `launch_TAT`."""
-    return isinstance(ended_by, (TAT_MajorError, ConnectionError, asyncio.CancelledError))
-
-
 def stopped_for(reason: str) -> str:
     """The form every line of RENDER_BASELINES §4 has, for one reason."""
     return (f"TAT has stopped: {reason}; this is a critical error, and this call did not complete. "
@@ -339,15 +332,16 @@ class ClientRefused(TAT_StartupError):
 def stopped(ended_by: BaseException) -> str:
     """The one answer while the conversation is ending (RENDER_BASELINES
     §4), by what ended it: a refusal, which carries its line; the user; a
-    `TAT_DisasterError`; Isabelle gone; a `Session`'s folder that cannot be
-    made; else a bug."""
+    `TAT_DisasterError`; Isabelle gone, the major or, by the RPC host's
+    cancellation of `launch_TAT`, the one that called; a `Session`'s folder
+    that cannot be made; else a bug."""
     if isinstance(ended_by, ClientRefused):
         return ended_by.line
     if isinstance(ended_by, TAT_Interrupt):
         return STOPPED_BY_USER
     if isinstance(ended_by, TAT_DisasterError):
         return stopped_for("the sessions could not be saved")
-    if connection_went(ended_by):
+    if isinstance(ended_by, (TAT_MajorError, asyncio.CancelledError)):
         return stopped_for("Isabelle is gone")
     if isinstance(ended_by, CannotUseWorkingDirectory):
         return stopped_for("it cannot use its working directory")
@@ -566,7 +560,7 @@ class Ending:
         built: nothing to walk.  A cause reaching here once the ending is
         entered, whenever it arose — for example a tool body's failure read
         only after another door entered the ending, the unwinding's own
-        work failing, the connection going after another cause — is
+        work failing, the major going after another cause — is
         written `while_ending` and changes nothing; a cause arriving again
         by another door, the first at the context's exit included, is
         written once."""

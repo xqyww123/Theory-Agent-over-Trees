@@ -109,8 +109,8 @@ class Bodies:
     async def disaster(self, agent, arguments):
         raise TAT_DisasterError("disk full")
 
-    async def wire_dead(self, agent, arguments):
-        raise ConnectionResetError("peer closed connection")
+    async def major_lost(self, agent, arguments):
+        raise TAT_MajorError("connection closed")
 
     async def escapes(self, agent, arguments):        # lets a cancellation escape
         raise asyncio.CancelledError()
@@ -123,7 +123,7 @@ class Bodies:
 
     def tools(self) -> list[Tool]:
         names = ("echo", "strict", "slow", "slow_seen", "slow_bug", "stubborn", "refused", "bug",
-                 "disaster", "wire_dead", "escapes", "not_text", "plain")
+                 "disaster", "major_lost", "escapes", "not_text", "plain")
         return [Tool(name, f"the {name} tool", STRICT_SCHEMA if name == "strict" else SCHEMA,
                      getattr(self, name), read_only=name == "echo") for name in names]
 
@@ -313,7 +313,6 @@ def test_the_conversation_ends_with_the_client_still_attached(era):
 
 def test_the_stopped_line_names_the_reason():
     assert stopped(TAT_DisasterError("x")) == UNSAVED
-    assert stopped(ConnectionResetError()) == GONE
     assert stopped(asyncio.CancelledError()) == GONE
     assert stopped(TAT_MajorError("x")) == GONE
     assert stopped(CannotUseWorkingDirectory("x")) == NO_WORKING_DIRECTORY
@@ -327,8 +326,8 @@ def test_the_stopped_line_names_the_reason():
 
 
 @pytest.mark.parametrize("tool, ended_type, line", [
-    ("disaster", TAT_DisasterError, UNSAVED), ("wire_dead", ConnectionResetError, GONE)])
-def test_a_disaster_and_a_dead_wire_end_the_conversation_too(tool, ended_type, line, era):
+    ("disaster", TAT_DisasterError, UNSAVED), ("major_lost", TAT_MajorError, GONE)])
+def test_a_disaster_and_a_lost_major_end_the_conversation_too(tool, ended_type, line, era):
     async def scenario():
         port = free_port()
         async with serving(port, Bodies().tools()) as (server, serve), client(server.url, era) as session:
@@ -585,7 +584,7 @@ def test_an_escaped_cancellation_is_a_bug_once_another_door_entered_the_ending_t
 
 
 def test_what_escapes_the_servers_block_before_serve_enters_the_ending_at_its_exit(era):
-    """The connection gone before `serve` ran: the server's exit enters the
+    """The major lost before `serve` ran: the server's exit enters the
     ending and drains (MODULE_STRUCTURE §4.6) — the call in flight is
     answered `Isabelle is gone`, between `ending` and `ended`."""
     async def scenario():
@@ -593,13 +592,13 @@ def test_what_escapes_the_servers_block_before_serve_enters_the_ending_at_its_ex
 
         async def gone_before_serve(_):
             await bodies.began("slow").wait()
-            raise ConnectionResetError("peer closed connection")
+            raise TAT_MajorError("connection closed")
 
         server, launch = await launched(bodies.tools(), gone_before_serve)
         async with client(server.url, era) as session:
             result = await session.call_tool("slow", {})
         assert result.is_error and text_of(result) == GONE
-        assert isinstance(await ended(launch), ConnectionResetError)
+        assert isinstance(await ended(launch), TAT_MajorError)
         assert "slow" not in bodies.finished
         call_record, while_ending = stand_ins.records("tool")
         connected, ending_record, ended_record = stand_ins.records("conversation")

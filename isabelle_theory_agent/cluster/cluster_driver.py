@@ -1,12 +1,11 @@
 """`Cluster_Driver` (MODULE_STRUCTURE §4.7): what the driver of every
-cluster needs — the places, the watchdog of the RPC host's own machine, what
-the watchdogs report, the ending — and the two procedures that a watchdog
-and a worker call and that stay open while each is needed."""
+cluster needs — the watchdog of the RPC host's own machine, what the
+watchdogs report, the ending — and the two procedures that a watchdog and a
+worker call and that stay open while each is needed."""
 
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import os
 import signal
@@ -20,7 +19,7 @@ from Isabelle_RPC_Host import Connection, Server, isabelle_remote_procedure
 
 from .. import isabelle_driver
 from ..launcher import Launch, Launcher
-from .job_driver import CONNECTION_CLOSED, Job_Driver, cannot_be_started, did_not_connect
+from .job_driver import Job_Driver, did_not_connect
 from .settings import Cluster_Settings
 from .worker import Isabelle, Machine, Worker, Worker_State, until
 
@@ -62,20 +61,8 @@ class Cluster_Driver(Job_Driver[C]):
         self._server = server
         self._launch = launch
         self._adopted = adopted
-        # The conversation's part of its places, the same at its next start
-        key = os.fsencode(f"{socket.gethostname()}\0{conversation.working_directory.resolve()}")
-        self._place = "tat-" + hashlib.sha256(key).hexdigest()[:12]
         self._local_watchdog: asyncio.subprocess.Process | None = None    # of the RPC host's own machine
         _drivers.add(self)
-
-    # -- the places --------------------------------------------------------------
-
-    def _place_of(self, holder: Machine | Worker) -> str:
-        """`<conversation>/<machine>/<worker>`, a machine's without the last
-        part."""
-        if isinstance(holder, Machine):
-            return f"{self._place}/{holder.name}"
-        return f"{self._place_of(holder.machine)}/{holder.machine.workers.index(holder) + 1}"
 
     # -- starting workers --------------------------------------------------------
 
@@ -91,7 +78,7 @@ class Cluster_Driver(Job_Driver[C]):
     def _watchdog_launch(self, machine: Machine) -> tuple[list[str], dict[str, str]]:
         """The command of a machine's watchdog and the variables to give it."""
         return ([_isabelle_tool(), "TAT_watchdog"],
-                {"RPC_Host": self._address(), "TAT_WORKER_PLACE": self._place_of(machine)})
+                {"RPC_Host": self._address(), "TAT_WORKER_PLACE": machine.place})
 
     def _worker_launch(self, worker: Worker) -> tuple[list[str], dict[str, str]]:
         """The command of a worker and the variables its watchdog gives it."""
@@ -108,8 +95,7 @@ class Cluster_Driver(Job_Driver[C]):
         if self._local_watchdog is None:
             await self._launcher.build_base_heap()
         for worker in workers:
-            self.conversation.log.cluster.worker_starting(
-                id=worker.id, place=self._place_of(worker), machine=machine.label)
+            self.conversation.log.cluster.worker_starting(id=worker.id, place=worker.place, machine=machine.label)
         command, environment = self._watchdog_launch(machine)
         machine._awaited = True
         stderr = tempfile.TemporaryFile()
@@ -126,21 +112,22 @@ class Cluster_Driver(Job_Driver[C]):
         workers."""
         async def ended() -> None:
             await process.wait()
+        head = None
         with stderr:
             try:
                 async with asyncio.timeout(self.settings.start_timeout):
                     await until(machine._accepted, ended())
             except TimeoutError:
-                loss = did_not_connect(self.settings.start_timeout)
+                head, reason = "", did_not_connect(self.settings.start_timeout)
             else:
                 if machine._accepted.is_set():
                     return
                 stderr.seek(0)
                 said = stderr.read().decode(errors="replace").splitlines()[-STDERR_LINES:]
-                loss = cannot_be_started("\n".join(said) or terminated(process.returncode or 0))
+                reason = "\n".join(said) or terminated(process.returncode or 0)
         machine._awaited = False
         for worker in machine.workers:
-            self._lost(worker, loss)
+            self._lost(worker, reason, head)
 
     # -- a watchdog's connection -------------------------------------------------
 
@@ -157,7 +144,7 @@ class Cluster_Driver(Job_Driver[C]):
         launch = {
             "keepalive": {"interval": self.settings.heartbeat_interval, "timeout": self.settings.heartbeat_timeout},
             "restart_backoff": self.settings.restart_backoff,
-            "workers": [{"place": self._place_of(worker), "command": command, "environment": environment,
+            "workers": [{"place": worker.place, "command": command, "environment": environment,
                          "major": worker is self.major} for worker, command, environment in launches]}
 
         with suppress(ConnectionError):
@@ -166,17 +153,18 @@ class Cluster_Driver(Job_Driver[C]):
                 self._reported(machine, json.loads(await connection.read()))
         machine._gone.set()
         for worker in machine.workers:
-            self._lost(worker, cannot_be_started("connection closed")
-                       if worker.state is Worker_State.STARTING else CONNECTION_CLOSED)
+            self._lost(worker)
 
     def _reported(self, machine: Machine, report: dict[str, Any]) -> None:
         match report:
             case {"ended": {"place": place, "return_code": rc, "failed": failed}}:
                 for worker in machine.workers:
-                    if self._place_of(worker) == place:
+                    if worker.place == place:
                         self.conversation.log.cluster.worker_ended(id=worker.id, return_code=rc, failed=failed)
-                        self._lost(worker, cannot_be_started("\n".join(failed) or terminated(rc))
-                                   if worker.state is Worker_State.STARTING else CONNECTION_CLOSED)
+                        if worker.state is Worker_State.STARTING:
+                            self._lost(worker, "\n".join(failed) or terminated(rc))
+                        else:       # this report came before the end of its connection
+                            self._lost(worker)
 
     # -- the ending --------------------------------------------------------------
 
@@ -192,7 +180,7 @@ class Cluster_Driver(Job_Driver[C]):
             self._release(worker)
             if starting and watchdog is not None:
                 with suppress(ConnectionError):
-                    await watchdog.write(json.dumps({"end": self._place_of(worker)}))
+                    await watchdog.write(json.dumps({"end": worker.place}))
         accepted = [(machine, machine._watchdog) for machine in self.machines if machine._watchdog is not None]
         for _, watchdog in accepted:
             with suppress(ConnectionError):
@@ -241,7 +229,7 @@ async def launch_TAT_watchdog(arg: tuple[str, str], connection: Connection) -> N
     place, _hostname = arg
     for driver in _drivers:
         for machine in driver.machines:
-            if machine._awaited and driver._place_of(machine) == place:
+            if machine._awaited and machine.place == place:
                 machine._awaited = False
                 return await driver._hold_watchdog(machine, connection)
     raise LookupError(f"no watchdog is awaited at {place}")
@@ -254,7 +242,7 @@ async def launch_TAT_worker(arg: tuple[str, list[str], int], connection: Connect
     place, python_packages, threads = arg
     for driver in _drivers:
         for worker in driver.workers:
-            if worker.state is Worker_State.STARTING and driver._place_of(worker) == place:
+            if worker.state is Worker_State.STARTING and worker.place == place:
                 # on the RPC host's machine: its records go to the conversation's log
                 await isabelle_driver.log_directory(connection, driver.conversation.log)
                 if worker.state is Worker_State.STARTING:       # neither released nor lost meanwhile
