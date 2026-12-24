@@ -1,7 +1,7 @@
 # Jobs on a cluster: plan
 
-Status: revision 2, 2026-12-24. Not implemented. Reviewed twice; the second
-review accepts it with the corrections written in here.
+Status: revision 2, 2026-12-24. Reviewed twice; the second review accepts it
+with the corrections written in here. Of §17's steps, 1 and 2 are implemented.
 
 - TAT_STARTUP_PLAN.md ("the start-up plan") is the other half: how a
   conversation starts, where the major runs, the watchdog, the ending. This
