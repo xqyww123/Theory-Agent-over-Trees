@@ -139,11 +139,12 @@ async def host(tmp_path: Path, fault: str | None = None, packages: list[str] | N
               "directories": ["/a dir"], "options": ["quick_and_dirty=true", "browser_info"],
               "plugins": ["My_Nodes.Locale_Node"]}
     inherited = {name: value for name, value in os.environ.items() if not name.startswith("TAT_")}
+    python_path = os.pathsep.join([str(ROOT), str(plugins), *filter(None, [os.environ.get("PYTHONPATH")])])
     with open(tmp_path / "stderr", "wb") as stderr:
         process = await asyncio.create_subprocess_exec(
             sys.executable, *(["-m", "isabelle_theory_agent.host"] if code is None else ["-c", code]),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=stderr,
-            env={**inherited, "PYTHONPATH": f"{ROOT}:{plugins}", "ISABELLE_TOOL": str(stand_in_isabelle.isabelle(tmp_path)),
+            env={**inherited, "PYTHONPATH": python_path, "ISABELLE_TOOL": str(stand_in_isabelle.isabelle(tmp_path)),
                  "ISABELLE_HOME_USER": str(tmp_path / "home"), "TAT_LAUNCH": json.dumps(launch),
                  "STAND_IN_RECORDS": str(tmp_path / "records"), "STAND_IN_PACKAGES": json.dumps(packages or []),
                  "STAND_IN_IMPORTING": str(tmp_path / "importing"),
