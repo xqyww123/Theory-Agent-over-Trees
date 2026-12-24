@@ -285,9 +285,10 @@ fun put' name (SOME st) = Symtab.update (name, st)
 
 fun put (slots : T) name st = Synchronized.change slots (put' name st)
 
-(*afterwards `dst` holds what `src` holds, nothing included -- by construction*)
-fun copy (slots : T) (src, dst) =
-  Synchronized.change slots (fn tab => put' dst (Symtab.lookup tab src) tab)
+(*the pairs in order, in one change: after each, `dst` holds what `src` holds,
+  nothing included -- by construction*)
+fun copy (slots : T) pairs =
+  Synchronized.change slots (fold (fn (src, dst) => fn tab => put' dst (Symtab.lookup tab src) tab) pairs)
 
 fun delete (slots : T) names = Synchronized.change slots (fold Symtab.delete_safe names)
 
@@ -899,7 +900,7 @@ fun framework_callbacks (slots : Slots.T) (theories : Theories.T) (jobs : Jobs.T
   Remote_Procedure_Calling.mk_callback
     {name = \<^unchecked_name>\<open>TAT.state_copy\<close>,
      on_interrupt = Remote_Procedure_Calling.Reraise,
-     arg_schema = unpackPair (unpackString, unpackString),
+     arg_schema = unpackList (unpackPair (unpackString, unpackString)),
      ret_schema = packUnit, function = Slots.copy slots, timeout = NONE},
   Remote_Procedure_Calling.mk_callback
     {name = \<^unchecked_name>\<open>TAT.state_delete\<close>,

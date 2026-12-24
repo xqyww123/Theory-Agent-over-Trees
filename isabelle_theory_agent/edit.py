@@ -6,7 +6,7 @@ Every entry assumes the forest's lock held by the tool entry.  Each takes
 the trees' record first (`Forest._record`), builds and checks everything
 before it touches the forest, so an aborted call needs no undoing.  Its
 commit (MODULE_STRUCTURE §4.2 step 3) is the copies of ARCHITECTURE §3.4,
-round trips, and then one synchronous block with nothing awaited inside:
+one round trip, and then one synchronous block with nothing awaited inside:
 the pointer surgery; the invalidation from each position whose input the
 edit changed (`Forest._invalidate_from`) and of each tree whose record
 changed (`Forest._invalidate_changed_trees`, ARCHITECTURE §3.4); the
@@ -82,6 +82,16 @@ def _mark_seen(forest: Forest, agent: Agent | None, created: Sequence[Node]) -> 
     if agent is not None:
         for n in created:
             forest.conversation.remember(agent, (n.identity, FIELDS))
+
+
+async def _copy(forest: Forest, *copies: tuple[Isar_State_Slot, Isar_State_Slot] | None) -> None:
+    """A commit's copies (MODULE_STRUCTURE §4.2 step 3), each a source and a
+    target or None for none to make, in order in one round trip, on whose
+    answer the synchronous block follows; no round trip when there is
+    none."""
+    made = [(source.name, target.name) for source, target in filter(None, copies)]
+    if made:
+        await isabelle_driver.state_copy(forest.conversation, made)
 
 
 async def _after_commit(forest: Forest, ev: Evaluation, vanished: list[str]) -> None:
@@ -257,7 +267,7 @@ async def delete(node: Node) -> NonLeaf_Node:
     subtree = node._tree_order()
     removed = [forest.full_id(n) for n in subtree]
     ev = Evaluation(None, False)
-    await parent._carry_forward(index, node)       # the one copy, before any pointer moves
+    await _copy(forest, parent._carry_forward(index, node))       # before any pointer moves
     for s in node._states_inside():   # released with the invalidation's: one round trip
         ev.release(s)
     # The synchronous block.
@@ -309,19 +319,14 @@ async def move(node: Node, new_parent: NonLeaf_Node, new_index: int) -> None:
     parent.sub_nodes.insert(old_index, node)
     # Commit: the two copies first, then the synchronous block.  The
     # source-side copy carries the predecessor's result forward; the
-    # destination side gives `node` its new input — the value moves with
-    # the position, so the slot it came from is released — or, when nothing
-    # was written there, releases the stale old input, which its
-    # still-current writer never would.  (Two remote copies: a failure
-    # between them leaves the forest untouched but the slot table
-    # half-moved.)
+    # destination side, after it, gives `node` its new input — the value
+    # moves with the position, so the slot it came from is released — or,
+    # when nothing was written there, releases the stale old input, which
+    # its still-current writer never would.
     ev = Evaluation(None, False)
-    await parent._carry_forward(old_index, node)
-    if destination_source is not None:
-        await destination_source.copy_to(node.state)
-        ev.release(destination_source)
-    else:
-        ev.release(node.state)
+    await _copy(forest, parent._carry_forward(old_index, node),
+                (destination_source, node.state) if destination_source is not None else None)
+    ev.release(destination_source if destination_source is not None else node.state)
     # The synchronous block.
     del parent.sub_nodes[old_index]
     node.parent = new_parent

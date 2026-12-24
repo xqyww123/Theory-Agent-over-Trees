@@ -350,7 +350,7 @@ def test_the_beginning_sends_the_definition_and_records_what_the_steps_yielded(m
     endings = [args for name, args in calls if name == "TAT.Lifting_Closing.close"]
     assert endings == [(p._state_before_ending.to_msgpack(), p.resulting_state().to_msgpack(), "dlist")]
     assert p.operation_slots(M.Operation_Name.ENDING) == (p._state_before_ending, p.resulting_state())
-    assert ("copy", q._state_before_ending.name, q.resulting_state().name) in tm.TABLE.calls
+    assert ("copy", (q._state_before_ending.name, q.resulting_state().name)) in tm.TABLE.calls
     assert p.mark(M.BRIEFING, 0) == "unverified definition, proof not started" and r.mark(M.BRIEFING, 0) == "invalid definition"
     assert not p.is_finished() and not r.is_finished()                     # the proof is compulsory (COMMON §3)
     # under a recorded `lifting` true, `setup_lifting`'s refusal is the definition's failure, the record untouched (§6)
@@ -447,7 +447,7 @@ def test_a_block_whose_lifting_is_false_refuses_children(monkeypatch):
     run(x.evaluate_to(None, False))
     assert p.evaluation_status_ending == M.READY_CLEAN and other._status == M.READY_CLEAN
     assert not any(name == "TAT.Lifting_Closing.close" for name, _ in calls)
-    assert ("copy", p._state_before_ending.name, p.resulting_state().name) in tm.TABLE.calls
+    assert ("copy", (p._state_before_ending.name, p.resulting_state().name)) in tm.TABLE.calls
     me = stand_ins.agent(f.conversation)
     for rendering in (f.render(p, M.RECALL, me), f.render(f, M.BRIEFING, me), f.render(x, M.Relative_Focus(frozenset({p}), 0), me)):
         assert "typedef_fm" in rendering and "Empty so far" not in rendering

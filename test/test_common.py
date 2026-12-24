@@ -828,7 +828,7 @@ def test_lifting_closing_s_sentences_are_section_6_s_and_a_base_whose_setup_is_n
     for node in (made, unmade):
         assert run_operation(node, M.Operation_Name.ENDING) == M.READY_CLEAN
     assert [args[2] for _, args in calls] == ["fset"]
-    assert ("copy", unmade._state_before_ending.name, unmade.resulting_state().name) in tm.TABLE.calls
+    assert ("copy", (unmade._state_before_ending.name, unmade.resulting_state().name)) in tm.TABLE.calls
     out = io.StringIO()
     assert made.emit_ending(1, out) == 1 and out.getvalue() == "\n  lifting_update fset.lifting\n  lifting_forget fset.lifting\n"
     out = io.StringIO()

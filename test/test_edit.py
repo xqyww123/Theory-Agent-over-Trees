@@ -1318,6 +1318,30 @@ def test_move_past_a_nesting_successor_invalidates_it_whole():
     assert len(deletes()) == 1                    # one round trip after the commit
     inv(f)
 
+def test_an_edit_makes_its_copies_in_one_round_trip():
+    """MODULE_STRUCTURE §4.2 step 3: a `move` the source side's copy, then
+    the destination side's, a `delete` and an `insert` their one; an edit
+    whose predecessors wrote nothing makes no round trip for them."""
+    f, thy, x, sec, a, b, c = build_x_sec_c()
+    end = thy._state_before_ending
+    def copies(edited):
+        tm.TABLE.calls.clear()
+        result = run(locked(f, edited))
+        return result, [made for name, *made in tm.TABLE.calls if name == "copy"]
+    assert copies(edit.move(x, thy, 2))[1] == [] and copies(edit.move(x, thy, 0))[1] == []      # nothing evaluated
+    run(c.evaluate_to(None, False))
+    assert copies(edit.move(x, thy, 2))[1] == [[(x.state.name, sec.state.name), (end.name, x.state.name)]]
+    inv(f)
+    run(x.evaluate_to(None, False))
+    held = tm.TABLE.values[c.state.name]
+    assert copies(edit.move(c, thy, 1))[1] == [[(c.state.name, x.state.name), (x.state.name, c.state.name)]]
+    assert tm.TABLE.values[c.state.name] == held      # to its own place: the second copy reads what the first wrote
+    inv(f)
+    assert copies(edit.delete(c))[1] == [[(c.state.name, x.state.name)]]
+    (n,), made = copies(edit.insert(thy, 1, [{"kind": "t", "name": "n"}]))
+    assert made == [[(x.state.name, n.state.name)]]
+    inv(f)
+
 def test_amend_with_a_nesting_first_child_invalidates_it_whole():
     f = tm.OneTreeForest(tm.CONN)
     thy = add(f, Block(f, slot(), "Theory"))

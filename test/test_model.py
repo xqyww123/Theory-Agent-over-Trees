@@ -85,11 +85,12 @@ class Table:
         async def state_exists(conversation, name):
             self._no_transaction_open()
             return name in self.values
-        async def state_copy(conversation, src, dst):
+        async def state_copy(conversation, copies):
             self._no_transaction_open()
-            self.calls.append(("copy", src, dst))
-            if src in self.values: self.values[dst] = self.values[src]
-            else: self.values.pop(dst, None)
+            self.calls.append(("copy", *copies))
+            for src, dst in copies:
+                if src in self.values: self.values[dst] = self.values[src]
+                else: self.values.pop(dst, None)
         async def theory_delete(conversation, names):
             self._no_transaction_open()
             self.theory_deletes.append(tuple(names))
@@ -1201,8 +1202,8 @@ def test_an_operation_is_its_call_and_the_status_its_answer_leaves_or_without_a_
     assert copy.operation_call(Operation_Name.THE_OPERATION) is None
     assert st(clean) == READY and st(copy) == READY
     assert st(wrong) == M.CannotEvaluate((IsaTerm.from_isabelle("no"), IsaTerm.from_isabelle("nor this")))
-    copies = [c[1:] for c in TABLE.calls if c[0] == "copy"]
-    assert copies == [(n.state.name, n.resulting_state().name) for n in (wrong, copy)]
+    copies = [made for name, *made in TABLE.calls if name == "copy"]
+    assert copies == [[(n.state.name, n.resulting_state().name)] for n in (wrong, copy)]
 
 
 def test_every_write_of_a_status_moves_its_operation_s_version_on_and_the_longest_run_time_stands():

@@ -218,6 +218,11 @@ async def test_state_slots_through_the_probes(conversation, probes):
     await c.copy_to(b)
     assert not await b.is_initialized()
 
+    # several copies in one call, in order: each reads what those before it wrote
+    d = probes.slot()
+    await isabelle_driver.state_copy(a.conversation, [(a.name, b.name), (b.name, d.name), (c.name, b.name)])
+    assert await probes.is_toplevel(d) is False and not await b.is_initialized()
+
     # `put NONE` through the slot handle deletes
     await probes.make(b, True)
     assert await b.is_initialized()

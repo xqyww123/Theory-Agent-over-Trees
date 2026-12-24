@@ -213,7 +213,7 @@ def test_the_level_rule_and_the_beginning_s_copy():
             composed_refusal(node.kind, f.full_id(sec), USE_A_LOWER_LEVEL)]
         assert node.evaluation_status_ending == M.READY_CLEAN                   # the framework's copy past the block
         assert all(c._status is M.NOT_EVALUATED for c in node.sub_nodes)
-    copies = [(src, dst) for name, src, dst in tm.TABLE.calls if name == "copy"]
+    copies = [copy for name, *made in tm.TABLE.calls if name == "copy" for copy in made]
     assert (ch.state.name, p1.state.name) in copies                              # the beginning: into the first child's slot
     assert (deep.state.name, deep._state_before_ending.name) in copies           # no child: into the slot before the ending
     assert (p4.state.name, p4.resulting_state().name) in copies                  # a passage

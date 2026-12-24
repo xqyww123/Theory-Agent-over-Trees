@@ -101,7 +101,7 @@ class Isar_State_Slot:
         await isabelle_driver.state_delete(self.conversation, [self.name])
 
     async def copy_to(self, other: Isar_State_Slot) -> None:
-        await isabelle_driver.state_copy(self.conversation, self.name, other.name)
+        await isabelle_driver.state_copy(self.conversation, [(self.name, other.name)])
 
     def __repr__(self) -> str:
         return f"Isar_State_Slot({self.name})"
@@ -1739,13 +1739,13 @@ class NonLeaf_Node(Node):
         a node arriving there to take — or None when nothing was written."""
         return self._state_at(index) if self._predecessor_wrote(index) else None
 
-    async def _carry_forward(self, index: int, node: Node) -> None:
+    def _carry_forward(self, index: int, node: Node) -> tuple[Isar_State_Slot, Isar_State_Slot] | None:
         """The source side of removing `node` from position `index`: the
-        predecessor's result, which lived under `node.state`, carried into
-        the successor's slot.  Nothing when the predecessor wrote nothing:
-        then `node` wrote nothing either (ARCHITECTURE §3.4)."""
-        if self._predecessor_wrote(index):
-            await node.state.copy_to(self._state_at(index + 1))
+        copy, a source and a target, that carries the predecessor's result,
+        which lives under `node.state`, into the successor's slot — or None
+        when the predecessor wrote nothing: then `node` wrote nothing either
+        (ARCHITECTURE §3.4)."""
+        return (node.state, self._state_at(index + 1)) if self._predecessor_wrote(index) else None
 
     async def _evaluate_children(self, ev: Evaluation, mode: Evaluating) -> EvaluationResult:
         """The children in order, each under the mode the one before it
@@ -1969,8 +1969,8 @@ class Unchained_Node(NonLeaf_Node):
     def _source_before(self, index) -> Isar_State_Slot | None:
         return None                              # no predecessor's result to take
 
-    async def _carry_forward(self, index, node):
-        pass                                     # nor to carry
+    def _carry_forward(self, index, node) -> tuple[Isar_State_Slot, Isar_State_Slot] | None:
+        return None                              # nor to carry
 
     def _invalidate(self, ev):
         for child in self.sub_nodes:             # no operation of its own

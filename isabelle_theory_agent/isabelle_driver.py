@@ -90,10 +90,11 @@ async def state_exists(conversation: Conversation, name: str) -> bool:
     return await call(conversation, "TAT.state_exists", name)
 
 
-async def state_copy(conversation: Conversation, src: str, dst: str) -> None:
-    """Afterwards `dst` holds what `src` holds — including nothing, when
-    `src` is not in the table."""
-    await call(conversation, "TAT.state_copy", (src, dst))
+async def state_copy(conversation: Conversation, copies: Sequence[tuple[str, str]]) -> None:
+    """The copies, each a source and a target, made in order in one change
+    of the table: after each, the target holds what the source holds —
+    including nothing, when the source is not in the table."""
+    await call(conversation, "TAT.state_copy", copies)
 
 
 async def plugins_state(conversation: Conversation, name: str) -> None:
