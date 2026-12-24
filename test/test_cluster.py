@@ -8,7 +8,6 @@ Run: python -m pytest test/test_cluster.py
 
 import asyncio
 import contextlib
-import hashlib
 import json
 import logging
 import socket
@@ -20,7 +19,7 @@ from Isabelle_RPC_Host import Server, isabelle_remote_procedure
 
 import stand_in_isabelle
 import stand_ins
-from harness import running, until
+from harness import place_of, running, until
 from isabelle_theory_agent import isabelle_driver, toplevel
 from isabelle_theory_agent.cluster import cluster_driver, job_driver
 from isabelle_theory_agent.cluster.cluster_driver import Cluster_Driver, runs_here, terminated
@@ -54,8 +53,7 @@ class Case:
     def __init__(self, directory: Path, monkeypatch: pytest.MonkeyPatch, driver: type[Cluster_Driver[Any]]):
         self.directory = directory / "work"
         self.directory.mkdir()
-        key = hashlib.sha256(f"{MACHINE}\0{self.directory.resolve()}".encode()).hexdigest()[:12]
-        self.place = f"tat-{key}/local"
+        self.place = f"{place_of(self.directory)}/local"
         self.records = directory / "records"
         monkeypatch.setenv("ISABELLE_TOOL", str(stand_in_isabelle.isabelle(directory)))
         monkeypatch.setenv("ISABELLE_HOME_USER", str(directory))

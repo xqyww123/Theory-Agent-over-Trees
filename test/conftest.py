@@ -4,7 +4,6 @@
 import functools
 import inspect
 import logging
-from contextlib import AsyncExitStack, asynccontextmanager
 
 import pytest
 
@@ -43,24 +42,10 @@ def anyio_backend():
     return "asyncio"
 
 
-@asynccontextmanager
-async def started(h: H.Harness):
-    """The harness's three stages, each releasing itself in reverse when the
-    run ends."""
-    async with AsyncExitStack() as stack:
-        h.start_host()
-        stack.enter_context(h.server)
-        await h.start_child()
-        stack.push_async_callback(h.release_child)
-        await h.await_launch()
-        stack.push_async_callback(h.release_run)
-        yield h
-
-
 @pytest.fixture(scope="session")
-async def harness(anyio_backend, tmp_path_factory):
-    """One `isabelle TAT_mcp` for the run, started when first asked for."""
-    async with started(H.Harness(logging.getLogger("tat.test.harness"), tmp_path_factory.mktemp("harness"))) as h:
+async def harness(anyio_backend):
+    """One `isabelle TAT_worker` for the run, started when first asked for."""
+    async with H.Harness(logging.getLogger("tat.test.harness")).running() as h:
         yield h
 
 
@@ -78,9 +63,8 @@ async def std_harness(anyio_backend, tmp_path_factory):
     patch.setattr(proof_store, "user_cache_dir", lambda *_: str(cache))
     patch.setattr(proof_store, "_store", None)
     try:
-        async with started(H.Harness(logging.getLogger("tat.test.std_harness"), tmp_path_factory.mktemp("std_harness"),
-                                     plugin="TAT_Isabelle_Std.TAT_Isabelle_Std",
-                                     registered=["isabelle_theory_agent.std"], logic="TAT_Std")) as h:
+        async with H.Harness(logging.getLogger("tat.test.std_harness"), plugin="TAT_Isabelle_Std.TAT_Isabelle_Std",
+                             packages=["isabelle_theory_agent.std"], logic="TAT_Std").running() as h:
             yield h
     finally:
         patch.undo()

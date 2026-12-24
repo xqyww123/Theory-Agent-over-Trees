@@ -1994,8 +1994,8 @@ async def test_a_false_second_lemma_fails_under_a_scripted_agent(std_conversatio
         flags.append(list(data[9]))
         return await aoa(data, connection)
     monkeypatch.setitem(rpc.Remote_Procedures, "IsaMini.AoA", recording)
-    monkeypatch.setattr(forest, "conversation", replace(
-        forest.conversation, configuration=Configuration(read_experience=False, write_experience=False)))
+    monkeypatch.setattr(forest.conversation, "configuration",
+                        Configuration(read_experience=False, write_experience=False))
     with aoa_test._isolated_semantic_db_process():
         async with std_conversation.client() as session:
             result = await session.call_tool("edit", {

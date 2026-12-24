@@ -3,11 +3,10 @@ theory Test_TAT_Framework
 begin
 
 text \<open>The test plugin (ai-artifacts/TEST_HARNESS_PLAN.md §5): the plugin the
-  suite's \<open>isabelle TAT_mcp\<close> is started with.  It registers node-class-style
+  suite's \<open>isabelle TAT_worker\<close> is started with.  It registers node-class-style
   callbacks against the state slot table and the theory pipeline -- the
-  \<open>TAT_test.*\<close> probes the Isabelle-backed cases call -- and contributes no
-  node class; its Python package is \<open>tat_test_plugin\<close>, named twice below on
-  purpose.  The check that must fail before any conversation starts (a
+  \<open>TAT_test.*\<close> probes the Isabelle-backed cases call; its Python package is
+  \<open>tat_test_plugin\<close>, named twice below on purpose.  The check that must fail before any conversation starts (a
   duplicated callback name) runs below as plain ML while the theory loads, as
   does the one installation of the output routing through which
   \<open>TAT_Test_Lib.run_span\<close> reads a command's output.\<close>
@@ -449,6 +448,58 @@ let open MessagePackBinIO.Pack MessagePackBinIO.Unpack Remote_Procedure_Calling 
          arg_schema = unpackUnit, ret_schema = packList packInt,
          function = fn () => rev (!noted), timeout = NONE}]
     end)
+end
+\<close>
+
+setup \<open>
+(*a process this Isabelle starts, which writes its pid into the file and runs
+  until it is killed, and the callback as long*)
+let open MessagePackBinIO.Pack MessagePackBinIO.Unpack in
+  TAT_Framework.register_callback {python_packages = []} (fn _ =>
+    {name = \<^unchecked_name>\<open>TAT_test.process\<close>,
+      on_interrupt = Remote_Procedure_Calling.Reraise,
+      arg_schema = unpackString,
+      ret_schema = packUnit,
+      function = fn file =>
+        ignore (Isabelle_System.bash_process
+          (Bash.script ("echo $$ > " ^ File.bash_path (Path.explode file) ^ "; exec sleep 3600"))),
+      timeout = NONE})
+end
+\<close>
+
+setup \<open>
+(*a conversation that this Isabelle begins itself (docs/MODULE_STRUCTURE.md
+  §2.6), on a thread of its own: `start` begins it on the working directory;
+  `interrupt` interrupts that thread, and answers once the call has ended: what
+  it ended in, and what was printed meanwhile*)
+let open MessagePackBinIO.Pack MessagePackBinIO.Unpack Remote_Procedure_Calling
+  val own_theory_name = Context.theory_long_name \<^theory>
+  val started = Synchronized.var \<^unchecked_name>\<open>TAT_test.started\<close> NONE
+  fun start directory =
+    let
+      val theory = PIDE_Loader.get_theory own_theory_name
+      val ended = Future.promise I
+      fun conversation () =
+        (case Exn.capture_body (Future.interruptible_task (fn () =>
+            TAT_Framework.start [theory] directory 0 "claude-code")) of
+          Exn.Res () => "returned"
+        | Exn.Exn exn => if Exn.is_interrupt exn then "Interrupt" else Runtime.exn_message exn)
+      val thread =
+        Isabelle_Thread.fork (Isabelle_Thread.params \<^unchecked_name>\<open>TAT_test.start\<close>)
+          (fn () => Future.fulfill ended (TAT_Test_Lib.Output_Routing.capture conversation ()))
+    in Synchronized.change started (K (SOME (thread, ended))) end
+  fun interrupt () =
+    let val (thread, ended) = the (Synchronized.value started)
+    in Isabelle_Thread.interrupt_thread thread; Future.join ended end
+in
+  TAT_Framework.register_callbacks {python_packages = []} (fn _ =>
+    [mk_callback
+      {name = \<^unchecked_name>\<open>TAT_test.start\<close>, on_interrupt = Reraise,
+       arg_schema = unpackString, ret_schema = packUnit, function = start, timeout = NONE},
+     mk_callback
+      {name = \<^unchecked_name>\<open>TAT_test.interrupt\<close>, on_interrupt = Reraise,
+       arg_schema = unpackUnit, ret_schema = packPair (packString, packList (packPair (packString, packString))),
+       function = interrupt, timeout = NONE}])
 end
 \<close>
 

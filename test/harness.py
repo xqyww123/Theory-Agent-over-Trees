@@ -1,15 +1,18 @@
 """The harness of the Isabelle-backed cases (ai-artifacts/TEST_HARNESS_PLAN.md
-§3, §4): one RPC host in the test process, one `isabelle TAT_mcp` per run, a
-fresh conversation per case through `TAT.reset`.  `conftest.py` builds one
-`Harness` inside the session-scoped fixture and hands each case a `Handle`.
-Also `tool`, under which a case holds an Isabelle tool of its own — the
-launcher's cases in test_launcher.py, and `Harness.run_tool`.
+§3, §4): one RPC host in the test process, one `isabelle TAT_worker` per run,
+the major of every conversation, a fresh conversation per case through
+`TAT.reset`.  `conftest.py` enters one `Harness` inside the session-scoped
+fixture and hands each case a `Handle`.  Also `tool`, under which the harness
+holds that worker and a case an Isabelle tool of its own — the launcher's
+cases in test_launcher.py, and `Harness.run_tool`; and `placed`, the
+processes of a place.
 """
 
 from __future__ import annotations
 
 import asyncio
 import fcntl
+import hashlib
 import json
 import logging
 import os
@@ -19,13 +22,12 @@ import socket
 import subprocess
 import tempfile
 import termios
-import traceback
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 from contextlib import ExitStack, asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, NamedTuple, NoReturn
+from typing import Any, NamedTuple
 
 import anyio
 import httpx
@@ -35,6 +37,9 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 
 from isabelle_theory_agent import isabelle_driver, toplevel
+from isabelle_theory_agent.cluster import watchdog
+from isabelle_theory_agent.cluster.worker import Isabelle
+from isabelle_theory_agent.launcher import Isabelle_Launcher
 from isabelle_theory_agent.mcp_server import (
     HOOK, HOST, PATH, SERVER_NAME, TOOL_PREFIX, Claude_Code_Server, Ending, TAT_Server)
 
@@ -43,10 +48,9 @@ PACKAGES = ["tat_test_plugin"]          # what the plugin's registrations name, 
 DEADLINE = 120.0                        # a case's, in seconds; the marker may override it
 STARTUP = 900.0                         # the first run on a machine may build the base heap
 # a group that outlived SIGINT: after SIGTERM, before SIGKILL.  Above tat.scala's
-# CLIENT_BOUND (10 s) plus Isabelle's own termination (about 2 s: up to 1 s for
-# Prover.terminate, then about 1.1 s for Bash.Process.terminate), so that a
-# tool ending its client on SIGTERM is never killed under it
-TERMINATION = 15.0
+# CLIENT_BOUND (10 s) plus the end of the RPC host, whose watchdog gives the
+# major 5 s, so that a tool ending both on SIGTERM is never killed under it
+TERMINATION = 20.0
 JOIN = 5.0                              # the readers' join: after the group has exited, until its pipes are closed
 
 # The client the suite is: Claude Code, at the version the subclass requires,
@@ -55,7 +59,7 @@ CLIENT_INFO = types.Implementation(name=Claude_Code_Server.client_name,
                                    version=Claude_Code_Server.measured_version)
 SESSION_ID = "6c1f0e4a-2b7d-4f3e-9a58-0d2c7b1e8f90"            # invented, as the payloads' other ids
 TRANSCRIPT_PATH = f"/home/agent/.claude/projects/-work-TAT-agents/{SESSION_ID}.jsonl"   # named; no file there
-MAX_CONCURRENT_CONSTRUCTION_JOBS = "7"  # the child's environment; `launch_TAT` sees the text arrive
+MAX_CONCURRENT_CONSTRUCTION_JOBS = "7"  # the worker's environment; a conversation it starts itself gets it
 
 # The MCP eras a client opens in (`client`).  The Isabelle-backed cases'
 # clients open in the last, Claude Code's against TAT's server.
@@ -123,11 +127,11 @@ def free_port() -> int:
 # own (`start_new_session`) and takes `SIGINT` as a terminal's foreground
 # process does (`default_sigint`, its `preexec_fn`).  A signal to the group
 # reaches the tool's bash — `lib/Tools/java` keeps one between the pid and
-# the JVM — the JVM, and under `isabelle TAT` the client; never the Isabelle
-# process, which Isabelle's `bash_process` starts under `setsid`, nor the
-# attached RPC host: the JVM ends those (MODULE_STRUCTURE §5).  So the group,
-# not the pid, is what has exited: the leader is that bash, which dies of a
-# signal first.  Everything here reads `/proc`.
+# the JVM — the JVM, and under `isabelle TAT` the client; never an Isabelle
+# process, which Isabelle's `bash_process` starts under `setsid`, nor the RPC
+# host, which leaves the group: those end by the JVM (MODULE_STRUCTURE §5).
+# So the group, not the pid, is what has exited: the leader is that bash,
+# which dies of a signal first.  Everything here reads `/proc`.
 
 def default_sigint() -> None:
     signal.signal(signal.SIGINT, signal.SIG_DFL)
@@ -557,29 +561,47 @@ async def cancelling(server: TAT_Server, session: ClientSession) -> AsyncGenerat
         middleware.remove(watcher)
 
 
+async def base_heap(logic: str, env: dict[str, str]) -> None:
+    """The heap built, or brought up to date: neither `isabelle TAT_worker`
+    nor a case's deadline allows for it.  The first run on a machine may
+    build it from Pure."""
+    with deadline(STARTUP, f"isabelle build -b {logic}"):
+        built = await run_tool(["isabelle", "build", "-b", logic], env)
+    if built.returncode != 0:
+        raise RuntimeError(f"isabelle build -b {logic} exited with code {built.returncode}\n"
+                           f"{built.stdout}{built.stderr}")
+
+
+def place_of(working_directory: Path) -> str:
+    """The conversation's part of the places on the working directory
+    (MODULE_STRUCTURE §4.7)."""
+    key = f"{socket.gethostname()}\0{working_directory.resolve()}"
+    return "tat-" + hashlib.sha256(key.encode()).hexdigest()[:12]
+
+
+def placed(place: str) -> list[Proc]:
+    """The running processes of the place, those below it included: a
+    watchdog, a worker, and whatever either started, in its group or not."""
+    return [p for p in map(proc, watchdog._processes(place)) if p is not None]
+
+
 class Next(BaseException):
     """`Harness.await_ending` ends the conversation the harness is serving;
     the loop goes round.  The only ending that does."""
 
 
-class Suite_Over(Exception):
-    """The suite has run its last Isabelle-backed case: the loop's end,
-    through the product's own ending chain (an `Exception`, which the host
-    writes back to the ML side as its traceback)."""
-
-
 class Run_Ended(Exception):
-    """The Isabelle-backed part of the run ended for another reason: the
-    cause is `__cause__`, the text names the case and carries the child's
-    output as it stands when the exception is rendered.  Every wait of the
-    harness raises it first."""
+    """The Isabelle-backed part of the run ended before the suite was over:
+    the cause is `__cause__`, the text names the case, and the worker's exit
+    code and output follow as they stand when the exception is rendered.
+    Every wait of the harness raises it first."""
 
-    def __init__(self, text: str, output: Callable[[], str]):
+    def __init__(self, text: str, worker: Callable[[], str]):
         super().__init__(text)
-        self.text, self.output = text, output
+        self.text, self.worker = text, worker
 
     def __str__(self) -> str:
-        return f"{self.text}\n--- isabelle TAT_mcp's output ---\n{self.output()}"
+        return f"{self.text}\n{self.worker()}"
 
 
 class Request:
@@ -646,45 +668,33 @@ class Handle:
 
 
 class Harness:
-    """One per run.  Holds everything shared — the host, its `run_server`
-    task, the child and its exit task, the request queue, the record of the
-    end of the Isabelle-backed part of the run — as attributes; nothing
-    lives at module scope."""
+    """One per run.  Holds everything shared — the RPC host, the worker, the
+    request queue, the record of the end of the Isabelle-backed part of the
+    run — as attributes; nothing lives at module scope."""
 
-    def __init__(self, logger: logging.Logger, directory: Path, plugin: str = PLUGIN,
-                 registered: list[str] = PACKAGES, packages: list[str] | None = None,
-                 logic: str | None = None):
+    def __init__(self, logger: logging.Logger, plugin: str = PLUGIN, packages: list[str] = PACKAGES,
+                 logic: str = "HOL"):
         loop = asyncio.get_running_loop()
-        self.logger = logger
-        self.plugin = plugin                                # what `TAT_new -P` records
-        self.registered = registered                        # what the plugin's registrations name: the wire's packages
-        self.packages = registered if packages is None else packages   # what the conversations load
-        self.logic = logic                                  # `isabelle TAT_mcp`'s -l (the base heap)
-        self.launcher_directory = directory / "launcher"    # what `isabelle TAT_mcp` is started on
-        self.log_path = directory / "isabelle_TAT_mcp.log"
-        self.port = free_port()                             # the conversations' MCP port
-        self.host_address = f"{HOST}:{free_port()}"         # the RPC host's
+        self.plugin = plugin                                # `isabelle TAT_worker`'s -P
+        self.packages = packages                            # what the plugin's registrations name; a case may add one
+        self.logic = logic                                  # the base heap
+        self.place = f"tat-{uuid.uuid4().hex[:12]}/local/1"
         self.requests: asyncio.Queue[Request | None] = asyncio.Queue()
-        self.launched: asyncio.Future[None] = loop.create_future()
-        self.run_end: asyncio.Future[BaseException] = loop.create_future()   # the record
+        self.connected: asyncio.Future[None] = loop.create_future()
+        self.run_end: asyncio.Future[Run_Ended | None] = loop.create_future()   # the record; None: the suite is over
         self.serving: tuple[Request, Ending] | None = None
         self.last_taken: Request | None = None              # the request the loop took last
-        self.server = Server(self.host_address, logger)
-        self.server_task: asyncio.Task[None] | None = None
-        self.child: subprocess.Popen[bytes] | None = None
-        self.child_exit: asyncio.Task[int] | None = None
+        self.server = Server(f"{HOST}:0", logger)
+        self.worker: Tool_Handle | None = None              # `isabelle TAT_worker`, once started
 
     # -- the record of the end of the Isabelle-backed part of the run --------
 
     def end_run(self, cause: BaseException) -> None:
-        """Enter the record; the first entry wins.  Any cause but `Suite_Over`
-        also ends the conversation being served and signals the child: the
+        """Enter the record, before the suite is over; the first entry wins.
+        Also ends the conversation being served and signals the worker: the
         run has failed, and a signal is the only thing that stops a running
         ML callback."""
         if self.run_end.done():
-            return
-        if isinstance(cause, Suite_Over):
-            self.run_end.set_result(cause)
             return
         taken = self.last_taken
         if taken is None:
@@ -696,33 +706,29 @@ class Harness:
         else:
             when = f"between conversations, after {taken.nodeid}"
         ended = Run_Ended(f"the Isabelle-backed part of the run ended {when}: "
-                          f"{type(cause).__name__}: {cause}", self.child_output)
+                          f"{type(cause).__name__}: {cause}", self._worker_told)
         ended.__cause__ = cause
         self.run_end.set_result(ended)
         self.end_conversation(ended)
-        self.signal_child(signal.SIGINT)
+        if self.worker is not None:
+            self.worker.signal_group(signal.SIGINT)
+
+    def _worker_told(self) -> str:
+        if self.worker is None:
+            return "isabelle TAT_worker was not started"
+        exited = self.worker.exited
+        return ("isabelle TAT_worker " + (f"exited with code {exited.result()}" if exited.done() else "still runs")
+                + f"\n{self.worker.texts()}")
 
     def raise_if_ended(self) -> None:
         """Raise the recorded `Run_Ended`, if there is one — afresh, so that
         its traceback does not grow with every case that reports it."""
-        if self.run_end.done() and isinstance(self.run_end.result(), Run_Ended):
-            raise self.run_end.result().with_traceback(None)
+        if self.run_end.done() and (ended := self.run_end.result()) is not None:
+            raise ended.with_traceback(None)
 
-    def _child_done(self, task: asyncio.Task[int]) -> None:
-        try:
-            if task.cancelled():
-                return
-            self.end_run(RuntimeError(f"isabelle TAT_mcp exited with code {task.result()}"))
-        except Exception:                       # a done-callback must not raise
-            self.logger.exception("the child's exit could not be recorded")
-
-    def _server_done(self, task: asyncio.Task[None]) -> None:
-        try:
-            if not task.cancelled() and task.exception() is not None:
-                self.end_run(RuntimeError(f"the host could not serve on {self.host_address}: "
-                                          f"{task.exception()!r}"))
-        except Exception:
-            self.logger.exception("the host's failure could not be recorded")
+    def _worker_exited(self, exited: asyncio.Future[int]) -> None:
+        if not exited.cancelled():
+            self.end_run(RuntimeError(f"isabelle TAT_worker exited with code {exited.result()}"))
 
     # -- the two helpers -------------------------------------------------------
 
@@ -771,29 +777,23 @@ class Harness:
 
     # -- the procedure -----------------------------------------------------------
 
-    async def launch_TAT(self, arg: list[Any], connection: Connection) -> NoReturn:
-        """What the ML side calls under the product's wire name: one
-        conversation per request, `TAT.reset` first, until the suite is over."""
-        # the wire delivers lists; the child is started without -c, so the
-        # default client arrives, and with the bound in its environment
-        packages, launcher_directory, port, client, pairs = arg
-        assert packages == self.registered, packages
-        environment = [(name, value) for name, value in pairs]
-        assert (launcher_directory, port, client) == \
-            (str(self.launcher_directory), self.port, Claude_Code_Server.name), arg
-        assert ("TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS", MAX_CONCURRENT_CONSTRUCTION_JOBS) in environment, arg
-        self.launched.set_result(None)
+    async def launch_TAT_worker(self, arg: list[Any], connection: Connection) -> None:
+        """What the worker calls under the product's wire name: one
+        conversation per request, `TAT.reset` first, that Isabelle its adopted
+        major as in the Isabelle-first order; answered, which dismisses the
+        worker, once the suite is over."""
+        place, registered, threads = arg                    # the wire delivers a list
+        assert (place, registered) == (self.place, self.packages), arg
+        self.connected.set_result(None)
         try:
-            while True:
-                request = await self.requests.get()
-                if request is None:
-                    raise Suite_Over("the suite has run its last Isabelle-backed case")
+            while (request := await self.requests.get()) is not None:
                 self.last_taken = request
                 try:
                     await isabelle_driver.reset(connection)
-                    async with toplevel.served(self.packages, str(request.working_directory), port, client,
-                                               environment, connection
-                                               ) as (forest, loaded, server):
+                    async with toplevel.served(str(request.working_directory), 0, Claude_Code_Server.name, [],
+                                               Isabelle_Launcher(connection), self.server,
+                                               Isabelle(connection, self.packages, threads)
+                                               ) as (forest, _, server):
                         self.serving = (request, forest.conversation.ending)
                         request.handed_over.set_result(Handle(
                             self, request, forest=forest, url=server.url,
@@ -804,101 +804,49 @@ class Harness:
                     pass
                 finally:                                    # no await here
                     self.serving = None
+                    connection.callback_handler = None      # as the RPC library does when a call ends
                     request.transcripts.close()
                 request.ended.set_result(None)              # the Next path only
+            self.run_end.set_result(None)
         except BaseException as cause:
             self.end_run(cause)
             raise
 
-    # -- the three stages: their starts, and their releases in reverse (§4) ------
+    # -- the run -------------------------------------------------------------------
 
-    def start_host(self) -> None:
-        """Stage 1: the host serving, and the harness's `launch_TAT` under
-        the product's wire name.  Released by the `Server`'s own context
-        manager."""
-        self.server_task = asyncio.ensure_future(self.server.run_server())
-        self.server_task.add_done_callback(self._server_done)
-        isabelle_remote_procedure("launch_TAT")(self.launch_TAT)
+    def environment(self) -> dict[str, str]:
+        """Of every Isabelle tool of the run: it dials the run's RPC host, and
+        no case calls a language model (AoA's gate shut)."""
+        return {**os.environ, "RPC_Host": self.server.addr, "AOA_ALLOW_NONINTERACTIVE": "no"}
 
-    async def start_child(self) -> None:
-        """Stage 2: `isabelle TAT_mcp` on a directory that carries the plugin
-        list, its output to one log, its exit as a task."""
-        await asyncio.to_thread(subprocess.run,
-                                ["isabelle", "TAT_new", "-P", self.plugin, str(self.launcher_directory)],
-                                check=True)
-        options = ["-p", str(self.port)] + (["-l", self.logic] if self.logic else [])
-        with self.log_path.open("wb") as log:
-            self.child = subprocess.Popen(
-                ["isabelle", "TAT_mcp", *options, str(self.launcher_directory)],
-                stdout=log, stderr=subprocess.STDOUT,
-                env={**os.environ, "RPC_Host": self.host_address,
-                     "TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS": MAX_CONCURRENT_CONSTRUCTION_JOBS,
-                     "AOA_ALLOW_NONINTERACTIVE": "no"},   # no language model: AoA's gate shut for the child
-                start_new_session=True, preexec_fn=default_sigint)
-        self.child_exit = asyncio.ensure_future(asyncio.to_thread(self.child.wait))
-        self.child_exit.add_done_callback(self._child_done)
+    @asynccontextmanager
+    async def running(self) -> AsyncGenerator[Harness]:
+        """The run: the RPC host, the base heap, the worker, connected when the
+        block begins.  After the block the worker is dismissed, exits 0 and
+        leaves nothing; one that fails to, or whose run has ended, is ended by
+        `tool`."""
+        isabelle_remote_procedure("launch_TAT_worker")(self.launch_TAT_worker)
+        with self.server:
+            await self.server.start()
+            await base_heap(self.logic, self.environment())
+            async with tool(["isabelle", "TAT_worker", "-l", self.logic, "-P", self.plugin],
+                            {**self.environment(), "TAT_WORKER_PLACE": self.place,
+                             "TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS": MAX_CONCURRENT_CONSTRUCTION_JOBS}) as self.worker:
+                self.worker.exited.add_done_callback(self._worker_exited)
+                with self.deadline(STARTUP, "isabelle TAT_worker's start"):
+                    await self.wait(self.connected)
+                yield self
+                self.raise_if_ended()
+                self.requests.put_nowait(None)
+                with self.deadline(DEADLINE, "isabelle TAT_worker's exit after the suite"):
+                    code = await self.worker.exited
+                self.raise_if_ended()
+                assert code == 0, code
+        assert not (left := placed(self.place)), f"a process is left of isabelle TAT_worker: {named(left)}"
 
     async def run_tool(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
-        """An `isabelle` tool of a case's own, beside the child and on the
+        """An `isabelle` tool of a case's own, beside the worker and on the
         run's RPC host (`tool`'s contract: when the caller's wait ends
-        first — the case's deadline — the group is ended as the child's is;
-        nothing may be left in it either way)."""
-        return await run_tool(argv, {**os.environ, "RPC_Host": self.host_address, "AOA_ALLOW_NONINTERACTIVE": "no"})
-
-    async def await_launch(self) -> None:
-        """Stage 3: the harness's `launch_TAT` called.  The child's exit and
-        a `run_server` failure reach the record and end this wait as
-        themselves; an expiry is reported as the record too, with the
-        child's output."""
-        try:
-            with self.deadline(STARTUP, "isabelle TAT_mcp's start"):
-                await self.wait(self.launched)
-        except TimeoutError:
-            self.raise_if_ended()
-            raise
-
-    def child_output(self) -> str:
-        try:
-            return self.log_path.read_text(errors="replace")
-        except OSError:
-            return ""
-
-    def signal_child(self, sig: int) -> None:
-        if self.child is not None:              # None: a host that could not bind, no child yet
-            signal_group(self.child, sig)
-
-    async def await_child(self, what: str) -> int:
-        """The child's exit — not a settlement: waited on alone, whatever
-        the record holds, so that after `Run_Ended` the child is still waited
-        for and checked."""
-        assert self.child_exit is not None
-        with self.deadline(DEADLINE, what):
-            await asyncio.wait({self.child_exit})
-        return self.child_exit.result()
-
-    async def release_run(self) -> None:
-        """Stage 3's: the run's end through the product's ending chain."""
-        self.raise_if_ended()
-        self.requests.put_nowait(None)
-        rc = await self.await_child("isabelle TAT_mcp's exit after the suite")
-        self.raise_if_ended()
-        over = self.run_end.result()
-        echoed = "*** " + traceback.format_exception_only(over)[-1].rstrip("\n")
-        output = self.child_output()
-        assert rc == 2 and echoed in output, (rc, output)       # an exception: 2 (MODULE_STRUCTURE §5)
-
-    async def release_child(self) -> None:
-        """Stage 2's: a child still alive is signalled and waited for —
-        `SIGINT`, as at a terminal; a child that outlives the wait is
-        ended (`end_group`).  Nothing may be left in the child's process
-        group."""
-        assert self.child is not None and self.child_exit is not None
-        if not self.child_exit.done():
-            self.signal_child(signal.SIGINT)
-            try:
-                await self.await_child("isabelle TAT_mcp's exit after SIGINT")
-            except TimeoutError as expired:
-                await end_group(self.child, self.child_exit)
-                raise expired
-        survivors = group(self.child.pid)
-        assert not survivors, f"a process is left in isabelle TAT_mcp's group: {named(survivors)}"
+        first — the case's deadline — the group is ended; nothing may be left
+        in it either way)."""
+        return await run_tool(argv, self.environment())

@@ -1,22 +1,22 @@
 """The Isabelle-backed cases (ai-artifacts/TEST_HARNESS_PLAN.md §6), each on
-a fresh conversation of the run's one `isabelle TAT_mcp`: the framework's
+a fresh conversation of the run's one `isabelle TAT_worker`: the framework's
 primitives through the test plugin's `TAT_test.*` probes, the Theory node
-class end to end, the tools through the MCP client, and what a fresh
-conversation forgets.  Run: python -m pytest test/test_conversation.py
+class end to end, the tools through the MCP client, what a fresh
+conversation forgets, and a conversation that the Isabelle begins itself.
+Run: python -m pytest test/test_conversation.py
 """
 
-import asyncio
-import json
+import socket
 import time
 from pathlib import Path
 
 import pytest
-from Isabelle_RPC_Host import IsabelleError
+from Isabelle_RPC_Host import IsabelleError, Remote_Procedures
 
 import stand_ins
 from baselines import DOCS, fenced_blocks, fenced_lines
-from harness import text_of
-from isabelle_theory_agent import compile, edit, isabelle_driver, model as M
+from harness import ERAS, MAX_CONCURRENT_CONSTRUCTION_JOBS, PACKAGES, client, text_of, until
+from isabelle_theory_agent import compile, edit, isabelle_driver, model as M, toplevel
 from isabelle_theory_agent.exceptions import (
     DuplicateTheoryShortName, InvalidField, ReservedTheoryName, TAT_IsabelleError,
     TAT_StartupError)
@@ -137,16 +137,18 @@ async def test_a_fresh_conversation_holds_nothing(conversation):
     # (CLIENT_HOOKS.md): the agent directory beside `.tat/`
     assert (conversation.working_directory / "TAT.agents" / ".mcp.json").is_file()
     assert (conversation.working_directory / ".tat" / "hook.py").is_file()
-    told, served, trip = stand_ins.records("round_trip", conversation.log.directory)
+    told, plugins, served, trip = stand_ins.records("round_trip", conversation.log.directory)
     assert told["data"]["name"] == "TAT.log_directory" and "result" not in told["data"]
-    assert served["data"]["name"] == "TAT.serving" and "result" not in served["data"]
+    assert plugins["data"]["name"] == "TAT.plugins_state"       # for the test plugin's tool
+    assert served["data"]["name"] == "log" and served["data"]["arguments"][1] == f"TAT is serving on {conversation.url}"
     assert trip["data"] == {"name": "TAT.state_exists", "arguments": "nobody", "result": False,
                             "duration": trip["data"]["duration"]}
-    # the Isabelle side's own file (LOGGING.md §5): every callback it ran,
-    # the three above included, once the directory was told
+    # the Isabelle side's own file (LOGGING.md §5): every callback it ran
+    # once the directory was told, the lines for its user included
     isabelle = stand_ins.records("isabelle", conversation.log.directory)
     callbacks = [r["data"] for r in isabelle if r["event"] == "callback"]
-    assert [c["name"] for c in callbacks][-3:] == ["TAT.log_directory", "TAT.serving", "TAT.state_exists"]
+    assert [c["name"] for c in callbacks][-5:] == [
+        "TAT.log_directory", "log", "TAT.plugins_state", "log", "TAT.state_exists"]
     assert all(c["outcome"] == "returned" and c["duration"] >= 0 for c in callbacks)
     assert all(r["category"] == "isabelle" and "agent" not in r and "call" not in r for r in isabelle)
 
@@ -333,7 +335,7 @@ async def test_commands_run_in_order_with_output_routed_to_their_own_records(pro
 
 
 async def test_sorry_passes_with_quick_and_dirty_on_and_off(probes):
-    """Each run declares the option's value itself (`isabelle TAT_mcp` leaves
+    """Each run declares the option's value itself (`isabelle TAT_worker` leaves
     it off).  With it on, `sorry` passes as anywhere; with it off, `sorry` still
     passes: the interactive flag TAT_Framework.apply_transition sets is what
     admits it, and that is what the second run pins."""
@@ -587,21 +589,6 @@ async def test_a_log_the_isabelle_side_cannot_write_stops_nothing(conversation, 
     assert path.is_dir() and list(path.iterdir()) == []
     # the Python side's own records are untouched
     assert stand_ins.events("round_trip", conversation.log.directory)[-2:] == ["round_trip"] * 2
-
-
-async def test_the_launcher_prints_the_log_path_and_follows_warnings(harness, conversation):
-    """LOGGING.md §7: the launcher learned the directory from the Isabelle
-    side and printed it; a `warning` record appended to any file of the
-    directory is printed as it is written, a line that is not JSON skipped."""
-    directory = conversation.log.directory
-    record = {"ts": "2026-10-01T07:24:05.039123Z", "category": "agent", "event": "note",
-              "level": "warning", "data": {"message": "The transcript moved."}}
-    (directory / "agent.jsonl").write_text("not json\n" + json.dumps(record) + "\n")
-    expected = [f"Log: {directory}", "### The transcript moved. (agent.jsonl, 07:24:05.039123Z)"]
-    deadline = time.monotonic() + 10
-    while not all(line in harness.child_output() for line in expected):
-        assert time.monotonic() < deadline, harness.child_output()
-        await asyncio.sleep(0.2)
 
 
 # --- the Theory node class, end to end (SESSION_AND_THEORY §2) -------------------
@@ -906,3 +893,52 @@ async def test_a_schema_and_a_tool_read_the_plugins_state_after_reset(conversati
     conv = conversation.forest.conversation
     assert not await isabelle_driver.state_exists(conv, slots[0])
     assert await isabelle_driver.state_exists(conv, slots[1])
+
+
+# --- the Isabelle first (MODULE_STRUCTURE §2.6, §4.7) -------------------------------
+
+async def test_an_isabelle_that_begins_a_conversation_is_its_major(harness, conversation, tmp_path_factory, monkeypatch):
+    """`TAT_Framework.start` on a thread of the run's Isabelle: what it sends;
+    that Isabelle adopted as the major, with the threads it reported, and told
+    the log and the URL in ordinary output; a client served; and an interrupt
+    of the thread, which ends the conversation and frees the lock."""
+    launches = []
+
+    async def launch_TAT(arg, connection):
+        launches.append(arg)
+        return await toplevel.launch_TAT(arg, connection)
+    monkeypatch.setitem(Remote_Procedures, "launch_TAT", launch_TAT)
+    directory = tmp_path_factory.mktemp("isabelle_first")
+
+    def logged(category: str) -> list[dict]:
+        found = list((directory / toplevel.LOG).glob("*"))
+        return stand_ins.records(category, found[0]) if found else []
+
+    await call(conversation.forest.conversation, "TAT_test.start", str(directory))
+    await until(lambda: "serving" in [r["event"] for r in logged("conversation")], "the conversation's start", 60)
+    [(packages, working_directory, port, client_name, environment, threads)] = launches
+    assert (packages, working_directory, port, client_name) == (PACKAGES, str(directory), 0, "claude-code")
+    assert ["TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS", MAX_CONCURRENT_CONSTRUCTION_JOBS] in environment, environment
+    assert ["TAT_WORKER_PLACE", harness.place] in environment, environment
+    assert [(r["event"], r["data"]) for r in logged("cluster")] == [("worker_connected", {"id": 0, "cores": threads})]
+    url = logged("conversation")[-1]["data"]["url"]
+    async with client(url, ERAS[-1]) as session:
+        text = text_of(await session.call_tool("edit", {
+            "action": "append", "target_id": "Sessions", "evaluate": True,
+            "constructs": [{"kind": "session", "name": "TAT_FIRST", "parent_session": "HOL",
+                            "children": [theory("TAT_FIRST_A", "Main")]}]}))
+    assert "- theory_TAT_FIRST_A (complete)" in text, text
+    with pytest.raises(TAT_StartupError, match="is held by another TAT conversation"):
+        with toplevel._held(directory):
+            pass
+
+    ended_in, printed = await call(conversation.forest.conversation, "TAT_test.interrupt", None)
+    assert ended_in == "Interrupt"
+    (log_directory,) = (directory / toplevel.LOG).iterdir()
+    assert printed == [["writeln", f"Log: {log_directory}"], ["writeln", f"TAT is serving on {url}"]]
+    await until(lambda: logged("conversation")[-1]["event"] == "ended", "the conversation's end")
+    [ending] = [r["data"] for r in logged("conversation") if r["event"] == "ending"]
+    assert ending["message"].endswith(
+        f"TAT's major Isabelle process on machine {socket.gethostname()} was lost: connection closed; TAT stops")
+    with toplevel._held(directory):
+        pass

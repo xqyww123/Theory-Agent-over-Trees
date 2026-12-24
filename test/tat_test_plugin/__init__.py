@@ -4,7 +4,9 @@ class, `Note`, gives a conversation of the harness every tool and both
 kinds of job (the jobs plan, step 9): a `text` command, with a construction
 job that asks one question and settles by the answer, and an evaluation
 job whose work `TAT_test.fork_job` forks — passing, failing, or waiting for
-a file the case may never write, so that the case can cancel it.
+a file the case may never write, so that the case can cancel it.  Its one
+tool, `run_a_process`, holds the major until the process it starts there is
+killed.
 """
 
 from __future__ import annotations
@@ -14,7 +16,15 @@ from typing import Literal, TypedDict
 from Isabelle_RPC_Host.unicode import IsaTerm
 from isabelle_theory_agent import isabelle_driver, jobs, model as M
 from isabelle_theory_agent.jobs import Answered, Failed, Succeeded
-from isabelle_theory_agent.plugin import TAT_node
+from isabelle_theory_agent.plugin import TAT_node, TAT_tool
+
+
+@TAT_tool(name="run_a_process", description="Run a process in the major that writes its pid into the file.", schema={
+    "type": "object", "properties": {"file": {"type": "string", "description": "An absolute path"}},
+    "required": ["file"], "additionalProperties": False})
+async def run_a_process(call):
+    await isabelle_driver.call(call.conversation, "TAT_test.process", call.arguments["file"])
+    return "The process ended."
 
 
 class Verdict(jobs.Interactive_Question):

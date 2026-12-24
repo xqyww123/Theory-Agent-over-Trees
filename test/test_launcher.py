@@ -1,11 +1,13 @@
 """`isabelle TAT_new` (MODULE_STRUCTURE §5): the directory it takes and
 the database, which is all it writes; what `TAT_mcp`, `TAT_compile` and
 `TAT` refuse before any process starts; `isabelle TAT_compile`
-(COMPILATION.md) on a directory a conversation left; and `isabelle TAT`
-with fake agent clients, outside the shared harness, on the tool's own
-attached RPC host, through the `launcher` fixture — with the self-tests of
-harness.py's `tool`, which every launcher case holds its tool by.  Runs the
-real tools, so it needs `isabelle` on the path and the component registered.
+(COMPILATION.md) on a directory a conversation left; and, outside the
+shared harness, through the `launcher` fixture, `isabelle TAT` with fake
+agent clients and `isabelle TAT_mcp`, whole, with every end they can have —
+and the self-tests of harness.py's `tool`, which every launcher case holds
+its tool by.  The launcher alone, against a stand-in RPC host, is
+test_launcher_channel.py's.  Runs the real tools, so it needs `isabelle` on
+the path and the component registered.
 Run: python -m pytest test/test_launcher.py
 """
 
@@ -23,7 +25,8 @@ import termios
 import time
 import traceback
 import tty
-from contextlib import suppress
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -34,10 +37,12 @@ import pytest
 import fake_agent_client as fake
 import harness as H
 import stand_ins
-from harness import STARTUP, deadline, group, proc, run_tool, running, tool, until
-from isabelle_theory_agent import edit
-from isabelle_theory_agent.mcp_server import AGENTS, HOST, Claude_Code_Server, Codex_Server, agent_directory
-from isabelle_theory_agent.toplevel import LOG
+from harness import (
+    base_heap, client, deadline, group, named, place_of, placed, proc, run_tool, running, text_of, tool, until)
+from isabelle_theory_agent import edit, store
+from isabelle_theory_agent.mcp_server import (
+    AGENTS, HOST, Claude_Code_Server, Codex_Server, agent_directory, stopped_for)
+from isabelle_theory_agent.toplevel import DATABASE, LOG, _held
 
 pytestmark = pytest.mark.skipif(
     shutil.which("isabelle") is None, reason="isabelle must be on the path")
@@ -207,7 +212,7 @@ def test_a_refusal_of_the_launch_leaves_the_directory_made_and_starts_no_client(
 # --- `isabelle TAT_compile` on a directory a conversation left -------------------
 #
 # Isabelle-backed: the directory is left by a conversation of the run's
-# `isabelle TAT_mcp`, and the tool's own Isabelle process calls the product's
+# harness, and the tool's own Isabelle process calls the product's
 # `compile_TAT` on the run's RPC host.
 
 async def compiled(harness, *args):
@@ -270,11 +275,14 @@ async def test_a_compile_writes_what_a_conversation_left_and_isabelle_reads_it(
 
 
 async def test_a_theory_that_is_not_written_exits_1(harness, request, tmp_path):
+    """COMPILATION.md §2; here `RPC_Host` is unset, as a user's is, and the
+    tool's Isabelle process starts an RPC host of its own."""
     wd = tmp_path / "wd"
     wd.mkdir()
     await leave(harness, request, wd, "TAT_D",
                 theory("TAT_D_A", "Main"), theory("TAT_D_B", "Main"), evaluate=1)
-    r = await compiled(harness, str(wd))
+    r = await run_tool(["isabelle", "TAT_compile", str(wd)],
+                       {name: value for name, value in environment().items() if name != "RPC_Host"})
     assert r.returncode == 1 and r.stderr == "", r
     assert r.stdout.splitlines()[1:] == [
         "TAT_D/TAT_D_A.thy written",
@@ -430,14 +438,14 @@ async def test_a_pipe_held_outside_the_group_fails_the_block(monkeypatch, tmp_pa
         os.kill(int(pidfile.read_text()), signal.SIGKILL)
 
 
-# --- `isabelle TAT` with fake agent clients -------------------------------------
+# --- `isabelle TAT` and `isabelle TAT_mcp`, whole ---------------------------------
 #
 # Isabelle-backed through `launcher` (conftest's `HARNESSES`): each case
-# boots the Isabelle processes it names, holds every tool inside
-# `async with launcher.tool(...)`, and ends with the conversation's pid not
-# running.  A case with a controlling terminal asserts nothing about the
-# tool's descendants: when its bash, the session leader, exits, the kernel's
-# hangup to the foreground group would hide leftovers.
+# starts the conversations it names, holds every tool inside
+# `async with launcher.tool(...)`, and ends with `nothing_left`.  A case with
+# a controlling terminal asserts nothing about the tool's group: when its
+# bash, the session leader, exits, the kernel's hangup to the foreground
+# group would hide leftovers.
 
 # tat.scala's escape_sequence_modes_off, which the tool writes after the stty restore
 ESCAPE_SEQUENCE_MODES_OFF = (b"\x1b[<99u\x1b[>4m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l"
@@ -445,14 +453,11 @@ ESCAPE_SEQUENCE_MODES_OFF = (b"\x1b[<99u\x1b[>4m\x1b[?1000l\x1b[?1002l\x1b[?1003
 
 
 def environment(path_first: Path | None = None) -> dict[str, str]:
-    """A tool's environment: the test's without `RPC_Host`, so the tool's
-    Isabelle process starts the attached RPC host, under this interpreter
+    """A tool's environment: its RPC host runs under this interpreter
     (`ISABELLE_RPC_PYTHON`), which has the package; AoA's gate shut
     (`AOA_ALLOW_NONINTERACTIVE=no`), so no case calls a language model;
     `path_first` before everything on `PATH`."""
-    env = {name: value for name, value in os.environ.items() if name != "RPC_Host"}
-    env["ISABELLE_RPC_PYTHON"] = sys.executable
-    env["AOA_ALLOW_NONINTERACTIVE"] = "no"
+    env = {**os.environ, "ISABELLE_RPC_PYTHON": sys.executable, "AOA_ALLOW_NONINTERACTIVE": "no"}
     if path_first is not None:
         env["PATH"] = f"{path_first}{os.pathsep}{env['PATH']}"
     return env
@@ -522,7 +527,7 @@ def log_directory(wd: Path) -> Path:
 
 
 def conversation_pid(wd: Path) -> int:
-    """The conversation's Python process, from the `start` record, the log's
+    """The conversation's RPC host, from the `start` record, the log's
     first — written under the lock and never cleared, the pid `tat.lock`
     names; the lock file itself is emptied on release."""
     first = json.loads((log_directory(wd) / "conversation.jsonl").read_text().splitlines()[0])
@@ -534,27 +539,28 @@ def report_of(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text())
 
 
-async def conversation_exits(pid: int) -> None:
-    """The attached RPC host outlives its Isabelle, and so the tool, until
-    its requests in progress are answered: the conversation's own end,
-    measured up to 2 s after the tool's exit."""
-    await until(lambda: not running(pid), "the conversation's exit after the tool's")
+async def nothing_left(wd: Path, seconds: float = 0) -> None:
+    """Nothing of the conversation on the working directory runs — its RPC
+    host, its watchdog, its major, whatever these started — and its lock is
+    free: at once when the tool waited for its RPC host, else within
+    `seconds`."""
+    host = conversation_pid(wd)
+
+    def left() -> list[H.Proc]:
+        return [p for p in (proc(host), *placed(place_of(wd))) if p is not None]
+    with anyio.move_on_after(seconds):
+        while left():
+            await asyncio.sleep(0.05)
+    still = left()
+    assert not still, named(still)
+    with _held(wd):
+        pass
 
 
 @pytest.fixture(scope="session")
-async def warm_up(anyio_backend, tmp_path_factory):
-    """One `isabelle TAT_mcp` on a scratch directory, no fakes, before any
-    case with one: the base heap built (a first run may build it) and the
-    tools known to work, within `STARTUP`.  A failure carries the tool's
-    texts, so every launcher case errors at setup with the reason."""
-    env = environment()
-    wd = tmp_path_factory.mktemp("warm_up") / "wd"
-    made = await run_tool(["isabelle", "TAT_new", str(wd)], env)
-    assert made.returncode == 0, made
-    async with tool(["isabelle", "TAT_mcp", str(wd)], env) as h:
-        with deadline(STARTUP, "the warm-up's isabelle TAT_mcp"):
-            await h.line("stdout", is_url_line)
-        h.signal_group(signal.SIGTERM)
+async def heap(anyio_backend):
+    """The base heap, before any case: no case's deadline allows for its build."""
+    await base_heap("HOL", environment())
 
 
 @pytest.fixture(scope="session")
@@ -563,7 +569,7 @@ def fake_clients(tmp_path_factory):
 
 
 @pytest.fixture
-def launcher(warm_up, fake_clients):
+def launcher(heap, fake_clients):
     return Launcher(fake_clients)
 
 
@@ -573,7 +579,7 @@ async def test_claude_code_runs_in_the_agent_directory_until_it_exits(launcher, 
     Ctrl-C at the terminal is the client's; a second `isabelle TAT` on the
     directory is refused by the lock and starts no client; the client's
     exit, first, ends the conversation and is the tool's code, nothing
-    printed after the URL line.  The pty is the tool's terminal and its
+    printed after the URL line and nothing left running.  The pty is the tool's terminal and its
     stdin, but its stdout is the pipe, so no mode is saved: the mode the
     client set stays after the tool (a save would write the raw mode back)."""
     wd = tmp_path / "wd"
@@ -607,7 +613,7 @@ async def test_claude_code_runs_in_the_agent_directory_until_it_exits(launcher, 
         given = report_of(report)
         assert given["cwd"] == str(wd / AGENTS) and given["url"] == url_of(url), given
         assert isinstance(given["status"], int) and given["signals"] == ["SIGINT"], given
-        await conversation_exits(pid)
+        await nothing_left(wd)
         with pytest.raises(ConnectionRefusedError):
             socket.create_connection((HOST, port_of(given["url"])))
         after = termios.tcgetattr(slave)
@@ -620,18 +626,16 @@ async def test_claude_code_runs_in_the_agent_directory_until_it_exits(launcher, 
 async def test_codex_gets_the_launch_arguments_and_the_sweep_reaches_its_child(launcher, fake_clients, tmp_path):
     """MODULE_STRUCTURE §5: Codex started with its launch arguments and then
     the user's, the URL in its configuration; a SIGTERM to the JVM alone
-    ends the client — the shutdown hook's `terminate()`, which alone keeps
-    the JVM alive past Isabelle's own termination until the client has
-    obeyed, within the bound — and the SIGKILL that follows reaches the
-    child it left, through the snapshot taken before the SIGTERM; and the
-    conversation with it."""
+    ends the client — the shutdown hook's `terminate()`, which keeps the
+    JVM alive until the client has obeyed, within the bound — and the
+    SIGKILL that follows reaches the child it left, through the snapshot
+    taken before the SIGTERM; and then the conversation."""
     wd = tmp_path / "wd"
     report = tmp_path / "report.json"
     users = ["exec", "--skip-git-repo-check", "foo"]
     async with launcher.tool(["isabelle", "TAT", "-c", "codex", str(wd), *users],
                              fake.variables("hold_a_child", report)) as h:
         await h.line("stdout", lambda line: line == fake.LINE)
-        pid = conversation_pid(wd)
         (java,) = [p for p in group(h.pid) if p.comm == "java"]
         os.kill(java.pid, signal.SIGTERM)
     given = report_of(report)
@@ -641,7 +645,7 @@ async def test_codex_gets_the_launch_arguments_and_the_sweep_reaches_its_child(l
     assert given["signals"] == ["SIGTERM"], given
     (child,) = given["children"]
     assert not running(given["pid"]) and not running(child)
-    await conversation_exits(pid)
+    await nothing_left(wd)
 
 
 async def test_the_conversation_ending_first_ends_the_client(launcher, tmp_path):
@@ -665,7 +669,7 @@ async def test_the_conversation_ending_first_ends_the_client(launcher, tmp_path)
     given = report_of(report)
     assert given["signals"] == ["SIGTERM"] and len(given["children"]) == 2, given
     assert not running(given["pid"]) and not any(running(child) for child in given["children"])
-    await conversation_exits(conversation_pid(wd))
+    await nothing_left(wd)
 
 
 async def test_the_terminal_mode_is_restored_after_the_client_exits(launcher, tmp_path):
@@ -692,7 +696,7 @@ async def test_the_terminal_mode_is_restored_after_the_client_exits(launcher, tm
             while chunk := os.read(master, 4096):
                 received += chunk
         assert bytes(received) == (fake.LINE + "\r\n").encode() + ESCAPE_SEQUENCE_MODES_OFF
-        await conversation_exits(conversation_pid(wd))
+        await nothing_left(wd)
     finally:
         os.close(master)
         os.close(slave)
@@ -714,21 +718,157 @@ async def test_a_client_that_cannot_be_started_ends_the_conversation(launcher, f
         waiting, log, url, failure = h.stderr.splitlines()
         assert (waiting, log) == (WAITING_LINE, f"Log: {log_directory(wd)}") and is_url_line(url)
         assert failure.startswith("*** TAT cannot start claude: "), failure
-        await conversation_exits(conversation_pid(wd))
+        await nothing_left(wd)
     finally:
         os.close(devnull)
         os.close(master)
         os.close(slave)
 
 
-async def test_tat_mcp_serves_on_a_port_the_system_assigns(launcher, tmp_path):
-    """MODULE_STRUCTURE §5: without `-p` the port is one the system assigns;
-    a SIGTERM to the group ends the tool, the conversation with it."""
+async def a_working_directory(launcher: Launcher, tmp_path: Path, *options: str) -> Path:
+    """One `isabelle TAT_new` has made with `options`."""
     wd = tmp_path / "wd"
-    made = await launcher.run_tool(["isabelle", "TAT_new", str(wd)])
+    made = await launcher.run_tool(["isabelle", "TAT_new", *options, str(wd)])
     assert made.returncode == 0, made
+    return wd
+
+
+async def test_tat_mcp_serves_until_the_launcher_is_terminated(launcher, tmp_path):
+    """MODULE_STRUCTURE §5: without `-p` the port is one the system assigns.
+    LOGGING.md §7: a `warning` record appended to any file of the log
+    directory is printed as it is written, a line that is not JSON skipped.
+    A SIGTERM to the group ends the tool, the conversation with it."""
+    wd = await a_working_directory(launcher, tmp_path)
+    record = {"ts": "2026-10-01T07:24:05.039123Z", "category": "agent", "event": "note",
+              "level": "warning", "data": {"message": "The transcript moved."}}
     async with launcher.tool(["isabelle", "TAT_mcp", str(wd)]) as h:
-        line = await h.line("stdout", is_url_line)
-        assert port_of(url_of(line)) != 8191
+        assert port_of(url_of(await h.line("stdout", is_url_line))) != 8191
+        (log_directory(wd) / "agent.jsonl").write_text("not json\n" + json.dumps(record) + "\n")
+        await h.line("stdout", lambda line: line.startswith("###"))
         h.signal_group(signal.SIGTERM)
-    await conversation_exits(conversation_pid(wd))
+    log, url, warning = h.stdout.splitlines()
+    assert log == f"Log: {log_directory(wd)}" and is_url_line(url)
+    assert warning == "### The transcript moved. (agent.jsonl, 07:24:05.039123Z)"
+    await nothing_left(wd)
+
+
+async def test_an_interrupt_before_the_client(launcher, tmp_path):
+    """MODULE_STRUCTURE §5: a Ctrl-C while the major's Isabelle starts is the
+    conversation's end; no client is started."""
+    wd = tmp_path / "wd"
+    report = tmp_path / "report.json"
+    async with launcher.tool(["isabelle", "TAT", str(wd)], fake.variables("exit_on_marker", report)) as h:
+        await until(lambda: "poly" in [p.comm for p in placed(place_of(wd))], "the major's Isabelle", 60)
+        h.signal_group(signal.SIGINT)
+        assert await h.exited == 2
+    assert h.stderr.splitlines() == [WAITING_LINE, f"Log: {log_directory(wd)}", "*** Interrupt"]
+    assert not report.exists()
+    await nothing_left(wd)
+
+
+async def test_a_launcher_that_is_killed(launcher, tmp_path):
+    """MODULE_STRUCTURE §4.7: the RPC host, whose standard input ends, ends
+    the conversation by itself."""
+    wd = await a_working_directory(launcher, tmp_path)
+    async with launcher.tool(["isabelle", "TAT_mcp", str(wd)]) as h:
+        await h.line("stdout", is_url_line)
+        h.signal_group(signal.SIGKILL)
+    await nothing_left(wd, 30)
+    [ending, ended] = stand_ins.records("conversation", log_directory(wd))[-2:]
+    assert (ending["data"]["class"], ended["event"]) == ("TAT_Interrupt", "ended")
+
+
+async def test_a_plugin_that_does_not_load(launcher, tmp_path):
+    """MODULE_STRUCTURE §4.7: Isabelle's message is the reason why the major
+    cannot be started; no client is started."""
+    wd = tmp_path / "wd"
+    report = tmp_path / "report.json"
+    async with launcher.tool(["isabelle", "TAT", "-P", "No_Such.Theory", str(wd)],
+                             fake.variables("exit_on_marker", report)) as h:
+        assert await h.exited == 2
+    assert h.stderr.splitlines() == [
+        WAITING_LINE, f"Log: {log_directory(wd)}",
+        f"*** TAT's major Isabelle process on machine {socket.gethostname()} cannot be started: "
+        "Fail to load `No_Such.Theory` because it is not found.; TAT stops"]
+    assert not report.exists()
+    await nothing_left(wd)
+
+
+async def test_a_refusal_that_needs_no_isabelle_comes_before_one_is_started(launcher, tmp_path):
+    """MODULE_STRUCTURE §4.6: a port in use, and a store of another schema
+    version."""
+    wd = await a_working_directory(launcher, tmp_path)
+
+    async def refused(refusal: str, *options: str) -> None:
+        r = await launcher.run_tool(["isabelle", "TAT_mcp", *options, str(wd)])
+        log, *lines = r.stdout.splitlines()
+        assert r.returncode == 2 and log == f"Log: {log_directory(wd)}" and lines[-1] == f"*** {refusal}", r
+        assert stand_ins.records("cluster", log_directory(wd)) == []
+        await nothing_left(wd)
+
+    with socket.socket() as taken:
+        taken.bind((HOST, 0))
+        taken.listen()
+        port = taken.getsockname()[1]
+        await refused("isabelle_theory_agent.exceptions.TAT_StartupError: "
+                      f"TAT cannot serve on {HOST}:{port}: Address already in use", "-p", str(port))
+    shutil.rmtree(wd / LOG)
+    with sqlite3.connect(wd / DATABASE) as db:
+        db.execute("UPDATE meta SET value = ? WHERE key = 'schema_version'", (store._pack(store.SCHEMA_VERSION + 1),))
+    await refused(f"isabelle_theory_agent.store.IncompatibleStore: {wd / DATABASE}: "
+                  f"schema version {store.SCHEMA_VERSION + 1}, this TAT reads {store.SCHEMA_VERSION}")
+
+
+@asynccontextmanager
+async def during_an_operation(launcher: Launcher, tmp_path: Path
+                              ) -> AsyncGenerator[tuple[H.Tool_Handle, Path, int, asyncio.Task[Any]]]:
+    """`isabelle TAT_mcp` on the test plugin, while a call of its tool
+    `run_a_process` holds the major: the tool, the working directory, the
+    pid of the process that the major started, and the task of the call,
+    which holds its client."""
+    wd = await a_working_directory(launcher, tmp_path, "-P", H.PLUGIN)
+    python_path = [str(Path(__file__).parent), *filter(None, [os.environ.get("PYTHONPATH")])]
+    file = tmp_path / "pid"
+
+    async def called(url: str) -> Any:
+        async with client(url, H.ERAS[-1]) as session:
+            return await session.call_tool("run_a_process", {"file": str(file)})
+    async with launcher.tool(["isabelle", "TAT_mcp", str(wd)], {"PYTHONPATH": os.pathsep.join(python_path)}) as h:
+        call = asyncio.create_task(called(url_of(await h.line("stdout", is_url_line))))
+        try:
+            await until(lambda: file.exists() and file.read_text().endswith("\n"), "the major's process")
+            yield h, wd, int(file.read_text()), call
+        finally:
+            call.cancel()
+
+
+async def test_a_major_killed_during_an_operation(launcher, tmp_path):
+    """MODULE_STRUCTURE §4.7: the user is told the line of a lost major, the
+    agent that Isabelle is gone."""
+    async with during_an_operation(launcher, tmp_path) as (h, wd, process, call):
+        (isabelle_process,) = [p for p in placed(place_of(wd))      # not the one that monitors it
+                               if p.comm == "poly" and "ML_Statistics" not in H.command_line(p.pid)]
+        os.kill(isabelle_process.pid, signal.SIGKILL)
+        assert text_of(await call) == stopped_for("Isabelle is gone")
+        assert await h.exited == 2
+    log, url, lost = h.stdout.splitlines()
+    assert log == f"Log: {log_directory(wd)}" and is_url_line(url)
+    assert lost == (f"*** TAT's major Isabelle process on machine {socket.gethostname()} was lost: "
+                    "connection closed; TAT stops")
+    await nothing_left(wd)
+    assert not running(process)
+
+
+async def test_an_rpc_host_killed_during_an_operation(launcher, tmp_path):
+    """MODULE_STRUCTURE §4.7: the watchdog, its connection gone, ends the
+    major, which is held in ML, and the process that the major started: that
+    process carries the major's place."""
+    async with during_an_operation(launcher, tmp_path) as (h, wd, process, call):
+        assert process in [p.pid for p in placed(f"{place_of(wd)}/local/1")]
+        os.kill(conversation_pid(wd), signal.SIGKILL)
+        assert await h.exited == 2
+        await asyncio.wait({call})
+        assert call.exception() is not None         # the client's own, its server gone
+    assert h.stdout.splitlines()[2:] == ["*** TAT's RPC host terminated: return code 137 (KILL SIGNAL)"]
+    await nothing_left(wd, 30)
+    assert not running(process)

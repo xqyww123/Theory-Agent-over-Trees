@@ -9,7 +9,6 @@ harness, the evaluation (§6), `recall` (§8) and the rendered file (§5).
 Run: python -m pytest test/test_define.py
 """
 
-import dataclasses
 import io
 import json
 import re
@@ -1250,8 +1249,7 @@ async def test_a_termination_proof_is_constructed_by_a_scripted_agent_checked_an
         flags.append(list(data[9]))
         return await aoa(data, connection)
     monkeypatch.setitem(rpc.Remote_Procedures, "IsaMini.AoA", recording)
-    monkeypatch.setattr(forest, "conversation", dataclasses.replace(
-        forest.conversation, configuration=Configuration(write_experience=False)))
+    monkeypatch.setattr(forest.conversation, "configuration", Configuration(write_experience=False))
     try:
         with aoa_test._isolated_semantic_db_process():      # the whitelist's interpretations go into a throwaway DB
             async with std_conversation.client() as session:
