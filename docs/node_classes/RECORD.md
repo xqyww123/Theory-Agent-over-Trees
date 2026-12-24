@@ -4,7 +4,8 @@ Status: proposed 2026-10-13; committed b34cf79; revised and its Python
 half implemented, 689a2c2; revised 2026-10-19 after an adversarial
 review and the owner's rulings (ai-artifacts/RECORD_HANDOFF.md names
 the review's run); revised 2026-12-23 on the owner's rulings on a bare
-`parent`; the ML half waiting for the localized record port.
+`parent`; the ML half loaded since 2026-12-24, on the concept tree that
+carries the localized record port (concept c33cafb).
 
 A `Record` defines a record type — a type whose values are tuples of
 named fields — by its name, its type parameters, its fields and, when

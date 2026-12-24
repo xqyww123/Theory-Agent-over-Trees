@@ -16,11 +16,11 @@ datatype answer = datatype TAT_Framework.answer
   rest of the node leaves unused, if any -- or none; read against the node's
   number of type parameters and its name.  A parent written with its
   arguments is read as written.  A bare one is parsed in the context,
-  arities unchecked, and `arity` asked of its head: read as written when
-  that takes no type parameters or is none of the class's kind -- refused
-  then with the sentence, if any --, applied when it takes as many as the
-  node declares, and refused otherwise with the sentence naming it, as the
-  context prints it, by `noun`.*)
+  arities unchecked, and `arity` asked of its head: applied when that takes
+  as many type parameters as the node declares; refused, when the class
+  gives a `noun`, if it takes another positive number, with the sentence
+  naming it by `noun` as the context prints it; read as written otherwise
+  -- refused then with the unused parameter's sentence, if any.*)
 fun reading _ _ _ NONE = Accepted (NONE, false)
   | reading _ _ _ (SOME (text, NONE)) = Accepted (SOME text, false)
   | reading {noun, arity} ctxt (declared, name) (SOME (text, SOME (applied, unused))) =
@@ -33,15 +33,18 @@ fun reading _ _ _ NONE = Accepted (NONE, false)
           | _ => NONE)
       in
         (case head of
-          NONE => as_written
-        | SOME (_, 0) => as_written
-        | SOME (c, n) =>
-            if n = declared then Accepted (SOME applied, true)
+          SOME (c, n) =>
+            if n = 0 then as_written
+            else if n = declared then Accepted (SOME applied, true)
             else
-              Refused ["The parent " ^ noun ^ " `" ^ Proof_Context.extern_type ctxt c ^ "` takes " ^
-                string_of_int n ^ (if n = 1 then " type argument; `" else " type arguments; `") ^
-                name ^ "` declares " ^ string_of_int declared ^
-                ": you must specify `parent` with its type arguments."])
+              (case noun of
+                SOME noun =>
+                  Refused ["The parent " ^ noun ^ " `" ^ Proof_Context.extern_type ctxt c ^ "` takes " ^
+                    string_of_int n ^ (if n = 1 then " type argument; `" else " type arguments; `") ^
+                    name ^ "` declares " ^ string_of_int declared ^
+                    ": you must specify `parent` with its type arguments."]
+              | NONE => as_written)
+        | NONE => as_written)
       end
 
 end

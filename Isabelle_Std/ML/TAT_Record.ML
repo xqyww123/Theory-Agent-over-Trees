@@ -43,7 +43,7 @@ fun transition ((parameters, name, _, fields) : definition) parent =
 (*RECORD.md §6: a bare parent read against the records, each with the number
   of its type parameters*)
 val parent_reading =
-  TAT_Parent.reading {noun = "record",
+  TAT_Parent.reading {noun = SOME "record",
     arity = fn ctxt => Option.map (length o #args) o Record.get_info (Proof_Context.theory_of ctxt)}
 
 (*the run on the input slot's state: the resulting state, and whether a bare

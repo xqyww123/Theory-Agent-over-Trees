@@ -16,8 +16,9 @@ import stand_ins
 
 import test_session_theory as ts
 from baselines import DOCS, fenced_blocks, fenced_lines
-from Isabelle_RPC_Host.unicode import IsaTerm
-from isabelle_theory_agent import edit, isabelle_driver, model as M
+from harness import text_of
+from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
+from isabelle_theory_agent import compile as C, edit, isabelle_driver, model as M
 from isabelle_theory_agent.exceptions import DuplicateName, InvalidField, InvalidName, RawASTError
 from isabelle_theory_agent.std import common, record
 from isabelle_theory_agent.std.common import Type_Parameter
@@ -25,6 +26,8 @@ from isabelle_theory_agent.std.record import Field, Record
 from isabelle_theory_agent.store import FRAMEWORK_FIELDS, Forest_Store
 from std_forest import (
     KINDS, assert_a_missing_row_is_refused_at_start, field_check, forest, insert, inv, refused, reloaded)
+from ml_process import read_back
+from test_concept import CMONOID
 from test_descriptions import descriptions
 from test_model import locked, run
 from test_session_theory import Forest_Under_Test, session, theory
@@ -383,3 +386,72 @@ def test_the_two_spellings_are_kept_apart():
     out = io.StringIO()
     p.emit(0, out)
     assert out.getvalue().splitlines()[1:] == ["record ('α :: linorder) t = \"'α ε\" +", "  x⇩1 :: \"'α\""]
+
+
+# --- the evaluation, in the plugin's run of the harness (§5, §6, §8) --------
+
+@pytest.mark.isabelle(deadline=900)
+async def test_bare_parents_run_through_the_port_and_the_file_is_read_back(std_conversation, std_harness, tmp_path):
+    """§6 through `TAT.Record.evaluate`: in a theory, §2's `'a point`, a
+    record with no parameters and a child naming it bare — kept —, and in a
+    concept's block a record and a child naming it bare by its short name —
+    applied and corrected; in a theory importing it, a child naming `point`
+    bare by its long name — applied and corrected; `recall` showing the
+    parents as held; a theory whose bare parent takes another count and one
+    whose bare parent names no record while a parameter is unused, each an
+    obstacle with §6's sentence and COMMON.md §4's; the files written with
+    the parents as held, the first read back whole by Isabelle (under
+    another theory name, which a long name would carry)."""
+    forest = std_conversation.forest
+    [arity] = [line for line in fenced_lines(RD, "6.") if line.startswith("The parent record")]
+    [unused] = [line for line in fenced_lines(COMMON, "4.") if line.startswith("The field `type_parameters[1]` declares")]
+    nat_record = definition("pz", type_parameters=(), fields=({"name": "pzx", "type": "nat"},), english="Counts")
+    by_long_name = definition("lpoint", parent="TAT_Std_R.point", fields=({"name": "lab", "type": "'a"},),
+                              english="A labelled point")
+    kept = definition("lz", parent="pz", fields=({"name": "lzf", "type": "'a"},), english="Labelled counts")
+    in_block = {"kind": "concept_context", "target": "cmonoid", "children": [
+        definition("bp", fields=({"name": "bpx", "type": "'a"},), english="A record of the block"),
+        definition("bc", parent="bp", fields=({"name": "bcy", "type": "'a"},), english="Its extension")]}
+    async with std_conversation.client() as session:
+        result = await session.call_tool("edit", {
+            "action": "append", "target_id": "Sessions", "evaluate": True,
+            "constructs": [ts.session("TAT_Suite",
+                                      ts.theory("TAT_Std_R") | {"children": [POINT, nat_record, kept, CMONOID, in_block]},
+                                      ts.theory("TAT_Std_Q", "TAT_Suite.TAT_Std_R") | {"children": [by_long_name]},
+                                      ts.theory("TAT_Std_S", "TAT_Suite.TAT_Std_R") | {"children": [
+                                          definition("cpoint", type_parameters=({"name": "'a"}, {"name": "'b"}),
+                                                     parent="point", fields=({"name": "colour", "type": "'b"},),
+                                                     english="A point with a colour")]})]})
+        text = text_of(result)
+        assert not result.is_error and text.count("Error:") == 1, text
+        result = await session.call_tool("edit", {                    # a walk stops at an obstacle: the third theory after it
+            "action": "append", "target_id": "session_TAT_Suite", "evaluate": True,
+            "constructs": [ts.theory("TAT_Std_T", "TAT_Suite.TAT_Std_R") | {"children": [
+                definition("nr", type_parameters=({"name": "'a"}, {"name": "'b"}), parent="nat",
+                           fields=({"name": "nrf", "type": "'a"},), english="Not a record")]}]})
+        text = text_of(result)
+        assert not result.is_error and text.count("Error:") == 1, text
+        (s,) = forest.sub_nodes
+        r, q, s_theory, t_theory = s.sub_nodes
+        point, counts, labelled_counts, _, block = r.sub_nodes
+        bp, bc = block.sub_nodes
+        (labelled,) = q.sub_nodes
+        for node in (point, counts, labelled_counts, bp, bc, labelled):
+            assert isinstance(node._status, M.Ready) and node._status.messages == (), (node.name, node._status)
+        assert [n.parent_record for n in (labelled_counts, bc, labelled)] == [
+            IsaTerm.from_agent(t) for t in ("pz", "'a bp", "'a TAT_Std_R.point")]
+        ((cpoint,), (nr,)) = s_theory.sub_nodes, t_theory.sub_nodes
+        assert isinstance(cpoint._status, M.CannotEvaluate) and [m.unicode for m in cpoint._status.messages] == [arity]
+        assert isinstance(nr._status, M.CannotEvaluate) and [m.unicode for m in nr._status.messages] == [unused]
+        assert nr.parent_record == IsaTerm.from_agent("nat")
+        for node_id, line in (("theory_TAT_Std_R", "'a lz = pz + lzf :: 'a"),
+                              ("concept_context_cmonoid", "'a bc = \"'a bp\" + bcy :: 'a"),   # its children whole
+                              ("theory_TAT_Std_Q", "'a lpoint = \"'a TAT_Std_R.point\" + lab :: 'a")):
+            recalled = text_of(await session.call_tool("recall", {"node_id": node_id}))
+            assert line in recalled, recalled
+    files = C.render(forest).files
+    file = files[C.Path("TAT_Suite/TAT_Std_R.thy")]
+    for line in ("record 'a lz = pz +", "record 'a bc = \"'a bp\" +"):
+        assert ascii_of_unicode(line) in file, file
+    assert ascii_of_unicode("record 'a lpoint = \"'a TAT_Std_R.point\" +") in files[C.Path("TAT_Suite/TAT_Std_Q.thy")]
+    await read_back(std_harness, file, tmp_path)
