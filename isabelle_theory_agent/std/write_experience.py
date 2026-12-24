@@ -82,17 +82,33 @@ async def run(call: Tool_Call) -> str:
 
 def duplicate_refusal(name: str, overlap: list[tuple[universal_key, SemanticRecord]]) -> str:
     """AoA's refusal (`_render_dup_rejection`) in TAT's words: an experience,
-    TAT's tool, no patterns."""
+    TAT's tool, no patterns. The overwriting option names only what can be
+    overwritten, which a declared experience cannot."""
     n = len(overlap)
+    declared = sum(bool(record.declared) for _, record in overlap)
     lines = [f"**The experience was NOT written.** {n} existing {'experience' if n == 1 else 'experiences'}"
              f" may overlap with yours (semantic relevance > {DUPLICATE_THRESHOLD:g}):", ""]
     for _, record in overlap:
-        lines += [f"- experience `{record.name}`:", f"    - When to use: {record.interpretation}",
-                  f"    - Experience: {record.experience}", ""]
-    return "\n".join([
-        *lines,
-        f"- If you are confident yours is genuinely **new** (not covered above), call `{NAME}` again with the"
-        f" same name (`{name}`) to save it.",
-        f"- If one of the above **is** the right experience but is not comprehensive enough, call `{NAME}` again"
-        " using **that experience's exact `name`** to overwrite and improve it.",
-        "- Otherwise, don't save this one."])
+        mark = " (declared in a theory; it cannot be overwritten)" if record.declared else ""
+        lines += [f"- experience `{record.name}`{mark}:", *_field("When to use", record.interpretation),
+                  *_field("Experience", record.experience), ""]
+    lines.append(f"- If you are confident yours is genuinely **new** (not covered above), call `{NAME}` again"
+                 f" with the same name (`{name}`) to save it.")
+    if declared == 0:
+        lines.append(f"- If one of the above **is** the right experience but is not comprehensive enough, call"
+                     f" `{NAME}` again using **that experience's exact `name`** to overwrite and improve it.")
+    elif declared < n:
+        lines.append(f"- If one of the above that can be overwritten **is** the right experience but is not"
+                     f" comprehensive enough, call `{NAME}` again using **that experience's exact `name`** to"
+                     " overwrite and improve it.")
+    lines.append("- Otherwise, don't save this one.")
+    return "\n".join(lines)
+
+
+def _field(label: str, text: str) -> list[str]:
+    """A field of an experience in a refusal: a one-line text after its label,
+    a longer one under it, one level deeper."""
+    lines = text.strip().split("\n")
+    if len(lines) == 1:
+        return [f"    - {label}: {lines[0]}"]
+    return [f"    - {label}:", *(f"        {line}".rstrip() for line in lines)]

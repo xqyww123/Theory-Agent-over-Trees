@@ -37,13 +37,15 @@ The call has no location. It neither reads nor changes the forest.
 
 A write of name `n` is decided by the first of these that holds:
 
-1. The agent created an experience named `n`, or its pending refusal (below) showed one, and
-   that experience is still stored: the new one replaces it.
+1. The agent created an experience named `n`, or its pending refusal (below) showed one that
+   is not declared, and that experience is still stored: the new one replaces it.
 2. `n` is the name its pending refusal refused: the agent confirms that its experience is
    new, and it is saved without a second check.
-3. Otherwise the write is checked against the stored experiences: those among the five
-   nearest by the embedding of `when_to_use` with cosine above 0.7. With such an overlap the
-   write is refused; with none it is saved.
+3. Otherwise the write is checked against the stored experiences and the experiences declared
+   in the plugins' theories and their ancestors (Isabelle_RPC's attribute
+   `formalization_experience`): those among the five nearest by the embedding of
+   `when_to_use` with cosine above 0.7. With such an overlap the write is refused; with none
+   it is saved.
 
 The answer to 1 and to 2 or 3 respectively:
 
@@ -74,6 +76,37 @@ The refusal, with two overlapping experiences:
 ```
 
 With one, the first line reads `1 existing experience may overlap`.
+
+A declared experience cannot be overwritten. Its first line says so, and the line that offers
+overwriting names only the shown experiences that can be. With declared and other
+experiences shown, that line reads:
+
+```
+- If one of the above that can be overwritten **is** the right experience but is not comprehensive enough, call `write_experience` again using **that experience's exact `name`** to overwrite and improve it.
+```
+
+With declared experiences only, it is left out:
+
+```
+**The experience was NOT written.** 1 existing experience may overlap with yours (semantic relevance > 0.7):
+
+- experience `card_of_infinite_set` (declared in a theory; it cannot be overwritten):
+    - When to use: Stating a property of the cardinality `card A` of a set that may be infinite.
+    - Experience: `card A` is 0 for an infinite set `A`; add the premise `finite A` to a statement about `card A`.
+
+- If you are confident yours is genuinely **new** (not covered above), call `write_experience` again with the same name (`card_lemmas`) to save it.
+- Otherwise, don't save this one.
+```
+
+A text of more than one line is printed under its label, one level deeper:
+
+```
+- experience `quotient_zero` (declared in a theory; it cannot be overwritten):
+    - When to use: Stating a property of the zero of a quotient structure.
+    - Experience:
+        The quotient keeps the element type; its carrier is the set of representatives.
+        So its zero is `𝔯 0`, not `0`: state facts about `𝔯 0`.
+```
 
 For each agent the tool keeps the experiences it created and its pending refusal: the
 refusal of its last write refused for an overlap, until one of its writes is saved or
@@ -117,5 +150,7 @@ When you hit a pitfall and find the way around it, save the lesson with `write_e
 conversation's connection, and the slot of the plugins' theories as the context. The
 engine decides the outcome; the tool keeps the agent's state in `agent_state` and words the
 answer. The engine reads its embedding configuration through Isabelle_RPC's callback
-`Config.lookup`, which `Isabelle_Std/ML/TAT_Write_Experience.ML` registers over a slot: the
-context is that of the state the slot holds.
+`Config.lookup`, and the declared experiences through `Experience.declared_digest`,
+`Experience.declared_keys` and `Experience.declared_records`.
+`Isabelle_Std/ML/TAT_Write_Experience.ML` registers the four over a slot: the context is that
+of the state the slot holds.

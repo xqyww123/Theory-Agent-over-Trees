@@ -22,7 +22,10 @@ classifiers = [
     "Operating System :: OS Independent",
 ]
 dependencies = [
-    "isabelle-rpc>=0.7.0",
+    # >=0.8.0: TAT_Write_Experience.ML registers the callbacks of declared experiences
+    "isabelle-rpc>=0.8.0",
+    # >=0.9.0: write_experience.py reads the record field `declared`
+    "Isabelle_Semantic_Embedding>=0.9.0",
     "IsaMini>=0.7.1",
     "msgpack>=1.1.2",
     "jsonschema>=4.18",

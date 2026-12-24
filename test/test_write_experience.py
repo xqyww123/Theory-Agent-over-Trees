@@ -8,7 +8,7 @@ import json
 import pytest
 from Isabelle_RPC_Host.universal_key import EntityKind
 from Isabelle_Semantic_Embedding.experience_store import (
-    Embedding_Failed, Empty_Field, Pending_Refusal, Possible_Duplicate, Saved, Updated)
+    Embedding_Failed, Empty_Field, Pending_Refusal, Possible_Duplicate, Saved, Updated, declared_experiences)
 from Isabelle_Semantic_Embedding.semantics import SemanticRecord
 
 import test_model as tm
@@ -28,9 +28,13 @@ DOC = DOCS / "WRITE_EXPERIENCE.md"
 K1, K2 = bytes(32), bytes([1]) * 32
 
 
-def record(name: str, when: str, experience: str) -> SemanticRecord:
+def record(name: str, when: str, experience: str, declared: bool | None = None) -> SemanticRecord:
     return SemanticRecord(EntityKind.EXPERIENCE, name, None, when, None, [], experience, None,
-                          experience_category="formalization")
+                          experience_category="formalization", declared=declared)
+
+
+CARD = ("card_of_infinite_set", "Stating a property of the cardinality `card A` of a set that may be infinite.",
+        "`card A` is 0 for an infinite set `A`; add the premise `finite A` to a statement about `card A`.")
 
 
 def loaded(**switches: bool) -> plugin.Loaded:
@@ -92,12 +96,9 @@ def test_the_call_and_the_switch():
 
 
 def test_the_answers(monkeypatch):
-    updated, saved, refused, failed = fenced_blocks(DOC, "3.")
+    updated, saved, refused, _, _, _, failed = fenced_blocks(DOC, "3.")
     [empty] = fenced_blocks(DOC, "4.")
-    overlap = [(K1, record("card_of_infinite_set",
-                           "Stating a property of the cardinality `card A` of a set that may be infinite.",
-                           "`card A` is 0 for an infinite set `A`; add the premise `finite A` to a statement"
-                           " about `card A`.")),
+    overlap = [(K1, record(*CARD)),
                (K2, record("finite_sums", "Summing over a set with `sum f A`.",
                            "`sum f A` is 0 for an infinite `A`; state the finiteness of `A`."))]
     (tool,), _ = the_tool()
@@ -116,6 +117,28 @@ def test_the_answers(monkeypatch):
     assert [str(e.value).replace("when_to_use", "name")] == empty
     assert {(tm.TABLE.values[h[0]], h[1], h[3]) for h in engine.handed} == {
         ("the plugins' theories", "formalization", None)}
+
+
+def test_the_refusal_with_declared_experiences(monkeypatch):
+    """§3: a declared experience's first line, the overwriting line with declared
+    and other experiences and without it with declared ones only, a text of
+    several lines."""
+    _, _, refused, overwriting, only_declared, several_lines, _ = fenced_blocks(DOC, "3.")
+    card = (K1, record(*CARD, declared=True))
+    sums = (K2, record("finite_sums", "Summing over a set with `sum f A`.",
+                       "`sum f A` is 0 for an infinite `A`; state the finiteness of `A`."))
+    quotient = (K1, record("quotient_zero", "Stating a property of the zero of a quotient structure.",
+                           "The quotient keeps the element type; its carrier is the set of representatives.\n"
+                           "So its zero is `𝔯 0`, not `0`: state facts about `𝔯 0`.", declared=True))
+    (tool,), _ = the_tool()
+    engine = Engine(*(Possible_Duplicate(o) for o in ([card], [card, sums], [quotient])))
+    monkeypatch.setattr(we, "write_experience", engine)
+    me = Agent("main", True)
+    assert call(tool, me, "card_lemmas") == "\n".join(only_declared)
+    mixed = [only_declared[2] if line == "- experience `card_of_infinite_set`:" else line for line in refused]
+    mixed[-2:-1] = overwriting
+    assert call(tool, me, "card_lemmas") == "\n".join(mixed)
+    assert call(tool, me, "zeros").splitlines()[2:2 + len(several_lines)] == several_lines
 
 
 def test_a_refusal_counts_only_once_its_answer_arrived_and_until_a_store(monkeypatch):
@@ -164,3 +187,20 @@ async def test_the_engine_reads_its_configuration_in_the_plugins_theories(std_co
         result = await session.call_tool(we.NAME, {"name": "n", "when_to_use": "When.", "experience": "Do."})
     assert not result.is_error and text_of(result) == "Saved experience `n`."
     assert len(answers) == 1 and isinstance(answers[0], str)
+
+
+async def test_the_engine_reads_the_declared_experiences_in_the_plugins_theories(std_conversation, monkeypatch):
+    """§6: the declared experiences of the plugins' slot, read as the engine
+    reads them at a write."""
+    answers = []
+
+    async def engine(connection, ctxt, *_, **__):
+        answers.append(await declared_experiences(connection, ctxt, "formalization"))
+        return Saved(K1), None
+
+    monkeypatch.setattr(we, "write_experience", engine)
+    async with std_conversation.client() as session:
+        result = await session.call_tool(we.NAME, {"name": "n", "when_to_use": "When.", "experience": "Do."})
+    assert not result.is_error
+    [declared] = answers
+    assert all(record.declared for record in declared.values())
