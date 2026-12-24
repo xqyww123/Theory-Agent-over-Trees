@@ -55,3 +55,16 @@ with a field per parameter, its value typed; a plugin reaches it through
 the conversation (PLUGIN_SYSTEM §1). The Isabelle side reads none: it
 sends every `TAT_` variable of its environment, and a value its code
 needs travels in a callback's arguments.
+
+## 4. The semantic search
+
+Searches by meaning are the semantic engine's (`Semantic_Embedding`), and
+so are their settings: none begins with `TAT_`. They go into the same
+`$ISABELLE_HOME_USER/etc/settings`. Two matter:
+
+- `EMBEDDING_API_KEY`: the key of the embedding service. With the default
+  service no search by meaning works without it.
+- `RERANKER_MODEL`: when it is `Qwen/Qwen3-Reranker-8B`, this second model
+  puts the results in a better order. Unset, there is no reranking.
+
+The engine's `README.md` describes them all (§5).
