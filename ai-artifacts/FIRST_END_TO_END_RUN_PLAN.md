@@ -18,14 +18,13 @@ compilation to `.thy` files (docs/COMPILATION.md) are outside this plan.
 ## 1. The working directory *(approved 2026-09-04)*
 
 TAT starts on one directory, the **working directory** (ARCHITECTURE §1),
-and its layout is fixed *(the compile's output under `theories/`:
-2026-10-30, PROOF_TEXT_PLAN.md §6)*:
+and its layout is fixed *(the compile's output under `theories/`, and
+the `master_dir` under it: 2026-10-30, PROOF_TEXT_PLAN.md §6)*:
 
 ```
 <working directory>/
   TAT.sqlite                    made by `isabelle TAT_new`: the plugins it records (MODULE_STRUCTURE §5) and the forest (§2), read at start
   tat.lock                      held by the conversation or the compile on this directory (MODULE_STRUCTURE §4.6)
-  <session name>/               one folder per Session, made when one of its theories begins; it holds the proof store AoA's construction writes
   theories/                     the compile's output, written by `isabelle TAT_compile` (COMPILATION.md §1, §2)
     ROOT                        every Session's entry
     <session name>/             one folder per Session, named after it
@@ -37,7 +36,8 @@ and its layout is fixed *(the compile's output under `theories/`:
 - The launcher (ARCHITECTURE §9) hands the directory to
   `TAT_Framework.start`, which passes it to `launch_TAT` as an argument.
   Both sides read the same string: the ML side's `begin_theory` takes
-  `<working directory>/<session name>` as the `master_dir`; the Python side
+  `<working directory>/theories/<session name>` as the `master_dir`, a
+  folder evaluation does not make; the Python side
   keeps it in the `Conversation` (MODULE_STRUCTURE §4.1) and writes the files
   and the forest there.
 - TAT owns `theories/` whole: each compile replaces it, so deleting a

@@ -428,8 +428,6 @@ def test_the_check_reads_the_new_output_and_a_pass_puts_it_in_place(tmp_path, mo
     f = forest(directory, session("S", theory("A")))
     run(f.evaluate_to(None, False))
     previous(directory)
-    (directory / "S").mkdir()
-    (directory / "S" / "A.proof-store").write_text("AoA's, beside the master_dir")
     (directory / "stray.thy").write_text("not TAT's")
     seen = []
 
@@ -442,7 +440,6 @@ def test_the_check_reads_the_new_output_and_a_pass_puts_it_in_place(tmp_path, mo
     assert C.report_lines(trees) == ["S/A.thy written", "ROOT written"]
     assert listing(directory / "theories") == [("ROOT", "file"), ("S", "folder"), ("S/A.thy", "file")]
     assert not (directory / "theories.new").exists() and not (directory / "theories.old").exists()
-    assert (directory / "S" / "A.proof-store").read_text() == "AoA's, beside the master_dir"
     assert (directory / "stray.thy").read_text() == "not TAT's"
 
 
@@ -470,7 +467,7 @@ def test_theories_that_is_no_directory_is_refused_before_anything_is_removed(tmp
     """COMPILATION.md §2, §5: a symbolic link, or a file, at `theories` —
     each with §7's sentence, before anything is removed, the siblings a
     compile that did not complete left among it, and no check asked."""
-    _, (a_link, not_a_directory), _ = fenced_blocks(DOCS / "COMPILATION.md", "7.")
+    _, (a_link, not_a_directory) = fenced_blocks(DOCS / "COMPILATION.md", "7.")
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     for case, make, sentence in (("link", lambda p: p.symlink_to(elsewhere), a_link),
@@ -574,32 +571,6 @@ def test_every_file_is_created_afresh(tmp_path):
     with pytest.raises(FileExistsError):
         C._create(tmp_path / "planted", "written through")
     assert target.read_text() == "untouched"
-
-
-def test_making_a_session_folder(tmp_path):
-    """The function a theory's beginning calls: it makes the folder when
-    absent, and answers the reason when it cannot."""
-    directory = tmp_path / "work"
-    directory.mkdir()
-    assert M.make_session_folder(directory, Path("S")) is None and (directory / "S").is_dir()
-    assert M.make_session_folder(directory, Path("S")) is None      # a directory already
-    (directory / "File").write_text("")
-    (directory / "Link").symlink_to(directory / "S")
-    assert M.make_session_folder(directory, Path("File")) == \
-        "File/ is not a directory; a session's folder must be a directory or absent"
-    assert M.make_session_folder(directory, Path("Link")) == \
-        "Link/ is a symbolic link; a session's folder must be a directory or absent"
-
-
-@pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")
-def test_a_session_folder_the_system_will_not_make(tmp_path):
-    directory = tmp_path / "work"
-    directory.mkdir(mode=0o500)
-    try:
-        assert M.make_session_folder(directory, Path("New")) == \
-            "New/ cannot be made: Permission denied"
-    finally:
-        os.chmod(directory, 0o700)
 
 
 def test_a_theorys_description_is_a_text_block_before_the_header(tmp_path):

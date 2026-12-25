@@ -131,9 +131,9 @@ The mechanism of EVALUATOR_DESIGN §1, for any node.
 
 - `begin_theory` — takes, alongside the header, the tree's Isabelle session
   name — its `Session` node's `name` (node_classes/SESSION_AND_THEORY.md
-  §1) — and the `master_dir`, which is that session's folder under the
-  working directory (ARCHITECTURE §1): the name qualifies every import
-  resolution (EVALUATOR_DESIGN §7). The header's text is read with
+  §1) — and the `master_dir`, which is that session's folder under
+  `theories/` in the working directory (ARCHITECTURE §1): the name
+  qualifies every import resolution (EVALUATOR_DESIGN §7). The header's text is read with
   `Thy_Header.read` by the caller; `begin_theory` resolves each import
   through §2.3, builds the header's transition in ML (`transition` …
   `|> Toplevel.provide_init`, its init `Resources.begin_theory`) and runs
@@ -947,9 +947,9 @@ the same `Evaluation` (the invalidation functions, below).
 - `Theory(StdBlock)` — the root of a tree (node_classes/SESSION_AND_THEORY.md
   §2); owns its resulting slot, `_state_after_ending`, which its
   constructor mints and nothing reads; `file_path()`,
-  `<Session name>/<short name>.thy`, which the header's `master_dir`,
-  relative to the working directory, and the compile, relative to
-  `theories/` (`THEORIES`, model.py), share;
+  `<Session name>/<short name>.thy`, relative to `theories/`
+  (`THEORIES`, model.py), which the header's `master_dir`, its folder,
+  and the compile share — evaluation makes no folder;
   `import_sessions` and `keywords`, recorded when the header runs
   (COMPILATION.md §2; node_classes/SESSION_AND_THEORY.md §2); and
   `print_name(text)`, which writes a piece of Isabelle text — a name, a
@@ -957,14 +957,6 @@ the same `Evaluation` (the invalidation functions, below).
   `keywords`, quoting through the always-quoted writer, model.py's
   private `_always_quoted`, which applies the comment translation
   (SESSION_AND_THEORY §2; COMPILATION.md §3).
-  Before its header runs it makes its `Session`'s folder when that is
-  absent, `make_session_folder` (model.py), so that AoA's proof store
-  beside the `master_dir` has a directory to be written in
-  (node_classes/COMMON.md §3). A folder that cannot be made — its path holds
-  something that is not a directory, or the system refuses — ends the
-  conversation with a `TAT_StartupError` (EXCEPTIONS.md §1): the
-  working directory's structure is TAT's alone, and nothing an agent
-  can do repairs it.
 - `Forest(Unchained_Node)` — the root above every `Session`. Holds the
   lock, the store (ARCHITECTURE §4.1), the `Conversation` and the
   conversation's kind table (§4.4) — what `edit` dispatches on and what

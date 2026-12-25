@@ -13,9 +13,7 @@ import asyncio
 import difflib
 import io
 import itertools
-import os
 import re
-import stat
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -2869,47 +2867,6 @@ def is_valid_session_name(name: str) -> bool:
     return bool(_SESSION_NAME.fullmatch(name)) and not name.endswith(("-", "_"))
 
 
-# A `Session`'s folder, `Session.folder()` under the working directory: a
-# theory's header is evaluated under it.  `session_folder_refusal` answers
-# what holds a folder's place that cannot be one, and each caller builds
-# its own sentence from it: `make_session_folder` and the compile's check
-# of `theories` (COMPILATION.md §7).
-
-def session_folder_refusal(working_directory: Path, folder: Path
-                           ) -> Literal["a symbolic link", "not a directory"] | None:
-    """What the path is, when it cannot be a folder; None when it is a
-    directory or absent."""
-    try:
-        mode = os.lstat(working_directory / folder).st_mode
-    except FileNotFoundError:
-        return None
-    if stat.S_ISLNK(mode):
-        return "a symbolic link"
-    if not stat.S_ISDIR(mode):
-        return "not a directory"
-    return None
-
-
-def make_session_folder(working_directory: Path, folder: Path) -> str | None:
-    """Make a `Session`'s folder when it is absent.  Answers None, or the
-    reason it cannot be made: what `session_folder_refusal` finds there, or
-    the system's."""
-    kind = session_folder_refusal(working_directory, folder)
-    if kind is not None:
-        return f"{folder}/ is {kind}; a session's folder must be a directory or absent"
-    try:
-        (working_directory / folder).mkdir(exist_ok=True)
-    except OSError as e:
-        return f"{folder}/ cannot be made: {e.strerror}"
-    return None
-
-
-class CannotUseWorkingDirectory(TAT_StartupError):
-    """A `Session`'s folder cannot be made when a theory of it begins
-    (MODULE_STRUCTURE §4.1): the working directory's structure is TAT's
-    alone, nothing an agent can do repairs it, and the conversation ends."""
-
-
 def is_theory_name_item(item: str) -> bool:
     """An item of `imports` (SESSION_AND_THEORY §2): `<short name>` or
     `<session>.<short name>`, each half in the session name's grammar so
@@ -3065,8 +3022,8 @@ class Session(Unchained_Node):
             raise BadSessionNodeParent(self.kind, self.forest().full_id(new_location.parent))
 
     def folder(self) -> Path:
-        """The session's folder, relative to the working directory: its
-        name (COMPILATION.md §2).  The one place that says so — its trees'
+        """The session's folder, relative to `theories/`: its name
+        (COMPILATION.md §2).  The one place that says so — its trees'
         files, the folder made for them and the ROOT's `in` path follow."""
         return Path(self.name)
 
@@ -3226,8 +3183,8 @@ class Theory(StdBlock):
 
     def file_path(self) -> Path:
         """The tree's file, `<Session name>/<short name>.thy`, relative to
-        the working directory (COMPILATION.md §2): what a compile writes,
-        and its folder the `master_dir` the header is evaluated under."""
+        `theories/` (COMPILATION.md §2): what a compile writes, and its
+        folder the `master_dir` the header is evaluated under."""
         return self.session().folder() / f"{self.name}.thy"
 
     def header(self) -> str:
@@ -3311,21 +3268,11 @@ class Theory(StdBlock):
     # takes no lock — reads the previous run's.
 
     def _beginning_opr_call(self):
-        session = self.session()
-        conversation = self.forest().conversation
-        # The session's folder, before the header runs: AoA's proof store
-        # beside the tree's file needs a directory to be written in.
-        reason = make_session_folder(conversation.working_directory, session.folder())
-        if reason is not None:
-            raise CannotUseWorkingDirectory(
-                f"TAT cannot use {conversation.working_directory} as its working directory:"
-                f" {reason}")
+        master_dir = self.forest().conversation.working_directory / THEORIES / self.file_path().parent
         return Operation_Call(
             "TAT.Theory.begin",
             (self._state_after_beginning().to_msgpack(),
-             (session.name,
-              str(conversation.working_directory / self.file_path().parent),   # the `master_dir`
-              self.header())))
+             (self.session().name, str(master_dir), self.header())))
 
     def _beginning_opr_answer(self, answer):
         errors, import_sessions, keywords = answer

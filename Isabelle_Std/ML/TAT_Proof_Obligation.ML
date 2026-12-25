@@ -214,16 +214,16 @@ fun switched ((read, write) : switches) =
   #> (if write then I else Config.put MiniLang_Agent_AoA.AoA_enable_write_memory false)
 
 (*one construction: one call of AoA's standard entry on the goal, under the
-  call's setup and the conversation's switches, the proof store read and written
-  on AoA's own path; the proof, or the agent's give-up with its reason.  The
-  engine's own failure is the error `method_error` renders it as; any other
-  Auto_Fail is re-raised.  Sync raises them at the call, the join joins a value*)
+  call's setup and the conversation's switches, no proof store read or written;
+  the proof, or the agent's give-up with its reason.  The engine's own failure
+  is the error `method_error` renders it as; any other Auto_Fail is re-raised.
+  Sync raises them at the call, the join joins a value*)
 fun construction switches ((ctxt, sequent) : goal, setup as (task, _, _, _) : setup) =
   let val (fut, _) =
         MiniLang_Agent_AoA.hammer_or_AoA'
           {fact_override = Sledgehammer_Fact.no_fact_override, proof_id = NONE,
            hammer_timeout = NONE, async_mode = Phi_Sledgehammer_Solver.Sync,
-           read_store = SOME true, write_store = SOME true,
+           read_store = SOME false, write_store = SOME false,
            task = task, user_operations = []} (declared setup (ctxt, sequent) |> switched switches) sequent
       val (times, text) = Future.join fut
       val (cpu, wall) = Phi_Proof_Store.ms_of_times times

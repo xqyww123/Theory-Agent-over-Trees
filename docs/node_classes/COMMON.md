@@ -396,12 +396,12 @@ callback takes each slot's `Proof.state` (`Toplevel.proof_of`), its
 context and goal (`Proof.goal`), and forks the loop through the
 framework's `fork_job` (MODULE_STRUCTURE §2.4). A goal's construction is
 one call of AoA's `hammer_or_AoA'`
-(`contrib/Isa-Mini/Agent/agent_server.ML`) on them — what the `aoa`
-method does on a goal: the proof store looked up first, then
-Sledgehammer, then the AoA agent, and the proof found written back into
-the store — a task of its own, which may land after the report —, all
-on AoA's own path with both store switches on; the driver and the
-budget are what Isabelle's configuration gives AoA (`AoA_driver`,
+(`contrib/Isa-Mini/Agent/agent_server.ML`) on them, Sledgehammer and
+then the AoA agent, with `read_store` and `write_store` off: it looks the
+goal up in no proof store and writes the proof it finds into none, nor
+does anything inside the call, AoA running its agent with
+auto_sledgehammer's `enable_proof_store` off; the
+driver and the budget are what Isabelle's configuration gives AoA (`AoA_driver`,
 Minilang's default budget), TAT setting neither. The report brings the
 construction: the proof — the method text and its two times in the
 store's standard-machine form (the product above), which
@@ -420,8 +420,8 @@ renders it as. Either way the node records the key of the goal the run
 failed on, `failed_obligation`, for the sentences below. An interrupt and
 a breakdown are the report's errors, which name no goal: `FAILED` with no
 kind, and `failed_obligation` is `None`, as it is after a success. The
-proofs found before the failure are not kept, which costs nothing on the
-next run, since AoA's store serves them back without a search. A run waiting
+proofs found before the failure are not kept: the next run proves them
+again. A run waiting
 for its turn under the framework's bound on runs (CONSTRUCT_INTERACTION
 §3.2) is `RUNNING`, and shows as any running one, `proving`. AoA's Python half, the remote
 procedure `IsaMini.AoA`, is served by TAT's own process — the plugin's
@@ -505,8 +505,7 @@ AoA and the method `stored_proof` use: it derives the replay limits
 from the times (`Phi_Proof_Store.replay_limits`) and evaluates the text
 as a method on every subgoal (`Phi_Sledgehammer_Solver.eval_prf_str`),
 in a concept cache table of its own. TAT writes no limit
-of its own; the check reads nothing from AoA's proof store, which only
-the construction's AoA call reads and writes (`Proof_Job` above). A
+of its own, and the check reads no proof store. A
 proof of the form `aoa_replay "<b64>"` is itself a method that
 re-runs the recorded Minilang commands; one Sledgehammer found is a
 plain method text such as `metis …`. A theorem out of every goal is

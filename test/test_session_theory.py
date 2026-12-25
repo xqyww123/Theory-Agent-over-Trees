@@ -7,14 +7,13 @@ Run: python -m pytest test/test_session_theory.py
 """
 
 import io
-import os
 from pathlib import Path
 
 import pytest
 
 import stand_ins
 import test_model as tm
-from baselines import DOCS, fenced_blocks, fenced_lines
+from baselines import DOCS, fenced_lines
 from invariants import assert_invariants, assert_store_mirrors
 from test_model import CONN, locked, run
 
@@ -22,8 +21,7 @@ import isabelle_theory_agent.model as M
 from isabelle_theory_agent import edit, isabelle_driver
 from isabelle_theory_agent.exceptions import (
     BadNodeParent, BadSessionNodeParent, BadTheoryNodeParent, DuplicateTheoryShortName,
-    InvalidField, InvalidName, ReservedSessionName, ReservedTheoryName, TAT_InternalError,
-    TAT_StartupError)
+    InvalidField, InvalidName, ReservedSessionName, ReservedTheoryName, TAT_InternalError)
 from isabelle_theory_agent.model import NOT_EVALUATED, EvaluationResult, Operation_Name, Session, Theory
 from Isabelle_RPC_Host.unicode import IsaTerm
 from test_model import CANNOT_EVALUATE, READY
@@ -345,69 +343,25 @@ def test_recall_writes_bare_one_token_that_parse_embedded_reads_unquoted():
     assert [M.print_name(t) for t in ("'a", "\\<le>", "0", "'a \\<Rightarrow> 'b")] == ["'a", "≤", "0", '"\'a ⇒ \'b"']
 
 
-class Real_Theories:
-    """A forest of the real `Theory` on a working directory of its own, the
-    class's two callbacks faked, both passing; `refused` is a tree whose
-    beginning cannot make its `Session`'s folder."""
-    def __init__(self, tmp_path, monkeypatch, *sessions):
-        self.calls = stand_ins.callbacks(monkeypatch, {
-            "TAT.Theory.begin": lambda args: ([], ["HOL"], ["and", "lemma"]), "TAT.Theory.end": lambda args: []})
-        self.directory = tmp_path / "work"
-        self.directory.mkdir()
-        log = stand_ins.log()
-        self.forest = M.Forest(M.Conversation(self.directory, log, stand_ins.ending()),
-                               Forest_Store(":memory:", log), KINDS)
-        self.sessions = insert(self.forest, self.forest, 0, list(sessions))
-
-    def refused(self, s, sentence):
-        """COMPILATION.md §7's sentence ends the conversation — a
-        `TAT_StartupError`, no `TAT_Error`, so the walk passes it on as it
-        is — and nothing ran: no round trip, the statuses and the
-        database's rows as they were."""
-        (tree,) = s.sub_nodes
-        store = self.forest.store
-        calls, rows = len(self.calls), {n: store.fields(n) for n in store.nodes()}
-        with pytest.raises(M.CannotUseWorkingDirectory) as e:
-            run(tree.evaluate_to(None, False))
-        assert isinstance(e.value, TAT_StartupError)
-        assert str(e.value) == (sentence.replace("<working directory>", str(self.directory))
-                                .replace("<Session name>", s.name))
-        assert tm.st(tree) == (NOT_EVALUATED, NOT_EVALUATED) and len(self.calls) == calls
-        assert {n: store.fields(n) for n in store.nodes()} == rows
-
-
-def test_a_theorys_beginning_makes_its_sessions_folder_or_ends_the_conversation(tmp_path, monkeypatch):
-    """MODULE_STRUCTURE §4.1: before its header runs, a `Theory` makes its
-    `Session`'s folder when that is absent; a path that holds anything but
-    a directory ends the conversation."""
-    case = Real_Theories(tmp_path, monkeypatch, session("Arith", theory("X")),
-                         session("Taken", theory("T")), session("Linked", theory("L")))
-    arith, taken, linked = case.sessions
+def test_a_theorys_header_is_evaluated_under_its_folder_in_theories_and_makes_none(tmp_path, monkeypatch):
+    """The real `Theory`, its two callbacks faked, both passing: the
+    header's `master_dir` is the tree's folder under `theories/`
+    (COMPILATION.md §2), and evaluation makes no folder there or anywhere
+    else under the working directory; what the run answered is recorded."""
+    calls = stand_ins.callbacks(monkeypatch, {
+        "TAT.Theory.begin": lambda args: ([], ["HOL"], ["and", "lemma"]), "TAT.Theory.end": lambda args: []})
+    directory = tmp_path / "work"
+    directory.mkdir()
+    log = stand_ins.log()
+    forest = M.Forest(M.Conversation(directory, log, stand_ins.ending()), Forest_Store(":memory:", log), KINDS)
+    (arith,) = insert(forest, forest, 0, [session("Arith", theory("X"))])
     (x,) = arith.sub_nodes
-    assert not (case.directory / "Arith").exists()            # creating the session makes nothing
     run(x.evaluate_to(None, False))
-    assert (case.directory / "Arith").is_dir() and tm.st(x) == (READY, READY)
-    name, (_, (_, master_dir, _)) = case.calls[0]
-    assert (name, master_dir) == ("TAT.Theory.begin", str(case.directory / "Arith"))
-    assert x.import_sessions == ["HOL"] and x.keywords == frozenset({"and", "lemma"})   # what the run answered
-
-    _, _, (a_link, not_a_directory, _) = fenced_blocks(DOCS / "COMPILATION.md", "7.")
-    (case.directory / "Taken").write_text("a file")
-    (case.directory / "Linked").symlink_to(case.directory / "Arith")
-    case.refused(linked, a_link)
-    case.refused(taken, not_a_directory)
-
-
-@pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")
-def test_a_session_folder_the_system_will_not_make_ends_the_conversation(tmp_path, monkeypatch):
-    case = Real_Theories(tmp_path, monkeypatch, session("Late", theory("N")))
-    _, _, (_, _, cannot_be_made) = fenced_blocks(DOCS / "COMPILATION.md", "7.")
-    os.chmod(case.directory, 0o500)
-    try:
-        case.refused(case.sessions[0],
-                     cannot_be_made.replace("<the system's message>", "Permission denied"))
-    finally:
-        os.chmod(case.directory, 0o700)
+    assert tm.st(x) == (READY, READY)
+    name, (_, (_, master_dir, _)) = calls[0]
+    assert (name, master_dir) == ("TAT.Theory.begin", str(directory / "theories" / "Arith"))
+    assert list(directory.iterdir()) == []
+    assert x.import_sessions == ["HOL"] and x.keywords == frozenset({"and", "lemma"})
 
 
 # --- what a tree writes (COMPILATION.md §3) ----------------------------------

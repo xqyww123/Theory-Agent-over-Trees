@@ -34,14 +34,13 @@ from isabelle_theory_agent.jobs import Agent, Message, post
 from isabelle_theory_agent.mcp_server import (
     AGENTS, DOT_TAT, HOST, Claude_Code_Server, Codex_Server, TAT_Server, Tool, With_Trailer, _bind,
     agent_directory, resolver_entry, stopped, stopped_for, toml_string)
-from isabelle_theory_agent.model import CannotUseWorkingDirectory
 from isabelle_theory_agent.plugin import Guidance
 
 # The seven server lines, in document order; an eighth, a missing one or a
 # reordering fails here, an edited one fails the assertions below.
 SERVER_LINES = fenced_lines(DOCS / "RENDER_BASELINES.md", "4.")
 (INTERNAL, UNSAVED, GONE, NO_TRANSCRIPT, NOT_SANDBOXED, NOT_CONNECTED,
- NO_WORKING_DIRECTORY, BY_THE_USER) = SERVER_LINES
+ BY_THE_USER) = SERVER_LINES
 
 SCHEMA = {"type": "object", "properties": {}, "additionalProperties": False}
 STRICT_SCHEMA = {"type": "object", "properties": {"field": {"type": "string"}},
@@ -315,7 +314,6 @@ def test_the_stopped_line_names_the_reason():
     assert stopped(TAT_DisasterError("x")) == UNSAVED
     assert stopped(asyncio.CancelledError()) == GONE
     assert stopped(TAT_MajorError("x")) == GONE
-    assert stopped(CannotUseWorkingDirectory("x")) == NO_WORKING_DIRECTORY
     assert stopped(RuntimeError()) == INTERNAL
     assert stopped(TAT_Interrupt("SIGTERM")) == BY_THE_USER
     # one form for every reason, those no branch chooses yet included; the

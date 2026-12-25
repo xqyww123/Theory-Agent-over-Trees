@@ -400,7 +400,7 @@ def test_what_escapes_a_compile_enters_its_ending(tmp_path):
     """`theories` holding a file: refused with COMPILATION.md §7's
     sentence, raised out of the procedure; the compile's log gains `ending`
     and `ended`."""
-    _, (_, not_a_directory), _ = fenced_blocks(DOCS / "COMPILATION.md", "7.")
+    _, (_, not_a_directory) = fenced_blocks(DOCS / "COMPILATION.md", "7.")
     async def scenario():
         await leave(tmp_path, "A")
         (tmp_path / "theories").write_text("not a directory")

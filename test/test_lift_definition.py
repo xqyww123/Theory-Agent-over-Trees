@@ -434,7 +434,7 @@ async def test_a_function_is_lifted_the_option_tried_and_a_proof_constructed(std
     rendered as §5 shows with `sorry` and read back whole by Isabelle; then
     `construct` on `dl_length`: the product `-`, the check `PASSED`, the
     mark `valid definition` and no owing line, the emitted line ending `by
-    aoa`.  Beside it a theory `Y`: test_quotient_type's `fset` block
+    stored_proof`.  Beside it a theory `Y`: test_quotient_type's `fset` block
     holding, inside a `lifting_context` opening `dlist` — the one place
     with both setups open —, `dl_pair`, undecided — a constructor step, no
     composition — and its trial refused, the option dropped, nothing said.  Then the

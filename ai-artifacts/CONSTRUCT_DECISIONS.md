@@ -1176,7 +1176,8 @@ verbatim, `X` standing for a full node id.
   proof is the AoA round's. *Superseded in part (2026-10-03, §15):* the
   construction reads and writes AoA's store through AoA's own path; the
   check still reads nothing from it; the times come back with the text
-  from `hammer_or_AoA`.
+  from `hammer_or_AoA`. *Superseded again (2026-10-26, PROOF_TEXT_PLAN.md
+  §1 decision 3):* the construction reads and writes no store.
 - THEOREM §7's clause "the same goal is what `Proof_Job` hands to
   `run_AoA`" is deleted (2026-10-01, 「赞同删掉」; answers the readers'
   O9): how TAT drives AoA stays whole with the AoA round. What stays
@@ -1656,7 +1657,11 @@ CONSTRUCT_INTERACTION §10, OPEN_QUESTIONS §2, ARCHITECTURE §2.1, §3.1,
   proof the construction found; each compile writes each tree's
   `.proof-store` from TAT's database, beside the tree's file under
   `theories/` (node_classes/COMMON.md §3); a compile removes no `.thy`
-  and no store outside `theories/`.
+  and no store outside `theories/`. The construction reads and writes no
+  proof store (`read_store` and `write_store` off, PROOF_TEXT_PLAN.md §1
+  decision 3), and no folder is made when a theory begins, the header's
+  `master_dir` being the tree's folder under `theories/` (its decision
+  4, §6).
 - The driver and the per-run budget are Isabelle's configuration
   (`AoA_driver`; Minilang's default budget), TAT adding no setting
   (「沿用 Isabelle 的配置」).
@@ -1686,7 +1691,9 @@ CONSTRUCT_INTERACTION §10, OPEN_QUESTIONS §2, ARCHITECTURE §2.1, §3.1,
   proposal that the beginning fail with the refusal's sentence is
   withdrawn. Written by that session into MODULE_STRUCTURE §4.1's
   `Theory` bullet and EXCEPTIONS §1; the launcher's sentences are its
-  to propose, the code its step B5.
+  to propose, the code its step B5. *Superseded (2026-10-26,
+  PROOF_TEXT_PLAN.md §1 decision 4):* no folder is made when a theory
+  begins.
 - Verified the same day, so that the drive path rests on measured
   facts: AoA is entered from ML, `hammer_or_AoA` → `raw_AoA` → the
   remote procedure `IsaMini.AoA` (contrib/Isa-Mini/IsaMini/AoA/toplevel.py:191),

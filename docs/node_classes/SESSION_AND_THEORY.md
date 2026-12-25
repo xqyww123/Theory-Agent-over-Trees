@@ -193,10 +193,10 @@ evaluation runs before any keyword is recorded; a string token is one
 token under every table.
 
 The qualified name is `<Session name>.<name>`, computed, never stored; the
-tree's file path, `<Session name>/<name>.thy`, is `file_path()`, which
-gives both the `master_dir` the header is evaluated under, its folder
-relative to the working directory, and the file `compile` writes, the
-path relative to `theories/` (COMPILATION.md §2).
+tree's file path, `<Session name>/<name>.thy`, relative to `theories/`,
+is `file_path()`, which gives both the `master_dir` the header is
+evaluated under, its folder, and the file `compile` writes
+(COMPILATION.md §2).
 `Theory.gen` checks: the parent is a `Session` (`BadTheoryNodeParent`); the
 theory name's grammar (`InvalidName`); the short name, through
 `check_new_theory_short_name`, against what Isabelle has loaded

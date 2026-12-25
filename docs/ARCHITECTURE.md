@@ -987,10 +987,9 @@ evaluation job. `Proof_Obligation`'s construction job drives AoA through its ML
 callback on the state its evaluation recorded (node_classes/COMMON.md §3).
 
 What the framework contributes to such work is thread safety where it can
-reach shared state: the state slot table and the theory table are locked,
-and the tools a proof search reaches — AoA's proof store and
-`auto_sledgehammer`'s cache — are thread-safe; a proof check's work reads
-its input slot's state once, at its fork. Evaluating several trees at once
+reach shared state: the state slot table and the theory table are
+locked; a proof check's work reads its input slot's state once, at its
+fork. Evaluating several trees at once
 is not designed for; it would be a change on the ML side — the loader's
 conditions (EVALUATOR_DESIGN §6) and the one-operation-per-round-trip
 cadence (MODULE_STRUCTURE §4.1) — not to this shape.

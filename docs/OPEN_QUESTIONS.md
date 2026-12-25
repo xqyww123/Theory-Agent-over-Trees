@@ -19,9 +19,8 @@ The drive path is decided (2026-10-03; node_classes/COMMON.md §3,
 THEOREM.md §6, CONSTRUCT_INTERACTION §10): the evaluation records the
 state in which the goal stands open in `Proof_Obligation`'s `goal_state`
 slot; the construction job calls AoA's `hammer_or_AoA'` on it through
-`Proof_Obligation`'s callback, the
-proof store read and written on AoA's own path, the product and its
-times returned; the check replays the product on the same goal; the
+`Proof_Obligation`'s callback, no proof store read or written, the
+product and its times returned; the check replays the product on the same goal; the
 driver and the budget are Isabelle's configuration; the bound on
 concurrent runs and the experience switches are TAT's
 (CONFIGURATION.md); emission writes `by stored_proof` with the theory's
@@ -37,7 +36,7 @@ change and repairs its stored proof — today the default
 `_on_context_change` cancels it and the construction is started again.
 To measure at implementation: cancellation on the AoA side; and that
 TAT's process serves `IsaMini.AoA`. What `product` holds is decided: the
-method text AoA writes to its proof store with its times
+method text AoA answers with its times
 (node_classes/COMMON.md §3); the proof check replays it under limits derived from those times
 (node_classes/COMMON.md §3).
 

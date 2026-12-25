@@ -145,8 +145,7 @@ async def cancelled_by_the_host(task: asyncio.Task) -> None:
 
 def working_directory() -> Path:
     """The case's working directory, beside its log under the case's
-    temporary directory: a `Theory`'s beginning makes its session's folder
-    there, never in the repository."""
+    temporary directory, never in the repository."""
     assert directory is not None, "a working directory is built inside a case"
     path = directory.parent / "work"
     path.mkdir(parents=True, exist_ok=True)

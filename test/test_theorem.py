@@ -33,7 +33,7 @@ from isabelle_theory_agent.store import Forest_Store
 from test_descriptions import descriptions
 from std_forest import (
     A_HASH, CLEAN, HASH, KINDS, assert_goal_hashes_stored, field_check, forest, insert, inv, refused, remove_row)
-from test_launcher import compiled, leave, tat_new
+from test_launcher import compiled, files, leave, tat_new
 from test_model import locked, run, slot
 from test_session_theory import Forest_Under_Test, session, theory, tree_output
 
@@ -1256,6 +1256,7 @@ async def test_isabelle_tat_compile_writes_the_theory_and_isabelle_reads_it(std_
     assert tat_new("-P", std_harness.plugin, str(wd)).returncode == 0
     await leave(std_harness, request, wd, "TAT_Std_C",
                 ts.theory("TAT_Std_C_A") | {"children": [lemma("rev_length")]}, evaluate=1)
+    (wd / "TAT_Std_C").mkdir()
     (wd / "TAT_Std_C" / "Gone.proof-store").write_text("of no tree")
     r = await compiled(std_harness, str(wd))
     assert r.returncode == 0 and r.stderr == "", r
@@ -1268,3 +1269,40 @@ async def test_isabelle_tat_compile_writes_the_theory_and_isabelle_reads_it(std_
     assert (wd / "theories" / "ROOT").read_text() == (
         'session "TAT_Std_C" in "TAT_Std_C" = "HOL" +\n'
         '  sessions\n    "TAT_Std"\n  theories\n    "TAT_Std_C_A"\n')
+
+
+@pytest.mark.isabelle(deadline=600)
+async def test_a_construction_after_a_compile_writes_no_proof_store(std_harness, request, tmp_path):
+    """§7 on a working directory a conversation of the plugin's run left
+    and a compile wrote, the tree's folder under `theories/` now the
+    `master_dir` its header is evaluated under: the next conversation
+    proves the lemma, on a goal the hammer closes, and `theories/` stays
+    byte-identical, with no `.proof-store` anywhere else under the working
+    directory: the construction writes no proof store
+    (node_classes/COMMON.md §3)."""
+    wd = tmp_path / "wd"
+    wd.mkdir()
+    assert tat_new("-P", std_harness.plugin, str(wd)).returncode == 0
+    await leave(std_harness, request, wd, "TAT_Std_P",
+                ts.theory("TAT_Std_P_A") | {"children": [lemma("rev_length")]}, evaluate=1)
+    r = await compiled(std_harness, str(wd))
+    assert r.returncode == 0 and r.stderr == "", r
+    before = files(wd / "theories")
+    assert (wd / "theories" / "TAT_Std_P").is_dir() and before
+    handle = await std_harness.converse(wd, request.node.nodeid)
+    try:
+        async with handle.client() as session:
+            result = await session.call_tool("evaluate_to", {"node_id": "theory_TAT_Std_P_A"})
+            assert not result.is_error, text_of(result)
+            result = await session.call_tool("construct", {"node_ids": ["lemma_rev_length"]})
+            assert not result.is_error, text_of(result)
+            (s,) = handle.forest.sub_nodes
+            (x,) = s.sub_nodes
+            (p,) = x.sub_nodes
+            job = p.job()
+            await until(lambda: job.outcome is not RUNNING, "the proof construction's outcome", 240.0)
+            assert isinstance(job.outcome, Succeeded), job.outcome
+    finally:
+        await std_harness.await_ending()
+    assert files(wd / "theories") == before
+    assert [p for p in wd.rglob("*.proof-store") if wd / "theories" not in p.parents] == []

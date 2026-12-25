@@ -65,10 +65,7 @@ its log directory cannot be made (LOGGING.md §2), `theories` under it
 is a symbolic link or not a directory, which a compile refuses before
 it removes anything (COMPILATION.md §2, §7), Isabelle refuses a
 compile's output, its message the error's whole text (COMPILATION.md
-§2), a `Session`'s folder path under it holds something that is not a
-directory, or the system will not make the folder, when a theory of
-that `Session` begins (MODULE_STRUCTURE §4.1), a file
-`configure` writes for the agent client cannot be written, or a file of
+§2), a file `configure` writes for the agent client cannot be written, or a file of
 a skill it copies cannot be read (CLIENT_HOOKS.md), the port, or the RPC
 host's own, cannot be bound, the agent client that
 connects states, in a request's `clientInfo`, a version lower than the
@@ -157,9 +154,7 @@ The same line sorts what node classes raise:
   class's bug: `Forest._run` raises `TAT_InternalError` from it, so that
   it is never rendered to the agent. Anything else that escapes ends
   the conversation as it is, as at the tool boundary, keeping what it
-  is — a bug of the class's; what ended the conversation already; the
-  `TAT_StartupError` of `Theory`'s beginning for a `Session`'s folder
-  that cannot be made (above).
+  is — a bug of the class's, or what ended the conversation already.
 
 ## 2. Classified by the cause, not by the tool
 
@@ -359,9 +354,6 @@ TAT_StartupError              outside both; TAT cannot run here (§1)
 │                             which the constructor requires, so no
 │                             refusal is answered as an internal error
 │                                                              [TAT_Server]
-├─ CannotUseWorkingDirectory  a `Session`'s folder cannot be made when a
-│                             theory of it begins; the conversation ends
-│                             (§1; MODULE_STRUCTURE §4.1)           [Theory]
 └─ CannotLoadPlugin           package, node_class, reason — a package would
                               not import, or what it registers failed a
                               check of PLUGIN_SYSTEM §5; node_class is None

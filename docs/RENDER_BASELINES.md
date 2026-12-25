@@ -360,7 +360,6 @@ TAT has stopped: Isabelle is gone; this is a critical error, and this call did n
 TAT has stopped: Claude Code saves no transcript; this is a critical error, and this call did not complete. Stop now and call TAT no more. If another agent started you, tell it to stop as well; otherwise tell the user that TAT has stopped.
 TAT has stopped: Codex's sandbox is not the one TAT configured; this is a critical error, and this call did not complete. Stop now and call TAT no more. If another agent started you, tell it to stop as well; otherwise tell the user that TAT has stopped.
 TAT has stopped: a client TAT does not serve connected; this is a critical error, and this call did not complete. Stop now and call TAT no more. If another agent started you, tell it to stop as well; otherwise tell the user that TAT has stopped.
-TAT has stopped: it cannot use its working directory; this is a critical error, and this call did not complete. Stop now and call TAT no more. If another agent started you, tell it to stop as well; otherwise tell the user that TAT has stopped.
 TAT has stopped: the user stopped it; this call did not complete. Stop now and call TAT no more. If another agent started you, tell it to stop as well; otherwise tell the user that TAT has stopped.
 ```
 
@@ -368,9 +367,7 @@ The line is chosen by what ended the conversation (MODULE_STRUCTURE
 §4.6): the second for a `TAT_DisasterError`, the third when the major is
 lost, or the Isabelle that began the conversation gone, the fourth to
 sixth for a `ClientRefused` (EXCEPTIONS.md §3), each of which carries its line — the sixth is the client's name
-or version failing the check, or not stated, in a later request — the seventh for the
-`TAT_StartupError` of a `Session`'s folder that cannot be made when a
-theory begins (MODULE_STRUCTURE §4.1), the eighth when the launcher or a
+or version failing the check, or not stated, in a later request — the seventh when the launcher or a
 signal ended the conversation (MODULE_STRUCTURE §4.7), and the first for
 everything else.
 

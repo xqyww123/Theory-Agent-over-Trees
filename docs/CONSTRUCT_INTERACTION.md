@@ -151,8 +151,8 @@ in the `failure` of `failure_header`, and reads it for nothing else.
 `start` sets
 `RUNNING`, the run's settlement `SUCCEEDED` or `FAILED`, `cancel`
 `NOT_STARTED`. `product` is the class's, a MessagePack-representable
-value — for `Theorem` the proof: the method text AoA writes to its proof
-store, with the two times of its replay (node_classes/COMMON.md §3);
+value — for `Theorem` the proof: the method text AoA answers, with the
+two times of its replay (node_classes/COMMON.md §3);
 while the outcome is `SUCCEEDED` it stays on the node,
 also while an evaluation job finds it wanting (`bad proof`), and a new
 `start` replaces the outcome whole.
@@ -369,7 +369,7 @@ limit. An evaluation job's work that ends in a breakdown is run again, a
 construction's is not, and the last breakdown is the work's failure
 (MODULE_STRUCTURE §2.4, §2.5). The work applies no Toplevel
 transition and registers nothing in Isabelle's execution table — a
-construction's, AoA's search and its store's write-back, forks Future
+construction's, AoA's search, forks Future
 tasks under the job's group alone, every call inside it synchronous
 (node_classes/COMMON.md §3) — and a library load beside it touches none
 of it (EVALUATOR_DESIGN §6), so no lock orders the jobs against a load. `Proof_Check`'s work replays the stored product on the goal
@@ -1155,8 +1155,8 @@ Decided on 2026-10-03 and stated in node_classes/COMMON.md §3 and THEOREM.md §
 `Proof_Job._run` through `Proof_Obligation`'s callback `TAT.Proof_Obligation.construct` (node_classes/COMMON.md §3) on
 the slots of the goals the evaluation left open, for each goal one call
 of AoA's `hammer_or_AoA'` — the entry beside `hammer_or_AoA` with the replay
-times beside the text — forked through `fork_job`, the proof store read and
-written on AoA's own path, the product returned with its times —, the
+times beside the text — forked through `fork_job`, no proof store read or
+written, the product returned with its times —, the
 driver and the budget from Isabelle's configuration, the bound on
 concurrent runs and the experience switches from TAT's configuration
 (§3.2, CONFIGURATION.md), the function auto_sledgehammer
@@ -1182,7 +1182,7 @@ TAT's process serves `IsaMini.AoA` is measured: the plugin's package
 imports it (node_classes/COMMON.md §3).
 The two requirements of the owner's bind the remainder: AoA's `request`
 reports to the TAT agent as a question, and AoA is told it runs under
-TAT. What `product` holds is decided, the method text AoA writes to its
-proof store with its times, and so is the proof check: a replay of that
+TAT. What `product` holds is decided, the method text AoA answers with
+its times, and so is the proof check: a replay of that
 text under limits derived from the times recorded with it, with no
 reason shown when it fails (node_classes/COMMON.md §3).

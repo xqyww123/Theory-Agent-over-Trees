@@ -14,7 +14,7 @@ import pytest
 from Isabelle_RPC_Host import IsabelleError, Remote_Procedures
 
 import stand_ins
-from baselines import DOCS, fenced_blocks, fenced_lines
+from baselines import DOCS, fenced_lines
 from harness import ERAS, MAX_CONCURRENT_CONSTRUCTION_JOBS, PACKAGES, client, text_of, until
 from isabelle_theory_agent import compile, edit, isabelle_driver, jobs, model as M, toplevel
 from isabelle_theory_agent.exceptions import (
@@ -649,10 +649,10 @@ async def test_the_theory_node_class_end_to_end(conversation, probes, monkeypatc
     assert ta.resulting_state() is ta._state_after_ending
     assert await probes.is_toplevel(ta._state_after_ending) is True      # after `end`
     assert await probes.short_name("TAT_E2E_A") == isabelle_driver.Free()   # the table, not PIDE_Loader
-    # the header's run made the session's folder, and recorded the session
-    # of each import as Isabelle answers it (COMPILATION.md §2): a global
-    # theory's, a qualified name's in the parent session and in another
-    assert (forest.conversation.working_directory / "TAT_E2E").is_dir()
+    # the header's run made no folder, and recorded the session of each
+    # import as Isabelle answers it (COMPILATION.md §2): a global theory's,
+    # a qualified name's in the parent session and in another
+    assert not any((forest.conversation.working_directory / name).exists() for name in ("TAT_E2E", "theories"))
     assert ta.file_path() == Path("TAT_E2E/TAT_E2E_A.thy")
     assert ta.import_sessions == ["HOL", "HOL", "HOL-Library"]
     # and the keyword table's identifier-shaped words, minor and major
@@ -741,38 +741,6 @@ async def test_a_theory_named_with_a_keyword_evaluates_compiles_and_builds_as_on
     bare = await call(conversation.forest.conversation, "TAT_test.spans",
                       (t._state_before_ending.to_msgpack(), text.replace('"lemmas"', "lemmas")))
     assert bare[0] == "theory", bare
-
-
-async def test_a_session_folder_that_cannot_be_made_stops_the_header_before_it_runs(conversation):
-    """MODULE_STRUCTURE §4.1: a `Theory`'s beginning makes its `Session`'s
-    folder, and one that cannot be made — a file, a symbolic link at its
-    path — raises a `TAT_StartupError` with COMPILATION.md §7's sentence,
-    which ends a conversation at the tool boundary, before anything runs:
-    nothing of the tree is written, in Isabelle or in the database."""
-    forest = conversation.forest
-    async with forest.lock:
-        blocked, linked = await edit.insert(forest, 0, [
-            {"kind": "session", "name": "TAT_E2E_Blocked", "parent_session": "HOL",
-             "children": [theory("TAT_E2E_D", "Main")]},
-            {"kind": "session", "name": "TAT_E2E_Linked", "parent_session": "HOL",
-             "children": [theory("TAT_E2E_L", "Main")]}])
-    directory = forest.conversation.working_directory
-    (directory / "TAT_E2E_Blocked").write_text("not a directory")
-    (directory / "TAT_E2E_Linked").symlink_to(directory)
-    _, _, (a_link, not_a_directory, _) = fenced_blocks(DOCS / "COMPILATION.md", "7.")
-    store = forest.store
-    rows = {node: store.fields(node) for node in store.nodes()}
-    for session, sentence in ((blocked, not_a_directory), (linked, a_link)):
-        (tree,) = session.sub_nodes
-        with pytest.raises(M.CannotUseWorkingDirectory) as refused:
-            await tree.evaluate_to(None, False)
-        assert isinstance(refused.value, TAT_StartupError)
-        assert str(refused.value) == (sentence.replace("<working directory>", str(directory))
-                                      .replace("<Session name>", session.name))
-        assert (tree.evaluation_status_beginning, tree.last_evaluation_statuses()) == \
-            (NOT_EVALUATED, (NOT_EVALUATED, NOT_EVALUATED))
-        assert not await tree._state_after_beginning().is_initialized()
-    assert {node: store.fields(node) for node in store.nodes()} == rows
 
 
 # --- the tools, and the next conversation on the same working directory ------------

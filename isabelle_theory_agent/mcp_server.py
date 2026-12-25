@@ -47,7 +47,7 @@ from .exceptions import (
 from .guard import ALLOW, CLIENT_FILE_NAMES, CLIENT_FOLDER_NAMES
 from .jobs import Agent, Key, blocked_reason, call_seen, deliver, standing, standings, waiting
 from .log import Judged, Learned_From, Log, current_agent, current_call
-from .model import CannotUseWorkingDirectory, Forest, JSON_Schema
+from .model import Forest, JSON_Schema
 from .plugin import Guidance, given_later_only
 
 HOST = "127.0.0.1"
@@ -328,8 +328,7 @@ def stopped(ended_by: BaseException) -> str:
     """The one answer while the conversation is ending (RENDER_BASELINES
     §4), by what ended it: a refusal, which carries its line; the user; a
     `TAT_DisasterError`; Isabelle gone, the major or, by the RPC host's
-    cancellation of `launch_TAT`, the one that called; a `Session`'s folder
-    that cannot be made; else a bug."""
+    cancellation of `launch_TAT`, the one that called; else a bug."""
     if isinstance(ended_by, ClientRefused):
         return ended_by.line
     if isinstance(ended_by, TAT_Interrupt):
@@ -338,8 +337,6 @@ def stopped(ended_by: BaseException) -> str:
         return stopped_for("the sessions could not be saved")
     if isinstance(ended_by, (TAT_MajorError, asyncio.CancelledError)):
         return stopped_for("Isabelle is gone")
-    if isinstance(ended_by, CannotUseWorkingDirectory):
-        return stopped_for("it cannot use its working directory")
     return stopped_for("an internal error")
 
 

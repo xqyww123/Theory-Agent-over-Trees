@@ -1298,6 +1298,8 @@ async def test_a_termination_proof_is_constructed_by_a_scripted_agent_checked_an
                 (x,) = s.sub_nodes
                 (p,) = x.sub_nodes
                 assert p.open_obligations() == (TERMINATION,) and p.mark(M.BRIEFING, 0) == "unverified definition, proof not started"
+                wd = forest.conversation.working_directory
+                (wd / M.THEORIES / "TAT_Suite").mkdir(parents=True)     # the master_dir's folder, as a compile leaves it
                 result = await session.call_tool("construct", {"node_ids": ["definition_sum_upto"]})
                 assert not result.is_error
                 assert "Started the proof construction on `definition_sum_upto`" in text_of(result)
@@ -1314,6 +1316,8 @@ async def test_a_termination_proof_is_constructed_by_a_scripted_agent_checked_an
                 assert "operation: Intro" not in seen["shown"], seen["shown"]      # the goal kept as it stands (§7)
                 assert seen["relation"] == (1, "None") and "derived subgoals:" in seen["after relation"]
                 assert seen["subgoals"] == [("1.1.1", 1, "None"), ("1.2.2", 1, "None")] and seen["unfinished"] == 0
+                # no proof store written, by Sledgehammer or by the agent
+                assert not any((wd / M.THEORIES / "TAT_Suite").iterdir()) and not list(wd.rglob("*.proof-store"))
                 product = job.outcome.product
                 assert set(product) == {TERMINATION} and product[TERMINATION]["text"]
                 assert all(isinstance(product[TERMINATION][k], int) for k in ("thread_cpu", "wall"))
@@ -1346,10 +1350,7 @@ async def test_the_agents_give_up_settles_the_construction_failed_of_its_reasons
     `resource_exhausted`, no detail — and the construction settles `FAILED`
     of that kind, AoA's banner alone the message, stored beside it; the
     notification and the failure block read `Failed to prove that function
-    `definition_sum_from` terminates:` over the banner.  The function is
-    `sum_upto` under another name: AoA's proof store, one per run of the
-    suite, holds the proof the case before this one found for `sum_upto`'s
-    goal, and would answer it here before any agent runs."""
+    `definition_sum_from` terminates:` over the banner."""
     from IsaMini.AoA import test as aoa_test
     from harness import until
     seen: dict = {}

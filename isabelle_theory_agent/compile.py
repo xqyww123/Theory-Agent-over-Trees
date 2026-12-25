@@ -27,7 +27,7 @@ from . import isabelle_driver
 from .exceptions import TAT_InternalError, TAT_StartupError
 from .model import (
     INDENT, THEORIES, CannotEvaluate, EvaluationStatus, Forest, Node, NotEvaluated, Ready, Session,
-    StdBlock, Theory, Tree_Output, _indented, _option_value, message_text, session_folder_refusal, string_token)
+    StdBlock, Theory, Tree_Output, _indented, _option_value, message_text, string_token)
 from .prose import _cartouche
 
 
@@ -234,8 +234,8 @@ async def compile(forest: Forest) -> tuple[tuple[Theory, Reason | None], ...]:
     conversation = forest.conversation
     directory = conversation.working_directory
     theories, new, old = directory / THEORIES, directory / NEW, directory / OLD
-    kind = session_folder_refusal(directory, THEORIES)
-    if kind is not None:
+    if os.path.lexists(theories) and not _is_folder(theories):
+        kind = "a symbolic link" if theories.is_symlink() else "not a directory"
         raise TAT_StartupError(
             f"TAT cannot compile into {directory}: {THEORIES}/ is {kind}; it must be a directory or absent")
     if not theories.exists() and old.exists():

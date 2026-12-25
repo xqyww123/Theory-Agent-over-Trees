@@ -74,8 +74,8 @@ the plugin `Isabelle_Std`'s `<short name>.proof-store`, the store its
 path, `<Session name>/<short name>.thy`, relative to `theories/`, is one
 method of `Theory` (§7 for its name), which also gives the `master_dir`
 its header is evaluated under (model.py, `Theory._beginning_opr_call`),
-its folder relative to the working directory. The forest stores no
-path; it moves machines by being compiled on another directory. The
+its folder, which evaluation does not make. The forest stores no path;
+it moves machines by being compiled on another directory. The
 host's pipeline builds with `isabelle build -D <working
 directory>/theories`.
 
@@ -260,11 +260,9 @@ being a symbolic link, or anything but a directory, refuses the compile
 before anything is removed, and the compile did not complete
 *(decided)*; otherwise it is replaced whole. Nothing outside
 `theories/` and its two siblings is touched *(decided)*: a `.thy`
-elsewhere under the working directory stays, and so does the store
-AoA's construction calls write during a conversation beside the
-`master_dir` (node_classes/COMMON.md §3), which no compiled file reads;
-the lock file and the log under `.tat/`, which a compile shares with a
-conversation (§1), it opens as a conversation does. Every file a
+elsewhere under the working directory stays; the lock file and the log
+under `.tat/`, which a compile shares with a conversation (§1), it opens
+as a conversation does. Every file a
 compile writes is created afresh in the new output.
 
 **The report and the exit code.** Once the output stands at
@@ -1642,18 +1640,7 @@ Items 1 to 4 approved on 2026-10-02 *(decided)*.
    TAT cannot compile into <working directory>: theories/ is not a directory; it must be a directory or absent
    ```
 
-6. A `Session`'s folder refused in a conversation, when a theory of the
-   `Session` begins and the folder cannot be made (MODULE_STRUCTURE
-   §4.1; EXCEPTIONS §1): the conversation ends and the launcher prints
-   one of these, approved on 2026-10-04 *(decided)*:
-
-   ```
-   TAT cannot use <working directory> as its working directory: <Session name>/ is a symbolic link; a session's folder must be a directory or absent
-   TAT cannot use <working directory> as its working directory: <Session name>/ is not a directory; a session's folder must be a directory or absent
-   TAT cannot use <working directory> as its working directory: <Session name>/ cannot be made: <the system's message>
-   ```
-
-7. The name `TAT_Framework.register_compile_callback` (§5), and
+6. The name `TAT_Framework.register_compile_callback` (§5), and
    `isabelle TAT_compile`'s usage text saying it writes `into
    WORKING_DIRECTORY/theories, which it replaces whole`, approved on
    2026-12-23.
