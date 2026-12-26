@@ -67,7 +67,9 @@ so are their settings: none begins with `TAT_`. They go into the same
 
 - `EMBEDDING_API_KEY`: the key of the embedding service. With the default
   service no search by meaning works without it.
-- `RERANKER_MODEL`: when it is `Qwen/Qwen3-Reranker-8B`, this second model
-  puts the results in a better order. Unset, there is no reranking.
+- `RERANKER_MODEL`: a second model that puts the results in a better order.
+  `Codex.gpt-6-luna` is reached through an installed Codex and its ChatGPT
+  login, `Qwen/Qwen3-Reranker-8B` through the default embedding service
+  and its key. Unset, there is no reranking.
 
 The engine's `README.md` describes them all (§5).
