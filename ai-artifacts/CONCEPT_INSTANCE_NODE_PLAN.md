@@ -77,6 +77,16 @@ Files: `isabelle_theory_agent/std/concept_instance.py` (both classes),
 - **D16. What a condition's or a term's unmarked structure provides and no structure reads is told**, in the
   `Ready` and after a refusal, D15's sentence only where this one has nothing to say (D58, D65 and D80 of
   CONCEPT_NODE_PLAN.md; its words, T15, 2026-12-23 15:12: 「文案可以，批准」). How: §7, step 7.
+- **D17. The node keeps its own sentences; Isabelle's warning and hint are off in TAT's theories.** Relayed
+  from "TAT concept" (its D82) and read in its transcript.
+  - Isabelle itself now warns of an unmarked structure and appends a hint to a refused statement's error
+    (zone D; the owner, 2026-12-26 11:14:44: 「责令 D 实现」).
+  - TAT's theory setup puts both options false, `Concept_Notation.unmarked_structure_warning` and
+    `Concept_Notation.unmarked_structure_hint` (d4129d2), so the agent reads what it read before. The owner on
+    committing that, 2026-12-27 09:23:22: 「1. 可以」.
+  - Isabelle's judgment cannot stand in for this node's: it takes the conditions as one statement and each
+    `where` value apart, so an unmarked condition with the bare symbol in a `where` value gets no warning,
+    accepted or refused (observed 2026-12-25 on contrib/concept 7e7a932; `ai-artifacts/probes/concept_instance/w1.thy`).
 
 ### Fable
 
@@ -364,8 +374,10 @@ concept_instance normal: "'a group"
   if subgroup: "group (sub N :: 'a group)"
     and conj: "⋀g n. g ∈ carrier ⟹ n ∈ N ⟹ g * n * inv g ∈ N"
   for N :: "'a set"
-  <proof_text()>
+  by stored_proof
 ```
+
+- The last line is the plugin's `proof_text` (PROOF_TEXT_IMPLEMENTATION_PLAN.md; 9c367fb).
 
 - The `text` line is `english` without a lead, as `Concept`'s.
 - One `where` clause a line, its path bare, as `Concept` writes it (CONCEPT.md §5), `(transparent)` unless false;
@@ -373,7 +385,9 @@ concept_instance normal: "'a group"
 - `(structure)` after a condition that is marked; one variable list after `for` by `variables_text`.
 
 **Store.** The authored fields, `name` as written, `transparent` only where written, and `full_name`;
-`from_store` computes the other two names again (§4).
+`_fields_from_store` computes the other two names again (§4). The class writes and reads its fields in
+`_fields_to_store` and `_fields_from_store`; `to_store` and `from_store` are `With_Proof_Obligations`', which
+stores the goals' hashes around them (9c367fb).
 
 ## 10. `ConceptFamily`
 
@@ -538,10 +552,9 @@ By others:
 
 ## 13. Open
 
-- **O5.** What follows Isabelle's refusal (§7, steps 5 and 7) is to move into Isabelle, for every node (the owner
-  to "TAT concept", 2026-12-24 08:40:47: 「让写 Isabelle 的人也看到这提示不好吗？当然 AoA 也许不应该看，但可以通过
-  configuration option 来关闭呀」, 08:41:41: 「好」). "concept D" designs it; until its interface stands,
-  `refusal_messages` stays.
+Nothing. What follows Isabelle's refusal (§7, steps 5 and 7) was to move into Isabelle for every node (the owner
+to "TAT concept", 2026-12-24 08:40:47: 「让写 Isabelle 的人也看到这提示不好吗？当然 AoA 也许不应该看，但可以通过
+configuration option 来关闭呀」, 08:41:41: 「好」). It is there, and off under TAT: D17. `refusal_messages` stays.
 
 ## 14. Tests
 
