@@ -1618,9 +1618,9 @@ a subscript, refused: Refused Type unification failed
 nat, refused: Refused Type unification failed: No type arity bool :: times
 nat, accepted: Accepted
 block, refused: Refused Type unification failed: Clash of types "_ \<Rightarrow> _" and "bool"
-two symbols: Refused Notation "\<one>" cannot be resolved: no structure here provides it
+two symbols: Refused Notation "\<one>" cannot be resolved: no implicit structure here provides it
   sentence In the field `inductive_rules[0].statement`, `*` and `\<one>` are not read as a structure's: the statement has no premise with `use_syntax` true. If you mean a structure's, give it such a premise, or write the subscript, e.g. `*\<^bsub>...\<^esub>`.
-three symbols: Refused Notation "\<one>" cannot be resolved: no structure here provides it
+three symbols: Refused Notation "\<one>" cannot be resolved: no implicit structure here provides it
   sentence In the field `inductive_rules[0].statement`, `\<otimes>`, `*` and `\<one>` are not read as a structure's: the statement has no premise with `use_syntax` true. If you mean a structure's, give it such a premise, or write the subscript, e.g. `\<otimes>\<^bsub>...\<^esub>`.
 gen, its concept checked: Accepted [G, A] [] []
   syntax none

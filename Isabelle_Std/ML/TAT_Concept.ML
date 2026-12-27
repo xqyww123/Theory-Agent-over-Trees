@@ -321,9 +321,14 @@ fun open_block ((no_type_reuse, args, name, sent, components, axioms, not_defini
 val end_transition = TAT_Framework.transition "end" |> Toplevel.end_context
 
 
-(*** the concept mechanism's strict mode in every theory of the forest (PLUGIN_SYSTEM §1) ***)
+(*** the concept mechanism's strict mode in every theory of the forest (PLUGIN_SYSTEM §1); zone D's
+  warning and its text on a refused statement's error off: TAT reads no warning, and gives its own
+  sentences (§6) ***)
 
-val _ = Theory.setup (TAT_Framework.register_theory_setup (Config.put_global Concept_Package.strict_mode true))
+val _ = Theory.setup (TAT_Framework.register_theory_setup
+  (Config.put_global Concept_Package.strict_mode true
+    #> Config.put_global Concept_Notation.unmarked_structure_warning false
+    #> Config.put_global Concept_Notation.unmarked_structure_hint false))
 
 
 (*** the callbacks ***)

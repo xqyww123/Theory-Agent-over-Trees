@@ -261,15 +261,15 @@ TABLE = [
     "names: " + ONE.format(s="G") + NAMES.format(s="G", group="G"),
     'unknown: 0 | Undefined type name: "grp"',
     'later: 1 | Undefined type name: "grp"',
-    'not concept: 0 | The marked term "list (G::\'a list)" must be a concept fact',
-    'synonym: 0 | The marked term "grp2 (G::\'a grp2)" must be a concept fact',
+    'not concept: 0 | The term "list (G::\'a list)" marked as an implicit structure must be a concept fact',
+    'synonym: 0 | The term "grp2 (G::\'a grp2)" marked as an implicit structure must be a concept fact',
     'bad term: 0 | Inner syntax error | at ":: \'a group )" | Failed to parse prop',
     'bad type: 0 | Inner syntax error | at "\'a + ( G :: \'a + )" | Failed to parse prop',
     "clash: 1 | Type unification failed |  | Failed to meet type constraint: |  | Term:  G :: 'a group | Type:  'b group | ",
     "shared: infixl ‹*› 70 |   nat ⇒ nat ⇒ nat  ↝  monoid.mult (F G) |   ?'a ⇒ ?'a ⇒ ?'a  ↝  times"
     " | ‹𝟭›    nat  ↝  monoid.one (F G)",
     "sort: " + ONE.format(s="G"),
-    'first error: 2 | The marked term "list (L::\'a list)" must be a concept fact',
+    'first error: 2 | The term "list (L::\'a list)" marked as an implicit structure must be a concept fact',
     "theory: ",
     "only star: " + STAR.format(s="G"),
     "only names: ‹𝟭›    'a  ↝  monoid.one G | carrier    'a set  ↝  monoid.carrier G"
