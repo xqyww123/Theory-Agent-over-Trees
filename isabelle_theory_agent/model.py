@@ -2418,15 +2418,15 @@ class Forest(Unchained_Node):
             return self._index.get(component, [])
         return [n for n in self._all_nodes() if n.id_component() == component]
 
-    def _read(self, parts: Id_Components) -> list[Node]:
+    def _read(self, parts: Id_Components, by_name: bool = False) -> list[Node]:
         """Every node the id designates: its chain's component sequence
         yields `parts` by dropping input-omissible components — never the
-        node's own."""
+        node's own.  With `by_name`, a part also matches a node's name."""
         if not parts:
             return []
-        def admits(chain: list[Node]) -> bool:
-            if chain[-1].id_component() != parts[-1]:
-                return False
+        def matches(n: Node, part: str) -> bool:
+            return n.id_component() == part or (by_name and n.name == part)
+        def admits(chain: list[Node]) -> bool:   # the ancestors; the node is matched below
             memo: dict[tuple[int, int], bool] = {}
             def match(ci: int, pi: int) -> bool:   # chain[ci:-1] vs parts[pi:-1]
                 key = (ci, pi)
@@ -2438,21 +2438,24 @@ class Forest(Unchained_Node):
                         memo[key] = False
                     else:
                         memo[key] = (
-                            (chain[ci].id_component() == parts[pi]
+                            (matches(chain[ci], parts[pi])
                              and match(ci + 1, pi + 1))
                             or (chain[ci].input_omissible
                                 and match(ci + 1, pi)))
                 return memo[key]
             return match(0, 0)
-        return [n for n in self._bearing(parts[-1]) if admits(self._chain(n))]
+        nodes = self._all_nodes() if by_name else self._bearing(parts[-1])
+        return [n for n in nodes if matches(n, parts[-1]) and admits(self._chain(n))]
 
     def resolve(self, id: Id) -> Node:
-        """The node an agent-supplied id designates; `Sessions` is the forest
-        itself.  No match: `NodeNotFound`, with the closest printed ids as
-        guesses.  Several: the exact match wins — the one whose chain
-        equals the id component for component, nothing dropped; sibling
-        names are unique, so there is at most one, and a full id therefore
-        always designates its node (MCP_SPECIFICATION §2.1).  Otherwise:
+        """The node an agent-supplied id designates (MCP_SPECIFICATION §2.1);
+        `Sessions` is the forest itself.  Several matches: the exact match
+        wins — the one whose chain equals the id component for component,
+        nothing dropped; sibling id components are unique, so there is at
+        most one, and a full id therefore always designates its node.  No
+        match: a second reading, a part also matching a node's name.  Then
+        no match: `NodeNotFound`, guessing the nodes whose id component or
+        name is closest to the last part; several with no exact match:
         `AmbiguousId`, the candidates in tree order."""
         if id == "Sessions":
             return self
@@ -2462,16 +2465,18 @@ class Forest(Unchained_Node):
             for n in matches:
                 if self.full_id(n) == id:
                     return n
+        if not matches:
+            matches = self._read(parts, by_name=True)
         if len(matches) == 1:
             return matches[0]
         if not matches:
-            # Guess by the last component — printing an id for every node
-            # would be quadratic in the forest.
+            # Guess by the last component, against id components and names —
+            # printing an id for every node would be quadratic in the forest.
             nodes = self._all_nodes()
             close = set(difflib.get_close_matches(
-                parts[-1], sorted({n.id_component() for n in nodes})))
+                parts[-1], sorted({s for n in nodes for s in (n.id_component(), n.name)})))
             near = [self.id_of(n)
-                    for n in [n for n in nodes if n.id_component() in close][:3]]
+                    for n in [n for n in nodes if n.id_component() in close or n.name in close][:3]]
             raise NodeNotFound(id, near)
         raise AmbiguousId(id, [self.id_of(m) for m in matches])
 

@@ -177,6 +177,43 @@ def test_nested_same_name(forest):
     assert f.resolve(f.id_of(basics)) is basics
 
 
+# --- the second reading: names for id components ----------------------------
+
+def test_a_name_stands_for_its_id_component(forest):
+    f, arith, x, basics, p = forest
+    assert f.resolve("X") is x
+    assert f.resolve("Arith.X") is x
+    assert f.resolve("session_Arith.X") is x
+    assert f.resolve("Arith.theory_X") is x
+    assert f.resolve("X.lemma_P") is p
+    assert f.resolve("P") is p
+    assert f.resolve("X.P") is p                 # Isabelle's long name, the section dropped
+    assert f.resolve("Arith.X.Basics.P") is p
+
+def test_the_first_reading_keeps_its_node_and_printing(forest):
+    f, arith, x, basics, p = forest
+    q = mk_leaf(basics, "lemma_P")               # its name is p's id component
+    assert q.id_component() == "lemma_lemma_P"
+    assert f.resolve("lemma_P") is p and f.id_of(p) == "lemma_P"
+    assert f.resolve("lemma_lemma_P") is q and f.id_of(q) == "lemma_lemma_P"
+
+def test_a_name_several_nodes_bear_is_ambiguous():
+    f = new_forest()
+    foo = mk_block(Sess, f, "Foo")
+    mk_block(Thy, foo, "Foo")
+    # the session matches with nothing dropped, the theory with the session
+    # dropped: neither is preferred
+    with pytest.raises(AmbiguousId) as e:
+        f.resolve("Foo")
+    assert e.value.candidates == ["session_Foo", "theory_Foo"]
+
+def test_not_found_guesses_by_name_too(forest):
+    f, arith, x, basics, p = forest
+    with pytest.raises(NodeNotFound) as e:
+        f.resolve("Basic")
+    assert e.value.near_matches == ["section_Basics"]
+
+
 # --- the name grammar -------------------------------------------------------
 
 def test_name_grammar():

@@ -184,6 +184,16 @@ id components are unique, so at most one node matches exactly; a full id therefo
 always designates its node, and every id TAT prints resolves back to the node
 it was printed for.
 
+An id no node matches is read a second time, a component now also matching
+a node whose name (§2) equals it, of any class: `X` reads as `theory_X`,
+`Arith.X` as `session_Arith.theory_X`, and `X.P` as `theory_X.lemma_P`;
+components drop as in the first reading. One match is the node. Several
+are rejected with the candidates listed, none preferred, not even one
+matched with nothing dropped: `Foo` matches session `Foo` as written and
+its theory `Foo` with the session dropped. None is `NodeNotFound`, guessing
+the nodes whose id component or name is closest to the id's last
+component. Printing judges ambiguity by the first reading alone.
+
 Resolution and shortest-form printing are the same problem Isabelle solves for
 its own name spaces; `Name_Space.extern` computes the shortest unambiguous
 external name.
