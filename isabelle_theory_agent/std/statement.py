@@ -24,8 +24,8 @@ from ..exceptions import InvalidField
 from ..model import INDENT, JSON_Schema, is_id_nat, print_name, string_token
 from ..prose import _comments_translated
 from .common import (
-    TERM_DESCRIPTION, TYPE_DESCRIPTION, Variable_With_Syntax, check_identifier, check_not_bound_twice,
-    concept_predicate, fixes_text, normalised)
+    TERM_DESCRIPTION, TYPE_DESCRIPTION, Variable_With_Syntax, check_identifier, check_no_dummy_type,
+    check_not_bound_twice, concept_predicate, fixes_text, normalised)
 
 VARIABLE_DEFS: dict[str, JSON_Schema] = {
     "Variable": {
@@ -437,9 +437,12 @@ def if_for_lines(proposition: str, premises: Sequence[str], variables: Sequence[
 def check_variables(variables: Sequence[Variable], path: str) -> None:
     """The `for_any` check (COMMON.md §4; THEOREM.md §4) of the list at
     `path`, under `<path>[j].name`: each name an Isabelle identifier on its
-    `ascii` form, not ending with an underscore, no two the same."""
+    `ascii` form, not ending with an underscore, no two the same; then,
+    under `<path>[j].type`, no type holding `_` (`check_no_dummy_type`)."""
     for j, v in enumerate(variables):
         check_identifier(v.name, f"{path}[{j}].name", [x.name for x in variables[:j]], in_term=True)
+    for j, v in enumerate(variables):
+        check_no_dummy_type(v.type, f"{path}[{j}].type")
 
 
 def _recalled_structure_premise(name: IsaTerm | None, term: IsaTerm) -> Structure_Premise | None:
@@ -517,10 +520,14 @@ def concept_fields(premises: Sequence[Any_Premise], path: str, skip: str | None 
 def check_premises(premises: Sequence[Any_Premise], path: str) -> None:
     """THEOREM.md §4's check of the premise list at `path`: every written
     name an Isabelle identifier, which may end with an underscore, no two
-    the same."""
+    the same; then, under `<path>[i].concept`, no `concept` of a premise of
+    the second form holding `_` (`check_no_dummy_type`)."""
     written = [(i, p.name) for i, p in enumerate(premises) if p.name is not None]
     for k, (i, name) in enumerate(written):
         check_identifier(name, f"{path}[{i}].name", [n for _, n in written[:k]], in_term=False)
+    for i, p in enumerate(premises):
+        if isinstance(p, Structure_Premise):
+            check_no_dummy_type(p.concept, f"{path}[{i}].concept")
 
 
 def statement_of(raw: Statement_RawAST) -> Statement:

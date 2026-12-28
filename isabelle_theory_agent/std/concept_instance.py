@@ -16,7 +16,7 @@ from ..exceptions import InvalidField, InvalidName, series
 from ..model import INDENT, Leaf, Operation_Call, Theory, emit_lines, print_name
 from ..plugin import TAT_node
 from .common import (
-    MOVE_IT_OUT, REFUTE, Proof_Job, Proof_Obligation, check_dotted_name, concept_predicate,
+    MOVE_IT_OUT, REFUTE, Proof_Job, Proof_Obligation, check_dotted_name, check_no_dummy_type, concept_predicate,
     id_name, is_id_name, normalised, require_id_name, text_line, unverified)
 from .concept import COMPONENT_SPEC_DEFS, Component_Spec, ComponentSpec_RawAST, constants_notice
 from .lifting_context import LiftingContext
@@ -178,8 +178,10 @@ class ConceptInstance(Proof_Obligation, Leaf):
         return node
 
     def check_fields(self):
-        """§4's field check, in its order: the parameters; the conditions; each
-        entry of `where`, its path, then its term, not blank."""
+        """§4's field check, in its order: `concept` holding no `_`; the
+        parameters; the conditions; each entry of `where`, its path, then its
+        term, not blank."""
+        check_no_dummy_type(self.concept, "concept")
         check_variables(self.parameters, "parameters")
         check_premises(self.conditions, "conditions")
         for i, w in enumerate(self.where or ()):

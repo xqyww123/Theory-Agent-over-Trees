@@ -8,7 +8,7 @@ import pytest
 
 import stand_ins
 import test_session_theory as ts
-from baselines import DOCS, fenced_blocks, stated
+from baselines import DOCS, fenced_blocks, no_dummy_type_refusal, stated
 from harness import text_of
 from isabelle_theory_agent import mcp, plugin
 from isabelle_theory_agent.mcp_server import Claude_Code_Server
@@ -285,3 +285,14 @@ TABLE = [
     "lemma: f (monoid.mult G x y) = monoid.mult H (f x) (f y)",
     "shared lemma: monoid.mult (F G) x x = x",
 ]
+
+
+def test_a_concept_holding_an_underscore_is_refused_before_the_round_trip():
+    """§4: an entry whose `concept` holds `_` refuses the call with
+    COMMON.md §4's sentence at its path, told as an argument, before any
+    round trip — the slot is never touched."""
+    with pytest.raises(InvalidField) as e:
+        asyncio.run(syntax.concept_syntax(None, False, [{"structure": "G", "concept": "'a group"},  # type: ignore[arg-type]
+                                                        {"structure": "H", "concept": "_ group"}], mark_seen=print))
+    e.value._mark_of_tool()
+    assert str(e.value) == no_dummy_type_refusal("additional_structures[1].concept").replace("The field", "The argument", 1)

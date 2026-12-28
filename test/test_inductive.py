@@ -22,7 +22,7 @@ import pytest
 import stand_ins
 import test_model as tm
 import test_session_theory as ts
-from baselines import DOCS, fenced_blocks, fenced_lines
+from baselines import DOCS, fenced_blocks, fenced_lines, no_dummy_type_refusal
 from harness import text_of
 from Isabelle_RPC_Host import rpc
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
@@ -300,10 +300,13 @@ def test_a_node_stored_with_a_bad_field_loads_and_the_field_check_refuses_it(tmp
     _, _, not_identifier, repeated = fenced_blocks(DI, "4.")[0]
     inserted, loaded = reloaded(tmp_path / "TAT.sqlite",
                                 definition(rule("1st", "star r x x", for_any=("x_",))),
-                                renamed(definition(rule("refl", "star r x x"), rule("refl", "star r x z")), "other"))
+                                renamed(definition(rule("refl", "star r x x"), rule("refl", "star r x z")), "other"),
+                                renamed(definition(rule("refl", "star r x x"),
+                                                   constants=({"name": "star", "type": "_ ⇒ 'a ⇒ 'a ⇒ bool"},)), "third"))
     assert [n.inductive_rules for n in loaded] == [n.inductive_rules for n in inserted]
     for node, sentence, field in ((loaded[0], not_identifier.replace("[1]", "[0]"), "inductive_rules[0].name"),
-                                  (loaded[1], repeated, "inductive_rules[1].name")):
+                                  (loaded[1], repeated, "inductive_rules[1].name"),
+                                  (loaded[2], no_dummy_type_refusal("constants[0].type"), "constants[0].type")):
         with pytest.raises(InvalidField) as e:
             node.check_fields()
         assert str(e.value) == sentence and e.value.field == field
@@ -2041,3 +2044,18 @@ async def test_a_false_second_lemma_fails_under_a_scripted_agent(std_conversatio
             assert job.failure_header(job.outcome) == (
                 "Failed to prove that `myimpf` is monotone in its first argument, as `inductive_ev` requires:")
             assert p.mark(M.BRIEFING, 0) == "unverified definition, failed to prove"
+
+
+def test_the_field_check_refuses_a_type_holding_an_underscore():
+    """§4 (COMMON.md §4): a constant's type — design D 14 item 113's — a
+    rule's `for_any` type and a premise's `concept` holding `_`."""
+    f, x = forest()
+    e = field_check(f, x, [definition(rule("one", "up S (Suc 0)", for_any=("S",)),
+                                      constants=({"name": "up", "type": "'a smon ⇒ _ ⇒ bool"},))])
+    assert str(e) == no_dummy_type_refusal("constants[0].type")
+    e = field_check(f, x, [definition(rule("refl", "star x x r", for_any=("r", {"name": "x", "type": "_"})))])
+    assert e.field == "inductive_rules[0].statement.for_any[1].type"
+    e = field_check(f, x, [definition(rule("refl", "star x x r", for_any=("r", "x", "G"),
+                                           premises=({"structure": "G", "concept": "_ group", "use_syntax": True},)))])
+    assert e.field == "inductive_rules[0].statement.premises[0].concept"
+    inv(f)

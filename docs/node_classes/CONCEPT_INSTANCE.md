@@ -205,8 +205,10 @@ name gets `1`, `2`, …. The name is computed, not stored, and the node
 prints it.
 
 **The field check** (PLUGIN_SYSTEM §2) refuses, in this order, with the
-shared sentences: `parameters` by `check_variables` (COMMON.md §4);
-`conditions` by `check_premises`, their written names (THEOREM.md §4);
+shared sentences: `concept` holding `_` (`check_no_dummy_type`,
+COMMON.md §4); `parameters` by `check_variables`, a type holding `_`
+included (COMMON.md §4); `conditions` by `check_premises`, their written
+names and a `concept` holding `_` (THEOREM.md §4);
 of each entry of `where`, a `component` that is not identifiers joined
 by dots, and a blank `term`. A component given twice is Isabelle's to judge, which takes
 the same value twice.

@@ -253,10 +253,13 @@ field check (PLUGIN_SYSTEM §2) refuses, before the node's first own
 operation, by the shared statement check (COMMON.md §4): every
 `for_any` variable's `name` an Isabelle identifier (COMMON.md §5), not
 ending with an underscore (COMMON.md §5's clause on internal names), no
-two the same (`InvalidField`); each abbreviation's `name` a schematic
+two the same (`InvalidField`), then no `for_any` type holding `_`; each
+abbreviation's `name` a schematic
 variable, `?` and an identifier, optionally `.` and an index, no two the
 same; every written premise's `name` an Isabelle identifier, no two the
-same. Whether the terms parse is Isabelle's
+same, then no premise's `concept` holding `_` (the two `_` checks are
+COMMON.md §4's `check_no_dummy_type`, its sentence pinned there).
+Whether the terms parse is Isabelle's
 business at evaluation (MODULE_STRUCTURE §4.1); a term Isabelle rejects
 is an evaluation failure, not an exception. `Theorem`'s
 `goal_structure()` (COMMON.md §3) is the `for_any`, `premises`,

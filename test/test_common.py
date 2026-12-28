@@ -24,7 +24,7 @@ import pytest
 import stand_ins
 import test_model as tm
 import test_session_theory as ts
-from baselines import DOCS, composed_refusal, fenced_blocks, fenced_lines, table_rows
+from baselines import DOCS, composed_refusal, fenced_blocks, fenced_lines, no_dummy_type_refusal, table_rows
 from isabelle_theory_agent import edit, jobs, model as M, plugin
 from isabelle_theory_agent.exceptions import GRAMMARS, InvalidField, InvalidName
 from isabelle_theory_agent.std import (
@@ -611,6 +611,39 @@ def test_the_unused_type_parameter_check_renders_section_4_s_sentence():
         common.check_type_parameters_used(of([{"name": "'α"}]), texts("'αb"))
     common.check_type_parameters_used(of([]), texts())
     common.check_type_parameters_used(of([]), texts("'a"))          # an undeclared variable is Isabelle's to refuse
+
+
+def test_the_dummy_type_check_renders_section_4_s_sentence():
+    """§4: a type one of whose runs of identifier symbols starts with `_` is
+    refused on its path with the section's sentence, outside cartouches;
+    an underscore inside a name is not; none passes."""
+    with pytest.raises(InvalidField) as e:
+        common.check_no_dummy_type(IsaTerm.from_agent("nat ⇒ _"), "constants[0].type")
+    assert str(e.value) == no_dummy_type_refusal("constants[0].type") and e.value.field == "constants[0].type"
+    for text in ("_", "'a ⇒ _", "_ list", "_list", "(_, 'b) fun", "_ :: type", "(_ :: linorder) ⇒ nat",
+                 "'a=>_=>bool", "nat ⇒ (_)", "('a :: _) ⇒ nat", "__"):
+        with pytest.raises(InvalidField):
+            common.check_no_dummy_type(IsaTerm.from_agent(text), "x")
+    for text in ("nat", "my_type", "'a_b ⇒ foo_", "x_1 list", "α_β", "a.b_c", "'a ⇒ 'b ― ‹an _ here›", "dummy", ""):
+        common.check_no_dummy_type(IsaTerm.from_agent(text), "x")
+    common.check_no_dummy_type(None, "x")
+
+
+def test_check_constants_refuses_a_repeat_then_a_blank_or_dummy_type():
+    """§4: `check_constants` refuses a repeated name first, then, constant
+    by constant, a blank type or one holding `_`, under `constants[i].type`."""
+    def constants(*items):
+        return [Variable_With_Syntax(IsaTerm.from_agent(n), IsaTerm.from_agent(t) if t is not None else None, None)
+                for n, t in items]
+    with pytest.raises(InvalidField) as e:
+        common.check_constants(constants(("f", "nat ⇒ _"), ("f", "nat")))
+    assert e.value.field == "constants[1].name"
+    with pytest.raises(InvalidField) as e:
+        common.check_constants(constants(("f", "nat"), ("g", "_ ⇒ nat"), ("h", None)))
+    assert e.value.field == "constants[1].type" and "must not contain `_`" in str(e.value)
+    with pytest.raises(InvalidField) as e:
+        common.check_constants(constants(("f", None), ("g", "_ ⇒ nat")))
+    assert e.value.field == "constants[0].type" and "must not be blank" in str(e.value)
 
 
 def test_type_variables_of_renders_section_4_s_two_sentences_under_its_own_path():

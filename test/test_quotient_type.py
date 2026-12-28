@@ -20,7 +20,7 @@ import stand_ins
 import test_ids
 import test_model as tm
 import test_session_theory as ts
-from baselines import DOCS, fenced_blocks, fenced_lines
+from baselines import DOCS, fenced_blocks, fenced_lines, no_dummy_type_refusal
 from harness import text_of
 from invariants import assert_store_mirrors
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
@@ -727,3 +727,12 @@ async def test_refused_definitions_and_a_refused_admission_are_obstacles(std_con
     rendered = C.render(forest)
     assert not any(C.Path(f"TAT_Suite/TAT_Std_Q{t}.thy") in rendered.files for t in "BCD")   # an obstacle: not written
     assert C.Path("TAT_Suite/TAT_Std_QE.thy") in rendered.files
+
+
+def test_the_field_check_refuses_a_type_holding_an_underscore():
+    """§4 (COMMON.md §4): `representation_type` holding `_`, before the
+    unused type parameter."""
+    f, x = forest()
+    e = field_check(f, x, [definition(representation_type="_ list")])
+    assert str(e) == no_dummy_type_refusal("representation_type")
+    inv(f)

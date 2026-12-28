@@ -18,7 +18,7 @@ import pytest
 import stand_ins
 import test_model as tm
 import test_session_theory as ts
-from baselines import DOCS, fenced_blocks, fenced_lines
+from baselines import DOCS, fenced_blocks, fenced_lines, no_dummy_type_refusal
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode, is_identifier
 from invariants import assert_invariants, assert_store_mirrors
 from harness import text_of, until
@@ -1306,3 +1306,18 @@ async def test_a_construction_after_a_compile_writes_no_proof_store(std_harness,
         await std_harness.await_ending()
     assert files(wd / "theories") == before
     assert [p for p in wd.rglob("*.proof-store") if wd / "theories" not in p.parents] == []
+
+
+def test_the_field_check_refuses_a_type_holding_an_underscore():
+    """§4 (COMMON.md §4): a `for_any` type and a premise's `concept`,
+    written or recalled, holding `_`; a term holding `_` passes."""
+    f, x = forest()
+    e = field_check(f, x, [lemma("p", for_any=({"name": "xs", "type": "_ list"},))])
+    assert str(e) == no_dummy_type_refusal("statement.for_any[0].type")
+    e = field_check(f, x, [lemma("p", premises=({"structure": "G", "concept": "_ group", "use_syntax": True},))])
+    assert e.field == "statement.premises[0].concept"
+    e = field_check(f, x, [lemma("p", premises=({"term": "group (G :: _ group) ⟦structure⟧"},))])
+    assert e.field == "statement.premises[0].concept"
+    assert field_check(f, x, [lemma("p", premises=({"term": "group (G :: _ group)"},))]) is None
+    assert field_check(f, x, [lemma("p", conclusion="length (xs :: _ list) = length xs")]) is None
+    inv(f)

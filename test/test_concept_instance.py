@@ -18,7 +18,7 @@ import pytest
 import stand_ins
 import test_model as tm
 import test_session_theory as ts
-from baselines import DOCS, fenced_blocks, table_rows
+from baselines import DOCS, fenced_blocks, no_dummy_type_refusal, table_rows
 from harness import text_of
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
 from isabelle_theory_agent import compile as C, edit, model as M, plugin
@@ -601,3 +601,16 @@ async def test_what_an_instance_is_refused_for_is_section_6_s(std_conversation):
         assert isinstance(sentences, list) or not any("not read as" in m for m in messages), (node.name, messages)
         if isinstance(node, ConceptInstance):
             assert node.full_name is None
+
+
+def test_the_field_check_refuses_a_type_holding_an_underscore():
+    """§4 (COMMON.md §4): `concept` first, a parameter's type and a
+    condition's `concept` holding `_`."""
+    f, x = forest()
+    e = field_check(f, x, [instance(concept="_ group", parameters=[{"name": "n", "type": "_"}])])
+    assert str(e) == no_dummy_type_refusal("concept")
+    e = field_check(f, x, [instance(parameters=[{"name": "n", "type": "_"}])])
+    assert e.field == "parameters[0].type"
+    e = field_check(f, x, [instance(conditions=[{"structure": "G", "concept": "_ group", "use_syntax": True}])])
+    assert e.field == "conditions[0].concept"
+    inv(f)

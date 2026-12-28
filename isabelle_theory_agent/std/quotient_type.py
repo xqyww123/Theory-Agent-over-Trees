@@ -18,9 +18,9 @@ from Isabelle_RPC_Host.unicode import IsaTerm
 from ..plugin import TAT_node
 from .common import (
     LIFTING_CHILDREN_DESCRIPTION, TYPE_MIXFIX_DEFS, Beginning_Proof_Obligation, Lifting_Closing, Type_Parameter,
-    TypeMixfix, TypeMixfix_RawAST, check_function_names, check_type_parameters, check_type_parameters_used,
-    function_names, function_names_of, mixfix_of, mixfix_wire, morphisms_clause, normalised, require_id_name,
-    type_head_text, type_variables_of, unverified)
+    TypeMixfix, TypeMixfix_RawAST, check_function_names, check_no_dummy_type, check_type_parameters,
+    check_type_parameters_used, function_names, function_names_of, mixfix_of, mixfix_wire, morphisms_clause,
+    normalised, require_id_name, type_head_text, type_variables_of, unverified)
 
 KINDS = ("quotient_type",)
 OWING_LINE = "The definition is unverified until the relation is proven an equivalence."                   # §7
@@ -121,10 +121,11 @@ class QuotientType(Beginning_Proof_Obligation, Lifting_Closing):
 
     def check_fields(self):
         """§4's field check in its order: the type parameters by the shared
-        check over bare type variables; each used in
-        `representation_type`; the two function names by the shared check
-        of the pair."""
+        check over bare type variables; `representation_type` holding no
+        `_`; each type parameter used in it; the two function names by the
+        shared check of the pair."""
         check_type_parameters(self.type_parameters, "")
+        check_no_dummy_type(self.representation_type, "representation_type")
         check_type_parameters_used(self.type_parameters, (self.representation_type,))
         check_function_names(self.rep_function_name, self.abs_function_name)
 

@@ -265,7 +265,8 @@ form), and reads the rest normalised (§2). The field check
 this order: the type parameters by the shared check under the path
 `type_parameters[i]` (COMMON.md §4) — each a type variable on its
 `ascii`, a prime, then an Isabelle identifier (COMMON.md §5), and no two
-the same —; each type parameter
+the same —; `representation_type` holding `_` (`check_no_dummy_type`,
+COMMON.md §4); each type parameter
 used in `representation_type`, the plugin's one check for a type
 parameter declared and not used, shared by every class that declares
 type parameters: a lexical scan of the field's `ascii` for type-variable

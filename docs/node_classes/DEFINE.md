@@ -255,10 +255,11 @@ name`, the grammar of the framework's `GRAMMARS` that `LiftDefinition`
 checks its name against too (LIFT_DEFINITION.md §4), rendered as
 RENDER_BASELINES §2's line), and reads the rest normalised. The field
 check (PLUGIN_SYSTEM §2) refuses, before the node's first own operation,
-two constants the same, then a constant whose `type` is blank, both by
-`check_constants` (COMMON.md §4; `InvalidField` with the plugin's
+two constants the same, then a constant whose `type` is blank or holds
+`_`, both by `check_constants` (COMMON.md §4; `InvalidField` with the plugin's
 sentences, §5 there), then, equation by equation, a name of its
-`for_any` by `check_variables` (THEOREM.md §4). `constants` and `equations` non-empty
+`for_any`, then a type of it holding `_`, by `check_variables`
+(THEOREM.md §4). `constants` and `equations` non-empty
 is the schema's `minItems`, refused before `gen` (MODULE_STRUCTURE
 §4.4). A sibling already bearing the node's id component is the
 framework's `DuplicateName` (MCP_SPECIFICATION §2); any other clash of a

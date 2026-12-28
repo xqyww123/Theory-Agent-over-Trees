@@ -373,7 +373,9 @@ with `grammar` = `concept name`, RENDER_BASELINES §2, the first sentence
 below),
 and reads the rest normalised (§2). The field check (PLUGIN_SYSTEM §2) refuses, before
 the node's first own operation, in this order: the type parameters by
-the shared check, each used in `parent` or in a component's `type` or
+the shared check; `parent`, then each component's `type` or `concept`,
+holding `_` (`check_no_dummy_type`, COMMON.md §4); each type parameter
+used in `parent` or in a component's `type` or
 `concept` (COMMON.md §4), the evaluation's to judge while `parent` is
 bare (§6); each component's `name` an Isabelle
 identifier not ending with an underscore, no two the same; a

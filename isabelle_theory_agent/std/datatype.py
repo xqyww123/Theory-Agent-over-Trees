@@ -16,8 +16,8 @@ from ..model import NON_EMPTY, Leaf, Operation_Call, Theory, emit_lines, print_n
 from ..plugin import TAT_node
 from .common import (
     MIXFIX_DEFS, TYPE_MIXFIX_DEFS, TYPE_PARAMETER_DEFS, Mixfix, Mixfix_RawAST, Type_Definition, Type_Parameter,
-    TypeMixfix, TypeMixfix_RawAST, TypeParameter_RawAST, check_identifier, check_not_bound_twice,
-    check_type_parameters, check_type_parameters_used, mixfix_of, mixfix_text, mixfix_wire, normalised,
+    TypeMixfix, TypeMixfix_RawAST, TypeParameter_RawAST, check_identifier, check_no_dummy_type,
+    check_not_bound_twice, check_type_parameters, check_type_parameters_used, mixfix_of, mixfix_text, mixfix_wire, normalised,
     require_id_name, text_line, type_head_text, type_parameters_of, type_parameters_wire)
 
 KINDS = ("datatype", "codatatype")      # the two commands, one syntax and one implementation
@@ -136,13 +136,17 @@ class Datatype(Leaf, Type_Definition):
     def check_fields(self):
         """§4's field check in its order: no two types the same name; the
         type parameters by the shared check; each type's constructors and
-        selectors; last, each type parameter used in some constructor's
-        argument type."""
+        selectors; each argument type holding no `_`; last, each type
+        parameter used in some constructor's argument type."""
         for i, t in enumerate(self.types):
             check_not_bound_twice(t.type_name, f"types[{i}].type_name", [u.type_name for u in self.types[:i]])
         check_type_parameters(self.type_parameters, ".name")
         for i, t in enumerate(self.types):
             _check_constructors(t.constructors, f"types[{i}]")
+        for i, t in enumerate(self.types):
+            for j, c in enumerate(t.constructors):
+                for k, a in enumerate(c.arguments):
+                    check_no_dummy_type(a.type, f"types[{i}].constructors[{j}].arguments[{k}].type")
         check_type_parameters_used(self.type_parameters,
                                    [a.type for t in self.types for c in t.constructors for a in c.arguments])
 

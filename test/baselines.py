@@ -21,6 +21,13 @@ def composed_refusal(kind: str, ancestor_id: str, remedy: str) -> str:
             .replace("<ancestor's full id>", ancestor_id).replace("<remedy>", remedy))
 
 
+def no_dummy_type_refusal(path: str) -> str:
+    """COMMON.md §4's sentence on a type holding `_`, at `path`: what
+    `check_no_dummy_type` tells, composed from the documents alone."""
+    [line] = [l for l in fenced_lines(DOCS / "node_classes" / "COMMON.md", "4.") if "must not contain `_`" in l]
+    return line.replace("constants[0].type", path)
+
+
 def _section_lines(doc: Path, *section_prefixes: str) -> Iterator[str]:
     """The lines inside the `## ` sections whose title starts with one of
     `section_prefixes`, in document order, the headings left out."""

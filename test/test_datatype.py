@@ -17,7 +17,7 @@ import stand_ins
 
 import test_model as tm
 import test_session_theory as ts
-from baselines import DOCS, fenced_blocks, fenced_lines
+from baselines import DOCS, fenced_blocks, fenced_lines, no_dummy_type_refusal
 from harness import text_of
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
 from invariants import assert_invariants, assert_store_mirrors
@@ -469,3 +469,12 @@ async def test_a_definition_runs_and_a_refused_one_is_an_obstacle(std_conversati
         assert "".join(ascii_of_unicode(line) + "\n" for line in block) in file, file
     assert not any(C.Path(f"TAT_Suite/TAT_Std_{t}.thy") in rendered.files for t in "BC")   # an obstacle: not written
     await read_back(std_harness, file, tmp_path)
+
+
+def test_the_field_check_refuses_a_type_holding_an_underscore():
+    """§4 (COMMON.md §4): an argument type holding `_`, before the unused
+    type parameter."""
+    f, x = forest()
+    e = field_check(f, x, [definition({"type_name": "t", "constructors": [{"name": "C", "arguments": [{"type": "_ list"}]}]})])
+    assert str(e) == no_dummy_type_refusal("types[0].constructors[0].arguments[0].type")
+    inv(f)

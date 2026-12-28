@@ -16,7 +16,7 @@ from ..model import NON_EMPTY, Leaf, Operation_Call, Theory, emit_lines, print_n
 from ..plugin import TAT_node
 from .common import (
     TYPE_PARAMETER_DEFS, Type_Definition, Type_Parameter, TypeParameter_RawAST, applied_parent, check_identifier,
-    check_type_parameters, check_type_parameters_used, is_bare_parent, normalised, parent_wire, require_id_name,
+    check_no_dummy_type, check_type_parameters, check_type_parameters_used, is_bare_parent, normalised, parent_wire, require_id_name,
     text_line, type_head_text, type_parameters_of, type_parameters_wire)
 
 KINDS = ("record",)
@@ -98,12 +98,16 @@ class Record(Leaf, Type_Definition):
 
     def check_fields(self):
         """§4's field check in its order: the type parameters by the shared
-        check; each field's name, no two the same; then every type
-        parameter used, in a field's type or `parent` — the evaluation's
-        to judge while `parent` is bare (§6)."""
+        check; each field's name, no two the same; each field's type, then
+        `parent`, holding no `_`; then every type parameter used, in a
+        field's type or `parent` — the evaluation's to judge while `parent`
+        is bare (§6)."""
         check_type_parameters(self.type_parameters, ".name")
         for i, f in enumerate(self.fields):
             check_identifier(f.name, f"fields[{i}].name", [x.name for x in self.fields[:i]], in_term=True)
+        for i, f in enumerate(self.fields):
+            check_no_dummy_type(f.type, f"fields[{i}].type")
+        check_no_dummy_type(self.parent_record, "parent")
         parent = self.parent_record
         if parent is None or not is_bare_parent(parent):
             check_type_parameters_used(self.type_parameters,

@@ -172,8 +172,10 @@ this order: the type parameters by the shared check (COMMON.md §4):
 each `name` a type variable, no two the same; every field's `name` an
 Isabelle identifier (COMMON.md §5) not ending with an underscore
 (COMMON.md §5's clause on internal names), and no two fields the same
-name (`InvalidField`); then each type parameter used, in a field's
-`type` or in `parent`, the plugin's shared check (COMMON.md §4) — while
+name (`InvalidField`); then a field's `type`, then `parent`, holding
+`_` (`check_no_dummy_type`, COMMON.md §4); then each type parameter
+used, in a field's `type` or in `parent`, the plugin's shared check
+(COMMON.md §4) — while
 `parent` is bare, the evaluation's to judge (§6). A sibling already bearing the node's id component
 is the framework's `DuplicateName` (MCP_SPECIFICATION §2); any other
 clash of the name in the theory is Isabelle's at evaluation. Whether the

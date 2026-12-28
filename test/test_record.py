@@ -15,7 +15,7 @@ import pytest
 import stand_ins
 
 import test_session_theory as ts
-from baselines import DOCS, fenced_blocks, fenced_lines
+from baselines import DOCS, fenced_blocks, fenced_lines, no_dummy_type_refusal
 from harness import text_of
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
 from isabelle_theory_agent import compile as C, edit, model as M
@@ -448,3 +448,13 @@ async def test_bare_parents_run_through_the_port_and_the_file_is_read_back(std_c
         assert ascii_of_unicode(line) in file, file
     assert ascii_of_unicode("record 'a lpoint = \"'a TAT_Std_R.point\" +") in files[C.Path("TAT_Suite/TAT_Std_Q.thy")]
     await read_back(std_harness, file, tmp_path)
+
+
+def test_the_field_check_refuses_a_type_holding_an_underscore():
+    """§4 (COMMON.md §4): a field's type, then `parent`, holding `_`."""
+    f, x = forest()
+    e = field_check(f, x, [definition(fields=({"name": "xcoord", "type": "_"},), parent="_ point")])
+    assert str(e) == no_dummy_type_refusal("fields[0].type")
+    e = field_check(f, x, [definition(parent="_ point")])
+    assert e.field == "parent"
+    inv(f)

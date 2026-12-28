@@ -203,14 +203,17 @@ the node's id component is the framework's `DuplicateName`
 The field check (PLUGIN_SYSTEM §2), `check_fields`, refuses, before the
 node's first own operation, in this order, by the plugin's shared
 checks and with their sentences (COMMON.md §5): two constants the same
-name, or a constant whose `type` is blank, by `check_constants`
-(COMMON.md §4); a rule's `name` not an Isabelle
+name, or a constant whose `type` is blank or holds `_`, by
+`check_constants` (COMMON.md §4); a rule's `name` not an Isabelle
 identifier, or two rules the same name, by `check_identifier` with
 `in_term` false over the rule names — a fact's name, which may end with
 an underscore —; each rule's statement, by statement.py's
 `check_statement` under `inductive_rules[i].statement` — a `for_any`
-variable's name or a repeat, and an abbreviation's name not a schematic
-variable or a repeat, the premises having no names to check. A rule's name is
+variable's name or a repeat, then its type holding `_`; an
+abbreviation's name not a schematic variable or a repeat; a premise's
+`concept` holding `_`, the premises having no names to check. With every constant's type
+written in full, no rule gives another a type, so each rule read alone in
+its clause's context reads as it does in the command (§6). A rule's name is
 a binding the evaluation passes unparsed, so the check is the class's,
 never left to Isabelle. Whether the rules parse and type, whether each conclusion
 applies a predicate, and whether the rules are monotone are Isabelle's

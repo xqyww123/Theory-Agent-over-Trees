@@ -206,7 +206,9 @@ with an underscore (COMMON.md §5's clause on internal names), no
 earlier constructor of its type the same name — Isabelle qualifies a
 constructor by its type, so two types of a group may share one —, then
 each of its `selector`s likewise, no earlier selector of that
-constructor the same (`InvalidField`); then each type parameter used
+constructor the same (`InvalidField`); then each argument type holding
+`_`, under `types[i].constructors[j].arguments[k].type`
+(`check_no_dummy_type`, COMMON.md §4); then each type parameter used
 in some constructor's argument type, the plugin's shared check
 (COMMON.md §4). A sibling already bearing the node's id
 component is the framework's `DuplicateName` (MCP_SPECIFICATION §2); any

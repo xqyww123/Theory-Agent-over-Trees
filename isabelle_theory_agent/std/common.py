@@ -351,15 +351,12 @@ def parent_wire(parent: IsaTerm | None, parameters: Sequence[Type_Parameter], te
     return (parent.ascii, (applied_parent(parent, parameters).ascii, unused))
 
 
-def _type_variables(ascii: str) -> set[str]:
-    """The type-variable tokens of a piece of Isabelle text in `ascii`: each
-    maximal run of identifier symbols — a letter or letter symbol, a
-    digit, an underscore, a prime, a subscript — that starts with a prime
-    and continues as an identifier, so `'a` is one and `'ab`, `'a⇩1` and
-    `x'a` are not it; taken outside cartouches, since Isabelle's lexer
-    reads a cartouche, and so an inner comment's body, as no part of the
-    type."""
-    found: set[str] = set()
+def _identifier_runs(ascii: str) -> list[str]:
+    """The maximal runs of identifier symbols of a piece of Isabelle text in
+    `ascii` — a letter or letter symbol, a digit, an underscore, a prime, a
+    subscript —, taken outside cartouches, since Isabelle's lexer reads a
+    cartouche, and so an inner comment's body, as no part of the type."""
+    runs: list[str] = []
     run, depth = "", 0
     for symbol in [*symbol_explode(ascii), " "]:
         if symbol == "\\<open>":
@@ -369,10 +366,25 @@ def _type_variables(ascii: str) -> set[str]:
         elif depth == 0 and (is_identifier(symbol) or symbol in "0123456789_'" or symbol == "\\<^sub>"):
             run += symbol
             continue
-        if run.startswith("'") and is_identifier(run[1:]):
-            found.add(run)
+        if run:
+            runs.append(run)
         run = ""
-    return found
+    return runs
+
+
+def _type_variables(ascii: str) -> set[str]:
+    """The type-variable tokens of a piece of Isabelle text in `ascii`: each
+    run of `_identifier_runs` that starts with a prime and continues as an
+    identifier, so `'a` is one and `'ab`, `'a⇩1` and `x'a` are not it."""
+    return {run for run in _identifier_runs(ascii) if run.startswith("'") and is_identifier(run[1:])}
+
+
+def check_no_dummy_type(type_: IsaTerm | None, field: str) -> None:
+    """§4: a type the agent gives, at `field`, holds no dummy type — no run
+    of `_identifier_runs` starts with an underscore, so `_ list` and
+    `'a ⇒ _` are refused and `my_type` is not (`InvalidField`); none passes."""
+    if type_ is not None and any(run.startswith("_") for run in _identifier_runs(type_.ascii)):
+        raise InvalidField(field, "must not contain `_`: write the type in full")
 
 
 def type_parameters_text(parameters: Sequence[Type_Parameter], write: Callable[[str | IsaTerm], str]) -> str:
@@ -537,12 +549,13 @@ def constants_of(raw: Sequence[VariableWithSyntax_RawAST]) -> tuple[Variable_Wit
 
 def check_constants(constants: Sequence[Variable_With_Syntax]) -> None:
     """The field check's part on the constants a class defines (§4): no two
-    the same, then no type blank (`InvalidField`)."""
+    the same, then each type neither blank nor holding `_` (`InvalidField`)."""
     for i, c in enumerate(constants):
         check_not_bound_twice(c.name, f"constants[{i}].name", [x.name for x in constants[:i]])
     for i, c in enumerate(constants):
         if c.type is None:
             raise InvalidField(f"constants[{i}].type", "must not be blank")
+        check_no_dummy_type(c.type, f"constants[{i}].type")
 
 
 def fixes_text(variables: Sequence[Variable_With_Syntax], write: Callable[[str | IsaTerm], str]) -> str:

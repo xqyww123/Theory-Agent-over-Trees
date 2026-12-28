@@ -688,8 +688,9 @@ Beside it, `variables_of(raw)` reads a `for_any` list into `Variable`s,
 each name and type normalised, and judges nothing, and
 `check_variables(variables, path)` judges the `Variable`s — each name by
 `check_identifier` with `in_term` true, a repeat included — with
-THEOREM.md §4's sentences under `<path>[j].name`, `path` the
-list's, `statement.for_any` or `parameters`. `Statement`'s
+THEOREM.md §4's sentences under `<path>[j].name`, then each type holding
+`_` by `check_no_dummy_type` (below) under `<path>[j].type`, `path` the
+list's, `statement.for_any`, `equations[i].for_any` or `parameters`. `Statement`'s
 reader uses the one and its check the other; the other four here, in
 `common.py`. A class's `$defs`
 spreads only the definitions its schema reaches (PLUGIN_SYSTEM §5).
@@ -929,6 +930,27 @@ pinned here:
 The field `type_parameters[1]` declares `'b`, but it is not used.
 ```
 
+The check that a type the agent gives holds no dummy type `_`, for
+every field whose text Isabelle reads as a type:
+`check_no_dummy_type(type_, field)` refuses a type one of whose maximal
+runs of identifier symbols — letters and letter symbols, digits, `_`,
+`'` and `\<^sub>` (§5), taken outside cartouches — starts with `_`, so `_ list`, `'a ⇒ _` and
+`(_ :: linorder) ⇒ nat` are refused and `my_type` or `'a_b` are not;
+none passes. A type whose part is left to Isabelle could take that part
+from another statement of the same command. It runs in the field check:
+`check_constants` (below) on each constant's `type`; `check_variables`
+and `check_premises` (THEOREM.md §4) on each `for_any` variable's `type`
+and each premise's `concept`; each class on its own type fields, before
+the unused-type-parameter check where it has one (CONCEPT.md,
+CONCEPT_INSTANCE.md, DATATYPE.md, RECORD.md, QUOTIENT_TYPE.md,
+LIFT_DEFINITION.md §4, and the tool, CONCEPT_SYNTAX.md §4). Terms are
+not scanned: `_` there is also a pattern or an argument's place. One
+`InvalidField` sentence, pinned here:
+
+```
+The field `constants[0].type` must not contain `_`: write the type in full.
+```
+
 The unused-variable check, its term-variable twin: a variable a
 `for_any` list declares must occur free in its own proposition — a
 `Theorem`'s `statement.for_any` in the statement, a concept's axiom's
@@ -1053,7 +1075,8 @@ only each name's grammar, the id grammar without hyphens (`InvalidName`
 with `grammar` = `constant name`, §5), since the node's name is computed
 from them. `check_constants(constants)` refuses two constants the same,
 by `check_not_bound_twice` under `constants[i].name`, then a constant
-whose type is blank, under `constants[i].type`: the field check of
+whose type is blank or holds `_` (`check_no_dummy_type`), under
+`constants[i].type`: the field check of
 `Define` (DEFINE.md §4) and of `Inductive` (INDUCTIVE.md §4) begins with
 it.
 

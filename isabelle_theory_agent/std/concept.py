@@ -21,8 +21,9 @@ from ..plugin import TAT_node
 from .common import (
     CONSTANT_DEFS, MIXFIX_DEFS, MOVE_IT_OUT, TYPE_PARAMETER_DEFS, Type_Parameter, TypeParameter_RawAST,
     Variable_With_Syntax, VariableWithSyntax_RawAST, applied_parent, check_dotted_name, check_identifier,
-    check_type_parameters, check_type_parameters_used, english_cartouche, fixes_text, is_bare_parent, mixfix_wire,
-    normalised, parent_wire, require_id_name, text_line, type_parameters_of, type_parameters_text, type_parameters_wire)
+    check_no_dummy_type, check_type_parameters, check_type_parameters_used, english_cartouche, fixes_text,
+    is_bare_parent, mixfix_wire, normalised, parent_wire, require_id_name, text_line, type_parameters_of,
+    type_parameters_text, type_parameters_wire)
 from .lift_definition import LiftDefinition
 from .lifting_context import LiftingContext
 from .quotient_type import QuotientType
@@ -471,6 +472,12 @@ class Concept(Concept_Block):
         `parent` or a component, the evaluation's to judge while `parent`
         is bare (§6)."""
         check_type_parameters(self.type_parameters, ".name")
+        check_no_dummy_type(self.parent_concept, "parent")
+        for n, c in enumerate(self.components):
+            if isinstance(c, Variable_With_Syntax):
+                check_no_dummy_type(c.type, f"components[{n}].type")
+            else:
+                check_no_dummy_type(c.concept, f"components[{n}].concept")
         parent = self.parent_concept
         if parent is None or not is_bare_parent(parent):
             check_type_parameters_used(self.type_parameters, [*([parent] if parent is not None else []),

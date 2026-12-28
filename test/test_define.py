@@ -18,7 +18,7 @@ import pytest
 
 import stand_ins
 import test_session_theory as ts
-from baselines import DOCS, fenced_blocks, fenced_lines
+from baselines import DOCS, fenced_blocks, fenced_lines, no_dummy_type_refusal
 from harness import text_of
 from invariants import assert_store_mirrors
 from IsaMini.AoA.model import Role_Major, Role_Worker
@@ -1397,3 +1397,13 @@ async def test_the_agents_give_up_settles_the_construction_failed_of_its_reasons
                     "  Failed to prove that function `definition_sum_from` terminates:", f"    {banner}"], text_of(result)
     finally:
         aoa_test.TESTS.pop("tat_define_termination", None)
+
+
+def test_the_field_check_refuses_a_type_holding_an_underscore():
+    """§4 (COMMON.md §4): a constant's type and a `for_any` type holding `_`."""
+    f, x = forest()
+    e = field_check(f, x, [definition(type="nat ⇒ _")])
+    assert str(e) == no_dummy_type_refusal("constants[0].type")
+    e = field_check(f, x, [definition("f", (eq("f n = n", n="_"),), type="nat ⇒ nat")])
+    assert e.field == "equations[0].for_any[0].type"
+    inv(f)

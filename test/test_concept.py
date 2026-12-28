@@ -12,7 +12,7 @@ import io
 import jsoncomment
 import pytest
 
-from baselines import DOCS, fenced_blocks, fenced_lines
+from baselines import DOCS, fenced_blocks, fenced_lines, no_dummy_type_refusal
 from harness import text_of
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
 from isabelle_theory_agent import compile as C, model as M
@@ -844,3 +844,26 @@ async def test_the_evaluation_refuses_as_section_6_says(std_conversation):
         assert not await node.operation_slots(M.Operation_Name.BEGINNING)[1].is_initialized()
     rendered = C.render(forest)
     assert not any(C.Path(f"TAT_Suite/{name}.thy") in rendered.files for name in refusals)
+
+
+def test_the_field_check_refuses_a_type_holding_an_underscore():
+    """§4 (COMMON.md §4): `parent`, before the unused type parameter, a
+    component's `type` or `concept`, an axiom's `for_any` type and a
+    premise's `concept` holding `_`."""
+    f, x = forest()
+    e = field_check(f, x, [declared("c", "A concept", parent="_ monoid")])
+    assert str(e) == no_dummy_type_refusal("parent")
+    e = field_check(f, x, [declared("c", "A concept", components=[constant("carrier", "_ set")])])
+    assert e.field == "components[0].type"
+    e = field_check(f, x, [declared("c", "A concept", components=[constant("pt", "'a"),
+                                                                {"name": "ord", "concept": "_ order"}])])
+    assert e.field == "components[1].concept"
+    e = field_check(f, x, [declared("c", "A concept", components=[constant("pt", "'a")],
+                                    assumes=[axiom("a", "x = x", "An axiom", for_any=("x",)) | {"statement": {
+                                        "english": "An axiom", "for_any": [{"name": "x", "type": "_"}],
+                                        "conclusion": "x = x"}}])])
+    assert e.field == "assumes[0].statement.for_any[0].type"
+    e = field_check(f, x, [declared("c", "A concept", components=[constant("pt", "'a")],
+                                    assumes=[unmarked_axiom("a", "True", "_ group")])])
+    assert e.field == "assumes[0].statement.premises[0].concept"
+    inv(f)

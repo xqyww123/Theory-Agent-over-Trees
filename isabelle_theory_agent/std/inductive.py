@@ -273,8 +273,8 @@ class Inductive(Defining_Constants, Leaf):
 
     def check_fields(self):
         """§4's field check, in its order: no two constants the same; no
-        constant's type blank; each rule's name an identifier, no two the
-        same; each rule's statement."""
+        constant's type blank or holding `_`; each rule's name an
+        identifier, no two the same; each rule's statement."""
         check_constants(self.constants)
         for i, r in enumerate(self.inductive_rules):
             check_identifier(r.name, f"inductive_rules[{i}].name", [x.name for x in self.inductive_rules[:i]],

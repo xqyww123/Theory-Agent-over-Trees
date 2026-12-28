@@ -8,7 +8,7 @@ from .. import isabelle_driver
 from ..exceptions import InvalidField
 from ..model import Isar_State_Slot, JSON_Schema
 from ..plugin import TAT_tool, Tool_Call
-from .common import normalised
+from .common import check_no_dummy_type, normalised
 from .statement import STRUCTURE_FIELDS, Structure_Premise, Structure_RawAST
 
 NAME = "concept_syntax"
@@ -65,8 +65,12 @@ async def concept_syntax(slot: Isar_State_Slot, show_short_names: bool,
                          additional_structures: Sequence[Structure_RawAST] = (), only: Sequence[str] = (),
                          *, mark_seen: Callable[[str], None]) -> str:
     """Read all additional structures and list the syntax in one round trip
-    (§5); the list of the place, without `only`, is marked as seen (§3)."""
-    props = [Structure_Premise.of_image(entry).proposition().ascii for entry in additional_structures]
+    (§5), each `concept` first holding no `_` (§4); the list of the place,
+    without `only`, is marked as seen (§3)."""
+    structures = [Structure_Premise.of_image(entry) for entry in additional_structures]
+    for i, structure in enumerate(structures):
+        check_no_dummy_type(structure.concept, f"additional_structures[{i}].concept")
+    props = [structure.proposition().ascii for structure in structures]
     entries = [IsaTerm.from_agent(normalised(entry)) for entry in only]
     index, lines, unmatched = await isabelle_driver.call(
         slot.conversation, "TAT.Concept_Syntax.list",

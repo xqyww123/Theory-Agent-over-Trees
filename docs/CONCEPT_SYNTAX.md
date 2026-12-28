@@ -128,6 +128,10 @@ recorded as shown.
 
 ## 4. Refusals
 
+Before the round trip, an entry whose `concept` holds `_` refuses the call with COMMON.md §4's
+sentence (`check_no_dummy_type`), "The argument `additional_structures[0].concept` must not contain
+`_`: write the type in full."
+
 The first unreadable entry of `additional_structures` refuses the whole call. Its zero-based index precedes
 Isabelle's message. For example, for an unknown type in the second entry:
 

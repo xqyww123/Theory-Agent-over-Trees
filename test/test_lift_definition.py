@@ -24,7 +24,7 @@ import stand_ins
 import test_define as tdf
 import test_model as tm
 import test_session_theory as ts
-from baselines import DOCS, fenced_blocks, fenced_lines
+from baselines import DOCS, fenced_blocks, fenced_lines, no_dummy_type_refusal
 from harness import text_of, until
 from invariants import assert_store_mirrors
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
@@ -798,3 +798,12 @@ async def test_tat_lift_definition_command_s_search_sentence_and_refusals(std_ha
         "ROW 16: undecided", "ROW 17: undecided",
         f"ROW 18: without effect || {no_subtype}",
         *(f"ROW {row}: undecided" for row in ("19", "20", "21"))]
+
+
+def test_the_field_check_refuses_a_type_holding_an_underscore():
+    """§4 (COMMON.md §4): `type` holding `_`; §2's example passes."""
+    f, x = forest()
+    e = field_check(f, x, [definition(type="'a dlist ⇒ _")])
+    assert str(e) == no_dummy_type_refusal("type")
+    assert field_check(f, x, [definition()]) is None
+    inv(f)

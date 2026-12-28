@@ -954,3 +954,10 @@ async def test_a_refused_definition_and_a_refused_admission_are_obstacles(std_co
                                                             # copy of the input, so it says nothing of the callback
     rendered = C.render(forest)
     assert not any(C.Path(f"TAT_Suite/TAT_Std_{t}.thy") in rendered.files for t in "BC")   # an obstacle: not written
+
+
+def test_the_field_check_passes_a_set_writing_an_underscore():
+    """§4 (COMMON.md §4): `set` is a term, not scanned for `_`."""
+    f, x = forest()
+    assert field_check(f, x, [definition(set="{xs :: 'a list. distinct (xs :: _ list)}")]) is None
+    inv(f)
