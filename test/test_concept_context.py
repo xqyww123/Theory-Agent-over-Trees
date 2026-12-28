@@ -30,7 +30,7 @@ from isabelle_theory_agent.std.concept import Concept, Concept_Block
 from isabelle_theory_agent.std.concept_context import ConceptContext
 from std_forest import CLEAN, KINDS, assert_a_missing_row_is_refused_at_start, forest, insert, inv, refused, reloaded
 from ml_process import AFTER, ROOT, ml_process, ml_string, read_back
-from test_concept import CGROUP, CMONOID, IN_CARRIER, ORDERED_GROUP
+from test_concept import CGROUP, CMONOID, IN_CARRIER, ORDERED_GROUP, axiom, declared
 from test_concept_instance import C_NORMAL, instance
 from test_descriptions import descriptions
 from test_model import locked, run
@@ -341,6 +341,13 @@ AGAIN = block("cgroup", children=[lemma(
     "mult3_closed", "x ⊙ y ⊙ z ∈ carrier", "Multiplying three stays in the carrier",
     for_any=({"name": "x"}, {"name": "y"}, {"name": "z"}),
     premises=tuple({"term": p} for p in (*IN_CARRIER, "z ∈ carrier")))])
+# A concept with term abbreviations of its own, and its context reopened with a lemma that uses them
+CSQUARES = declared("csquares", "A monoid whose squares are the one", parent="'a cmonoid",
+                    assumes=[axiom("square", "?sq x = one", "Every square is the one", ("x",), ("x ∈ ?C",))])
+CSQUARES["abbrevs"] = [{"name": "?sq", "term": "λx::'a. x ⊙ x"}, {"name": "?C", "term": "carrier"}]
+IN_CSQUARES = block("csquares", children=[lemma(
+    "square_closed", "?sq x ∈ ?C", "A square stays in the carrier", for_any=({"name": "x"},),
+    premises=({"term": "x ∈ ?C"},))])
 UNKNOWN_TARGET = block("foo", children=[lemma("t", "True", "Trivially true", for_any=(), premises=())])
 # An instance target: test_concept_instance.py's nested instance on a normal set, declared in a third context of the
 # group, and its own context reopened with a lemma inside
@@ -359,29 +366,31 @@ async def test_a_concept_s_context_is_reopened_with_its_notice_and_the_file_is_r
     statements, `carrier` and `⊙` read as the concept's; a third holding a
     nested instance, and the instance's own context reopened, the kind
     recorded as an instance, the notice with the instance's header and its
-    two structures, the lemma inside a valid statement; an unknown target an
-    obstacle with §6's sentence, its child not evaluated; the file written
-    as §5 has it and read back whole by Isabelle."""
+    two structures, the lemma inside a valid statement; a concept with term
+    abbreviations, reopened with them in the notice's header, the lemma
+    inside stated with them; an unknown target an obstacle with §6's
+    sentence, its child not evaluated; the file written as §5 has it and
+    read back whole by Isabelle."""
     forest = std_conversation.forest
     async with std_conversation.client() as session:
         result = await session.call_tool("edit", {
             "action": "append", "target_id": "Sessions", "evaluate": True,
             "constructs": [ts.session("TAT_Suite", ts.theory("TAT_Std_CC") | {"children": [
-                CMONOID, CGROUP, REOPENED, AGAIN, NORMAL_DECLARED, IN_NORMAL]},
+                CMONOID, CGROUP, REOPENED, AGAIN, NORMAL_DECLARED, IN_NORMAL, CSQUARES, IN_CSQUARES]},
                 ts.theory("TAT_Std_CU") | {"children": [UNKNOWN_TARGET]})]})
         text = text_of(result)
         assert not result.is_error and text.count("Error:") == 1, text
     (s,) = forest.sub_nodes
     (t, u) = s.sub_nodes
-    _, _, first, second, declared, in_normal = t.sub_nodes
-    assert (first.name, second.name, declared.name, in_normal.name) == ("cgroup", "cgroup_2", "cgroup_3", "cgroup_normal")
-    for node in (first, second, declared, in_normal):
+    _, _, first, second, declaring, in_normal, _, squares = t.sub_nodes
+    assert (first.name, second.name, declaring.name, in_normal.name) == ("cgroup", "cgroup_2", "cgroup_3", "cgroup_normal")
+    for node in (first, second, declaring, in_normal, squares):
         assert isinstance(node.evaluation_status_beginning, M.Ready), node.evaluation_status_beginning
         assert node.evaluation_status_ending == M.READY_CLEAN
         assert node.target_is_instance is (node is in_normal)
-    for node in (first, second, in_normal):
+    for node in (first, second, in_normal, squares):
         assert all(c._status == M.READY_CLEAN for c in node.sub_nodes), [c._status for c in node.sub_nodes]
-    (normal,) = declared.sub_nodes
+    (normal,) = declaring.sub_nodes
     assert isinstance(normal._status, M.Ready), normal._status
     header, structures, syntax = (m.text.unicode for m in first.evaluation_status_beginning.messages)
     assert header.split("\n")[:2] == ["concept cgroup", "  fixes 𝒮 :: \"'a cgroup\""], header
@@ -392,6 +401,8 @@ async def test_a_concept_s_context_is_reopened_with_its_notice_and_the_file_is_r
     assert header.startswith("instance cgroup.normal :: 'a cgroup\n"), header
     assert structures == "activating the following structures in order:\n  normal⇘𝒮⇙ N\n  𝒮", structures
     assert syntax.startswith("infixl ‹⊙› 70"), syntax
+    header = squares.evaluation_status_beginning.messages[0].text.unicode
+    assert header.split("\n")[3:] == ['  abbrevs ?C = "carrier"', '    and ?sq = "λx. x ⊙ x"'], header
     (unknown,) = u.sub_nodes
     assert isinstance(unknown.evaluation_status_beginning, M.CannotEvaluate)
     assert [m.unicode for m in unknown.evaluation_status_beginning.messages] == [UNKNOWN]
