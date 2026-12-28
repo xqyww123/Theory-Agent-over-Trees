@@ -687,7 +687,7 @@ def test_the_texts_the_proof_agent_reads_are_section_7_s():
     assert task_text(TERMINATION, names, equations) == "\n".join(termination) + "\n\n"
     assert task_text(PATTERN_COMPLETENESS, *quot) == "\n".join(completeness) + "\n\n"
     assert termination_task((["even", "odd"], [])).task_initial(Role_Major(), True).splitlines()[0] == (
-        "Your proof goal (given in `proof.yaml`) is to show the functions `even` and `odd` terminate")
+        "Your proof goal is to show the functions `even` and `odd` terminate")
     assert assertion(TERMINATION, ["even", "odd"]) == "the functions `even` and `odd` terminate"
     assert assertion(TERMINATION, ["f", "g", "h"]) == "the functions `f`, `g` and `h` terminate"
     assert [goal_hint(names)] == hint

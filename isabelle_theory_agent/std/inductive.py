@@ -177,7 +177,7 @@ def monotone_clause(head: IsaTerm, positions: Sequence[int], type_: IsaTerm | No
 def task_text(clause: str) -> str:
     """The task's part of the major agent's initial message (§7): the goal
     and what `≤` means; a section of its own, so it ends in a blank line."""
-    return (f"Your proof goal (given in `proof.yaml`) is to show {clause}.\n"
+    return (f"Your proof goal is to show {clause}.\n"
             "Here `≤` on `bool` is implication (`le_bool_def`), and on functions it holds at every argument"
             " (`le_fun_def`):\n"
             "  le_bool_def: P ≤ Q ⟷ P ⟶ Q    for any P Q\n"

@@ -681,7 +681,7 @@ def test_the_texts_are_section_7_s():
     assert major.task_initial(worker, True) == major.task_system(Role_Major()) == major.task_system(worker) == ""
     typed = TASK_REGISTRY["TAT.monotonicity"](("choose", [1], ascii_of_unicode("bool ⇒ bool ⇒ bool ⇒ bool")))
     assert typed.task_initial(Role_Major(), True).splitlines()[0] == (
-        "Your proof goal (given in `proof.yaml`) is to show `choose :: bool ⇒ bool ⇒ bool ⇒ bool` is monotone in its"
+        "Your proof goal is to show `choose :: bool ⇒ bool ⇒ bool ⇒ bool` is monotone in its"
         " second argument.")
     assert [ordinal(n) for n in (1, 2, 3, 10, 11, 12, 13, 21, 22, 23, 111)] == [
         "first", "second", "third", "tenth", "11th", "12th", "13th", "21st", "22nd", "23rd", "111th"]

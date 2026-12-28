@@ -709,7 +709,7 @@ The definition is unverified until the monotonicity is proven.
 The task's text, the major agent's, a section ending in a blank line:
 
 ```
-Your proof goal (given in `proof.yaml`) is to show `myorf` is monotone in its first argument.
+Your proof goal is to show `myorf` is monotone in its first argument.
 Here `≤` on `bool` is implication (`le_bool_def`), and on functions it holds at every argument (`le_fun_def`):
   le_bool_def: P ≤ Q ⟷ P ⟶ Q    for any P Q
   le_fun_def: f ≤ g ⟷ (∀x. f x ≤ g x)    for any f g

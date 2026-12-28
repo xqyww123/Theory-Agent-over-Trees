@@ -81,7 +81,7 @@ def task_text(obligation: str, names: Sequence[str], equations: Sequence[str]) -
     termination the tactics to try, for pattern completeness what to
     refute; a section of its own, so it ends in a blank line."""
     return "\n".join([
-        f"Your proof goal (given in `proof.yaml`) is to show {assertion(obligation, names)}",
+        f"Your proof goal is to show {assertion(obligation, names)}",
         *("  " + line for e in equations for line in e.splitlines()),
         f"Typically you should first try applying the `Tactic` operation with {_tactics_named()}."
         if obligation == TERMINATION else

@@ -642,7 +642,7 @@ framework's —, for a termination call on `sum_upto`, §5's example, whose
 recursion `lexicographic_order` cannot see decreasing:
 
 ```
-Your proof goal (given in `proof.yaml`) is to show the function `sum_upto` terminates
+Your proof goal is to show the function `sum_upto` terminates
   sum_upto i N = (if N < i then 0 else i + sum_upto (Suc i) N)
     for i :: nat and N :: nat
 Typically you should first try applying the `Tactic` operation with `relation` or `size_change`.
@@ -652,7 +652,7 @@ and for a pattern completeness call, on §2's `quot` without its second
 equation:
 
 ```
-Your proof goal (given in `proof.yaml`) is to show the equations of the function `quot` cover the whole argument space and agree where they overlap
+Your proof goal is to show the equations of the function `quot` cover the whole argument space and agree where they overlap
   quot m n = (if m < n then 0 else Suc (quot (m - n) n))
     if "n ≠ 0"
     for m :: nat and n :: nat
