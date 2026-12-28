@@ -260,8 +260,8 @@ operations of its own. The values have one form each: `NOT_EVALUATED`,
 what the class's callback reported, as `IsaTerm`s or `Status_Message`s — a
 `CannotEvaluate`'s the reason it failed, a `Ready`'s what the class
 chose to report: a failure it carried on past, a notice of its own —
-`Ready()` a clean run; what Isabelle prints on its warning channel is
-no part of it (MODULE_STRUCTURE §2.4); the evaluation
+`Ready()` a clean run; what Isabelle prints is part of it only where
+the class captured and reported it (MODULE_STRUCTURE §2.4); the evaluation
 hook returns the status (§6.2), and the framework prints the messages
 under `Error:` or `Notice:`, or the header a `Status_Message` gives
 (PRINT.md §3). Which field a reader reads:

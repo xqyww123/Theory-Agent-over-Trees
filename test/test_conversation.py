@@ -576,6 +576,34 @@ async def test_an_interrupt_is_the_operations_refusal_and_a_breakdown_is_run_aga
     assert [r for r in stand_ins.records("isabelle", conversation.log.directory) if r["event"] == "bug"] == []
 
 
+async def test_a_capture_holds_what_its_thread_printed(conversation, probes):
+    """MODULE_STRUCTURE §2.4: a capture around an operation holds what was
+    printed before its refusal, a transition's or an error's; captures nest,
+    a failing one passing its messages on and an interrupted one dropping
+    them; output_messages prints a list again as it was; a run retried after
+    a breakdown leaves only its last run's messages; a fork's are not
+    captured."""
+    async def capture(case: str, times: int = 0) -> tuple[list, list]:
+        result, captured = await call(probes.conversation, "TAT_test.capture",
+                                      (probes.slot().to_msgpack(), case, times))
+        return result, [tuple(m) for m in captured]
+
+    w = ("warning", "w")
+    assert await capture("refused_transition") == (["e"], [w])
+    assert await capture("raised") == (["e"], [w])
+    assert await capture("nested") == (["in"], [("writeln", "out")])
+    assert await capture("nested_error") == ([], [w])
+    assert await capture("nested_interrupt") == ([], [])
+    printed = [("writeln", "a"), ("warning", "b"), ("legacy", "Legacy feature! c"), ("tracing", "d"),
+               ("information", "e")]
+    assert await capture("output_messages") == ([], printed)
+    assert await capture("breakdown", 1) == ([], [w])
+    assert await capture("breakdown", 4) == ([BREAKDOWN], [w])
+    assert await capture("before_retry", 1) == ([], [("warning", "before"), w])
+    assert await capture("fork") == ([], [("warning", "own")])
+    assert await capture("fork_output_messages") == ([], [])
+
+
 async def test_a_log_the_isabelle_side_cannot_write_stops_nothing(conversation, probes):
     """LOGGING.md §5: the Isabelle side drops a record it cannot write and
     reports nothing; here its file is replaced by a directory."""

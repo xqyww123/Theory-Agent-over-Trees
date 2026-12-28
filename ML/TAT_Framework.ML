@@ -64,6 +64,23 @@ sig
                                             one's message a refusal; a proper interrupt
                                             propagates*)
 
+  (*** Output (§2.4) ***)
+  type message = {kind : string, text : string}
+                                      (*what was printed on one of the six channels
+                                        captured: the kind Isabelle's markup name, the
+                                        text markup stripped*)
+  val capture : ('a -> 'b) -> 'a -> 'b * message list
+                                      (*f x, and what this thread printed meanwhile,
+                                        oldest first; captures nest, a message going
+                                        to the innermost; when f fails with an error,
+                                        what it printed is passed on (output_messages),
+                                        and with an interrupt dropped; a run retried
+                                        after a breakdown leaves only its last run's*)
+  val output_messages : message list -> unit
+                                      (*each printed again on its kind's channel: to
+                                        the enclosing capture, or where the channel
+                                        went before TAT replaced it*)
+
   (*** Node classes (§2.5) ***)
   type env = {
     slot_unpacker : slot MessagePackBinIO.Unpack.unpacker,
@@ -153,6 +170,80 @@ fun interrupted (Exn.EXCEPTIONS exns) = exists interrupted exns
       (case Par_Exn.dest exn of
         SOME exns => exists interrupted exns
       | NONE => false)
+
+(*** Output (§2.4) ***)
+
+(*Six channels are replaced once, when a conversation's callbacks are made,
+  with a function that puts the message into the buffer of the capture
+  running on its thread, and calls the function it replaced on a thread with
+  none: a Future task or a fork starts without one.*)
+structure Output_Routing = struct
+
+type message = {kind : string, text : string}
+
+(*this thread's capture buffer, newest first*)
+val buffer : message list Unsynchronized.ref Thread_Data.var = Thread_Data.var ()
+
+fun route kind fallback outputs =
+  (case Thread_Data.get buffer of
+    NONE => fallback outputs
+  | SOME msgs =>
+      (*total, unlike a YXML parse: a routed output call must never raise*)
+      Unsynchronized.change msgs
+        (cons {kind = kind, text = Protocol_Message.clean_output (implode outputs)}))
+
+(*Each channel carries Isabelle's own name for it, the kind of its messages:
+  urgent output is writeln with an urgent property (isabelle_process.ML), and
+  a proof's or definition's result block prints through it
+  (proof_display.ML).  Not captured: state_fn -- states are read off the
+  states --, error_message_fn -- errors travel as refusals --, and the PIDE
+  protocol's status_fn, report_fn, result_fn, system_message_fn and
+  protocol_message_fn.*)
+val channels = [
+  (Private_Output.writeln_fn, Markup.writelnN),
+  (Private_Output.writeln_urgent_fn, Markup.writelnN),
+  (Private_Output.tracing_fn, Markup.tracingN),
+  (Private_Output.warning_fn, Markup.warningN),
+  (Private_Output.information_fn, Markup.informationN),
+  (Private_Output.legacy_fn, Markup.legacyN)]
+
+(*Idempotent.  init_protocol sets the channels around the protocol loop of
+  every process, so a replacement made while a heap is built would not reach
+  a process started from it.*)
+val installed = Synchronized.var \<^unchecked_name>\<open>TAT.output_routing\<close> false
+fun install () =
+  Synchronized.change installed (fn true => true | false =>
+    (List.app (fn (r, kind) => Unsynchronized.change r (route kind)) channels; true))
+
+(*straight onto the channel, as Output's functions print: legacy_feature's
+  prefix is in the text already; writeln goes to writeln_fn, the first of its
+  kind*)
+fun output_messages msgs =
+  List.app (fn {kind, text} => ! (the (AList.lookup (op =) (map swap channels) kind)) [text]) msgs
+
+fun capture f x =
+  let
+    val msgs = Unsynchronized.ref []
+    val result = Thread_Data.setmp buffer (SOME msgs) (Exn.capture f) x
+    val printed = rev (! msgs)
+  in
+    (case result of
+      Exn.Res y => (y, printed)
+    | Exn.Exn exn => (if interrupted exn then () else output_messages printed; Exn.reraise exn))
+  end
+
+(*a function setting the innermost capture's buffer back to what it holds now;
+  nothing to set back on a thread without a capture*)
+fun checkpoint () =
+  (case Thread_Data.get buffer of
+    NONE => K ()
+  | SOME msgs => let val held = ! msgs in fn () => msgs := held end)
+
+end
+
+type message = Output_Routing.message
+val capture = Output_Routing.capture
+val output_messages = Output_Routing.output_messages
 
 (*** The log (docs/LOGGING.md §5) ***)
 
@@ -250,9 +341,11 @@ fun breakdown_message exn =
 (*e, and again while it ends in a breakdown, up to `runs` runs; the last
   result.  Every breakdown is recorded, in the log given, with the job's id for
   a job's work; one of a job TAT has cancelled is the cancel's, and ends the
-  loop unrecorded.*)
+  loop unrecorded.  What a broken run printed is taken out of the capture
+  again before the next.*)
 fun run_again log {job, runs, cancelled} e =
   let
+    val set_back = Output_Routing.checkpoint ()
     fun record n =
       Log.record log {event = "breakdown", level = "warning",
         data = [("run", Log.Int n)] @ map (fn id => ("job", Log.Int id)) (the_list job) @
@@ -262,7 +355,7 @@ fun run_again log {job, runs, cancelled} e =
       (case Exn.capture_body e of
         result as Exn.Exn exn =>
           if Interrupt_Family.all_breakdown exn andalso not (cancelled ())
-          then (record n; if n < runs then loop (n + 1) else result)
+          then (record n; if n < runs then (set_back (); loop (n + 1)) else result)
           else result
       | result => result)
   in loop 1 end
@@ -1026,6 +1119,7 @@ val pack_environment = packList (packPair (packString, packString))
   callbacks; and, however it ends, `reset`*)
 fun with_callbacks theories body =
   let
+    val _ = Output_Routing.install ()
     val slots = Slots.create ()
     val theory_table = Theories.create ()
     val jobs = Jobs.create ()

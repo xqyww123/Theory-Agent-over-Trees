@@ -145,9 +145,10 @@ nothing else (`Pure/Concurrent/future.ML:442-459`). Isa-REPL keeps its session
 id and its theory table in `Thread_Data` (`REPL.ML:243`, `:315`), so any message
 produced on a forked worker cannot find its session and falls through to the
 global output function instead of reaching its client (`REPL.ML:268-273`).
-Route by `Position.id` as PIDE does, or pass the identity explicitly. The test
-plugin's output capture (`test/Test_TAT_Framework.thy`) is the one exception:
-a buffer of one call on one thread, it captures only what that thread prints.
+Route by `Position.id` as PIDE does, or pass the identity explicitly. The
+framework's output capture (`TAT_Framework.capture`, MODULE_STRUCTURE §2.4)
+is the one exception: a buffer of one call on one thread, it captures only
+what that thread prints.
 
 **Do not let one name have two producers.** Isa-REPL evaluates some theories
 itself into its own table and loads others through Isabelle's theory loader,

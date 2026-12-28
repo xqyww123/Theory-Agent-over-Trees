@@ -7,9 +7,7 @@ text \<open>The test plugin (ai-artifacts/TEST_HARNESS_PLAN.md §5): the plugin 
   callbacks against the state slot table and the theory pipeline -- the
   \<open>TAT_test.*\<close> probes the Isabelle-backed cases call; its Python package is
   \<open>tat_test_plugin\<close>, named twice below on purpose.  The check that must fail before any conversation starts (a
-  duplicated callback name) runs below as plain ML while the theory loads, as
-  does the one installation of the output routing through which
-  \<open>TAT_Test_Lib.run_span\<close> reads a command's output.\<close>
+  duplicated callback name) runs below as plain ML while the theory loads.\<close>
 
 ML \<open>
 (*run_commands runs Isar text, which nothing of the product does -- every
@@ -19,69 +17,16 @@ ML \<open>
   test_conversation.py runs Isar text with.*)
 structure TAT_Test_Lib = struct
 
-structure Output_Routing = struct
-
-(*Agent-facing text leaves the process through the six Private_Output
-  channels listed below (docs/MODULE_STRUCTURE.md §2.4).  Each is replaced
-  once, with a function that puts a message into the buffer of the capture
-  running on its thread, and falls back to the function it replaced on a
-  thread with none: a Future job or a new thread starts without one.*)
-
-(*this thread's capture buffer, newest first*)
-val buffer : (string * string) list Unsynchronized.ref Thread_Data.var = Thread_Data.var ()
-
-fun route kind fallback outputs =
-  (case Thread_Data.get buffer of
-    NONE => fallback outputs
-  | SOME msgs =>
-      (*total, unlike a YXML parse: a routed output call must never raise
-        (stock's own cleaner)*)
-      Unsynchronized.change msgs (cons (kind, Protocol_Message.clean_output (implode outputs))))
-
-(*f x, and the messages this thread printed meanwhile, oldest first*)
-fun capture f x =
-  let
-    val msgs = Unsynchronized.ref []
-    val y = Thread_Data.setmp buffer (SOME msgs) f x
-  in (y, rev (! msgs)) end
-
-(*The channel set is data, so an omission is visible; each channel carries
-  Isabelle's own name for it, the kind of its messages.  The urgent channel
-  taught the lesson: the result block of lemma/theorem/definition prints
-  through writeln_urgent_fn (proof_display.ML:316-327), a separate ref from
-  writeln_fn; urgent output is writeln with an urgent property
-  (isabelle_process.ML), hence the shared name.
-  Deliberately not captured:
-  - state_fn: proof states; the Python side reads states off the slots;
-  - error_message_fn: errors travel structurally, in run_span's command
-    records;
-  - status_fn, report_fn, result_fn, system_message_fn, protocol_message_fn:
-    PIDE protocol machinery, not text for an agent.*)
-val channels = [
-  (Private_Output.writeln_fn, Markup.writelnN),
-  (Private_Output.writeln_urgent_fn, Markup.writelnN),
-  (Private_Output.tracing_fn, Markup.tracingN),
-  (Private_Output.warning_fn, Markup.warningN),
-  (Private_Output.information_fn, Markup.informationN),
-  (Private_Output.legacy_fn, Markup.legacyN)
-]
-
-(*Idempotent; the first call captures the process's current functions as the
-  fallback.  Called once when this theory loads, before any conversation.*)
-val installed = Synchronized.var \<^unchecked_name>\<open>TAT_test.output_routing\<close> false
-fun install () =
-  Synchronized.change installed (fn true => true | false =>
-    (List.app (fn (r, kind) => Unsynchronized.change r (route kind)) channels; true))
-
-end
-
 type command_record = {
   source : string,                (*the command's text, sliced verbatim*)
   range : Position.range,         (*within the text handed to run_commands*)
   errors : string list,           (*the messages apply_transition refused the
                                     command with*)
-  output : (string * string) list (*kind and text, markup stripped*)
+  output : TAT_Framework.message list (*what it printed, captured*)
 }
+
+(*messages travel as (kind, text) pairs*)
+fun pairs_of_messages (msgs : TAT_Framework.message list) = map (fn {kind, text} => (kind, text)) msgs
 
 (*offsets count symbols, as Position offsets do*)
 fun span_source symbols span =
@@ -101,7 +46,7 @@ fun run_span tr st =
     val _ = is_none (Future.worker_task ()) orelse
       raise TAT_Framework.Bug "run_span on a Future worker"
   in
-    (case Output_Routing.capture (TAT_Framework.apply_transition tr) st of
+    (case TAT_Framework.capture (TAT_Framework.apply_transition tr) st of
       (TAT_Framework.Accepted st', output) => (([], output), SOME st')
     | (TAT_Framework.Refused [], _) => raise TAT_Framework.Bug "run_span: a refusal with no message"
     | (TAT_Framework.Refused errors, output) => ((errors, output), NONE))
@@ -151,7 +96,7 @@ fun run_commands st text =
 (*records travel as (source, error messages, (kind, text) output) triples*)
 fun serialize records =
   map (fn {source, errors, output, ...} : command_record =>
-        (source, errors, output)) records
+        (source, errors, pairs_of_messages output)) records
 
 val pack_records =
   let open MessagePackBinIO.Pack in
@@ -160,10 +105,6 @@ val pack_records =
   end
 
 end
-\<close>
-
-ML \<open>
-val _ = TAT_Test_Lib.Output_Routing.install ()
 \<close>
 
 setup \<open>
@@ -361,6 +302,64 @@ end
 \<close>
 
 setup \<open>
+(*TAT_Framework.capture on the conversation's thread (docs/MODULE_STRUCTURE.md
+  §2.4), one case each: the operation's messages -- for `nested`, the inner
+  capture's texts --, and what the outer capture holds, as (kind, text) pairs.
+  `times` breakdowns before a run goes through, as in TAT_test.operation.*)
+let open MessagePackBinIO.Pack MessagePackBinIO.Unpack
+  val st = Toplevel.make_state NONE
+  val accepted = TAT_Framework.Accepted st
+  fun transition f =
+    TAT_Framework.apply_transition (TAT_Framework.transition "tat_test" |> Toplevel.keep (fn _ => f ())) st
+in
+  TAT_Framework.register_callback {python_packages = []} (fn env =>
+    {name = \<^unchecked_name>\<open>TAT_test.capture\<close>,
+      on_interrupt = Remote_Procedure_Calling.Reraise,
+      arg_schema = unpackTuple3 (#slot_unpacker env, unpackString, unpackInt),
+      ret_schema = packPair (packList packString, packList (packPair (packString, packString))),
+      function = fn (slot, case_name, times) =>
+        let
+          val calls = Unsynchronized.ref 0
+          fun breakdown () = if Unsynchronized.inc calls <= times then raise Exn.Interrupt_Breakdown else ()
+          fun operation run = TAT_Common_Nodes.operation slot run
+          fun captured f = TAT_Framework.capture f () |> apsnd TAT_Test_Lib.pairs_of_messages
+          fun warn_then_fail () : unit = (warning "w"; error "e")
+          fun forked f = Future.join (Future.fork f)
+        in
+          (case case_name of
+            "refused_transition" => captured (fn () => operation (fn () => transition warn_then_fail))
+          | "raised" => captured (fn () => operation (fn () => (warn_then_fail (); accepted)))
+          | "nested" =>
+              captured (fn () =>
+                let val ((), inner) = TAT_Framework.capture writeln "in"
+                in writeln "out"; map #text inner end)
+          | "nested_error" =>
+              captured (fn () => (#1 (TAT_Framework.capture warn_then_fail ()) handle ERROR _ => (); []))
+          | "nested_interrupt" =>
+              captured (fn () =>
+                (#1 (TAT_Framework.capture (fn () => (warning "w"; Isabelle_Thread.raise_interrupt ())) ())
+                  handle Exn.Interrupt_Break => ();
+                 []))
+          | "output_messages" =>
+              captured (fn () =>
+                (TAT_Framework.output_messages
+                  [{kind = Markup.writelnN, text = "a"}, {kind = Markup.warningN, text = "b"},
+                   {kind = Markup.legacyN, text = "Legacy feature! c"}, {kind = Markup.tracingN, text = "d"},
+                   {kind = Markup.informationN, text = "e"}];
+                 []))
+          | "breakdown" => captured (fn () => operation (fn () => (warning "w"; breakdown (); accepted)))
+          | "before_retry" =>
+              captured (fn () => (warning "before"; operation (fn () => (warning "w"; breakdown (); accepted))))
+          | "fork" => captured (fn () => (forked (fn () => warning "forked"); warning "own"; []))
+          | "fork_output_messages" =>
+              captured (fn () => (forked (fn () => TAT_Framework.output_messages [{kind = Markup.warningN, text = "w"}]); []))
+          | _ => raise Fail ("unknown case " ^ case_name))
+        end,
+      timeout = NONE})
+end
+\<close>
+
+setup \<open>
 (*env's end_theory: the slot's state -- after its `end` has run -- into the
   conversation's theory table*)
 let open MessagePackBinIO.Pack in
@@ -486,11 +485,14 @@ let open MessagePackBinIO.Pack MessagePackBinIO.Unpack Remote_Procedure_Calling
         | Exn.Exn exn => if Exn.is_interrupt exn then "Interrupt" else Runtime.exn_message exn)
       val thread =
         Isabelle_Thread.fork (Isabelle_Thread.params \<^unchecked_name>\<open>TAT_test.start\<close>)
-          (fn () => Future.fulfill ended (TAT_Test_Lib.Output_Routing.capture conversation ()))
+          (fn () => Future.fulfill ended (TAT_Framework.capture conversation ()))
     in Synchronized.change started (K (SOME (thread, ended))) end
   fun interrupt () =
     let val (thread, ended) = the (Synchronized.value started)
-    in Isabelle_Thread.interrupt_thread thread; Future.join ended end
+    in
+      Isabelle_Thread.interrupt_thread thread;
+      Future.join ended |> apsnd TAT_Test_Lib.pairs_of_messages
+    end
 in
   TAT_Framework.register_callbacks {python_packages = []} (fn _ =>
     [mk_callback

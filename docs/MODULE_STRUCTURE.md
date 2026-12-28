@@ -213,28 +213,54 @@ The mechanism of EVALUATOR_DESIGN §1, for any node.
   which looks the ids up and cancels the futures. A job's work applies no
   Toplevel transition and calls nothing that forks a proof.
 
-**Output.** Agent-facing text leaves the process through six `Private_Output`
-channels (`contrib/Isabelle2026/src/Pure/General/output.ML`):
-`writeln_fn`, `writeln_urgent_fn` — a proof's or definition's result block
-prints through this one (`Pure/Isar/proof_display.ML`) —
-`tracing_fn`, `warning_fn`, `information_fn` and `legacy_fn`. TAT leaves
-the six as the process has them: what a command prints on them, Isabelle's
-warnings among it, goes to the process's own output and reaches no status;
-what a class reports beside its state is its callback's own, in its answer
-(ARCHITECTURE §3.2). The test library `TAT_Test_Lib` of the test plugin
-`Test_TAT_Framework` (§1) replaces the six once, as the plugin loads, with
-functions that deliver a message to the buffer of the capture running on
-its thread, and to the function they replaced on a thread with none; its
-`run_span` runs each command through `apply_transition` inside a capture of
-its own, on a thread that is no Future worker, so that the command records
-`TAT_test.run` and `TAT_test.run_parallel` return carry what each command
-printed on its own thread. A task the command's ML text forks, or a proof
-Isabelle forks inside a `Par_List` body of the command, is neither in the
-record nor joined, as in the product; `TAT_test.run_parallel` runs its two
-texts on two threads of their own. The test library leaves the remaining channels
-untouched: proof states are read off the states themselves, a span's
-errors travel structurally, in its command record's `errors`, and the rest
-is PIDE protocol machinery.
+**Output.** What a command prints goes out through the `Private_Output`
+channels (`contrib/Isabelle2026/src/Pure/General/output.ML`). The framework
+captures six: `writeln_fn`, `writeln_urgent_fn` — a proof's or definition's
+result block prints through this one (`Pure/Isar/proof_display.ML`) —
+`tracing_fn`, `warning_fn`, `information_fn` and `legacy_fn`. When a
+conversation's callbacks are made (`with_callbacks`, for `start` and
+`worker`), it replaces each once with a function that puts the message
+into the buffer of the capture running on its thread, and calls the
+function it replaced on a thread with none. A message is its kind —
+Isabelle's markup name, `writeln` for the urgent channel — and its text,
+markup stripped as an error's is (`Protocol_Message.clean_output`: forced
+line breaks kept, indentation dropped). The other channels are left
+alone: proof states are read off the states, errors travel as refusals,
+and the rest is PIDE protocol machinery.
+
+- `capture f x` is `f x` and what its thread printed meanwhile, oldest
+  first. Captures nest, a message going to the innermost. When `f` fails
+  with an error, what it printed is printed again and the error
+  propagates; an interrupt drops it. A run retried after a breakdown
+  (`retry_breakdown`, §2.5) leaves only its last run's messages: before
+  each rerun, the innermost capture's buffer is set back to what it held
+  when the first run began.
+- `output_messages` prints messages again, each on its kind's channel, to
+  the enclosing capture or the function the channel had before. A class
+  drops a capture's messages by ignoring them and keeps them this way.
+- A class reports what the capture around its operation collects —
+  `capture (TAT_Common_Nodes.operation' slot) run`, where every failure is
+  already a refusal — in its answer, as what it reports beside its state
+  (ARCHITECTURE §3.2); a step whose messages it keeps or drops only after
+  seeing the step's result runs in a capture of its own.
+- A capture sees its own thread. Isabelle forks a `Par_List` of two or
+  more items when it has more than one thread, and its readers parse
+  propositions in groups of ten: a read of more than ten is parsed on
+  forks, and its parse-time warnings are not captured. A Future task, a
+  job's work among them, starts without a capture. On a Future worker — a
+  `start` called from a command — a join runs some forks on the joining
+  thread, so what a capture there catches of them depends on scheduling.
+- A message printed on a thread without a capture goes where the channel
+  sent it before: in `TAT_worker`, to the process's protocol as a PIDE
+  message without an exec id, which nothing in TAT reads; under a `start`
+  called from a command, into that command's output.
+
+The test library `TAT_Test_Lib` of the test plugin `Test_TAT_Framework`
+(§1) runs each command through `apply_transition` inside a capture, on a
+thread that is no Future worker, so that the command records `TAT_test.run`
+and `TAT_test.run_parallel` return carry what each command printed on its
+own thread; `TAT_test.run_parallel` runs its two texts on two threads of
+their own.
 
 ### 2.5 Node classes
 
@@ -380,7 +406,8 @@ takes the theories whose ancestries name the node classes (§2.5) — TAT's own
 and the one defining each plugin — the working directory, the port to serve
 on and the agent client's name. Both do the same:
 
-1. create the state slot table and the environment of §2.5;
+1. replace the six output channels, once per process (§2.4), and create
+   the state slot table and the environment of §2.5;
 2. collect the registrations in those theories' data — a registration
    carries a serial, so one reached through several ancestries counts
    once — and their `python_packages`, deduplicated;

@@ -974,8 +974,8 @@ failed, or the placement check's or the field check's refusal when the
 framework did not run it (PLUGIN_SYSTEM §2); `Ready(messages)` what the class's callback chose to report of a
 run that went through — a failure it carried on past, or a notice of
 its own — and `Ready()` a clean
-run; nothing Isabelle prints on its warning channel reaches a status
-(MODULE_STRUCTURE §2.4). `Ready` and `CannotEvaluate` are frozen
+run; what Isabelle prints reaches a status only where the class captured
+and reported it (MODULE_STRUCTURE §2.4). `Ready` and `CannotEvaluate` are frozen
 dataclasses with one field, `messages: tuple[IsaTerm | Status_Message, ...]`
 (MODULE_STRUCTURE §4.3) — a `Status_Message` carrying a header of the
 class's own or none, and a seen key (PRINT.md §3, §4) —, and each has
