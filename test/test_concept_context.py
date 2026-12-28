@@ -409,9 +409,11 @@ CONTEXT_ML = [str(ROOT / "ML" / f) for f in ("TAT_Framework.ML", "TAT_Common_Nod
               "TAT_Concept_Syntax.ML", "TAT_Concept_Context.ML")]
 
 # §6's concepts and instances: a nested instance with a condition, global ones without and with a parameter and
-# with a condition, a family whose last member defines no constant; a locale; then each target opened by
+# with a condition; a concept with term abbreviations, a concept that extends it and an instance; a family whose
+# last member defines no constant; a locale; then each target opened by
 # `open_context` on the state after them, its kind, its header, its structures and its syntax written
-TARGETS = ("group", "group.sub", "zg", "shifted", "capped", "z.comm_group", "Probe.group.sub", "foo", "", "loc")
+TARGETS = ("group", "group.sub", "zg", "shifted", "capped", "monoid_zero", "domain", "nats", "z.comm_group",
+           "Probe.group.sub", "foo", "", "loc")
 IMPORTED = ("group", "Probe.group", "Probe.group.sub", "z.comm_group")       # opened in a theory importing `Probe`
 TARGET_CASES = AFTER + r"""
   val thy0 = Context.the_theory (Context.the_generic_context ());
@@ -434,6 +436,14 @@ TARGET_CASES = AFTER + r"""
     "  one = \"0\" (transparent) for k :: nat sorry",
     "concept_instance capped: monoid where carrier = \"{0..n}\" (transparent) mult = \"max\" (transparent)",
     "  one = \"0\" (transparent) if nonneg: \"0 \<le> n\" for n :: int sorry",
+    "concept 'a monoid_zero = \"'a monoid\" + zero :: 'a (\<open>\<zero>\<close>)",
+    "  + abbrevs ?N = \"{x \<in> carrier. x \<noteq> \<zero>}\" and ?C = \"carrier\"",
+    "  + assumes mult_zero: \"x \<in> ?C \<Longrightarrow> x * \<zero> = \<zero>\"",
+    "concept 'a domain = \"'a monoid_zero\"",
+    "  + abbrevs ?NN = \"{x \<in> carrier. x \<noteq> \<zero>} \<times> {x \<in> carrier. x \<noteq> \<zero>}\"",
+    "  + assumes nonzero: \"x \<in> ?N \<Longrightarrow> y \<in> ?N \<Longrightarrow> x * y \<in> ?N\"",
+    "concept_instance nats: monoid_zero where carrier = \"UNIV :: nat set\" (transparent) mult = \"(*)\" (transparent)",
+    "  one = \"1\" (transparent) zero = \"0\" (transparent) sorry",
     "concept_family z",
     "concept_instance z: monoid where carrier = \"UNIV :: int set\" (transparent) mult = \"(+)\" (transparent)",
     "  one = \"0\" (transparent) sorry",
@@ -474,12 +484,13 @@ async def test_the_beginning_opens_every_kind_of_target_as_section_6_says(std_ha
     """§6 on `TAT_Concept_Context.open_context`, in the theory `Probe`: a
     concept and a nested instance, each by its name and the instance by its
     qualified name, with §6's notices, the predicate qualified by the
-    theory's name; the three global instances with §6's headers; a family
-    member that defines no constant, by its own name; a name that names
-    nothing, a blank one and a locale's refused with §6's sentence; in a
-    theory importing `Probe`, the concept by its name and its qualified
-    name, the instance by its qualified name and the member, each answered
-    as in `Probe`."""
+    theory's name; the three global instances with §6's headers; the concept
+    with term abbreviations and its instance with theirs, and a concept that
+    extends it, which lists its parent's too; a family member that defines
+    no constant, by its own name; a name that names nothing, a blank one and
+    a locale's refused with §6's sentence; in a theory importing `Probe`,
+    the concept by its name and its qualified name, the instance by its
+    qualified name and the member, each answered as in `Probe`."""
     file = tmp_path / "targets.ML"
     file.write_text(TARGET_CASES)
     files = ", ".join(ml_string(f) for f in [*CONTEXT_ML, str(file)])
@@ -494,12 +505,18 @@ async def test_the_beginning_opens_every_kind_of_target_as_section_6_says(std_ha
         header, structures, *syntax = text.split("\n\n")
         return [*header.split("\n"), "--", *(s.strip() for s in structures.split("\n")[1:]), "--",
                 *(line for s in syntax for line in s.split("\n"))]
-    group_sub, group, shifted, zg, capped = NOTICES
+    group_sub, group, shifted, zg, capped, monoid_zero, nats = NOTICES
     assert answers["group.sub"] == answers["Probe.group.sub"] == ("instance", parts(group_sub))
     assert answers["group"] == ("concept", parts(group))
-    for target, header in (("shifted", shifted), ("zg", zg), ("capped", capped)):
+    for target, header in (("shifted", shifted), ("zg", zg), ("capped", capped), ("monoid_zero", monoid_zero),
+                           ("nats", nats)):
         kind, written = answers[target]
-        assert kind == "instance" and written[:written.index("--")] == [h.replace("X.", "Probe.") for h in header]
+        assert kind == header[0].split()[0]
+        assert written[:written.index("--")] == [h.replace("X.", "Probe.") for h in header]
+    # `?NN`'s term holds `?N`'s, and is written out; a term too long for the line goes under its name, indented
+    domain = answers["domain"][1]
+    assert domain[3:domain.index("--")] == [
+        *monoid_zero[3:], "    and ?NN =", '      "{x ∈ carrier. x ≠ 𝟬} ×', '       {x ∈ carrier. x ≠ 𝟬}"']
     assert answers["z.comm_group"][1][:3] == ["instance z.comm_group :: int comm_group", '  comm_group_axiom: "comm_group z.group"', "--"]
     for target in ("foo", "", "loc"):
         assert answers[target] == ("refused", [concept_context.unknown_target(IsaTerm.from_agent(target))])

@@ -25,11 +25,27 @@ fun opening other =
   TAT_Framework.transition "context"
   |> Toplevel.begin_main_target true (Named_Target.init_other [] other)
 
+(*the term abbreviations the block binds, laid out as the header's fixes; without Isabelle's own
+  ?this and dots.  Printed with the abbreviations unbound: a bound one may fold in another's term*)
+fun abbrevs lthy =
+  let
+    val binds =
+      Vartab.dest (Variable.binds_of (fold Variable.unbind_term Auto_Bind.no_facts lthy))
+    val pretty = Syntax.pretty_term (fold (Variable.unbind_term o #1) binds lthy)
+    fun item keyword (xi, (T, t)) =
+      Pretty.blk (4, [Pretty.str (keyword ^ " "), pretty (Var (xi, T)), Pretty.str " =",
+        Pretty.brk 1, Pretty.quote (pretty t)])
+  in
+    (case binds of
+      [] => []
+    | b :: bs => map (Pretty.indent 2) (item "abbrevs" b :: map (item "  and") bs))
+  end
+
 (*the notice's parts (§6): the header, the target's own printing as `print_context` shows it --
   without the lines of concept syntax it adds where the context is visible --, for an instance
-  followed by its local axiom; the block's structures; the lines of concept syntax as the tool
-  `concept_syntax` lists them without short names.  The axiom and the structures are printed in
-  the context the header is printed in*)
+  followed by its local axiom, then the block's abbreviations; the block's structures; the lines
+  of concept syntax as the tool `concept_syntax` lists them without short names.  The axiom and
+  the structures are printed in the context the header is printed in*)
 fun notice lthy place =
   let
     val thy = Proof_Context.theory_of lthy
@@ -42,7 +58,9 @@ fun notice lthy place =
               Pretty.quote (Syntax.pretty_term ctxt (Thm.concl_of rule))])]
           end
       | _ => [])
-    val header = Pretty.chunks (Local_Theory.pretty (Context_Position.set_visible false lthy) @ axiom)
+    val header =
+      Pretty.chunks
+        (Local_Theory.pretty (Context_Position.set_visible false lthy) @ axiom @ abbrevs lthy)
   in
     (*the header without markup, its indents as spaces: in the PIDE print mode the process runs in,
       Pretty.string_of leaves the indents to the markup*)

@@ -238,7 +238,10 @@ notice's three parts; the status is `Ready` with the notice.
   (`Local_Theory.pretty`), less the lines of concept syntax it adds
   where the context is visible; for an instance, then its local axiom,
   `Concept_Instance.instance_elements`'s, as `<name>: "<proposition>"`
-  at the header's indent. Isabelle lays it out; TAT takes its text
+  at the header's indent; then, where the block binds term
+  abbreviations, all of them as an `abbrevs` element laid out as the
+  header's `fixes`: the target's own, its parents', and for an instance
+  its concept's. Isabelle lays the header out; TAT takes its text
   without markup (`Pretty.pure_string_of`);
 - `activating the following structures in order:`, or `activating the
   following structure:` over one, and the block's structures, one per
@@ -259,7 +262,10 @@ printed in, the theory's, so that the notice writes a term one way,
 `sub⇘𝒮⇙ H`. A predicate whose short name another constant shares —
 HOL's locale `group` — is printed with its theory's name. The syntax
 lines print their terms in the stock form, `monoid.mult (group.sub 𝒮 H)`,
-since a folded term would print back as the symbol it explains.
+since a folded term would print back as the symbol it explains. The
+abbreviations are printed in the block's own context, as the agent
+writes them there, in Isabelle's order: by the length of the name, then
+by the alphabet.
 
 The notice of `context group.sub`, an empty line between two messages
 as §8 writes them:
@@ -316,6 +322,24 @@ instance capped :: int monoid
   fixes n :: "int"
   assumes "concept (capped n)"
   capped_axiom: "X.monoid (capped n)"
+```
+
+and of a concept with the abbreviations `?N` and `?C`, and of an
+instance of it:
+
+```
+concept monoid_zero
+  fixes 𝒮 :: "'a monoid_zero"
+  assumes "monoid_zero_axiom": "monoid_zero 𝒮"
+  abbrevs ?C = "carrier"
+    and ?N = "{x ∈ carrier. x ≠ 𝟬}"
+```
+
+```
+instance nats :: nat monoid_zero
+  nats_axiom: "monoid_zero nats"
+  abbrevs ?C = "carrier"
+    and ?N = "{x ∈ carrier. x ≠ 𝟬}"
 ```
 
 **Inside the block.** The children run in order from the beginning's

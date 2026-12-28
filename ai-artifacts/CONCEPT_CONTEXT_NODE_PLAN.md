@@ -12,8 +12,9 @@ recheck's in the commit after 5f9b673. O4, O5 and O7 are committed, 0e7f4b7 (202
 target is b9f16f5, O6 ef97069; all pushed. Nothing of §12 is open; the state is in CONCEPT_CONTEXT_NODE_HANDOFF.md.
 The owner allowed the decisions of 2026-12-22 to be written (2026-12-22: 「请写」) and the recheck's upkeep of this
 plan (2026-12-23 03:42:30: 「好」).
-Maintained by the session "ConceptContext", a fork of the session that designs `ConceptInstance`, made on
-2026-12-20 (the owner: 「接下来我将 fork 你，派一个 agent 专门去做 ConceptContext 的设计」).
+Designed by the session "ConceptContext", a fork of the session that designs `ConceptInstance`, made on
+2026-12-20 (the owner: 「接下来我将 fork 你，派一个 agent 专门去做 ConceptContext 的设计」); maintained by
+"TAT ConceptInstance" since 2026-12-27.
 The owner allowed this plan to be written on 2026-12-22 03:57:39 UTC (「3. 批准」).
 
 Marks.
@@ -98,6 +99,14 @@ Files: `isabelle_theory_agent/std/concept_context.py`, `Isabelle_Std/ML/TAT_Conc
 - **D14. An instance's header shows its type**, as `instance group.sub :: 'a group` (2026-12-22 09:58:08:
   「我认为需要打印出来的，可以让 concept C 去改」). The header is the package's printing, so concept C changes it; TAT
   takes it as before (O8).
+- **D15. The header lists the block's term abbreviations** (2026-12-27 10:14:47, in "TAT concept"'s session:
+  「"重新打开 concept 时，用 Isabelle 的 print_term_bindings 列出缩写"这个做法可以」), as an `abbrevs` element:
+  `abbrevs ?C = "carrier"`, each further one on its line after `and` (2026-12-28 03:05:50: 「abbrevs ?C = "carrier"
+  and … 这个写法批准」). The word is the JSON field's and the `concept` command's (02:55:08: 「为何不直接
+  abbrevs？」), and `=` is preferred to `≡` (03:05:50). The rest was decided by a Fable agent and agreed to
+  (02:55:08: 「基本同意」): every abbreviation the context binds, a parent's and an instance's concept's included,
+  without Isabelle's own `?this` and `...`; printed in the block's context; inside the header's text and under
+  its key, no fourth message; a target without abbreviations keeps its header (§7).
 
 ### Fable
 
@@ -262,7 +271,7 @@ Three messages with no header (D13), in this order, from existing functions:
 
 | Message | Source | Shown |
 | --- | --- | --- |
-| header | `Local_Theory.pretty`, the `pretty` of `Concept_Package`'s target, which `print_context` shows; for an instance, then the line `<last segment>_axiom: "…"` from `Concept_Instance.instance_elements` | when unseen (D6) |
+| header | `Local_Theory.pretty`, the `pretty` of `Concept_Package`'s target, which `print_context` shows; for an instance, then the line `<last segment>_axiom: "…"` from `Concept_Instance.instance_elements`; then the abbreviations, from `Variable.binds_of` (D15) | when unseen (D6) |
 | structures | `Concept_Type_Notation.block_structures`: one, or for a nested instance two | in every node's notice (D5) |
 | syntax | the lines of the tool `concept_syntax`, from one function both call (J8) | when unseen and not empty (D6) |
 
@@ -278,6 +287,10 @@ Three messages with no header (D13), in this order, from existing functions:
   refusal inside the operation must carry a message, and by `gen` in Python; each copy is pinned to CONCEPT_CONTEXT.md.
 - **The axiom line and the structures** are printed in the header's context (D10), so that the notice
   writes the instance's term one way, `sub⇘𝒮⇙ H`, and `𝒮`; the axiom line with the header's indent.
+- **The abbreviations** (D15) are written by the ML half, not by `Proof_Context.pretty_term_bindings`: that
+  function's heading and `≡` are fixed, and it prints in abbreviation mode, `x ≠ y` as `¬ x = y`. They are printed
+  in the block's context with the abbreviations unbound, since a bound one may fold in another's term
+  (`Show_Term_Bindings`).
 - **The syntax lines** keep the stock form (`monoid.mult (group.sub 𝒮 H)`): the listing prints its terms
   with folding off and the key excluded (`Concept_Notation.key_lines`; D 8.7), since a folded term would
   print back as the very key it explains, and Isabelle has no folding of the inner terms alone.
@@ -332,7 +345,8 @@ The text, as built and approved (D12), is CONCEPT_CONTEXT.md §8's example.
 - The notice. Its parts, its two lines `activating the following structures in order:` and, for one
   structure, `activating the following structure:`, and its blank lines are approved (shown in T4 at
   2026-12-21 16:03:46; 16:17:46: 「其他我觉得都没问题」, with the owner's blank lines), and so is the header
-  being the package's own printing, D10. The exact texts are CONCEPT_CONTEXT.md §6's, approved verbatim (D12).
+  being the package's own printing, D10, and the `abbrevs` lines, D15. The exact texts are CONCEPT_CONTEXT.md §6's,
+  approved verbatim (D12).
 - The node's printing, §8 (2026-12-22 03:05:49: 「T5 赞同」).
 - Unknown target, at the beginning and in `gen` (2026-12-22 04:10:35: 「别加 here 批准 “The target `foo` is
   neither a concept nor a concept instance”」; the final period as the other refusals end). Its use for a
@@ -428,6 +442,7 @@ The text, as built and approved (D12), is CONCEPT_CONTEXT.md §8's example.
   each with a lemma, and the file read back;
 - the notice: the three messages, their headers and keys; the header's multi-line layout for a nested instance
   and for a global instance with parameters; the structures and the axiom line in the header's form (D10);
+  the abbreviations of a concept, of one that extends it and of an instance (D15);
   the seen keys across two nodes (the structures alone) and under `recall`; a key holding its text, so that a
   changed text shows (the rerun itself is the framework's, test_print.py); an empty syntax list;
 - printing: `print_fields` in each mode, the children header;
