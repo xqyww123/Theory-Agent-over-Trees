@@ -62,6 +62,15 @@ PREMISE_DEFS: dict[str, JSON_Schema] = {
     ]},
 }
 
+# An item of a statement's `abbrevs` and of a concept's (CONCEPT.md §2), written in place in both
+ABBREVIATION_SCHEMA: JSON_Schema = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string",
+                 "description": "must start with a question mark, as a schematic variable such as `?X`"},
+        "term": {"type": "string", "description": TERM_DESCRIPTION}},
+    "required": ["name", "term"], "additionalProperties": False}
+
 STATEMENT_DEFS: dict[str, JSON_Schema] = {
     **VARIABLE_DEFS,
     **PREMISE_DEFS,
@@ -72,13 +81,7 @@ STATEMENT_DEFS: dict[str, JSON_Schema] = {
             "for_any": {"type": "array", "items": {"$ref": "#/$defs/Variable"},
                         "description": "universally quantified variables to fix"},
             "abbrevs": {"type": "array",
-                        "items": {"type": "object",
-                                  "properties": {
-                                      "name": {"type": "string",
-                                               "description": "must start with a question mark, as a schematic"
-                                                              " variable such as `?X`"},
-                                      "term": {"type": "string", "description": TERM_DESCRIPTION}},
-                                  "required": ["name", "term"], "additionalProperties": False},
+                        "items": ABBREVIATION_SCHEMA,
                         "description": "introducing term abbreviations, effective only within this statement; multiple abbrevs are"
                                        " parallel and cannot depend on each other"},
             "premises": {"type": "array", "items": {"$ref": "#/$defs/Premise"}},
@@ -248,6 +251,12 @@ class Abbreviation:
         return (self.name.ascii, self.term.ascii)
 
 
+def abbreviations_of(images: Sequence[Abbreviation_RawAST]) -> tuple[Abbreviation, ...]:
+    """The reader of abbreviations, a construct's or a stored image's, their
+    texts normalised.  Judges nothing."""
+    return tuple(Abbreviation(_text(a["name"]), _text(a["term"])) for a in images)
+
+
 def abbrevs_text(abbrevs: Sequence[Abbreviation], write: Callable[[str | IsaTerm], str]) -> str:
     """The bindings as Isabelle's `abbrevs` element and an `assumes` clause's
     `where` take them (`Parse_Spec.abbrevs`): `?Q = "quotient G N"`, joined
@@ -340,7 +349,7 @@ class Statement:
         which `statement_of` normalises for a construct.  Judges nothing."""
         return cls(image["english"], variables_of(image.get("for_any", [])),
                    premises_of(image.get("premises", [])), _text(image["conclusion"]),
-                   tuple(Abbreviation(_text(a["name"]), _text(a["term"])) for a in image.get("abbrevs", [])))
+                   abbreviations_of(image.get("abbrevs", [])))
 
 
 @dataclass(frozen=True)
@@ -525,11 +534,17 @@ def check_statement(statement: Statement, path: str) -> None:
     `for_any` by `check_variables`; each abbreviation's name a schematic
     variable, no two the same; the premises by `check_premises`."""
     check_variables(statement.for_any, f"{path}.for_any")
-    for j, a in enumerate(statement.abbrevs):
-        if not is_schematic_variable(a.name.ascii):
-            raise InvalidField(f"{path}.abbrevs[{j}].name", "must be a schematic variable, such as `?X`")
-        check_not_bound_twice(a.name, f"{path}.abbrevs[{j}].name", [b.name for b in statement.abbrevs[:j]])
+    check_abbreviations(statement.abbrevs, f"{path}.abbrevs")
     check_premises(statement.premises, f"{path}.premises")
+
+
+def check_abbreviations(abbrevs: Sequence[Abbreviation], path: str) -> None:
+    """The abbreviations under the field `path`: each name a schematic
+    variable, no two the same."""
+    for j, a in enumerate(abbrevs):
+        if not is_schematic_variable(a.name.ascii):
+            raise InvalidField(f"{path}[{j}].name", "must be a schematic variable, such as `?X`")
+        check_not_bound_twice(a.name, f"{path}[{j}].name", [b.name for b in abbrevs[:j]])
 
 
 def is_schematic_variable(text: str) -> bool:

@@ -459,11 +459,13 @@ In the field `statement`, `*` and `carrier` are not read as `G`'s. If you mean `
 The object's `concept` is `C` at the type arguments under which its type
 is `K`'s, `...` where they are not determined. Where a binder of the
 statement binds a variable of `K`, or the statement takes no premise, as
-a concept's `where` term (CONCEPT.md §6), the remedy is the subscript:
+a concept's `where` term (CONCEPT.md §6), the remedy is the subscript
+holding the concept fact `C K` as Isabelle prints it, the reading the
+package tried:
 
 ```
-In the field `components[1].where[0].term`, `*` is not read as `G`'s. If you mean `G`'s, write `*⇘G⇙`.
-In the field `components[1].where[0].term`, `*` and `carrier` are not read as `G`'s. If you mean `G`'s, write `*⇘G⇙` and `carrier⇘G⇙`.
+In the field `components[1].where[0].term`, `*` is not read as `G`'s. If you mean `G`'s, write `*⇘group G⇙`.
+In the field `components[1].where[0].term`, `*` and `carrier` are not read as `G`'s. If you mean `G`'s, write `*⇘group G⇙` and `carrier⇘group G⇙`.
 ```
 
 These messages come first in the `Ready`, and the framework shows such a

@@ -24,7 +24,8 @@ from isabelle_theory_agent.std import common, concept, statement
 from isabelle_theory_agent.std.concept import Component_Spec, Concept, Structure_Spec
 import stand_ins
 import test_session_theory as ts
-from std_forest import KINDS, assert_a_missing_row_is_refused_at_start, field_check, forest, insert, inv, refused, reloaded
+from std_forest import (KINDS, assert_a_missing_row_is_refused_at_start, field_check, forest, insert, inv, refused,
+                        reloaded, remove_row)
 from test_descriptions import descriptions
 from test_model import run
 from test_session_theory import tree_output
@@ -63,7 +64,8 @@ def test_the_schema_and_the_descriptions_are_the_documents():
     assert Concept.construct_schema == expected
     assert jsoncomment.JsonComment().loads("\n".join(component_spec)) == concept.COMPONENT_SPEC_DEFS
     shared = [d for defs in (common.TYPE_PARAMETER_DEFS, common.CONSTANT_DEFS, statement.STATEMENT_DEFS,
-                             statement.ATTRIBUTES_DEFS, common.MIXFIX_DEFS) for d in descriptions(defs)]
+                             statement.ATTRIBUTES_DEFS, common.MIXFIX_DEFS, statement.ABBREVIATION_SCHEMA)
+              for d in descriptions(defs)]
     own = descriptions(Concept.construct_schema)
     for d in shared:
         own.remove(d)
@@ -115,6 +117,12 @@ def test_the_field_check_refuses_as_section_4_says():
         {"component": "carrier", "term": "carrier ⟦structure: group G⟧"}]}])]) is None   # Isabelle's to read
     e = field_check(f, x, [with_(type_parameters=[{"name": "'a"}, {"name": "'b"}])])
     assert e.field == "type_parameters[1]"
+    # the concept's own abbreviations: checked as a statement's, under `abbrevs`
+    e = field_check(f, x, [with_(abbrevs=[{"name": "C", "term": "carrier⇘𝒮⇙"}])])
+    assert str(e) == "The field `abbrevs[0].name` must be a schematic variable, such as `?X`."
+    e = field_check(f, x, [with_(abbrevs=[*ABBREVS, {"name": "?C", "term": "carrier"}])])
+    assert e.field == "abbrevs[2].name"
+    assert field_check(f, x, [with_(abbrevs=ABBREVS)]) is None
     assert field_check(f, x, [ORDERED_GROUP]) is None
     assert field_check(f, x, [with_(defining_type=False, components=[ORDERED_GROUP["components"][0]])]) is None
     assert x.sub_nodes == []
@@ -122,12 +130,25 @@ def test_the_field_check_refuses_as_section_4_says():
 
 # --- the store (§1) --------------------------------------------------------------
 
+ABBREVS = [{"name": "?C", "term": "carrier⇘𝒮⇙"}, {"name": "?N", "term": "norm"}]
+
+
 def test_a_stored_concept_is_read_back(tmp_path):
-    [before], [after] = reloaded(tmp_path / "TAT.sqlite", ORDERED_GROUP)
-    fields = ("english", "name", "type_parameters", "parent_concept", "defining_type", "components", "assumes",
-              "parenthesised_conclusions", "rule_attributes")
+    [before], [after] = reloaded(tmp_path / "TAT.sqlite", with_(abbrevs=ABBREVS))
+    fields = ("english", "name", "type_parameters", "parent_concept", "defining_type", "components", "abbrevs",
+              "assumes", "parenthesised_conclusions", "rule_attributes")
     assert [getattr(after, k) for k in fields] == [getattr(before, k) for k in fields]
+    assert [a.name.unicode for a in after.abbrevs] == ["?C", "?N"]
     assert after.parenthesised_conclusions is None and after.rule_attributes is None
+
+
+def test_a_store_from_before_abbrevs_reads_none(tmp_path):
+    """§1: a store written before `abbrevs` existed has no row for it."""
+    [node], _ = reloaded(tmp_path / "TAT.sqlite", with_(abbrevs=ABBREVS))
+    remove_row(tmp_path / "TAT.sqlite", node.identity, "abbrevs")
+    f = ts.Forest_Under_Test(store=Forest_Store(tmp_path / "TAT.sqlite", stand_ins.log()), kinds=KINDS)
+    f.store.close()
+    assert f.sub_nodes[0].sub_nodes[0].sub_nodes[0].abbrevs == ()
 
 
 def test_a_missing_row_is_refused_at_start(tmp_path):
@@ -256,7 +277,23 @@ def test_the_emitted_text_is_section_5_s():
     (e,) = z.sub_nodes
     z.keywords = frozenset()
     e.parenthesised_conclusions, e.rule_attributes = (False,), (None,)
-    assert e.declaration_wire()[5][0][5] == [("?u", "x * z")] and c.declaration_wire()[5][0][5] == []
+    assert e.declaration_wire()[6][0][5] == [("?u", "x * z")] and c.declaration_wire()[6][0][5] == []
+    # the concept's own abbreviations: sent after the components, written as one `abbrevs` before every axiom,
+    # recalled on one line between `components:` and `assumes:`
+    g, w = forest(with_(abbrevs=ABBREVS))
+    (b,) = w.sub_nodes
+    w.keywords = frozenset()
+    b.parenthesised_conclusions, b.rule_attributes = (False,), (None,)
+    assert b.declaration_wire()[5] == [("?C", ascii_of_unicode("carrier⇘𝒮⇙")), ("?N", "norm")]
+    assert c.declaration_wire()[5] == []
+    out = tree_output(b)
+    b.emit_beginning(0, out)
+    emitted = out.getvalue().splitlines()
+    assert emitted == [*lines[:4], '  + abbrevs ?C = "carrier⇘𝒮⇙" and ?N = norm', *lines[4:7]]
+    out = io.StringIO()
+    b.print_fields(0, out, M.RECALL, 0)
+    recalled = out.getvalue().splitlines()
+    assert recalled[recalled.index("assumes:") - 1] == 'abbrevs: ?C = "carrier⇘𝒮⇙" and ?N = norm'
     out = tree_output(e)
     e.emit_beginning(0, out)
     (line,) = [line for line in out.getvalue().splitlines() if line.startswith("  + assumes mono")]
@@ -268,7 +305,9 @@ def test_the_emitted_text_is_section_5_s():
         {"structure": "H", "concept": "'b group", "use_syntax": False}]
     h, z = forest(with_(assumes=[mono]))
     (e,) = z.sub_nodes
-    assert e.declaration_wire()[5][0][6] == [("assumes[0].statement.premises[1].concept", "'b group")]
+    assert e.declaration_wire()[6][0][6] == [("assumes[0].statement.premises[1].concept", "'b group")]
+    # and its premises written without the mark, sent after them (§6 step 7): a marked one and one on `𝒮` left out
+    assert e.declaration_wire()[6][0][7] == [("H", "'b group")] and c.declaration_wire()[6][0][7] == []
 
 
 def test_the_for_clause_and_the_proposition_are_section_5_s():
@@ -333,7 +372,7 @@ def test_an_axiom_s_marks_are_stored_sent_written_and_recalled(tmp_path):
     mono, _, plain = before.assumes
     assert mono.attributes == statement.Attributes(True, False, IsaTerm.from_agent("eqm p"))
     assert "attributes" not in plain.image() and plain.attributes == statement.Attributes()
-    assert [a[4] for a in before.declaration_wire()[5]] == [(True, "eqm p"), (False, "eq"), (False, None)]
+    assert [a[4] for a in before.declaration_wire()[6]] == [(True, "eqm p"), (False, "eq"), (False, None)]
     f, x = forest(MARKED)
     (c,) = x.sub_nodes
     x.keywords = frozenset()
@@ -626,10 +665,13 @@ async def test_an_axiom_tells_what_no_structure_reads(std_conversation):
                     declared("cf", "A point and an order on everything", components=[
                         *point, {"name": "ord", "concept": "'a forder", "where": [{
                             "component": "carrier",
-                            "term": "{x. ∀H::int emon. emon H ⟶ (1::int) * 1 = 1}"}]}])]})]})
+                            "term": "{x. ∀H::int emon. emon H ⟶ (1::int) * 1 = 1}"}]}])]},
+                ts.theory("TAT_Std_CG") | {"children": [
+                    emon, declared("cg", "A point with an abbreviation", components=point) | {
+                        "abbrevs": [{"name": "?q", "term": "∀H::int emon. emon H ⟶ (1::int) * 1 = 1"}]}]})]})
         assert not result.is_error, text_of(result)
     (s,) = forest.sub_nodes
-    cd, ce, cf = (t.sub_nodes[-1] for t in s.sub_nodes)
+    cd, ce, cf, cg = (t.sub_nodes[-1] for t in s.sub_nodes)
     on_h = (named.replace("`statement`", "`assumes[0].statement`").replace("`G`", "`H`").replace("group G", "emon H")
             .replace('"G"', '"H"'))
     assert isinstance(cd.evaluation_status_beginning, M.CannotEvaluate)
@@ -639,7 +681,95 @@ async def test_an_axiom_tells_what_no_structure_reads(std_conversation):
     assert isinstance(ce.evaluation_status_beginning, M.Ready), ce.evaluation_status_beginning
     assert [m.unicode for m in ce.evaluation_status_beginning.messages][0] == on_h.replace("'a group", "int emon")
     assert isinstance(cf.evaluation_status_beginning, M.Ready), cf.evaluation_status_beginning
-    assert [m.unicode for m in cf.evaluation_status_beginning.messages][0] == subscript.replace("G", "H")
+    assert [m.unicode for m in cf.evaluation_status_beginning.messages][0] == (subscript.replace("G", "H")
+                                                                              .replace("group", "emon"))
+    assert isinstance(cg.evaluation_status_beginning, M.Ready), cg.evaluation_status_beginning
+    assert [m.unicode for m in cg.evaluation_status_beginning.messages][0] == (
+        subscript.replace("components[1].where[0].term", "abbrevs[0].term").replace("G", "H").replace("group", "emon"))
+
+
+@pytest.mark.isabelle(deadline=600)
+async def test_the_concept_s_own_abbreviations_hold_in_its_axioms_and_its_block(std_conversation, std_harness,
+                                                                                 tmp_path):
+    """§2, §5: the concept's own abbreviations hold in every axiom, in the
+    block and in the block reopened; an axiom's own abbreviation of the
+    same name holds in that axiom instead; the file reads back."""
+    cabbrev = declared(
+        "cabbrev", "A monoid with an abbreviation", parent="'a cmonoid",
+        assumes=[axiom("one_in", "?o ∈ carrier", "One is in the carrier"),
+                 axiom("square_in", "?o ∈ carrier", "A square is in the carrier", ("x",), IN_CARRIER[:1])],
+        children=[lemma("one_in_again", "?o ∈ carrier", "One is in the carrier, again", for_any=(), premises=())])
+    cabbrev["abbrevs"] = [{"name": "?o", "term": "one"}]
+    cabbrev["assumes"][1]["statement"]["abbrevs"] = [{"name": "?o", "term": "mult x x"}]
+    reopened = {"kind": "concept_context", "target": "cabbrev", "children": [
+        lemma("one_in_reopened", "?o ∈ carrier", "One is in the carrier, reopened", for_any=(), premises=())]}
+    forest = std_conversation.forest
+    async with std_conversation.client() as session:
+        result = await session.call_tool("edit", {
+            "action": "append", "target_id": "Sessions", "evaluate": True,
+            "constructs": [ts.session("TAT_Suite", ts.theory("TAT_Std_CH") | {"children": [
+                CMONOID, cabbrev, reopened]})]})
+        assert not result.is_error, text_of(result)
+    (s,) = forest.sub_nodes
+    (t,) = s.sub_nodes
+    _, c, r = t.sub_nodes
+    assert isinstance(c.evaluation_status_beginning, M.Ready), c.evaluation_status_beginning
+    assert isinstance(r.evaluation_status_beginning, M.Ready), r.evaluation_status_beginning
+    for lemma_ in (*c.sub_nodes, *r.sub_nodes):
+        assert not isinstance(lemma_._status, M.CannotEvaluate), lemma_._status
+    file = C.render(forest).files[C.Path("TAT_Suite/TAT_Std_CH.thy")]
+    assert "\n  + abbrevs ?o = one\n" in file and ' for x where ?o = "mult x x"\n' in file
+    await read_back(std_harness, file, tmp_path)
+
+
+@pytest.mark.isabelle(deadline=600)
+async def test_a_declaration_the_package_refuses_rewords_its_text_on_an_unmarked_structure(std_conversation):
+    """§6 step 7: the package's two lines on a structure an axiom uses
+    unmarked become THEOREM.md §6's sentence where the agent's premise
+    answers — the axiom's statement, `assumes` for a premise in two axioms,
+    two keys of the structure in one axiom —, after Isabelle's message, and
+    stay where none does; the block has the text off again."""
+    [one, several] = [line for line in fenced_lines(CO, "6.") if "`H`'s, give `emon H`" in line]
+    two_keys = one.replace("`*` is not", "`*` and `carrier` are not")
+    emon = declared("emon", "A carrier with a multiplication",
+                    components=[constant("carrier", "'a set"),
+                                {**constant("mult", "'a ⇒ 'a ⇒ 'a"),
+                                 "syntax": {"form": "infixl", "symbol": "*", "priority": 70}}])
+    point = [constant("pt", "'a")]
+    on_b = ({"name": "H"}, {"name": "x", "type": "'b"}, {"name": "y", "type": "'b"})
+    commutes = unmarked_axiom("comm", "x * y = y * x", "'b emon", on_b)
+    as_term = {"name": "comm", "statement": {"english": "An axiom on another structure", "for_any": list(on_b),
+                                             "premises": [{"term": "emon (H::'b emon)"}],
+                                             "conclusion": "x * y = y * x"}}
+    in_block = lemma("comm_in_block", "x * y = y * x", "A lemma on another structure", for_any=on_b,
+                     premises=({"structure": "H", "concept": "'b emon", "use_syntax": False},))
+    forest = std_conversation.forest
+    async with std_conversation.client() as session:
+        result = await session.call_tool("edit", {
+            "action": "append", "target_id": "Sessions", "evaluate": True,
+            "constructs": [ts.session("TAT_Suite", ts.theory("TAT_Std_CJ") | {"children": [
+                emon, declared("cj", "A point", components=point, assumes=[commutes]),
+                declared("ck", "A point twice", components=point, assumes=[commutes, {**commutes, "name": "again"}]),
+                declared("cl", "A point, the fact a term", components=point, assumes=[as_term]),
+                declared("cn", "A point, two keys", components=point,
+                         assumes=[unmarked_axiom("closed", "x * y ∈ carrier", "'b emon", on_b)]),
+                declared("cm", "A point with a lemma", components=point, children=[in_block])]})]})
+        assert not result.is_error, text_of(result)
+    (s,) = forest.sub_nodes
+    (t,) = s.sub_nodes
+    _, cj, ck, cl, cn, cm = t.sub_nodes
+    for node, sentence in ((cj, one), (ck, several), (cn, two_keys)):
+        assert isinstance(node.evaluation_status_beginning, M.CannotEvaluate), node.evaluation_status_beginning
+        messages = [m.unicode for m in node.evaluation_status_beginning.messages]
+        assert len(messages) > 1 and messages[-1] == sentence, messages
+        assert not any('The structure "' in m for m in messages), messages
+    messages = [m.unicode for m in cl.evaluation_status_beginning.messages]
+    assert any('\nThe structure "H" does not provide "*" here, as "emon H" is not marked as an implicit structure\n'
+               'If "H" is meant, please write "emon H ⟦structure⟧" or "*⇘emon H⇙"' in m for m in messages), messages
+    assert isinstance(cm.evaluation_status_beginning, M.Ready), cm.evaluation_status_beginning
+    (refused,) = cm.sub_nodes
+    assert isinstance(refused._status, M.CannotEvaluate), refused._status
+    assert not any('The structure "' in m.unicode for m in refused._status.messages), refused._status.messages
 
 
 @pytest.mark.isabelle(deadline=600)

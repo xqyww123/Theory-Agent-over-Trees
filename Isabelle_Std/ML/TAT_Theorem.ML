@@ -236,10 +236,16 @@ fun unsubscripted_symbols terms =
 fun quoted_key thy on key = quoted (Concept_Notation.key_text thy key on)
 
 (*the head the sentences on what no structure reads share: the fields at `paths`
-  and the keys, each list by `series`, the nouns in number*)
-fun not_read_head thy paths keys =
+  and the keys' texts `keys`, each list by `series`, the nouns in number*)
+fun not_read_head_of paths keys =
   (if length paths = 1 then "In the field " else "In the fields ") ^ series "and" (map quoted paths) ^ ", " ^
-    series "and" (map (quoted_key thy NONE) keys) ^ (if length keys = 1 then " is" else " are") ^ " not read as "
+    series "and" (map quoted keys) ^ (if length keys = 1 then " is" else " are") ^ " not read as "
+
+fun not_read_head thy paths keys = not_read_head_of paths (map (fn key => Concept_Notation.key_text thy key NONE) keys)
+
+(*the sentence naming the structure `K` (§6), its head and its remedy given*)
+fun structure_sentence head K remedy =
+  head ^ quoted K ^ "'s. If you mean " ^ quoted K ^ "'s, " ^ remedy ^ "."
 
 (*the sentences after a refused reading of `statements`, each the list of its
   fields, a field its path and its parses, the premises' first: none unless
@@ -282,12 +288,19 @@ type nouns = {whole : string, part : string option, named : bool}
   no symbol, escaped*)
 fun json_text s = implode (map (fn "\"" => "\\\"" | "\\" => "\\\\" | c => c) (Symbol.explode s))
 
+(*the remedy of the premise of the second form: `fact` given as the premise `noun`,
+  its object starting with `"name": "...",` where `named`, the structure `K`;
+  `concept` the JSON value*)
+fun premise_remedy {fact, noun, named, K, concept} =
+  "give " ^ quoted fact ^ " as the " ^ noun ^ " `{" ^ (if named then "\"name\": \"...\", " else "") ^
+    "\"structure\": \"" ^ json_text K ^ "\", \"concept\": " ^ concept ^ ", \"use_syntax\": true}`"
+
 (*the notice on what a concept provides and no structure reads (§6): for each
   statement, a message for each structure that Concept_Notation.unmarked_structures
   finds, naming the fields that write its keys and the keys; its remedy the premise
   of the second form where the statement takes one and no binder binds a variable
-  of the structure, the subscript otherwise; `...` for a concept's type not
-  determined*)
+  of the structure, otherwise the subscript holding the concept fact, the reading
+  the judgment tried; `...` for a concept's type not determined*)
 fun structure_messages ({part, named, ...} : nouns) (statements : parsed_statement list) =
   let
     fun messages (ctxt, fields) =
@@ -296,21 +309,18 @@ fun structure_messages ({part, named, ...} : nouns) (statements : parsed_stateme
         fun message ({concept, structure_term, concept_type, premise, keys} : Concept_Notation.unmarked_structure) =
           let
             val K = term_text ctxt structure_term
+            val fact = term_text ctxt (Const (concept, dummyT) $ structure_term)
             val all_keys = distinct (op =) (maps #2 keys)
             val remedy =
               (case (premise, part) of
                 (true, SOME noun) =>
-                  "give " ^ quoted (term_text ctxt (Const (concept, dummyT) $ structure_term)) ^ " as the " ^
-                    noun ^ " `{" ^ (if named then "\"name\": \"...\", " else "") ^
-                    "\"structure\": \"" ^ json_text K ^ "\", \"concept\": " ^
-                    (case concept_type of
-                      SOME T => "\"" ^ json_text (typ_text ctxt T) ^ "\""
-                    | NONE => "...") ^ ", \"use_syntax\": true}`"
-              | _ => "write " ^ series "and" (map (quoted_key thy (SOME K)) all_keys))
-          in
-            not_read_head thy (map #1 keys) all_keys ^ quoted K ^ "'s. If you mean " ^ quoted K ^ "'s, " ^
-              remedy ^ "."
-          end
+                  premise_remedy {fact = fact, noun = noun, named = named, K = K,
+                    concept =
+                      (case concept_type of
+                        SOME T => "\"" ^ json_text (typ_text ctxt T) ^ "\""
+                      | NONE => "...")}
+              | _ => "write " ^ series "and" (map (quoted_key thy (SOME fact)) all_keys))
+          in structure_sentence (not_read_head thy (map #1 keys) all_keys) K remedy end
       in map message (Concept_Notation.unmarked_structures ctxt fields) end
   in maps messages statements end
 

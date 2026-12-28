@@ -28,8 +28,9 @@ from .lifting_context import LiftingContext
 from .quotient_type import QuotientType
 from .section import Section
 from .statement import (
-    ATTRIBUTES_DEFS, STATEMENT_DEFS, Attributes, Attributes_RawAST, Premise, Statement, Statement_RawAST, Variable,
-    abbrevs_text, check_statement, concept_fields, statement_of)
+    ABBREVIATION_SCHEMA, ATTRIBUTES_DEFS, STATEMENT_DEFS, Abbreviation, Abbreviation_RawAST, Attributes,
+    Attributes_RawAST, Premise, Statement, Statement_RawAST, Variable, abbreviations_of, abbrevs_text,
+    check_abbreviations, check_statement, concept_fields, statement_of)
 from .typedef import Typedef
 
 KINDS = ("concept",)
@@ -116,6 +117,7 @@ class Concept_RawAST(TypedDict):
     parent: NotRequired[str]
     defining_type: bool
     components: NotRequired[list[VariableWithSyntax_RawAST | Structure_Spec_RawAST]]
+    abbrevs: NotRequired[list[Abbreviation_RawAST]]
     assumes: NotRequired[list[Axiom_RawAST]]
 
 
@@ -276,6 +278,14 @@ def proposition_text(statement: Statement, concept: str, parenthesised: bool) ->
     return (f"⟦{'; '.join(premises)}⟧ ⟹ " if premises else "") + (f"({conclusion})" if parenthesised else conclusion)
 
 
+def unmarked_premises(statement: Statement) -> list[tuple[str, str]]:
+    """§6: the premises of the second form the file writes without the mark,
+    `use_syntax` false and the structure not `𝒮`: each its `structure` and
+    its `concept`, in `ascii`."""
+    return [(p.structure.ascii, p.concept.ascii) for p in statement.premises
+            if not isinstance(p, Premise) and not p.use_syntax and p.structure.ascii != SCRIPT_S]
+
+
 def for_text(variables: Sequence[Variable], write: Callable[[str | IsaTerm], str]) -> str:
     """§5's `for` clause of an axiom, Isabelle's `Parse.for_fixes`: the
     variables in their order, a typed one `x :: "T"` with `and` on either
@@ -390,6 +400,10 @@ class Concept(Concept_Block):
                            "description": "the concept's components besides its parent. Each component is either a"
                                           " constant (e.g. the group multiplication operator and the carrier set) or"
                                           " an instance of another concept (e.g. the commutative group of a ring)"},
+            "abbrevs": {"type": "array", "items": ABBREVIATION_SCHEMA,
+                        "description": "introducing term abbreviations, effective in the axioms and throughout the"
+                                       " concept's context, including when it is reopened with a `concept_context`"
+                                       " node; multiple abbrevs are parallel and cannot depend on each other"},
             "assumes": {"type": "array",
                         "items": {"type": "object",
                                   "properties": {"name": {"type": "string"},
@@ -414,6 +428,7 @@ class Concept(Concept_Block):
     parent_concept: IsaTerm | None                  # the field `parent`; `parent` is the node's place in the tree
     defining_type: bool
     components: tuple[Component, ...]
+    abbrevs: tuple[Abbreviation, ...]
     assumes: tuple[Axiom, ...]
     # recorded by every beginning that goes through (§1, §6); None until one has
     parenthesised_conclusions: tuple[bool, ...] | None       # one per axiom: the file's parentheses
@@ -421,7 +436,8 @@ class Concept(Concept_Block):
 
     def __init__(self, parent, state, english: str, name: str, type_parameters: tuple[Type_Parameter, ...],
                  parent_concept: IsaTerm | None, defining_type: bool, components: tuple[Component, ...],
-                 assumes: tuple[Axiom, ...], parenthesised_conclusions: tuple[bool, ...] | None = None,
+                 abbrevs: tuple[Abbreviation, ...], assumes: tuple[Axiom, ...],
+                 parenthesised_conclusions: tuple[bool, ...] | None = None,
                  rule_attributes: tuple[str | None, ...] | None = None):
         super().__init__(parent, state)
         self.english = english
@@ -430,6 +446,7 @@ class Concept(Concept_Block):
         self.parent_concept = parent_concept
         self.defining_type = defining_type
         self.components = components
+        self.abbrevs = abbrevs
         self.assumes = assumes
         self.parenthesised_conclusions = parenthesised_conclusions
         self.rule_attributes = rule_attributes
@@ -444,6 +461,7 @@ class Concept(Concept_Block):
                    type_parameters_of(raw.get("type_parameters", [])),
                    IsaTerm.from_agent(parent) if parent else None, raw["defining_type"],
                    tuple(component_of(dict(c)) for c in raw.get("components", [])),
+                   abbreviations_of(raw.get("abbrevs", [])),
                    tuple(Axiom(IsaTerm.from_agent(normalised(a["name"])), statement_of(a["statement"]),
                                Attributes.of_image(a.get("attributes")))
                          for a in raw.get("assumes", [])))
@@ -471,6 +489,7 @@ class Concept(Concept_Block):
                                   [x.component for x in c.where[:m]], "component")
                 if not w.term.ascii:
                     raise InvalidField(f"components[{n}].where[{m}].term", "must not be blank")
+        check_abbreviations(self.abbrevs, "abbrevs")
         for n, a in enumerate(self.assumes):
             check_identifier(a.name, f"assumes[{n}].name", [x.name for x in self.assumes[:n]], in_term=False)
             check_statement(a.statement, f"assumes[{n}].statement")
@@ -493,7 +512,8 @@ class Concept(Concept_Block):
                 raise InvalidField("defining_type", "must be true: the concept has no parent")
 
     # --- the store (§1): the authored fields in the `unicode` spelling, the construct's shape, and the recorded
-    #     ones, None-valued until recorded; every row read with `get`, so that a missing one is refused at start
+    #     ones, None-valued until recorded; every row but `abbrevs` read with `get`, so that a missing one is
+    #     refused at start
 
     def to_store(self, rows):
         rows.put("english", self.english)
@@ -502,6 +522,7 @@ class Concept(Concept_Block):
         rows.put("parent", self.parent_concept.unicode if self.parent_concept is not None else None)
         rows.put("defining_type", self.defining_type)
         rows.put("components", [c.image() for c in self.components])
+        rows.put("abbrevs", [a.image() for a in self.abbrevs])
         rows.put("assumes", [a.image() for a in self.assumes])
         rows.put("parenthesised_conclusions",
                  list(self.parenthesised_conclusions) if self.parenthesised_conclusions is not None else None)
@@ -516,6 +537,7 @@ class Concept(Concept_Block):
                    type_parameters_of(rows.get("type_parameters")),
                    IsaTerm.from_agent(parent) if parent is not None else None, rows.get("defining_type"),
                    tuple(component_of(c) for c in rows.get("components")),
+                   abbreviations_of(rows.fields().get("abbrevs", [])),   # a store from before the field: none
                    tuple(Axiom.of_image(a) for a in rows.get("assumes")),
                    tuple(parenthesised) if parenthesised is not None else None,
                    tuple(rule_attributes) if rule_attributes is not None else None)
@@ -543,13 +565,16 @@ class Concept(Concept_Block):
         `(no_type_reuse)`; the type parameters, each its name and sort or
         None; the name; `parent` (`parent_wire`); the components, each its name,
         whether it is a structure, its type or concept, its annotation's text
-        or None and its `where` entries, each the path and the term; the axioms, each its name, the
+        or None and its `where` entries, each the path and the term; the
+        concept's own abbreviations, each the schematic variable and the
+        term; the axioms, each its name, the
         proposition as the file writes it, its `for` variables, the form
         with the conclusion bare, its marks, whether `simp` and
         `cong_rule`'s relation or None (`Attributes.wire`), its
-        abbreviations, each the schematic variable and the term, and its
+        abbreviations, each the schematic variable and the term, its
         premises' `concept` fields to check (`concept_fields`), one naming
-        the concept being declared left out; whether
+        the concept being declared left out, and its premises the file
+        writes without the mark (`unmarked_premises`); whether
         `defining_type` is false — every text in `ascii`."""
         def component(c: Component) -> Any:
             if isinstance(c, Variable_With_Syntax):
@@ -558,11 +583,13 @@ class Concept(Concept_Block):
         return (self.no_type_reuse(), type_parameters_wire(self.type_parameters), self.name,
                 parent_wire(self.parent_concept, self.type_parameters, self._component_types()),
                 [component(c) for c in self.components],
+                [ab.wire() for ab in self.abbrevs],
                 [(a.name.ascii, ascii_of_unicode(proposition_text(a.statement, self.name, True)),
                   [v.wire() for v in a.statement.for_any],
                   ascii_of_unicode(proposition_text(a.statement, self.name, False)), a.marks_wire(),
                   [ab.wire() for ab in a.statement.abbrevs],
-                  concept_fields(a.statement.premises, f"assumes[{k}].statement.premises", self.name))
+                  concept_fields(a.statement.premises, f"assumes[{k}].statement.premises", self.name),
+                  unmarked_premises(a.statement))
                  for k, a in enumerate(self.assumes)],
                 not self.defining_type)
 
@@ -614,6 +641,8 @@ class Concept(Concept_Block):
             lines.append(f"defining_type: {'true' if self.defining_type else 'false'}")
         if self.components:
             lines += ["components:", *(INDENT + component_text(c, print_name) for c in self.components)]
+        if self.abbrevs:
+            lines.append("abbrevs: " + abbrevs_text(self.abbrevs, print_name))
         if self.assumes:
             lines += ["assumes:", *(INDENT + line for a in self.assumes
                                     for line in a.statement.recalled(a.name, a.attributes.text()))]
@@ -625,7 +654,8 @@ class Concept(Concept_Block):
     def emit_beginning(self, indent, out):
         """§5: the `text` line; `concept`, `(no_type_reuse)` where it can
         decide, the type parameters, the name and `=`, the parent on the same
-        line; each component and each axiom on a line of its own after ` + `
+        line; each component, the concept's own abbreviations as one `abbrevs`
+        and each axiom on a line of its own after ` + `
         — the first component without it where there is no parent —, an
         axiom's attributes after its name, `simp` where the mark is set and
         then what `rule_attributes` records, its `for` clause and then its
@@ -641,6 +671,8 @@ class Concept(Concept_Block):
         lines = [head]
         for n, c in enumerate(self.components):
             lines.append(("  " if n == 0 and self.parent_concept is None else "  + ") + component_text(c, write))
+        if self.abbrevs:
+            lines.append(f"  + abbrevs {abbrevs_text(self.abbrevs, write)}")
         for a, parenthesised, added in zip(self.assumes, self.parenthesised_conclusions, self.rule_attributes):
             written = [*(["simp"] if a.attributes.simp else []), *([added] if added is not None else [])]
             attributes = f" [{', '.join(written)}]" if written else ""

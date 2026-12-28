@@ -83,7 +83,11 @@ every theory a conversation begins (MODULE_STRUCTURE §2.4). The file carries
 nothing of it, so a setup may only refuse more: a build reads the file
 without it. `Isabelle_Std`'s puts on the concept mechanism's strict mode,
 `Concept_Package.strict_mode`, which turns into errors what the mechanism
-otherwise warns of and takes. `TAT_Std` puts it on too, but a theory takes
+otherwise warns of and takes, and puts off the mechanism's warning on a
+structure not marked and its text on a refused statement's error
+(`Concept_Notation.unmarked_structure_warning`, `unmarked_structure_hint`):
+TAT reads no warning and gives its own sentences (THEOREM.md §6); a
+`Concept`'s declaration turns the text on for itself (CONCEPT.md §6). `TAT_Std` puts strict mode on too, but a theory takes
 an option's value from its first parent that sets one, so a forest theory
 whose first import set flex mode would be in flex mode without the setup.
 

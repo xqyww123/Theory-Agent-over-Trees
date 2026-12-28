@@ -1026,7 +1026,7 @@ async def test_a_refused_statement_names_the_symbols_no_structure_reads(std_conv
     (x,) = s.sub_nodes
     _, unmarked, marked_, typed, plain, ready, names, bound, two, bound_two, untyped = x.sub_nodes
     named, named_two = (line.replace("group", "tmon") for line in (named, named_two))
-    subscript, subscript_two = (line.replace("components[1].where[0].term", "statement")
+    subscript, subscript_two = (line.replace("components[1].where[0].term", "statement").replace("group", "tmon")
                                 for line in (subscript, subscript_two))
     for refused, sentence in ((unmarked, named), (typed, template), (bound, subscript), (two, named_two),
                               (bound_two, subscript_two)):

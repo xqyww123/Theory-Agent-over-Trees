@@ -55,6 +55,7 @@ One kind, `concept`, which heads the id component:
 | `parent` | an `IsaTerm`, the concept this one extends, written as a type, `'a group`; none when left out; an evaluation corrects one held bare to the applied form it ran (§6) | authored |
 | `defining_type` | `bool`, whether the concept has a type of its own (§2) | authored |
 | `components` | what the concept adds, in the order written, each a `Constant` (COMMON.md §4) or a structure of another concept (§2); empty when there are none | authored |
+| `abbrevs` | the concept's own term abbreviations, each a schematic variable and a term, as a statement's (THEOREM.md §2), holding in the axioms and in the block (§2); empty when there are none | authored |
 | `assumes` | the axioms, each a name, a `Statement` and its marks, the `Attributes` a lemma carries (THEOREM.md §2), of which `simp` and `cong_rule` act on an axiom and `concept_rule` is ignored; empty when there are none | authored |
 | `parenthesised_conclusions` | one `bool` per axiom: whether the file writes the axiom's conclusion in parentheses (§5), which the evaluation finds (§6) | recorded |
 | `rule_attributes` | one entry per axiom: the attribute text the declaration added to an axiom marked `cong_rule`, `simplifier_relation "R"` or `cong "R"` with `rule_format` before it where ATTRIBUTE_PLAN.md D15 asks it, or none (§6) | recorded |
@@ -63,8 +64,9 @@ One kind, `concept`, which heads the id component:
 The node keeps `parent` as `parent_concept`, `parent` being its place in
 the tree. The recorded fields are recorded anew by every evaluation of
 the beginning that goes through, and stored; until a beginning has gone
-through they are None-valued, and every row of the class is read with
-`rows.get`, so that any row missing is refused at start. Each is what
+through they are None-valued, and every row of the class but `abbrevs`
+is read with `rows.get`, so that such a row missing is refused at start;
+a store written before `abbrevs` existed has no row for it, read as none. Each is what
 the beginning found, no choice the evaluation keeps to (COMMON.md §5):
 the emission reads them behind `can_emit` (§5); `recall` reads neither
 (§8).
@@ -105,7 +107,7 @@ components, its axioms, and its block:
 ```
 
 `kind`, `english`, `name` and `defining_type` are required;
-`type_parameters`, `parent`, `components` and `assumes` are optional,
+`type_parameters`, `parent`, `components`, `abbrevs` and `assumes` are optional,
 the lists empty when left out, and an empty `parent` no parent, as in
 `Record` (RECORD.md §2). A bare name as `parent` — a concept's name
 without arguments, `group` or `l.group` — is read by what the parent
@@ -143,6 +145,16 @@ one whose added components are all structures wholly given by `where`
 may reuse its parent's type, its own type name abbreviating the
 parent's.
 
+**The abbreviations.** `abbrevs` are the concept's own term
+abbreviations, each a schematic variable, `?Q`, and a term over the
+components and `𝒮`, as a statement's are (THEOREM.md §2). They are the
+package's `abbrevs` element, one before every axiom (§5): each holds in
+every axiom and in the block, at every reopening too. They are parallel,
+none seeing another. An axiom's own abbreviation of the same name holds
+in that axiom instead. The components' `where` terms do not see them. The
+package also hands them to a concept whose major parent this one is and
+to an instance's context; the description promises neither.
+
 **The axioms.** Each is one proposition of a `Statement`: its
 `for_any` variables, its abbreviations, its premises and its
 conclusion. Every variable an axiom uses is a component, an inherited
@@ -156,7 +168,8 @@ mark otherwise, `𝒮` being an implicit structure already. A premise's
 `name` is checked by the field check and stored; nothing else uses it.
 
 `name` and `english` are `str`; `parent`, every piece of a component,
-`assumes[].name` and every piece of an axiom's statement are `IsaTerm`s
+every piece of `abbrevs`, `assumes[].name` and every piece of an axiom's
+statement are `IsaTerm`s
 (MODULE_STRUCTURE §4.3).
 
 `TypeParameter` is shared through `TYPE_PARAMETER_DEFS`, `Constant`
@@ -195,6 +208,12 @@ The class's construct schema:
                                             "description": "defines all or some of its components and leaves the rest free. Example: `concept 'a ring = 'a monoid + add: 'a comm_group where carrier = carrier⇘\\<S>⇙` defines the carrier of the group `add` to be the carrier of the ring (inherited from the monoid). As usual, `⇘\\<S>⇙` can be left out here. Always prefer `where` to an equivalent assumption such as `assumes add_carrier: \"carrier⇘add⇙ = carrier⇘\\<S>⇙\"`: TAT's automation works better with it." } },
                              "required": ["name", "concept"], "additionalProperties": false } ] },
                          "description": "the concept's components besides its parent. Each component is either a constant (e.g. the group multiplication operator and the carrier set) or an instance of another concept (e.g. the commutative group of a ring)" },
+    "abbrevs":         { "type": "array",
+                         "items": { "type": "object",
+                                    "properties": { "name": { "type": "string", "description": "must start with a question mark, as a schematic variable such as `?X`" },
+                                                    "term": { "type": "string", "description": "Isabelle/HOL term with literal numbers annotated with types" } },
+                                    "required": ["name", "term"], "additionalProperties": false },
+                         "description": "introducing term abbreviations, effective in the axioms and throughout the concept's context, including when it is reopened with a `concept_context` node; multiple abbrevs are parallel and cannot depend on each other" },
     "assumes":         { "type": "array",
                          "items": { "type": "object",
                                     "properties": { "name": { "type": "string" },
@@ -323,6 +342,12 @@ the right-hand side: an Isabelle/HOL term with all literal numbers annotated wit
 false to keep the components abstract (opaque), hiding their concrete constructions
 ```
 
+`abbrevs`:
+
+```
+introducing term abbreviations, effective in the axioms and throughout the concept's context, including when it is reopened with a `concept_context` node; multiple abbrevs are parallel and cannot depend on each other
+```
+
 `assumes`:
 
 ```
@@ -337,7 +362,8 @@ declarations in the concept's context, under the axioms. Reopen it later with a 
 
 The descriptions of `TypeParameter`, `Constant`, `Mixfix` are COMMON.md
 §4's, and those of `Statement`, `Variable` and `Attributes` THEOREM.md
-§3's, pinned there alone. The children header, which stands over the children where
+§3's, pinned there alone; an `abbrevs` item is a statement's, written in
+place from statement.py's `ABBREVIATION_SCHEMA`, its descriptions those. The children header, which stands over the children where
 the declaration is printed, is `concept context` (§8).
 
 ## 4. `gen` and the field check
@@ -354,7 +380,9 @@ identifier not ending with an underscore, no two the same; a
 `Constant`'s `type` not blank; a structure's `concept` not blank,
 each `where` path identifiers joined by dots (`check_dotted_name` under
 the noun `component`), no two the same in one component, each term not
-blank; each axiom's `name` an Isabelle identifier, no two the same, and
+blank; each of `abbrevs`' names a schematic variable, no two the same,
+as a statement's abbreviations are checked (THEOREM.md §4), under
+`abbrevs[j].name`; each axiom's `name` an Isabelle identifier, no two the same, and
 its statement by the shared check under `assumes[i].statement`
 (THEOREM.md §4); a `for_any` name that is a component's name; neither
 `parent` nor a component; then `defining_type` false where it is certainly wrong, a `Constant` among
@@ -425,6 +453,9 @@ end
   `where` entries, each its path, `=` and its term. The path is written
   bare, as the evaluation read it with the command's own parser (§6):
   `print_name` would quote a dotted path, which the parser does not take.
+- The concept's own abbreviations, where it has any, on one line after
+  `+` and before every axiom: `abbrevs` and the bindings as THEOREM.md
+  §5 writes them, `+ abbrevs ?C = "carrier⇘𝒮⇙" and ?N = norm`.
 - Each axiom on a line of its own after `+`: `assumes`, its name, its
   attributes in brackets where it has any — `simp` where the mark is
   set, then the text `rule_attributes` records, in the order the
@@ -483,7 +514,8 @@ applied form and COMMON.md §4's sentence for the first type parameter no
 component's `type` or `concept` uses, or none; the components, each its
 name, whether it is a structure — what step 1 judges against —, its type or concept, a
 constant's annotation as `mixfix_wire` sends it or none, and its `where`
-entries, each its path and its term; the axioms, each its
+entries, each its path and its term; the concept's own abbreviations,
+each its name and its term; the axioms, each its
 name, its proposition as the file writes it (§5), its `for_any`
 variables with their types, the proposition with the conclusion
 bare, its marks, whether `simp` and `cong_rule`'s relation or none,
@@ -492,7 +524,9 @@ translated (`Attributes.wire`), since the text `rule_attributes` records
 from it is what the file carries, its abbreviations, each its name and
 its term, and the `concept` of each premise of the second form, its path
 and its text (`concept_fields`), one naming the concept being declared
-left out; and whether `defining_type` is false
+left out, and the `structure` and `concept` of each premise of the second
+form written without the mark, `use_syntax` false and the structure not
+`𝒮` (`unmarked_premises`, step 7); and whether `defining_type` is false
 — every text in `ascii`. The ML writes no text of the declaration. The
 callback runs one operation:
 
@@ -518,7 +552,9 @@ callback runs one operation:
 2. The declaration, by the concept package's entry point for TAT,
    `Concept_Package.declare'`, on the package's `header`: the type
    parameters, the parent, the components with their annotations and
-   `where` clauses, the axioms. A `where` path is read from the agent's
+   `where` clauses, the concept's own abbreviations as one `abbrevs`
+   element before every axiom, none where there are none, the axioms. A
+   `where` path is read from the agent's
    text by the package's own parser, `TAT_Mixfix.read_text
    Concept_Package.path`. Each axiom is an `assumes` clause of its own:
    its proposition, its `for_any` variables as the clause's `for`, its
@@ -542,7 +578,8 @@ callback runs one operation:
    component's `where` term on its own, under
    `components[i].where[j].term`, held to the type
    `Concept_Type.clause_type` gives its path unless that is a concept's
-   type, a statement that takes no premise.
+   type, a statement that takes no premise, then each of the concept's own
+   abbreviations' terms on its own, under `abbrevs[j].term`, likewise.
 5. `defining_type: false` where the concept the command declared has a
    type of its own, `#owner (Concept_Type.the_info thy name) = name`:
    refused by the last of the evaluation's sentences below, once for each
@@ -560,6 +597,21 @@ callback runs one operation:
    naming the concept itself, a type error, a reserved or clashing name,
    an attribute refused, a `cong_rule` relation that is not the axiom's
    among them — is the beginning's failure with Isabelle's messages.
+   The declaration alone runs with the concept package's text on a refused
+   statement's error on (`Concept_Notation.unmarked_structure_hint`, which
+   TAT's theories put off, PLUGIN_SYSTEM §1), the theory's value restored
+   before the block opens: two lines per structure an axiom uses without its
+   concept fact marked, the concept package's fixed form
+   (CONCEPT_DESIGN_D_NOTATION.md 12.2). Where the first line's quoted
+   structure is, textually, the `structure` of premises of the second form
+   written without the mark, and all of these give one `concept`, the two
+   lines are taken out of Isabelle's message and THEOREM.md §6's sentence
+   follows it as a message of its own: the field the statement of the axiom
+   holding the premise, which need not be the axiom refused, `assumes` where
+   the premise stands in several axioms, as the package stops at the first
+   clause it refuses and does not say which; the fact as the package quotes
+   it (below). Any other structure's two lines stay as they are:
+   one bound in a term or written in a `where` term has no such premise.
 
 The entry point: `declare' ask header thy` declares the concept once,
 and asks `ask`, for each assumption after the assumptions are read and
@@ -598,6 +650,14 @@ The field `components[0].type` is a concept's type, `'a order`: give it as `conc
 The field `components[1].concept` must be a concept with its type arguments, such as `'a group`: `'a set` is not one.
 The field `defining_type` must be true: `where` does not specify every component of `add`.
 The field `assumes[0].statement.premises[0].concept` must be a concept with its type arguments, such as `'a group`: `'a list` is not one.
+```
+
+Step 7's sentences, THEOREM.md §6's on the field of one axiom or on
+`assumes`:
+
+```
+In the field `assumes[0].statement`, `*` is not read as `H`'s. If you mean `H`'s, give `emon H` as the premise `{"structure": "H", "concept": "'b emon", "use_syntax": true}`.
+In the field `assumes`, `*` is not read as `H`'s. If you mean `H`'s, give `emon H` as the premise `{"structure": "H", "concept": "'b emon", "use_syntax": true}`.
 ```
 
 When the beginning went through with a bare `parent` applied (step 0),
@@ -676,7 +736,9 @@ order, the field's name the key: `type_parameters:` by
 `type_parameters_text`, `parent:`, `defining_type:` where the concept
 may reuse its parent's type (it has a parent and no `Constant` among its
 components, as for `(no_type_reuse)`, §5), `true` or `false` as the
-agent wrote it, then `components:` and `assumes:`, each
+agent wrote it, then `components:`, `abbrevs:` on one line with the
+bindings as the file writes them (§5), `abbrevs: ?C = "carrier⇘𝒮⇙"`, and
+`assumes:`, the first and the last each
 heading its elements one level deeper — a component on one line as the
 file writes it; an axiom as an inductive rule is written (INDUCTIVE.md
 §8): its name, its marks after a space where it has any, in the words a
