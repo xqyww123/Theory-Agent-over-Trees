@@ -17,7 +17,7 @@ from typing import Literal, TypedDict
 from Isabelle_RPC_Host.unicode import IsaTerm
 from isabelle_theory_agent import isabelle_driver, jobs, model as M
 from isabelle_theory_agent.exceptions import TAT_IsabelleError
-from isabelle_theory_agent.jobs import Answered, Failed, Succeeded
+from isabelle_theory_agent.jobs import LONG, Answered, CPU_Share, Failed, Load, Succeeded, Threads
 from isabelle_theory_agent.plugin import TAT_node, TAT_tool
 
 
@@ -50,6 +50,9 @@ class Note_Construction(jobs.Construction_Job):
     def failure_header(self, failure):
         return "The note was rejected:"
 
+    def load(self):
+        return Load(CPU_Share(45), LONG)
+
     async def _run(self):
         verdict = Verdict()
         await self.ask(verdict)
@@ -75,10 +78,12 @@ class Note_Check(jobs.Evaluation_Job):
         return jobs.listed(ids, lambda on: f"The note check {on} failed{tail}",
                            "The following note checks failed" + tail[:-1] + ":")
 
-    async def _start(self):
+    def load(self):
+        return Load(Threads(1), 0)
+
+    def work_call(self):
         path = self.conversation.working_directory / f"{self.node_id}.wait"
-        await isabelle_driver.call(self.conversation, "TAT_test.fork_job",
-                                   (self.id, (self.node.work, str(path), True)))
+        return "TAT_test.fork_job", (self.node.work, str(path), True)
 
 
 class Compiled:

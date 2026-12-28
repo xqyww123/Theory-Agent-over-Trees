@@ -2,7 +2,8 @@
 it, and one function per callback the framework itself offers.
 
 A node class's own callback is called by that class, not from here — but
-through `call`, and a library's `Connection.callback` goes through it too
+through `call`, or as a job's work (`Job._send`); and a library's
+`Connection.callback` goes through `call` too
 (`Conversation.connect`), since an exception escaping any callback is a bug
 (EXCEPTIONS.md §1): the ML side answers every failure of an operation as
 data, so what it lets through — or a failure of the wire contract, such as
@@ -33,39 +34,31 @@ if TYPE_CHECKING:
 
 
 async def call(conversation: Conversation, name: str, args: Any) -> Any:
-    """One round trip to the callback `name`, recorded in the
-    conversation's log.  An exception the callback let escape is a bug,
-    not a result (EXCEPTIONS.md §1).  On a major whose connection is gone,
-    before the call or under it, the call reports the loss and never enters
-    the ending itself: it waits for the ending and raises what ended the
-    conversation (MODULE_STRUCTURE §4.7)."""
-    driver = conversation.driver
-    try:
-        return await _call(conversation.connection, name, args, conversation.log)
-    except ConnectionError:
-        if driver is None:                      # a compile, which its Isabelle's end ends
-            raise
-    driver._lost(driver.major)
-    await conversation.ending.wait()
-    raise conversation.ending.ended_by
+    """One round trip to the callback `name` of the major (`Worker._call`),
+    or, in a compile, of the compile's own Isabelle, whose end ends it."""
+    if conversation.driver is not None:
+        return await conversation.driver.major._call(name, args)
+    return await round_trip(conversation.connection, name, args, conversation.log)
 
 
-async def _call(conn: Connection, name: str, args: Any, log: Log | None) -> Any:
-    """The round trip on a connection.  Shielded: a callback is a two-phase
+async def round_trip(conn: Connection, name: str, args: Any, log: Log | None, worker: int | None = None) -> Any:
+    """The round trip on a connection, recorded in the log with the id of
+    the worker at its other end.  An exception the callback let escape is a
+    bug, not a result (EXCEPTIONS.md §1).  Shielded: a callback is a two-phase
     exchange the wire must see whole, so a cancellation of the caller
     unwinds the caller at once while the round trip completes on its own,
     its result dropped (MODULE_STRUCTURE §4.3); the record is written when
     the trip completes, whether or not the caller still waits.  `reset`
     alone passes no log: it belongs to no conversation."""
     trip = asyncio.ensure_future(conn.raw_callback(name, args))
-    trip.add_done_callback(partial(_trip_done, log, name, args, time.monotonic()))
+    trip.add_done_callback(partial(_trip_done, log, name, args, time.monotonic(), worker))
     try:
         return await asyncio.shield(trip)
     except IsabelleError as e:
         raise TAT_IsabelleError(f"the ML callback {name} failed:\n{_text(e)}") from e
 
 
-def _trip_done(log: Log | None, name: str, args: Any, started: float,
+def _trip_done(log: Log | None, name: str, args: Any, started: float, worker: int | None,
                trip: asyncio.Future[Any]) -> None:
     """The trip's outcome, read here so asyncio does not report an
     abandoned round trip's exception as unhandled, and recorded as
@@ -77,9 +70,9 @@ def _trip_done(log: Log | None, name: str, args: Any, started: float,
         return
     duration = time.monotonic() - started
     if exn is None:
-        log.round_trip.round_trip(name=name, arguments=args, result=trip.result(), duration=duration)
+        log.round_trip.round_trip(name=name, arguments=args, result=trip.result(), duration=duration, worker=worker)
     else:
-        log.round_trip.round_trip(name=name, arguments=args, error=_text(exn), duration=duration)
+        log.round_trip.round_trip(name=name, arguments=args, error=_text(exn), duration=duration, worker=worker)
 
 
 def _text(exn: BaseException) -> str:
@@ -127,7 +120,7 @@ async def log_directory(connection: Connection, log: Log) -> None:
     its own records there and tells its launcher (LOGGING.md §5, §7).  On
     a bare connection: the Isabelle need not be the major, and the
     `Conversation` need not exist yet."""
-    await _call(connection, "TAT.log_directory", str(log.directory.absolute()), log)
+    await round_trip(connection, "TAT.log_directory", str(log.directory.absolute()), log)
 
 
 async def reset(conn: Connection) -> None:
@@ -137,7 +130,7 @@ async def reset(conn: Connection) -> None:
     else; the theories loaded from source stay loaded (EVALUATOR_DESIGN §6).
     On a bare connection,
     before any `Conversation` exists: recorded nowhere on this side."""
-    await _call(conn, "TAT.reset", None, None)
+    await round_trip(conn, "TAT.reset", None, None)
 
 
 # The three answers of the short-name check (MODULE_STRUCTURE §2.3).
@@ -234,10 +227,3 @@ async def check_output(conversation: Conversation, directory: Path) -> str | Non
     nothing, under the compile's `-d` and `-o`; Isabelle's message when it
     refuses, None when it accepts."""
     return await call(conversation, "TAT.check_output", str(directory))
-
-
-async def job_cancel(conversation: Conversation, ids: list[int]) -> None:
-    """Cancel the futures of the forked works so numbered — evaluation jobs',
-    construction runs' (MODULE_STRUCTURE §2.4) — in one round trip; an id
-    whose work has ended is not an error."""
-    await call(conversation, "TAT.job_cancel", ids)

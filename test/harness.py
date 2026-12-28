@@ -59,7 +59,7 @@ CLIENT_INFO = types.Implementation(name=Claude_Code_Server.client_name,
                                    version=Claude_Code_Server.measured_version)
 SESSION_ID = "6c1f0e4a-2b7d-4f3e-9a58-0d2c7b1e8f90"            # invented, as the payloads' other ids
 TRANSCRIPT_PATH = f"/home/agent/.claude/projects/-work-TAT-agents/{SESSION_ID}.jsonl"   # named; no file there
-MAX_CONCURRENT_CONSTRUCTION_JOBS = "7"  # the worker's environment; a conversation it starts itself gets it
+NO_CLUSTER = ["TAT_CLUSTER", "none"]    # whatever file the user has; a conversation the worker starts itself gets it
 
 # The MCP eras a client opens in (`client`).  The Isabelle-backed cases'
 # clients open in the last, Claude Code's against TAT's server.
@@ -790,7 +790,7 @@ class Harness:
                 self.last_taken = request
                 try:
                     await isabelle_driver.reset(connection)
-                    async with toplevel.served(str(request.working_directory), 0, Claude_Code_Server.name, [],
+                    async with toplevel.served(str(request.working_directory), 0, Claude_Code_Server.name, [NO_CLUSTER],
                                                Isabelle_Launcher(connection), self.server,
                                                Isabelle(connection, self.packages, threads)
                                                ) as (forest, _, server):
@@ -831,7 +831,7 @@ class Harness:
             await base_heap(self.logic, self.environment())
             async with tool(["isabelle", "TAT_worker", "-l", self.logic, "-P", self.plugin],
                             {**self.environment(), "TAT_WORKER_PLACE": self.place,
-                             "TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS": MAX_CONCURRENT_CONSTRUCTION_JOBS}) as self.worker:
+                             **dict([NO_CLUSTER])}) as self.worker:
                 self.worker.exited.add_done_callback(self._worker_exited)
                 with self.deadline(STARTUP, "isabelle TAT_worker's start"):
                     await self.wait(self.connected)

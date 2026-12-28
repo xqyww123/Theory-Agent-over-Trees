@@ -43,7 +43,7 @@ from mcp.shared.tool_name_validation import validate_tool_name
 
 from . import model
 from .configuration import Configuration
-from .jobs import Construction_Job, Evaluation_Job
+from .jobs import Construction_Job, Evaluation_Job, Job
 from .exceptions import (
     IncompatibleFields, InvalidField, MissingField, RawASTError, TAT_InternalError, TAT_StartupError,
     UnexpectedField)
@@ -506,8 +506,8 @@ def _check_job_class(cls: type[Node]) -> None:
         if inspect.isabstract(job_class):
             missing = ", ".join(f"`{name}`" for name in sorted(job_class.__abstractmethods__))
             raise _refuse(cls, f"{job_class.__name__} does not implement {missing}")
-        for member, framework in vars(base).items():
-            if getattr(framework, "__final__", False) and _defined_by(job_class, member) is not base:
+        for member, framework in (*vars(Job).items(), *vars(base).items()):
+            if getattr(framework, "__final__", False) and _defined_by(job_class, member) not in (base, Job):
                 raise _refuse(cls, f"{job_class.__name__} overrides `{member}`, which is the framework's")
             override = _function(getattr(job_class, member, None))
             if (callable(framework) and override is not None

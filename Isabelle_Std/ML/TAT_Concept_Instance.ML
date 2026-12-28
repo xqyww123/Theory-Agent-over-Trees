@@ -326,11 +326,11 @@ val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn
     arg_schema =
       unpackPair (unpackPair (unpackPair (unpackOption (#slot_unpacker env), #slot_unpacker env),
           TAT_Proof_Obligation.unpack_switches),
-        unpackInt),    (*`forked`'s (args, id)*)
+        #run_unpacker env),    (*`Job._send`'s (args, run)*)
     ret_schema = packUnit,
-    function = fn ((slots, switches), id) =>
+    function = fn ((slots, switches), run) =>
       let val goals = map (rpair TAT_Proof_Obligation.no_setup) (owed_goals slots) in
-        #fork_job env {id = id, retry = false, work = TAT_Proof_Obligation.construct_each switches goals}
+        #fork_job env {run = run, retry = false, work = TAT_Proof_Obligation.construct_each switches goals}
       end,
     timeout = NONE}))
 
@@ -342,11 +342,11 @@ val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn
     arg_schema =
       unpackPair (unpackPair (unpackPair (unpackOption (#slot_unpacker env), #slot_unpacker env),
           unpackList (unpackOption TAT_Proof_Obligation.unpack_product)),
-        unpackInt),
+        #run_unpacker env),
     ret_schema = packUnit,
-    function = fn ((slots, proofs), id) =>
+    function = fn ((slots, proofs), run) =>
       let val goals = owed_goals slots ~~ proofs in
-        #fork_job env {id = id, retry = true, work = TAT_Proof_Obligation.check_each goals}
+        #fork_job env {run = run, retry = true, work = TAT_Proof_Obligation.check_each goals}
       end,
     timeout = NONE}))
 

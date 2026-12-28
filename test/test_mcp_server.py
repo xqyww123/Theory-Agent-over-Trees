@@ -28,7 +28,8 @@ from harness import (
     cancelling, claude_code, client, free_port, hook_url, post_2026_07_28, post_hook, text_of, transcript)
 from isabelle_theory_agent import log, mcp, mcp_server
 from isabelle_theory_agent.exceptions import (
-    NodeNotFound, TAT_DisasterError, TAT_InternalError, TAT_Interrupt, TAT_MajorError, TAT_StartupError)
+    NodeNotFound, TAT_ClusterError, TAT_DisasterError, TAT_InternalError, TAT_Interrupt, TAT_MajorError,
+    TAT_StartupError)
 from isabelle_theory_agent.guard import CLIENT_FILE_NAMES, CLIENT_FOLDER_NAMES
 from isabelle_theory_agent.jobs import Agent, Message, post
 from isabelle_theory_agent.mcp_server import (
@@ -36,10 +37,10 @@ from isabelle_theory_agent.mcp_server import (
     agent_directory, resolver_entry, stopped, stopped_for, toml_string)
 from isabelle_theory_agent.plugin import Guidance
 
-# The seven server lines, in document order; an eighth, a missing one or a
+# The eight server lines, in document order; a ninth, a missing one or a
 # reordering fails here, an edited one fails the assertions below.
 SERVER_LINES = fenced_lines(DOCS / "RENDER_BASELINES.md", "4.")
-(INTERNAL, UNSAVED, GONE, NO_TRANSCRIPT, NOT_SANDBOXED, NOT_CONNECTED,
+(INTERNAL, UNSAVED, GONE, SERVANTS_FAILED, NO_TRANSCRIPT, NOT_SANDBOXED, NOT_CONNECTED,
  BY_THE_USER) = SERVER_LINES
 
 SCHEMA = {"type": "object", "properties": {}, "additionalProperties": False}
@@ -314,6 +315,7 @@ def test_the_stopped_line_names_the_reason():
     assert stopped(TAT_DisasterError("x")) == UNSAVED
     assert stopped(asyncio.CancelledError()) == GONE
     assert stopped(TAT_MajorError("x")) == GONE
+    assert stopped(TAT_ClusterError("x")) == SERVANTS_FAILED
     assert stopped(RuntimeError()) == INTERNAL
     assert stopped(TAT_Interrupt("SIGTERM")) == BY_THE_USER
     # one form for every reason, those no branch chooses yet included; the

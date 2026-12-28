@@ -43,7 +43,7 @@ from mcp.server.transport_security import TransportSecurityMiddleware, Transport
 
 from .compile import _create, _is_folder, _remove
 from .exceptions import (
-    TAT_DisasterError, TAT_Error, TAT_InternalError, TAT_Interrupt, TAT_MajorError, TAT_StartupError)
+    TAT_ClusterError, TAT_DisasterError, TAT_Error, TAT_InternalError, TAT_Interrupt, TAT_MajorError, TAT_StartupError)
 from .guard import ALLOW, CLIENT_FILE_NAMES, CLIENT_FOLDER_NAMES
 from .jobs import Agent, Key, blocked_reason, call_seen, deliver, standing, standings, waiting
 from .log import Judged, Learned_From, Log, current_agent, current_call
@@ -328,7 +328,8 @@ def stopped(ended_by: BaseException) -> str:
     """The one answer while the conversation is ending (RENDER_BASELINES
     §4), by what ended it: a refusal, which carries its line; the user; a
     `TAT_DisasterError`; Isabelle gone, the major or, by the RPC host's
-    cancellation of `launch_TAT`, the one that called; else a bug."""
+    cancellation of `launch_TAT`, the one that called; a cluster that can
+    run no more; else a bug."""
     if isinstance(ended_by, ClientRefused):
         return ended_by.line
     if isinstance(ended_by, TAT_Interrupt):
@@ -337,6 +338,8 @@ def stopped(ended_by: BaseException) -> str:
         return stopped_for("the sessions could not be saved")
     if isinstance(ended_by, (TAT_MajorError, asyncio.CancelledError)):
         return stopped_for("Isabelle is gone")
+    if isinstance(ended_by, TAT_ClusterError):
+        return stopped_for("the servants running its proofs failed")
     return stopped_for("an internal error")
 
 

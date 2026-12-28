@@ -352,8 +352,8 @@ def test_a_theorys_header_is_evaluated_under_its_folder_in_theories_and_makes_no
         "TAT.Theory.begin": lambda args: ([], ["HOL"], ["and", "lemma"]), "TAT.Theory.end": lambda args: []})
     directory = tmp_path / "work"
     directory.mkdir()
-    log = stand_ins.log()
-    forest = M.Forest(M.Conversation(directory, log, stand_ins.ending()), Forest_Store(":memory:", log), KINDS)
+    conversation = stand_ins.conversation(tm.CONN, directory)
+    forest = M.Forest(conversation, Forest_Store(":memory:", conversation.log), KINDS)
     (arith,) = insert(forest, forest, 0, [session("Arith", theory("X"))])
     (x,) = arith.sub_nodes
     run(x.evaluate_to(None, False))

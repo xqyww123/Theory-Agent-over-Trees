@@ -205,6 +205,7 @@ class Whole(jobs.Construction_Job):
     @classmethod
     def title(cls, plural=False): return "wholes" if plural else "whole"
     def failure_header(self, failure): return None
+    def load(self): return jobs.Load(jobs.Threads(1), jobs.LONG)
     async def _run(self): return jobs.Succeeded(None)
 
 
@@ -216,7 +217,8 @@ class Check(jobs.Evaluation_Job):
     def failure_header(cls, failure): return None
     @classmethod
     def failure_notification(cls, ids, automatic): return "failed"
-    async def _start(self): pass
+    def load(self): return jobs.Load(jobs.Threads(1), 0)
+    def work_call(self): return "", None
 
 
 # --- registration ------------------------------------------------------------
@@ -1497,7 +1499,7 @@ def test_a_construction_job_class_is_checked():
 
     refused(leaf("Odd", ["odd"], construction_job_class=object), "not a subclass of `Construction_Job`")
     refused(leaf("Partial", ["partial"], construction_job_class=Half),
-            "Half does not implement `_run`, `failure_header`")
+            "Half does not implement `_run`, `failure_header`, `load`")
     refused(leaf("Framework", ["framework"], construction_job_class=Overriding),
             "Overriding overrides `start`, which is the framework's")
     plugin.TAT_node(leaf("Constructed", ["constructed"], construction_job_class=Whole))
@@ -1505,16 +1507,21 @@ def test_a_construction_job_class_is_checked():
     class Half_Check(jobs.Evaluation_Job):
         @classmethod
         def title(cls, plural=False): return "checks" if plural else "check"
-        async def _start(self): pass
+        def work_call(self): return "", None
 
     class Reporting(Check):
         def _report(self, errors, product=None): pass
 
+    class Sending(Check):
+        async def _send(self, name, args): return [], None
+
     refused(leaf("Odd_Check", ["odd_check"], evaluation_job_class=Whole), "not a subclass of `Evaluation_Job`")
     refused(leaf("Partial_Check", ["partial_check"], evaluation_job_class=Half_Check),
-            "Half_Check does not implement `failure_header`, `failure_notification`")
+            "Half_Check does not implement `failure_header`, `failure_notification`, `load`")
     refused(leaf("Reporting_Check", ["reporting_check"], evaluation_job_class=Reporting),
             "Reporting overrides `_report`, which is the framework's")
+    refused(leaf("Sending_Check", ["sending_check"], evaluation_job_class=Sending),      # every job's member
+            "Sending overrides `_send`, which is the framework's")
     plugin.TAT_node(leaf("Checked", ["checked"], evaluation_job_class=Check))
 
 

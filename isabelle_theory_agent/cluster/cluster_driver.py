@@ -1,24 +1,31 @@
 """`Cluster_Driver` (MODULE_STRUCTURE §4.7): what the driver of every
 cluster needs — the watchdog of the RPC host's own machine, what the
-watchdogs report, the ending — and the two procedures that a watchdog and a
-worker call and that stay open while each is needed."""
+watchdogs report, the ending, and the queue of jobs and their placement —
+and the two procedures that a watchdog and a worker call and that stay open
+while each is needed."""
 
 from __future__ import annotations
 
 import asyncio
+import heapq
 import json
+import math
 import os
 import signal
 import socket
 import tempfile
+import time
 from collections.abc import Sequence
 from contextlib import suppress
-from typing import IO, TYPE_CHECKING, Any, TypeVar
+from typing import IO, TYPE_CHECKING, Any, ClassVar, TypeVar, get_args
 
 from Isabelle_RPC_Host import Connection, Server, isabelle_remote_procedure
 
 from .. import isabelle_driver
+from ..exceptions import TAT_ClusterError
+from ..jobs import Construction_Job, Job, Load, Threads
 from ..launcher import Launch, Launcher
+from ..log import current_agent, current_call
 from .job_driver import Job_Driver, did_not_connect
 from .settings import Cluster_Settings
 from .worker import Isabelle, Machine, Worker, Worker_State, until
@@ -30,7 +37,10 @@ C = TypeVar("C", bound=Cluster_Settings)
 
 LOCAL = "local"                         # the RPC host's own machine, in a place
 STDERR_LINES = 20                       # of a watchdog that was not accepted, for the user
+ROUNDING = 1e-9                         # the cores that sums of shares may be off by
 
+# The drivers a configuration can select, by the name it calls each
+selectable: dict[str, type[Cluster_Driver[Any]]] = {}
 # The drivers of this process's conversations, for the two procedures below
 _drivers: set[Cluster_Driver[Any]] = set()
 
@@ -49,6 +59,21 @@ def runs_here(connection: Connection) -> bool:
 
 
 class Cluster_Driver(Job_Driver[C]):
+    """A class derived from this one that defines `cluster` can be selected by
+    a configuration.  Its settings type is the argument it gives this class,
+    or the one it sets, else its base's."""
+
+    cluster: ClassVar[str]              # its name in the configuration
+    settings_type: ClassVar[type[Cluster_Settings]]
+
+    def __init_subclass__(cls, **keywords: Any) -> None:
+        super().__init_subclass__(**keywords)
+        for base in cls.__dict__.get("__orig_bases__", ()):
+            for argument in get_args(base):
+                if isinstance(argument, type) and issubclass(argument, Cluster_Settings):
+                    cls.settings_type = argument
+        if "cluster" in cls.__dict__:
+            selectable[cls.cluster] = cls
 
     def __init__(self, conversation: Conversation, settings: C, launcher: Launcher, server: Server,
                  launch: Launch | None, adopted: Isabelle | None):
@@ -62,6 +87,8 @@ class Cluster_Driver(Job_Driver[C]):
         self._launch = launch
         self._adopted = adopted
         self._local_watchdog: asyncio.subprocess.Process | None = None    # of the RPC host's own machine
+        self.queue: dict[Job, float] = {}           # each waiting job, and when it was queued
+        self._arrival: asyncio.Task[None] | None = None     # the queue is about to be worked
         _drivers.add(self)
 
     # -- starting workers --------------------------------------------------------
@@ -78,7 +105,7 @@ class Cluster_Driver(Job_Driver[C]):
     def _watchdog_launch(self, machine: Machine) -> tuple[list[str], dict[str, str]]:
         """The command of a machine's watchdog and the variables to give it."""
         return ([_isabelle_tool(), "TAT_watchdog"],
-                {"RPC_Host": self._address(), "TAT_WORKER_PLACE": machine.place})
+                {**self.settings.environment, "RPC_Host": self._address(), "TAT_WORKER_PLACE": machine.place})
 
     def _worker_launch(self, worker: Worker) -> tuple[list[str], dict[str, str]]:
         """The command of a worker and the variables its watchdog gives it."""
@@ -86,8 +113,13 @@ class Cluster_Driver(Job_Driver[C]):
         assert launch is not None
         # on the RPC host's own machine the base heap was built, or found up to date, before the watchdog's start
         unchecked = ["-n"] if worker.machine.name == LOCAL else []
+        configured = self.settings.options
+        isabelle_options = [
+            *(option for option in launch.options if option.partition("=")[0] not in configured),
+            *(f"{name}={value}" for name, value in configured.items() if value),
+            f"threads={worker.cores}"]
         options = [("-l", launch.logic), *(("-d", directory) for directory in launch.directories),
-                   *(("-o", option) for option in launch.options), *(("-P", plugin) for plugin in launch.plugins)]
+                   *(("-o", option) for option in isabelle_options), *(("-P", plugin) for plugin in launch.plugins)]
         return ([_isabelle_tool(), "TAT_worker", *unchecked, *(text for option in options for text in option)],
                 {"RPC_Host": self._address()})
 
@@ -97,7 +129,8 @@ class Cluster_Driver(Job_Driver[C]):
         if self._local_watchdog is None:
             await self._launcher.build_base_heap()
         for worker in workers:
-            self.conversation.log.cluster.worker_starting(id=worker.id, place=worker.place, machine=machine.label)
+            self.conversation.log.cluster.worker_starting(
+                id=worker.id, place=worker.place, machine=machine.label, cores=worker.cores)
         command, environment = self._watchdog_launch(machine)
         machine._awaited = True
         stderr = tempfile.TemporaryFile()
@@ -177,6 +210,151 @@ class Cluster_Driver(Job_Driver[C]):
                         else:       # this report came before the end of its connection
                             self._lost(worker)
 
+    # -- the queue ---------------------------------------------------------------
+
+    def schedule(self, job: Job) -> Worker | None:
+        load = job.load()
+        # once the major is lost, the job is only kept: that loss ends the conversation, in its own words
+        if self.major.state is not Worker_State.LOST and not any(
+                self._cores(load, worker) <= self._room(worker, load, ()) + self._overload(worker, load) + ROUNDING
+                for worker in self.workers if worker.state in (Worker_State.STARTING, Worker_State.CONNECTED)):
+            what = "construction jobs" if isinstance(job, Construction_Job) else "evaluation jobs"
+            raise TAT_ClusterError(f"No servant is left to run the {what}, and none can be started (0 failed starts "
+                                   "in the last hour); TAT stops.")
+        if self._arrival is None and (worker := self.fit(job)) is not None:
+            return worker
+        self.queue[job] = time.monotonic()      # behind the waiting ones, when those are about to be placed
+        return None
+
+    def on_job_withdrawn(self, job: Job) -> None:
+        del self.queue[job]
+
+    def on_job_left_worker(self, job: Job, worker: Worker) -> None:
+        self._resource_arrives()
+
+    def on_worker_connected(self, worker: Worker) -> None:
+        self._resource_arrives()
+
+    def _resource_arrives(self) -> None:
+        """Have the queue worked in a task of its own, one pending at a time:
+        never here, since a job may leave in the middle of an edit's commit,
+        the forest half changed."""
+        async def arrived() -> None:
+            current_agent.set(None)             # it is worked for no agent and no call (LOGGING.md §3)
+            current_call.set(None)
+            self._arrival = None
+            self.on_resource_arrived()
+        if self._arrival is None:
+            self._arrival = self._spawn(arrived())
+
+    def on_resource_arrived(self) -> None:
+        """Assign each waiting job that `fit` places, in the queue's order."""
+        for job in sorted(self.queue, key=self.priority_of, reverse=True):
+            worker = self.fit(job)
+            if worker is not None:
+                del self.queue[job]
+                self._assign(job, worker)
+
+    def priority_of(self, job: Job) -> tuple[int, float]:
+        """A waiting job's place in the queue, the largest first: by its
+        urgency, then by how long it has waited for each second it is
+        expected to take, so that a short job rises fast.  The 1 is there
+        because a proof's stored time can be 0."""
+        load = job.load()
+        waited = time.monotonic() - self.queue[job]
+        return job.urgency, waited / ((self.settings.long_seconds if load.long else load.duration) + 1)
+
+    # -- the placement -----------------------------------------------------------
+
+    def capacity(self, worker: Worker) -> float:
+        """The cores of the worker that jobs may fill."""
+        return 0 if worker is self.major and self.settings.major.jobs == "none" else worker.cores
+
+    def fit(self, job: Job) -> Worker | None:
+        """The worker that `job` runs on now, None when none can take it: one
+        with room for it, else one that has room within the overload.  A short
+        job prefers the major, a long one the servants."""
+        load = job.load()
+
+        def with_room(rooms: dict[Worker, float]) -> dict[Worker, float]:
+            return {worker: room for worker, room in rooms.items() if self._cores(load, worker) <= room + ROUNDING}
+        rooms = {worker: self._room(worker, load, worker.jobs)
+                 for worker in self.workers if worker.state is Worker_State.CONNECTED}
+        roomy = with_room(rooms)
+        overloaded = with_room({worker: room + self._overload(worker, load) for worker, room in rooms.items()})
+        if roomy:
+            worker = self._preferred(job, roomy)
+            if not load.long and worker is not self.major and self.major in overloaded and (
+                    self._expected_wait(self.major, job) < self._replay_cost(job, worker)):
+                return self.major
+            return worker
+        if not overloaded:
+            return None
+        if not load.long:                       # to where it starts soonest
+            starts = {worker: max(self._expected_wait(worker, job), self._replay_cost(job, worker))
+                      for worker in overloaded}
+            soonest = min(starts.values())
+            overloaded = {worker: room for worker, room in overloaded.items() if starts[worker] == soonest}
+        return self._preferred(job, overloaded)
+
+    def _preferred(self, job: Job, rooms: dict[Worker, float]) -> Worker:
+        """Among workers that can take `job`, each with its room: a short job
+        goes to the major where it can, a long one only when no other can;
+        then as `prefer` says, then where the replay costs least."""
+        if self.major in rooms:
+            if not job.load().long or len(rooms) == 1:
+                return self.major
+            rooms = {worker: room for worker, room in rooms.items() if worker is not self.major}
+
+        def rank(worker: Worker) -> tuple[float, float]:
+            cost = self._replay_cost(job, worker)
+            return {"idlest": -rooms[worker], "tightest": rooms[worker], "nearest": cost}[self.settings.prefer], cost
+        return min(rooms, key=rank)
+
+    def _cores(self, load: Load, worker: Worker) -> float:
+        """What `load` is on `worker`, in cores."""
+        cpu = load.cpu
+        return cpu.count if isinstance(cpu, Threads) else worker.cores * cpu.percent / 100
+
+    def _room(self, worker: Worker, load: Load, jobs: Sequence[Job]) -> float:
+        """The cores left on `worker` beside `jobs`.  For a long job only the
+        long ones count: a short one gives its core back within seconds."""
+        if load.long and worker is self.major and self.settings.major.jobs == "short_only":
+            return -math.inf
+        beside = (job.load() for job in jobs)
+        return self.capacity(worker) - sum(
+            self._cores(other, worker) for other in beside if other.long or not load.long)
+
+    def _overload(self, worker: Worker, load: Load) -> float:
+        """The cores beyond its own that `worker` may be filled to with `load`."""
+        return self.capacity(worker) * (self.settings.overload if load.long else self.settings.short_overload)
+
+    def _expected_wait(self, worker: Worker, job: Job) -> float:
+        """The seconds until `worker` is expected to have room for `job`: the
+        jobs that run there give theirs back as they end, and the ones that
+        its Isabelle's queue puts before `job` take it first."""
+        now = time.monotonic()
+        ends: list[tuple[float, float]] = []        # a heap: when cores come back, and how many
+        room = self.capacity(worker)
+        for running in worker.jobs:
+            if running.started_at is not None:
+                cores = self._cores(running.load(), worker)
+                room -= cores
+                heapq.heappush(ends, (_remaining(running, now - running.started_at), cores))
+        waiting = [other for other in worker.jobs if other.started_at is None and other.priority >= job.priority]
+        waiting.sort(key=lambda other: -other.priority)
+        wait = 0.0
+        for load in (*(other.load() for other in waiting), job.load()):
+            cores = self._cores(load, worker)
+            while cores > room + ROUNDING:
+                if not ends:
+                    return math.inf
+                wait, freed = heapq.heappop(ends)
+                room += freed
+            room -= cores
+            heapq.heappush(ends, (wait + load.duration, cores))
+        return wait
+
     # -- the ending --------------------------------------------------------------
 
     async def _end(self) -> None:
@@ -214,6 +392,17 @@ class Cluster_Driver(Job_Driver[C]):
             with suppress(ProcessLookupError):
                 os.killpg(process.pid, signal.SIGKILL)
             await process.wait()
+
+
+def _remaining(job: Job, ran: float) -> float:
+    """The seconds a job that has run for `ran` is expected to go on: to its
+    expected time; past that, to twice as long and 5 seconds, by when an
+    evaluation job has ended itself; past that, for ever."""
+    expected = job.load().duration
+    for end in (expected, 2 * expected + 5):
+        if ran <= end:
+            return end - ran
+    return math.inf
 
 
 def _isabelle_tool() -> str:

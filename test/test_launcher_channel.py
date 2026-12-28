@@ -189,8 +189,10 @@ async def the_command_line_and_the_client(c: Case):
     assert command == ["-u", "-m", "isabelle_theory_agent.host"]
     assert os.path.dirname(log) == c.host["logs"]
     assert re.fullmatch(r"TAT_host_\d+_\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.log", os.path.basename(log)), log
-    assert c.host["launch"] == {
-        "working_directory": str(wd), "port": 8191, "client": "claude-code", "logic": "Pure",
+    launch = c.host["launch"]
+    assert launch["cores"] >= 1
+    assert launch == {
+        "working_directory": str(wd), "port": 8191, "client": "claude-code", "cores": launch["cores"], "logic": "Pure",
         "directories": [str(sessions)], "options": ["timeout_scale=2", "document"],
         "plugins": ["My_Nodes.Locale_Node", "My_Nodes.Other"]}
     assert c.host["end_of_file"]

@@ -322,7 +322,7 @@ one status the node's jobs see (CONSTRUCT_INTERACTION §3.1), and
 nothing with a leading underscore, except the hooks it is
 meant to override: `_unfinished` and `_carries_job_from` on the node, `_states_inside` and
 `_slots_written_by` for a slot the class owns, and on its job classes
-`_run`, `_check`, `_on_context_change`, `_start` and `_finished`
+`_run`, `_check` and `_finished`
 (CONSTRUCT_INTERACTION §3.2, §3.3), as the operations' hooks already are:
 `_opr_call` and `_opr_answer` on a `Leaf`, `_beginning_opr_call`,
 `_beginning_opr_answer`, `_ending_opr_call` and `_ending_opr_answer` on a
@@ -473,13 +473,12 @@ class, and the reason. At registration, per class:
 - the class is not omissible on output while compulsory on input
   (MCP_SPECIFICATION §2.1);
 - a `construction_job_class`, when the class declares one, is a
-  `Construction_Job` subclass that implements `title`, `failure_header`
-  and `_run`, and overrides none of the framework's members —
-  `can_start`, `start`, `cancel`, `ask`, `receive_answer`, `repeat_question`,
-  `question_message` (CONSTRUCT_INTERACTION §3.2); an
+  `Construction_Job` subclass that implements `title`, `load`, `failure_header`
+  and `_run`; an
   `evaluation_job_class` an `Evaluation_Job` subclass that implements
-  `title`, `_start`, `failure_header` and `failure_notification`, and
-  overrides neither `_report` nor `dropped_for` (§3.3);
+  `title`, `load`, `work_call`, `failure_header` and `failure_notification`.
+  Neither overrides a member that the framework marks `@final`, such as
+  `start`, `cancel` or `forked` (CONSTRUCT_INTERACTION §3.2, §3.3, §3.5);
 - a `Leaf` or `StdBlock` class's `job_operation` is among its
   `_operation_names()` (§2; CONSTRUCT_INTERACTION §3.1): the plugin's
   `Proof_Obligation` bare on a block, whose `job_operation` is a leaf's,

@@ -172,15 +172,18 @@ The mechanism of EVALUATOR_DESIGN §1, for any node.
   the wire `[[msgs], nil]` or `[[], x]`.
 - `end_theory` — `Toplevel.end_theory`, yielding the value the theory table
   stores.
-- `fork_job` — the jobs' one function (CONSTRUCT_INTERACTION §3.3; a
-  construction whose work is ML's, node_classes/COMMON.md §3, forks it the same way):
-  given a job's id, its work and whether the work may be run again after
+- `fork_job` — the jobs' one function (CONSTRUCT_INTERACTION §3.5):
+  given a run — a run id and a priority —, a work and whether the work may
+  be run again after
   a breakdown (§2.5) — a proof check's may, a construction's, which may
   have cost a long AoA session, may not —, forks the work as a Future task
-  on Isabelle's worker pool, keeps the future under the id in the
-  framework's table, and when the work ends calls Python's remote
-  procedure `job_finished(id, failure)` with interrupts deferred,
-  `failure` one value of two shapes: the messages of the exception the
+  on Isabelle's worker pool, at that priority, and keeps the future under
+  the run id in the framework's table. A priority below 1000 only orders
+  the pool's queue; it adds no thread. The task calls Python's remote
+  procedure `job_started(id)` as it begins and `job_finished(id, failure)`
+  when the work ends; an interrupt reaches these two calls and the work,
+  nothing between them;
+  `failure` is one value of two shapes: the messages of the exception the
   work raised, `Runtime.exn_messages` through `messages_of_errors` — an
   `ERROR` with no text one empty message, which Isabelle would render
   `Error` —, none
@@ -190,23 +193,24 @@ The mechanism of EVALUATOR_DESIGN §1, for any node.
   and `record_callback` (§2.5) find one, by a test the framework
   holds for all three — the `Bug`'s
   message, which the task also logs as the `isabelle` record `bug` and
-  which ends the conversation (CONSTRUCT_INTERACTION §3.3); on the wire
+  which ends the conversation (CONSTRUCT_INTERACTION §3.5); on the wire
   `["ok"]`, `["ok", <product>]`, `["messages", [...]]` or `["bug",
   <message>]`. A work TAT
   cancelled — its future cancelled by `TAT.job_cancel` or `TAT.reset` —
-  is not run again and reports nothing: the Python side cancels only a job it has dropped,
+  does not begin when it had not, is not run again, and its end is not
+  reported: the Python side cancels only a work it has withdrawn,
   and a reset ends the conversation that would hear. Any other interrupt
   is the work's failure with the message an operation answers it with
   (§2.5). The test for a `Bug` is the
   framework's `bug_message : exn -> string option`, the first `Bug` found
   bare, in a `Par_Exn` or in an `Exn.EXCEPTIONS`, a `Bug` counting before
-  an interrupt in an exception that holds both. The procedure
-  answers at once; a task whose report cannot be delivered logs it — the
-  `isabelle` record `report_undelivered` (LOGGING.md §4) — and ends. A
-  report left unanswered for five minutes is beyond repair, the Python side
-  answering no more: the task logs it the same way and ends the process
-  as a disaster — the protocol message `TAT.finished` with code 2 and
-  the record's message (§2.6), which the watchdog's log then holds (§4.7). A
+  an interrupt in an exception that holds both. The two procedures
+  answer at once. A call of one that fails, or has no answer within a
+  minute, is made again after a second, on another connection, until it is
+  answered or the call that serves the conversation, `launch_TAT` or
+  `launch_TAT_worker`, has ended, after which nobody waits for it; the
+  first failure is logged, the `isabelle` record `report_undelivered`
+  (LOGGING.md §4). A
   task's records go to the Isabelle side's log that was current at its
   fork (LOGGING.md §5). Its
   counterpart is the callback `TAT.job_cancel(ids)` (§2.6),
@@ -277,6 +281,7 @@ type slot = {
   get : unit -> Toplevel.state,           (*§2.1's get; a Bug when the slot holds nothing*)
   put : Toplevel.state option -> unit     (*§2.1's put; NONE deletes*)
 }
+type run = {id : int, priority : int}     (*a work's run id and its priority in Isabelle's queue*)
 type env = {
   slot_unpacker : slot MessagePackBinIO.Unpack.unpacker,
                     (*reads a slot name off the wire, on this conversation's table*)
@@ -285,10 +290,13 @@ type env = {
                     (*§2.4's, imports resolved through this conversation's tables*)
   end_theory    : Toplevel.state -> unit,
                     (*§2.4's, the result put into this conversation's theory table*)
-  fork_job      : {id : int, retry : bool,
+  run_unpacker  : run MessagePackBinIO.Unpack.unpacker,
+                    (*reads a run off the wire: the second argument of a
+                      callback that forks a job's work*)
+  fork_job      : {run : run, retry : bool,
                    work : unit -> MessagePackBinIO.Pack.raw_packer option} -> unit
-                    (*§2.4's: the work as a Future task, its end reported to
-                      Python by the remote procedure job_finished, with the
+                    (*§2.4's: the work as a Future task, its beginning and its
+                      end reported to Python, the end with the
                       product the work yields -- a construction's; an
                       evaluation's yields none; retry: whether the work may be
                       run again after a breakdown*)
@@ -425,7 +433,7 @@ on and the agent client's name. Both do the same:
    `TAT.check_session` (§2.3), whose answers travel as `["ok"]`,
    `["name_reserved"]`, `["name_known"]`, `["option", <index>,
    <Isabelle's message>]` and `["parent_unknown"]`, `TAT.job_cancel`, which
-   cancels the futures of the evaluation jobs whose ids it is given
+   cancels the futures of the works whose run ids it is given
    (§2.4's `fork_job`), `TAT.log_directory`, which names the directory
    the Isabelle side appends its records to (LOGGING.md §5) and passes
    the name on as the protocol message `TAT.log_directory`, which
@@ -566,7 +574,7 @@ isabelle_theory_agent/
   toplevel.py          the start and the end of a conversation and of a compile; the two RPC entry points of an Isabelle that begins one, launch_TAT and compile_TAT (§4.6)
   host.py              the RPC host that isabelle TAT and TAT_mcp start (§4.7)
   launcher.py          Launcher, whom a conversation tells what its user should know, and its two implementations; Launch, how the user started TAT (§4.7)
-  cluster/             the conversation's Isabelle processes (§4.7): worker.py (Machine, Worker), job_driver.py, cluster_driver.py, local.py (the drivers), settings.py; watchdog.py, a program of its own
+  cluster/             the conversation's Isabelle processes (§4.7): worker.py (Machine, Worker), job_driver.py, cluster_driver.py, local.py (the drivers), settings.py (the types of the settings), configuration.py (the reading of the configuration's file, CLUSTER.md); watchdog.py, a program of its own
   tools/*.jsonc        the tools' schemas; edit's $defs filled at start (PLUGIN_SYSTEM §4)
 ```
 
@@ -786,7 +794,7 @@ class only ever speaks for its own node. The tense is the contract:
 
 | hook | tense | fires |
 | --- | --- | --- |
-| `on_invalidated(operation)` | completed | an operation's status truly left `ready` — not on the walk re-marking a `not_evaluated` node (ARCHITECTURE §3.5). `operation` says which, an `Operation_Name`. For a class that keeps something derived from its evaluation and must discard it then; a running construction job is told of a changed context by `_on_context_change` (CONSTRUCT_INTERACTION §3.2), not here. No shipped class overrides it |
+| `on_invalidated(operation)` | completed | an operation's status truly left `ready` — not on the walk re-marking a `not_evaluated` node (ARCHITECTURE §3.5). `operation` says which, an `Operation_Name`. For a class that keeps something derived from its evaluation and must discard it then. No shipped class overrides it |
 | `on_deleting(reason)` | gate | the node is to leave for good; `reason` is `delete` (whole subtree, children first) or `amend` (the replaced node alone) |
 | `on_deleted(reason)` | completed | it left; the Python object is still whole — cancel running work here |
 | `on_inserted()` | completed | linked in, children and all |
@@ -810,15 +818,6 @@ order over what entered or moved, the parent's `on_added_child` and then
 the node's own `on_inserted` or `on_moved`. `on_invalidated` fires in the
 status setter, so before all of these: in an edit, during the commit's
 in-memory invalidation (§4.2 step 3); in an evaluation, during its walk.
-A running construction job has a hook of its own,
-`_on_context_change`, called by the status setters on every write by
-the walk, while the job runs, of the status of an operation the node's
-jobs depend on (CONSTRUCT_INTERACTION §3.1) — a rerun's rewrite of
-`ready` included — independently of
-`on_invalidated`, and called as a completed hook is: after the write,
-through `_completed`, so whatever it raises, a `TAT_Error` included, is
-its class's bug (EXCEPTIONS.md §1). Its default cancels the job
-(CONSTRUCT_INTERACTION §3.2).
 
 No hook fires on an aborted call. In any hook, as in `gen`, a state slot
 may hold nothing; only the ML call of an operation may assume that its
@@ -918,8 +917,7 @@ and logs nothing again. When the operation is one the node's jobs
 depend on (CONSTRUCT_INTERACTION §3.1) — every operation of a `Leaf`,
 and of a `StdBlock` unless its class names its beginning — the setter
 also, at every write by the walk, a rerun's rewrite of `ready`
-included, calls a running construction job's `_on_context_change`,
-through `_completed` as it fires `on_invalidated`, and drops the node's
+included, cancels a running construction job, drops the node's
 evaluation job, and clears the node's stored check when the stored
 status leaves `Ready` (CONSTRUCT_INTERACTION §3.2, §3.3); a write of
 any other operation leaves the jobs and the check alone. Beside the instant statuses, which
@@ -1031,9 +1029,9 @@ that gives its operation's messages alone, by `operation`'s rule (§2.5),
 becomes that status through model.py's `status_of_errors`, which is what
 an answer hook does by default:
 `CannotEvaluate` with the messages, a clean `Ready` with none. The jobs
-are exempt from the cadence: a construction job's `_run`
-and an evaluation job's `_start` design their own use of the wire, still
-through `call` (CONSTRUCT_INTERACTION §3.2, §3.3). `gen` and the event
+are exempt from the cadence: their work goes to a worker of the driver's
+choice (CONSTRUCT_INTERACTION §3.5), and a construction's `_run` may
+use the wire besides, through `isabelle_driver.call`. `gen` and the event
 hooks never call a class's own callback;
 `gen` reads only through the framework's query functions (§4.3).
 `Theory` and `Section` are `StdBlock`s, `Theorem` and `Define` `Leaf`s.
@@ -1074,7 +1072,8 @@ class Evaluation:                    # one walk: made by the walk's entry for `F
     was_not_ready: set[Node]         # the stored status of an operation these nodes' jobs depend on was not
                                      # `ready` before the walk wrote it: the invalidation since a failure
                                      # that automatic construction asks for
-    dropped: list[int]               # the evaluation jobs dropped, their ids sent as cancel(ids) at flush
+    withdrawn: list[tuple[Worker, int]]      # the works withdrawn, by worker and run id, cancelled at flush
+                                     # (CONSTRUCT_INTERACTION §3.5)
     stored: set[Node]                # the nodes whose status the walk wrote — a setter adds each —
                                      # stored whole at each tree's end and when the walk ends
     def ends_under(self, node)       # whether the walk's end lies under `node`: the destination does, or is
@@ -1111,7 +1110,7 @@ first of three cases that applies — the order constraint's stop, the
 stop crossing an import dependency, the run (ARCHITECTURE §3.3) — all
 under the walk's one `Evaluation`, which `_handle_tree` stores and
 flushes at each tree's end — the nodes in `stored` written, the released
-slots deleted, `cancel(ids)` sent for `dropped`, each then emptied,
+slots deleted, the works in `withdrawn` cancelled, each then emptied,
 `passed` kept — so a walk over several trees deletes what it released at
 each tree's end and `blocking` waits on every tree's passed nodes; a tree
 reaching the second case has every resolved import earlier in tree order
@@ -1296,8 +1295,8 @@ and its resolved imports, the `Theory` nodes themselves
 4. **The round trips**, after the block: every qualified name that
    vanished is removed from the ML theory table (ARCHITECTURE §3.4;
    §4.3's `theory_delete`), the released slots are deleted
-   (`state_delete`), and the tasks of the evaluation jobs dropped in the
-   block are cancelled (`cancel(ids)`, CONSTRUCT_INTERACTION §3.3); then
+   (`state_delete`), and the works that the block withdrew are cancelled
+   (CONSTRUCT_INTERACTION §3.5); then
    the caller evaluates when the call's
    `evaluate` says so (MCP_SPECIFICATION §3.2), with `checks` `"quick"`.
 
@@ -1343,16 +1342,16 @@ current, so no release would otherwise clear it.
 
 ### 4.3 `isabelle_driver.py`
 
-`call`, the one door to the wire for a conversation — it takes the
-`Conversation`, for its connection and for the log, in which it records
-every round trip (LOGGING.md §5); the shield and the classification
-below are one private function of a connection, which `call` is together
-with the `round_trip` record, and which makes the bare round trip,
-`Connection.raw_callback`; `Conversation.connect` makes a connection the
-conversation's — the major's when it has connected (§4.7), the calling
-Isabelle's in a compile — and `call` its
-`callback_handler`, so what a library asks through
-`Connection.callback` goes through `call` too — and one function per callback the
+`round_trip`, the one door to the wire: it makes the bare round trip,
+`Connection.raw_callback`, on a connection, records it in the log
+(LOGGING.md §5), and holds the shield and the classification below.
+`call` is a conversation's: it takes the `Conversation` and goes to the
+major (§4.7), or in a compile to the Isabelle that called. A job's work
+alone goes elsewhere, to the worker the driver chose (`Job._send`,
+CONSTRUCT_INTERACTION §3.5). `Conversation.connect` makes `call` the
+`callback_handler` of the major's connection, or of a compile's, so what a
+library asks through
+`Connection.callback` goes through `call` too. Then one function per callback the
 framework's ML side offers (§2.6): each knows the callback's name and the
 MessagePack shape of its arguments and result, and nothing else does; the
 framework's modules, and a `gen` reading over the wire, call these
@@ -1363,12 +1362,12 @@ of `Taken(holder)`, `Reserved()` and `Free()` (§2.3), the wire's tagged
 list read here and nowhere else; `check_session` answers the first
 defect `Session.gen` must report, or none (§2.3), the wire's tagged list
 read here likewise; `log_directory` names the log directory to an Isabelle
-(§2.6), through the private function on a bare connection, since that
+(§2.6), through `round_trip`, since its
 connection need not be the conversation's; `reset` cancels every job's future, empties
 the state slot table and the theory table and begins a fresh Isabelle-side
 log (§2.6, LOGGING.md §5) — a fresh conversation begins on the same
-Isabelle process (ARCHITECTURE §9) — through the private function on a
-bare connection, since it runs before any `Conversation` exists and the
+Isabelle process (ARCHITECTURE §9) — through `round_trip`,
+since it runs before any `Conversation` exists and the
 Python side records it nowhere; it is the first act of every conversation
 the test harness hands out, and called by nothing else: no case receives
 a conversation once the Isabelle-backed part of the run has ended, and a
@@ -1642,8 +1641,7 @@ offered, its guidance (WRITE_EXPERIENCE.md §5).
 construction job, whose `_run` drives the AoA search and returns the
 proofs as the job's product, which
 the framework stores on the node; and `Proof_Check`, the evaluation job,
-whose `_start` forks the replay of those proofs on the ML side (§2.4's
-`fork_job`). The framework, not the class, posts the jobs' notifications
+whose work is the replay of those proofs. The framework, not the class, posts the jobs' notifications
 to the owner's or starter's mailbox (CONSTRUCT_INTERACTION §3.4) and
 cancels or drops the jobs when the node is deleted or amended (§4.2).
 `common.py`'s `Proof_Keys`, a tree's per-tree object, gives each proof
@@ -1795,8 +1793,9 @@ work enters the ending, and once the ending is entered, by whatever door,
 it raises what ended the conversation. The ending is entered when a
 handler catches anything that is not a `TAT_Error` — a bug or a
 `TAT_DisasterError` — when the major is lost (`TAT_MajorError`) or the
-user ends the conversation (`TAT_Interrupt`; both §4.7), when a job's
-settlement, a `make` or `_start`, or the
+user ends the conversation (`TAT_Interrupt`), when no worker can ever run
+a job (`TAT_ClusterError`; all three §4.7), when a job's
+settlement, a `make` or `work_call`, or the
 `/hook` path's judgement raises anything at all, when a construction run's
 `_run` raises while its run is still its job's, when a tool call arrives
 that no `PreToolUse` announced (CONSTRUCT_INTERACTION §8), when the
@@ -1954,7 +1953,9 @@ report's lines (COMPILATION.md §5); §2.6 lists their arguments. The first
 act of every start is `configuration.read` on the `TAT_` variables, before
 anything is touched — every fault, an unknown name, a bad value or a
 forbidden combination, a line of one `TAT_StartupError` (CONFIGURATION.md
-§2). The rest is three layers of context managers. `host.py` (§4.7) and
+§2). A conversation then reads its cluster's configuration, has the driver
+check it (`Job_Driver.check`, §4.7) and tells the user which cluster it is
+(CLUSTER.md §4). The rest is three layers of context managers. `host.py` (§4.7) and
 `launch_TAT` enter the third, a compile the first alone:
 
 1. **`toplevel.conversation()`**:
@@ -2080,7 +2081,8 @@ whatever ended the conversation. Its log, which its argument names, is
 library's, with whatever the host, its plugins and their children print.
 
 It starts with one JSON object in `TAT_LAUNCH`, read as `launcher.Launch`:
-`working_directory`, `port`, `client`, `logic` (the base heap), `directories`
+`working_directory`, `port`, `client`, `cores` (the machine's physical ones,
+as Isabelle counts them), `logic` (the base heap), `directories`
 (`-d`, absolute), `options` (`-o`, as given) and `plugins`.
 
 **`launcher.py`**: `Launcher`, through which a conversation tells its user
@@ -2097,7 +2099,7 @@ is gone is dropped.
   | `line`: a text | prints it |
   | `machines`: names | keeps the last list: what would stay running if the RPC host died now |
   | `serving`: `url`, `agent_directory`, `launch_arguments` | prints the URL; under `TAT` starts the client |
-  | `ending`: `code`, `messages` | the conversation's end: a `TAT_MajorError`'s line, `Interrupt` for a `TAT_Interrupt`, a traceback for anything else |
+  | `ending`: `code`, `messages` | the conversation's end: the message of a `TAT_StartupError`, a `TAT_MajorError` or a `TAT_ClusterError`, `Interrupt` for a `TAT_Interrupt`, a traceback for anything else |
   | `cleaning_up`: true | prints that the cluster is being cleaned up |
 
   End of file on the host's standard input, SIGTERM and SIGHUP end the
@@ -2108,13 +2110,18 @@ is gone is dropped.
   the command that called, and the end is the call's own.
 
 **`cluster/`** holds the conversation's **cluster**, the machines its Isabelle
-processes run on, and its **driver**, which starts and ends those processes:
-`Job_Driver`, what the framework asks of a driver;
-`Cluster_Driver`, what every driver needs; `Local_Driver`, the one there is,
-which runs the major alone, on the RPC host's machine. A `Machine` is a
+processes run on, and its **driver**, which starts and ends those processes
+and says which of them does a job's work. The configuration selects the
+driver by its `cluster` name (CLUSTER.md). `Job_Driver` is what the framework
+asks of a driver, its hooks, and what it offers one, the services, whose names
+begin with `_`; `Cluster_Driver`, what every driver needs, the queue and the
+placement of jobs among it; `Local_Driver`, `local`, the one there is, which
+runs the major alone, on the RPC host's machine. A `Machine` is a
 computer that **workers** run on, and a `Worker` one Isabelle process. Its id
-counts the conversation's workers from 0: 0 is the major, and every other
-worker is a **servant**, of which `Local_Driver` starts none. A worker is
+counts the conversation's workers from 0: 0 is the major, which runs every
+operation, and every other
+worker is a **servant**, of which `Local_Driver` starts none; no job can run
+on one yet, since nothing puts the nodes' states there. A worker is
 STARTING, then CONNECTED, then RELEASED — no longer needed — or LOST.
 
 - A worker's **place** is `<conversation>/<machine>/<n>`, e.g.
@@ -2134,6 +2141,44 @@ STARTING, then CONNECTED, then RELEASED — no longer needed — or LOST.
 - A major that is not adopted is started by the driver: it has the launcher
   build the base heap, then starts the watchdog of its machine in a session
   of its own.
+- A worker's **cores** are the `threads` its Isabelle runs with. The driver
+  gives them as the last option of the worker's command: `major.cores`, or
+  all the machine's. An adopted major keeps the ones it has. The options
+  before it are the ones TAT was started with, then the configuration's.
+
+**A job's worker** (CONSTRUCT_INTERACTION §3.5) is chosen by the driver's
+`schedule(job)`, which answers it at once, or keeps the job in the driver's
+queue until `_assign` gives it one. CLUSTER.md §2 tells the user the rule;
+`Cluster_Driver` implements it in methods that another driver may override:
+
+| method | answers |
+| --- | --- |
+| `capacity(worker)` | the cores that jobs may fill: the worker's, 0 for the major under `major.jobs: none` |
+| `fit(job)` | the worker the job runs on now, or `None` |
+| `priority_of(job)` | the job's place in the queue, the largest first: its urgency, then the time it has waited divided by the time it is expected to take plus 1 s |
+
+- `fit` first looks for a worker with room: its capacity less the loads on
+  it. Only when there is none it looks for one with room within `overload`,
+  or `short_overload` for a job whose duration is known, a **short** one; it
+  sends a short job to where it is expected to start soonest. For a long job
+  only the long ones on a worker count, since a short one gives its core back
+  within seconds.
+- The time until a worker has room for a job is worked out from the jobs on
+  it. A running one gives its cores back at its expected end; when that is
+  past, at twice the expected time and 5 s, by when an evaluation job has
+  ended itself; after that, and for a long job, never. The jobs that wait in
+  the worker's Isabelle and that its queue puts first take the room first.
+- The queue is worked, in `priority_of`'s order, when a job leaves its worker
+  and when a worker connects: in a task of its own, never at once, since a job
+  may leave in the middle of an edit's commit block. A job that comes while
+  such a task is pending goes to the queue too.
+- When no worker that is up or starting could run the job even with nothing
+  else on it, the conversation ends with a `TAT_ClusterError`. Once the major
+  is lost a job is only kept, since that loss ends the conversation, with its
+  own line.
+- `schedule` and the hooks of events do not wait. What must wait goes to
+  `_spawn`, a task that ends with the conversation and whose exception ends
+  it.
 
 **The watchdog**, `isabelle TAT_watchdog`, runs `cluster/watchdog.py` as a
 program of its own, with Python's standard library alone. It finds the RPC
@@ -2160,7 +2205,7 @@ Once accepted, the watchdog kills whatever an earlier run left at its
 machine's place, then starts the workers, each in a session of its own. When
 one ends, it kills every process that carries the worker's place and reports.
 A servant that was not dismissed it starts again, after the next wait of
-`Cluster_Settings.restart_backoff` — 10 s, 60 s, then 300 s each time — and
+`restart_backoff` — 10 s, 60 s, then 300 s each time — and
 once memory is not low (below). It ends when its call is answered, when its
 connection is gone, or when no worker runs and none waits to be started
 again. Workers that still run have 5 s to end by themselves, then it kills
@@ -2174,8 +2219,8 @@ workers' standard error too. A later start removes such a log, or an RPC
 host's, once its process is gone and nothing was written to it for 7 days.
 
 Every 0.5 s the watchdog looks at its workers' external provers and at the
-machine's memory. Its limits are fields of `Cluster_Settings`, named here
-with their defaults.
+machine's memory. Its limits are keys of the configuration (CLUSTER.md §2),
+named here with their defaults.
 
 - **A prover** is a process at a worker's place whose executable is named in
   `prover_executables`: `eprover`, `vampire`, `SPASS`, `zipperposition`,
@@ -2242,7 +2287,7 @@ How a major lost by `connection closed` ended is in the log's record
 - the watchdog's connection closed before the major connected: `connection
   closed`.
 
-The third line is a watchdog not accepted within 300 s. A plugin may take as
+The third line is a watchdog not accepted within `start_timeout`, 300 s. A plugin may take as
 long as it needs to load.
 
 **The ending's last part** (`toplevel.with_major()`'s exit, §4.6): the

@@ -59,6 +59,7 @@ class Proof_Construction(jobs.Construction_Job):
     def failure_header(self, failure): return "No proof was found:"
     @classmethod
     def short_construct_line(cls): return "Call `construct` to prove."     # as `Proof_Job`'s
+    def load(self): raise NotImplementedError
     async def _run(self): raise NotImplementedError
 
 
@@ -69,7 +70,8 @@ class Proof_Check(jobs.Evaluation_Job):
     def failure_header(cls, failure): return "The proof no longer holds:"
     @classmethod
     def failure_notification(cls, ids, automatic): raise NotImplementedError
-    async def _start(self): raise NotImplementedError
+    def load(self): raise NotImplementedError
+    def work_call(self): raise NotImplementedError
 
 
 class Lemma(Stub, M.Leaf):
@@ -1295,6 +1297,7 @@ class Note_Construction(jobs.Construction_Job):
     @classmethod
     def title(cls, plural=False): return "note constructions" if plural else "note construction"
     def failure_header(self, failure): return "No note was written:"
+    def load(self): raise NotImplementedError
     async def _run(self): raise NotImplementedError
 
 

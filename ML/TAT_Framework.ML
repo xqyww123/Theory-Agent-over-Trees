@@ -82,6 +82,9 @@ sig
                                         went before TAT replaced it*)
 
   (*** Node classes (§2.5) ***)
+  type run = {id : int, priority : int}
+                    (*one sending of a job's work: the id its reports carry, and
+                      its priority in Isabelle's queue*)
   type env = {
     slot_unpacker : slot MessagePackBinIO.Unpack.unpacker,
                       (*reads a slot name off the wire, on this conversation's table*)
@@ -90,9 +93,13 @@ sig
                       (*§2.4's, imports resolved through this conversation's tables*)
     end_theory : Toplevel.state -> unit,
                       (*§2.4's, the result put into this conversation's theory table*)
-    fork_job : {id : int, retry : bool, work : unit -> MessagePackBinIO.Pack.raw_packer option} -> unit
-                      (*§2.4's: the work as a Future task, its end reported to
-                        Python by the remote procedure job_finished, with the
+    run_unpacker : run MessagePackBinIO.Unpack.unpacker,
+                      (*reads a run off the wire, the second argument of a
+                        callback that forks a job*)
+    fork_job : {run : run, retry : bool, work : unit -> MessagePackBinIO.Pack.raw_packer option} -> unit
+                      (*§2.4's: the work as a Future task, its beginning and its
+                        end reported to Python by the remote procedures
+                        job_started and job_finished, the end with the
                         product the work yields -- a construction's; an
                         evaluation's yields none; retry: whether the work may be
                         run again after a breakdown*)
@@ -339,8 +346,8 @@ fun breakdown_message exn =
   else NONE
 
 (*e, and again while it ends in a breakdown, up to `runs` runs; the last
-  result.  Every breakdown is recorded, in the log given, with the job's id for
-  a job's work; one of a job TAT has cancelled is the cancel's, and ends the
+  result.  Every breakdown is recorded, in the log given, with the run id for a
+  job's work; one of a job TAT has cancelled is the cancel's, and ends the
   loop unrecorded.  What a broken run printed is taken out of the capture
   again before the next.*)
 fun run_again log {job, runs, cancelled} e =
@@ -695,7 +702,9 @@ fun tell_finished (answer : int * string list) =
   |> single
   |> Output.protocol_message [Markup.function \<^unchecked_name>\<open>TAT.finished\<close>]
 
-(*** Evaluation jobs (§2.4; docs/CONSTRUCT_INTERACTION.md §3.3) ***)
+(*** Jobs (§2.4; docs/CONSTRUCT_INTERACTION.md §3.5) ***)
+
+type run = {id : int, priority : int}
 
 structure Jobs = struct
 
@@ -714,9 +723,12 @@ fun pack_outcome Passed = packList packString ["ok"]
   | pack_outcome (Messages messages) = packPair (packString, packList packString) ("messages", messages)
   | pack_outcome (Bug_Raised message) = packPair (packString, packString) ("bug", message)
 
-(*the remote procedure, through Isabelle_RPC's registry; it answers at once,
-  so one left unanswered this long means the Python side answers no more*)
-val report_timeout = Time.fromSeconds 300
+(*the two remote procedures, through Isabelle_RPC's registry; each answers at
+  once, so one left unanswered this long is made again*)
+val report_timeout = Time.fromSeconds 60
+val started : (int, unit) Remote_Procedure_Calling.command =
+  {name = "job_started", arg_schema = packInt,
+   ret_schema = MessagePackBinIO.Unpack.unpackUnit, callback = [], timeout = SOME report_timeout}
 val finished : (int * outcome, unit) Remote_Procedure_Calling.command =
   {name = "job_finished", arg_schema = packPair (packInt, pack_outcome),
    ret_schema = MessagePackBinIO.Unpack.unpackUnit, callback = [], timeout = SOME report_timeout}
@@ -757,9 +769,15 @@ fun outcome_of cancelled exn =
   current at the fork (LOGGING.md §5).*)
 datatype phase = Pending | Running | Cancelled | Ended
 type job = {future : unit future, phase : phase Synchronized.var, log : Log.T}
-type T = job Inttab.table Synchronized.var
+(*the jobs by their run ids; and whether the call that the conversation is
+  served over has ended, after which nobody waits for a report*)
+type T = {table : job Inttab.table Synchronized.var, unheard : bool Synchronized.var}
 
-fun create () : T = Synchronized.var \<^unchecked_name>\<open>TAT.jobs\<close> Inttab.empty
+fun create () : T =
+  {table = Synchronized.var \<^unchecked_name>\<open>TAT.jobs\<close> Inttab.empty,
+   unheard = Synchronized.var \<^unchecked_name>\<open>TAT.jobs_unheard\<close> false}
+
+fun call_ended ({unheard, ...} : T) = Synchronized.change unheard (K true)
 
 fun ended (log : Log.T) id outcome duration =
   Log.record log {event = "job_ended", level = "info",
@@ -767,43 +785,51 @@ fun ended (log : Log.T) id outcome duration =
       (case outcome of SOME outcome => [("failure", json_of_outcome outcome)] | NONE => []) @
       [("duration", Log.seconds duration), ("cancelled", Log.Bool (is_none outcome))]}
 
-(*the report, made with interrupts deferred by its caller: one that cannot be
-  delivered is recorded, and the task ends; one the Python side left
-  unanswered is beyond repair, and ends the process as a disaster -- its
-  tool tells the record's message and exits 2*)
-fun report (log : Log.T) id outcome =
-  (case Exn.capture_body (fn () => Remote_Procedure_Calling.call_command finished (id, outcome)) of
-    Exn.Res () => ()
-  | Exn.Exn exn =>
-      if Exn.is_interrupt exn then Exn.reraise exn
-      else
-        let
-          val unanswered = (case exn of Remote_Procedure_Calling.Read_Timeout => true | _ => false)
-          val reason =
-            (case exn of
-              Remote_Procedure_Calling.Remote_Calling_Failure {message, ...} => message
-            | _ =>
-                if unanswered
-                then "it did not answer within " ^
-                  string_of_int (Time.toSeconds report_timeout) ^ " seconds"
-                else Runtime.exn_message exn)
-          val message =
-            "The result of job " ^ string_of_int id ^
-            " could not be reported to the Python side: " ^ reason
-          val _ =
-            Log.record log {event = "report_undelivered", level = "warning",
-              data = [("id", Log.Int id), ("failure", json_of_outcome outcome),
-                      ("message", Log.String message)]}
-        in if unanswered then tell_finished (2, [message]) else () end)
+(*a report, made until it is answered: one that fails is made again after a
+  second, on another connection -- call_command closes one that failed --, and
+  the first failure is recorded; nothing more once nobody waits for it, the job
+  cancelled or the call ended.  Only a try takes interrupts, which its caller
+  defers: its timeout is one, and so is a cancel.  A report that did arrive,
+  only its answer lost, does no harm the second time*)
+fun report ({unheard, ...} : T) (log : Log.T) id (what, data) cancelled command arg =
+  let
+    fun undelivered exn =
+      let
+        val reason =
+          (case exn of
+            Remote_Procedure_Calling.Remote_Calling_Failure {message, ...} => message
+          | Timeout.TIMEOUT _ =>
+              "it did not answer within " ^ string_of_int (Time.toSeconds report_timeout) ^ " seconds"
+          | _ => Runtime.exn_message exn)
+      in
+        Log.record log {event = "report_undelivered", level = "warning",
+          data = ("id", Log.Int id) :: data @
+            [("message", Log.String ("The " ^ what ^ " of job " ^ string_of_int id ^
+              " could not be reported to the Python side: " ^ reason))]}
+      end
+    fun unheard_within time =
+      Synchronized.timed_access unheard (K (SOME (Time.now () + time)))
+        (fn true => SOME ((), true) | false => NONE)
+      |> is_some
+    fun send first =
+      (case Exn.capture_body (Future.interruptible_task
+          (fn () => Remote_Procedure_Calling.call_command command arg)) of
+        Exn.Res () => ()
+      | Exn.Exn exn =>
+          if cancelled () then ()
+          else
+           (if first then undelivered exn else ();
+            if unheard_within (Time.fromSeconds 1) then () else send false))
+  in send true end
 
 (*§2.4's fork_job: the work as a Future task of a group of its own, the
-  future kept under the id; only the work itself can be interrupted -- what
-  follows it, the report included, runs with interrupts deferred, so a work
-  that ended is always reported.  With `retry` the work is run again after a
-  breakdown (§2.5), unless TAT has cancelled the job.  The table changes with
-  the fork in one uninterruptible step: no task runs that the table does not
-  hold.*)
-fun fork (jobs : T) {id, retry, work} =
+  future kept under the id, waiting in Isabelle's queue at the run's priority;
+  an interrupt reaches the work and the tries of its two reports, and the rest
+  runs with interrupts deferred, so a work that ended is always reported.  With
+  `retry` the work is run again after a breakdown (§2.5).  A job that TAT has
+  cancelled is neither run again nor reported.  The table changes with the fork
+  in one uninterruptible step: no task runs that the table does not hold.*)
+fun fork (jobs as {table, ...} : T) {run = {id, priority}, retry, work} =
   let
     val log = Log.get_current ()
     val phase = Synchronized.var \<^unchecked_name>\<open>TAT.job\<close> Pending
@@ -811,14 +837,17 @@ fun fork (jobs : T) {id, retry, work} =
       Thread_Attributes.uninterruptible_body (fn run =>
         if Synchronized.change_result phase (fn Pending => (true, Running) | p => (false, p)) then
           let
+            fun is_cancelled () = Synchronized.value phase = Cancelled
+            val _ = report jobs log id ("start", []) is_cancelled started id
             val start = Time.now ()
             val result =
-              run_again log
-                {job = SOME id, runs = if retry then max_runs else 1,
-                 cancelled = fn () => Synchronized.value phase = Cancelled}
-                (fn () => run work ())
+              if is_cancelled () then Isabelle_Thread.interrupt_exn     (*its interrupt may be spent on the report*)
+              else
+                run_again log
+                  {job = SOME id, runs = if retry then max_runs else 1, cancelled = is_cancelled}
+                  (fn () => run work ())
             val cancelled = Synchronized.change_result phase (fn p => (p = Cancelled, Ended))
-            val _ = Synchronized.change jobs (Inttab.delete_safe id)
+            val _ = Synchronized.change table (Inttab.delete_safe id)
             val outcome =
               (case result of
                 Exn.Res NONE => SOME Passed
@@ -831,44 +860,52 @@ fun fork (jobs : T) {id, retry, work} =
                   Log.record log {event = "bug", level = "error",
                     data = [("message", Log.String message), ("job", Log.Int id)]}
               | _ => ())
-          in Option.app (report log id) outcome end
+          in
+            if cancelled then ()
+            else
+              Option.app (fn outcome =>
+                report jobs log id ("result", [("failure", json_of_outcome outcome)]) (K false)
+                  finished (id, outcome)) outcome
+          end
         else ())
   in
     Thread_Attributes.uninterruptible_body (fn _ =>
-      Synchronized.change jobs (fn tab =>
+      Synchronized.change table (fn tab =>
         if Inttab.defined tab id
         then raise Bug ("Job " ^ string_of_int id ^ " forked twice")
         else
           let
             val _ = Log.record log {event = "job_forked", level = "info", data = [("id", Log.Int id)]}
             val params =
-              {name = \<^unchecked_name>\<open>TAT.job\<close>, group = SOME (Future.new_group NONE), deps = [], pri = 0,
+              {name = \<^unchecked_name>\<open>TAT.job\<close>, group = SOME (Future.new_group NONE), deps = [], pri = priority,
                interrupts = true}
             val future = singleton (Future.forks params) task
           in Inttab.update (id, {future = future, phase = phase, log = log}) tab end))
   end
 
 (*a job taken off the table: one still Pending ends here; a Running one is
-  marked, and ends when the interrupt reaches its work*)
+  marked, and ends when the interrupt reaches its work; one that has ended is
+  left to its report*)
 fun cancel (id, {future, phase, log} : job) =
-  (if Synchronized.change_result phase
-        (fn Pending => (true, Ended) | Running => (false, Cancelled) | p => (false, p))
-   then ended log id NONE Time.zeroTime else ();
-   Future.cancel future)
+  (case Synchronized.change_result phase
+        (fn Pending => (Pending, Ended) | Running => (Running, Cancelled) | p => (p, p)) of
+    Pending => (ended log id NONE Time.zeroTime; Future.cancel future)
+  | Running => Future.cancel future
+  | _ => ())
 
 (*TAT.job_cancel: the ids looked up, their futures cancelled; an id that is
   not there -- its job ended -- is not an error*)
-fun cancel_ids (jobs : T) ids =
+fun cancel_ids ({table, ...} : T) ids =
   Thread_Attributes.uninterruptible_body (fn _ =>
-    Synchronized.change_result jobs (fn tab =>
+    Synchronized.change_result table (fn tab =>
       (map_filter (fn id => Option.map (pair id) (Inttab.lookup tab id)) ids,
        fold Inttab.delete_safe ids tab))
     |> List.app cancel)
 
 (*every job's future cancelled; how many, for the `reset` record*)
-fun cancel_all (jobs : T) =
+fun cancel_all ({table, ...} : T) =
   Thread_Attributes.uninterruptible_body (fn _ =>
-    let val taken = Synchronized.change_result jobs (fn tab => (Inttab.dest tab, Inttab.empty))
+    let val taken = Synchronized.change_result table (fn tab => (Inttab.dest tab, Inttab.empty))
     in List.app cancel taken; length taken end)
 
 end
@@ -880,7 +917,8 @@ type env = {
   begin_theory : {session_name : string, master_dir : Path.T} ->
                  Thy_Header.header -> Toplevel.state,
   end_theory : Toplevel.state -> unit,
-  fork_job : {id : int, retry : bool, work : unit -> MessagePackBinIO.Pack.raw_packer option} -> unit
+  run_unpacker : run MessagePackBinIO.Unpack.unpacker,
+  fork_job : {run : run, retry : bool, work : unit -> MessagePackBinIO.Pack.raw_packer option} -> unit
 }
 
 (*Registrations ride on the theory (§2.5): a conversation's node classes are
@@ -1068,7 +1106,7 @@ fun framework_callbacks (slots : Slots.T) (theories : Theories.T) (jobs : Jobs.T
                                 unpackList (unpackPair (unpackString, unpackString))),
      ret_schema = pack_session_answer, function = Loader.check_session, timeout = NONE},
   log_directory,
-  (*the futures of the evaluation jobs whose ids it is given, cancelled (§2.4)*)
+  (*the futures of the jobs whose run ids it is given, cancelled (§2.4)*)
   Remote_Procedure_Calling.mk_callback
     {name = \<^unchecked_name>\<open>TAT.job_cancel\<close>,
      on_interrupt = Remote_Procedure_Calling.Reraise,
@@ -1133,6 +1171,7 @@ fun with_callbacks theories body =
         let val (name, src') = unpackString src in (Slots.slot slots name, src') end,
       begin_theory = begin_theory theory_table setups,
       end_theory = end_theory theory_table,
+      run_unpacker = unpackPair (unpackInt, unpackInt) >> (fn (id, priority) => {id = id, priority = priority}),
       fork_job = Jobs.fork jobs}
     val (regs, packages) = collect theories
     (*Shared by schema functions and tools without a location, across resets.*)
@@ -1142,7 +1181,7 @@ fun with_callbacks theories body =
     val callbacks =
       distinct_callbacks
         (maps (fn (_, {make, ...}) => make env) regs @ framework_callbacks slots theory_table jobs plugins)
-  in \<^try>\<open>body (packages, callbacks) finally reset slots theory_table jobs\<close> end
+  in \<^try>\<open>body (packages, callbacks) finally (Jobs.call_ended jobs; reset slots theory_table jobs)\<close> end
 
 (*Both entries say how many threads this Isabelle has: the cores of the
   `Worker` that stands for it (docs/MODULE_STRUCTURE.md §4.7).*)

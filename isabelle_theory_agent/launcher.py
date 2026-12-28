@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple
 from Isabelle_RPC_Host import Connection
 
 from . import isabelle_driver
-from .exceptions import TAT_Interrupt, TAT_MajorError
+from .exceptions import TAT_ClusterError, TAT_Interrupt, TAT_MajorError, TAT_StartupError
 from .log import Log
 
 if TYPE_CHECKING:
@@ -34,6 +34,7 @@ class Launch(NamedTuple):
     working_directory: str
     port: int
     client: str
+    cores: int                  # the machine's physical cores, as Isabelle counts them
     logic: str                  # the base heap
     directories: list[str]      # `-d`, absolute
     options: list[str]          # `-o`, as given
@@ -170,7 +171,7 @@ class Channel(Launcher):
         if self.ended_by is not None:
             return
         self.ended_by = ended_by
-        if isinstance(ended_by, TAT_MajorError):
+        if isinstance(ended_by, (TAT_StartupError, TAT_MajorError, TAT_ClusterError)):
             message = str(ended_by)
         elif isinstance(ended_by, TAT_Interrupt):
             message = "Interrupt"

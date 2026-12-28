@@ -1,7 +1,7 @@
 # Jobs on a cluster: plan
 
 Status: revision 2, 2026-12-24. Reviewed twice; the second review accepts it
-with the corrections written in here. Of §17's steps, 1 and 2 are implemented.
+with the corrections written in here. Of §17's steps, 1 to 3 are implemented.
 
 - TAT_STARTUP_PLAN.md ("the start-up plan") is the other half: how a
   conversation starts, where the major runs, the watchdog, the ending. This
@@ -307,7 +307,7 @@ class CPU_Share:
 @dataclass(frozen=True)
 class Load:
     cpu: Threads | CPU_Share
-    duration: float | Long               # seconds expected, or LONG: not known in advance
+    duration: float                      # seconds expected, or LONG, infinity: not known in advance
 
 class Job(ABC):
     node: Node
@@ -350,10 +350,11 @@ as ending at that reference, and one past the reference as never ending.
 - A job's work is forked at urgency − 10. Below 1000 an Isabelle priority
   only orders its queue; it never adds threads. A raise after the fork does
   not reach Isabelle, which cannot reorder a forked task.
-- A construction holds one thread from its start to its end, so its priority
+- A construction's own task runs from its start to its end, so its priority
   decides only when it starts: at 0, after the jobs forked before it on its
   worker and before those forked after it. Below the checks it would not
-  start while checks keep coming to that worker.
+  start while checks keep coming to that worker. The tasks that it forks, such
+  as sledgehammer's, have priorities of their own.
 
 ### 6.3 Sending a job's work
 
@@ -464,7 +465,8 @@ again on another connection after 1 s, until it is answered or the worker's
 own call (`launch_TAT`, `launch_TAT_worker`) has ended, after which nobody
 waits for it. A second delivery does no harm: the table no longer holds the
 id. The log's `report_undelivered` is written once, at the first failure. So
-a network that stops for a while loses no job.
+a network that stops for a while loses no job. A work that TAT cancels while
+its start is being reported does not run, and that report is not made again.
 
 ### 6.6 Losing a worker
 
@@ -612,8 +614,9 @@ Job_Driver(ABC)                        the framework's services and the abstract
             └── Azure_Driver           `azure`
 ```
 
-A user's driver derives from any of them, in a module the configuration names
-(§11).
+A user's driver derives from `Cluster_Driver` or any class below it, in a
+module the configuration names (§11), and is selected by the name its
+`cluster` gives.
 
 The framework sends the work, replays, takes the reports and handles losses.
 A driver decides three things: which workers to start, which to release,
@@ -625,7 +628,6 @@ which worker runs a job.
 S = TypeVar("S", bound=Job_Driver_Settings)
 
 class Job_Driver(ABC, Generic[S]):
-    cluster: ClassVar[str]                      # its name in the configuration
     settings: S
     machines: Sequence[Machine]                 # read-only views, live
     workers: Sequence[Worker]                   # released and lost ones included
@@ -633,7 +635,8 @@ class Job_Driver(ABC, Generic[S]):
 
     # hooks, called by the framework
     @classmethod
-    async def check(cls, settings: S) -> None: ...            # the start's step 1; raises the refusal
+    async def check(cls, settings: S, launch: Launch | None) -> None: ...
+        # the start's step 1; raises the refusal; `launch` holds the cores of the RPC host's machine
     async def provision(self) -> None: ...                    # starts what runs from the beginning
     @abstractmethod
     async def start_workers(self, workers: Sequence[Worker]) -> None: ...   # §8.3
@@ -648,7 +651,8 @@ class Job_Driver(ABC, Generic[S]):
     def on_worker_released(self, worker: Worker) -> None: ...
     async def explain_loss(self, worker: Worker) -> str | None: ...         # start-up plan §6
     async def close(self) -> None: ...                        # the ending: end what the driver launched
-    def summary(self) -> str: ...                             # for T4
+    @classmethod
+    def summary(cls, settings: S) -> str: ...                 # for T4, before there is a driver
 
     # services, called by drivers, final
     def _assign(self, job: Job, worker: Worker) -> None: ...  # a job `schedule` kept
@@ -662,8 +666,9 @@ class Job_Driver(ABC, Generic[S]):
 
 - A hook has a plain name, a service begins with `_`.
 - The settings type is the generic argument a driver derives with
-  (`class EC2_Driver(Cloud_Driver[EC2_Settings])`), read from there at the
-  class's definition.
+  (`class EC2_Driver(Cloud_Driver[EC2_Settings])`), read from there by
+  `Cluster_Driver` at the class's definition; a class whose base takes none,
+  such as one below `Local_Driver`, sets `settings_type`.
 - `schedule` and the event hooks never wait. What must wait goes to `_spawn`:
   a task run through `Ending.spawn`, so cancelled when the ending is entered,
   before `close()`; an exception escaping it ends the conversation. A
@@ -716,6 +721,8 @@ beginning, and in what follows when the watchdog is gone or did not come:
 
 ```python
 class Cluster_Driver(Job_Driver[CS]):
+    cluster: ClassVar[str]                           # its name in the configuration
+    settings_type: ClassVar[type[Cluster_Settings]]  # §8.2
     queue: Mapping[Job, float]                       # each waiting job, and when it was queued
     def capacity(self, worker: Worker) -> float: ...            # `worker.cores`
     def fit(self, job: Job) -> Worker | None: ...               # §9.1; None: none can take it now
@@ -781,8 +788,8 @@ fast, and a long one rises as long as it waits.
 
 `on_resource_arrived` walks the queue in that order and assigns each job that
 `fit` places. A worker that connected and a job that left call for it. It
-runs in a callback of the event loop, one pending at a time, never inside the
-event itself: a job may leave in the middle of an edit's commit, when the
+runs in a task of its own, one pending at a time, never inside the event
+itself: a job may leave in the middle of an edit's commit, when the
 forest that `_replay_cost` reads is half changed.
 
 ### 9.4 When no worker can ever run a job
@@ -795,6 +802,8 @@ forest that `_replay_cost` reads is half changed.
   all past `restarts_per_hour`, an on-demand one whose starts fail up to the
   same number. "Can run" means that its kind is allowed there and that its
   load fits the worker empty.
+- Once the major is lost this is not judged: the driver keeps the job, and
+  the conversation ends by that loss, with its own line.
 
 ## 10. Starting and releasing machines on demand
 
@@ -892,7 +901,7 @@ over `margin` is 8 × 180 = 1,440 core-seconds.
 ### 10.3 Starting
 
 The rule is computed at every event that changes the queue or the workers,
-and every 10 s, in §9.3's callback. While `missing_cores` is above 0 it calls
+and every 10 s, in §9.3's task. While `missing_cores` is above 0 it calls
 `on_insufficient_resources` with it and the jobs it counts, in the queue's
 order. By default that starts one machine, when
 `machines_allowed_to_scale_up()` is above 0:
@@ -980,7 +989,7 @@ type. Required keys have no default.
 | --- | --- |
 | `Job_Driver_Settings` | `redispatch` 8; `heartbeat_interval` 300; `heartbeat_timeout` 60 |
 | `Cluster_Settings`: placement | `prefer` `idlest`; `overload` 0; `short_overload` 1.0; `long_seconds` 1800 |
-| — a machine | `isabelle` and `cores_per_node` (§11.3); `directories`, `options`, `environment` and `rpc_host` (none); `workers_per_node` 1 |
+| — a machine | `isabelle` and `cores_per_node` (§11.3); `options`, `environment` and `rpc_host` (none); `workers_per_node` 1; for a machine other than the RPC host's, `directories` (none; §11.3) |
 | — the major | `major`: `cores` (its share of the split); `jobs` `all`, `short_only` or `none`; under `ssh` and the clouds also a machine's keys |
 | — starting | `start_timeout` 300; `restart_backoff` [10, 60, 300]; `restarts_per_hour` 6 |
 | — the RPC host | `rpc_listen` and `rpc_host` (none; §11.4) |
@@ -1022,9 +1031,18 @@ type. Required keys have no default.
   except that a cloud answers `cores_per_node` itself. Under `slurm` and the
   clouds they are keys of the top level, required there like any other; under
   `ssh` they stand in the node's entry or at the top level.
+- On the RPC host's machine the session directories, too, are the ones TAT
+  was started with. The launcher resolves the base heap against them, refuses
+  a session under the working directory by them and builds the heap from them
+  before the file is read, and `TAT_compile` knows no others. So `directories`
+  is refused as an unknown key where it could only describe that machine: at
+  the top level under `local`, and in a `major` entry that describes the RPC
+  host's machine. Under `ssh` and the clouds the top level's `directories` are
+  the other machines'.
 - A worker's options are the ones TAT was started with, then `options`, a
-  value `""` dropping one, then `threads`, its cores. Its directories are
-  `directories` where given, else the ones TAT was started with.
+  value `""` dropping one, then `threads`, its cores. On another machine than
+  the RPC host's, its directories are that machine's `directories` where
+  given, else the ones TAT was started with.
 
 A machine must have Isabelle with TAT's components, the base heap built, the
 session directories, and a route to the RPC host. `check` finds what it can
@@ -1333,7 +1351,7 @@ tables; reducing it is Isabelle_RPC's and Semantic_Embedding's work.
 
 ## 18. Departures from approved decisions
 
-For the owner to know. Items 1 to 3 and 6 to 14 were decided by Fable agents
+For the owner to know. Items 1 to 3 and 6 to 15 were decided by Fable agents
 or by the review of 2026-12-23; 4 and 5 are the author's.
 
 1. **A replayed call that is refused is the servant's loss** (§5.4), not a
@@ -1350,7 +1368,7 @@ or by the review of 2026-12-23; 4 and 5 are the author's.
 4. **The two lines of the servant's tool go** (`Serving … as servant <id>`,
    `Dismissed by the master`; 2026-10-26): its output is the watchdog's to
    read, and the conversation's log records both events.
-5. **The queue is worked in a callback of the event loop** (§9.3), not inside
+5. **The queue is worked in a task of its own** (§9.3), not inside
    `on_job_left_worker`.
 6. **What a servant must drop is worked out at each sending** (§5.2), in
    place of queueing every copy and deletion of the major on every servant
@@ -1387,3 +1405,6 @@ or by the review of 2026-12-23; 4 and 5 are the author's.
     short job that finds every worker full goes where it starts soonest.
 14. **`ssh` is run again while a VM boots** (§12.4), in place of the option
     `ConnectionAttempts` (2026-11-01), which repeats only the TCP connection.
+15. **`directories` is no key of the RPC host's machine** (§11.3), where it
+    replaced the directories of `-d` for the worker alone, after the launcher
+    had resolved and built the base heap with the others.

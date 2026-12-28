@@ -11,7 +11,7 @@ commented-out line, to copy into your settings.
 
 | variable | values | unset | what it governs | who reads it |
 | --- | --- | --- | --- | --- |
-| `TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS` | a positive integer | no bound | how many construction jobs run at once (CONSTRUCT_INTERACTION §3.2) | the framework: `Forest`'s bound |
+| `TAT_CLUSTER` | a file's path, or `none` | `$ISABELLE_HOME_USER/etc/TAT_cluster.yaml`, or `none` when that does not exist | the configuration of the processes that run the jobs (CLUSTER.md); `none` is the defaults. A relative path starts at the directory TAT was started in | the framework, when a conversation starts; a compile uses no cluster |
 | `TAT_READ_EXPERIENCE` | `true`, `false` | `true` | whether the AoA runs of construction jobs read stored formalization experiences (AoA's `AoA_enable_read_memory`) | `Isabelle_Std`'s construction jobs (node_classes/COMMON.md §3) |
 | `TAT_WRITE_EXPERIENCE` | `true`, `false` | `true` | whether those runs save experiences (AoA's `AoA_enable_write_memory`), and whether the agents have the tool `write_experience` (WRITE_EXPERIENCE.md) | the same, and `Isabelle_Std`'s tool |
 
@@ -28,15 +28,16 @@ processes are passed over: `TAT_HOME`, the component's home, which TAT's
 
 ## 2. The refusals
 
-The Python side checks the variables before taking the working-directory
-lock, creating logs or opening the store. The launcher may already have
-created the directory and `TAT.sqlite`. A refusal lists one fault per
+The Python side checks the variables, then the file that `TAT_CLUSTER`
+names (CLUSTER.md §4), before taking the working-directory lock, creating
+logs or opening the store. The launcher may already have created the
+directory and `TAT.sqlite`. A refusal of the variables lists one fault per
 line: the unknown names, then each bad value, then any forbidden
 combination, checked once every value is good. For example:
 
 ```
 TAT does not know the environment variables TAT_MAX_JOBS and TAT_READ_EXPERIENCES.
-TAT requires TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS to be a positive integer, but it is 0
+TAT requires TAT_READ_EXPERIENCE to be true or false, but it is 1
 TAT requires TAT_WRITE_EXPERIENCE to be true or false, but it is yes
 ```
 

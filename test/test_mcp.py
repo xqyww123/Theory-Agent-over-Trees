@@ -418,7 +418,7 @@ def test_evaluate_to_s_result_the_background_line_and_blocking():
             "  - lemma_Q (not evaluated)", "  - lemma_R (not evaluated)", "- theory_Y (not evaluated)"]
         assert result.trailer() == "1 proof check is running in the background; call `check_construct` to wait for them."
         check = n(P).evaluation_job()
-        assert isinstance(check, Check) and check.starter is a and check.began
+        assert isinstance(check, Check) and check.starter is a
         result = await tools["evaluate_to"].run(a, {"node_id": "theory_X"})
         assert body(result).splitlines()[:2] == ["Evaluation reached theory_X.", "Sessions:"]
         assert result.trailer() == "3 proof checks are running in the background."
@@ -1381,8 +1381,8 @@ def test_check_construct_returns_once_a_title_of_the_callers_has_no_job_left():
         p, q, s, t = n(P), n(Q), n(S), n(T_)
         p.job().start(me)
         q.job().start(me)
-        await s.start_evaluation_job(me)
-        await t.start_evaluation_job(me)
+        s.start_evaluation_job(me)
+        t.start_evaluation_job(me)
         task = calling(check, me, wait_seconds=3600)
         await still_waiting(task)
         p.job().cancel(None)
@@ -1428,7 +1428,7 @@ def test_check_construct_s_all_finished_lines_construction_titles_first():
         me = Agent("main", True)
         p, t = n(P), n(T_)
         p.job().start(me)
-        await t.start_evaluation_job(me)
+        t.start_evaluation_job(me)
         task = calling(tools["check_construct"], me, wait_seconds=3600)
         await still_waiting(task)
         await report(t.evaluation_job())
@@ -1494,7 +1494,7 @@ def test_check_construct_s_state_lines_in_every_form():
             await asked(n(id).job(), me)
         await asked(n(P).job(), other)                            # another agent's: not the caller's
         for id in (P, Q, R):
-            await n(id).start_evaluation_job(me)
+            n(id).start_evaluation_job(me)
         n(SEARCHED).job().start(me)
         assert await lines() == [
             "The counterexample search on `searched_V` is still running.",
@@ -1594,7 +1594,7 @@ def test_check_construct_counts_no_job_of_another_agent_s_ended():
         me, other = Agent("main", True), Agent("a9f3c2d1e4b5", False)
         check = tools["check_construct"]
         n(P).job().start(other)
-        await n(P).start_evaluation_job(me)
+        n(P).start_evaluation_job(me)
         task = calling(check, me, wait_seconds=3600)
         await still_waiting(task)
         n(P).job().cancel(None)                                    # another agent's: counts for nothing
@@ -1617,7 +1617,7 @@ def test_check_construct_counts_a_job_started_during_the_call():
         n(P).job().start(me)
         task = calling(check, me, wait_seconds=3600)
         await still_waiting(task)
-        await n(Q).start_evaluation_job(me)                        # started during the call
+        n(Q).start_evaluation_job(me)                        # started during the call
         await still_waiting(task)
         await report(n(Q).evaluation_job())
         result = await returned(task)

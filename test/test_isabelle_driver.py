@@ -1,4 +1,4 @@
-"""`isabelle_driver.call`, the one door to the wire (MODULE_STRUCTURE §4.3):
+"""`isabelle_driver.round_trip`, the one door to the wire (MODULE_STRUCTURE §4.3):
 an exception the ML callback let escape is a bug, `TAT_IsabelleError`, and
 not a `TAT_Error` (EXCEPTIONS.md §1); a connection error reaches the caller
 unwrapped (MODULE_STRUCTURE §4.3); every round trip is recorded in the
@@ -46,7 +46,10 @@ class Fake_Connection:
 
 
 def conversation(conn):
-    return stand_ins.conversation(cast(Any, conn))
+    """A compile's: every round trip goes to the one Isabelle there is."""
+    conv = stand_ins.conversation(cast(Any, conn))
+    conv.driver = None
+    return conv
 
 
 async def settled():
@@ -76,6 +79,13 @@ def test_a_result_comes_back_and_an_escaped_exception_is_a_bug():
         "error": 'exception Bug "TAT.Theory.begin: tat-bug" raised (line 94)\nAt command "theory"\n'
                  "second message",
         "duration": failed["data"]["duration"]}
+
+
+def test_the_record_of_a_round_trip_to_a_worker_names_it():
+    conv = stand_ins.conversation(cast(Any, Fake_Connection()))
+    assert asyncio.run(isabelle_driver.state_exists(conv, "held")) is True
+    [record] = stand_ins.records("round_trip", conv.log.directory)
+    assert (record["data"]["name"], record["data"]["worker"]) == ("TAT.state_exists", 0)
 
 
 def test_an_interrupt_is_treated_like_any_isabelle_error():
@@ -170,8 +180,8 @@ def test_an_abandoned_round_trips_failure_is_nobodys_and_not_reported():
     asyncio.run(scenario())
 
 
-def test_call_is_the_one_door_to_the_wire():
-    """Every round trip goes through `call` (EXCEPTIONS.md §1, MODULE_STRUCTURE
+def test_round_trip_is_the_one_door_to_the_wire():
+    """Every round trip goes through `round_trip` (EXCEPTIONS.md §1, MODULE_STRUCTURE
     §4.3): `Connection.raw_callback` called elsewhere would let an
     escaped ML exception arrive as a raw `IsabelleError`, which no boundary
     expects, and a cancellation cut the two-phase exchange in the middle.  Judged on the source of the package
@@ -184,4 +194,4 @@ def test_call_is_the_one_door_to_the_wire():
             for n, line in enumerate(path.read_text().splitlines(), 1)
             if re.search(r"\.(raw_)?callback\(", line.split("#")[0])]
     assert [f for f, _ in hits] == ["isabelle_theory_agent/isabelle_driver.py"], \
-        f"the wire reached outside isabelle_driver.call: {hits}"
+        f"the wire reached outside isabelle_driver.round_trip: {hits}"

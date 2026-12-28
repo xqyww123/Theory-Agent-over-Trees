@@ -1147,8 +1147,8 @@ def test_the_stop_rule_s_reason_per_row_of_section_7(transcript_path):
             assert await judged(stop()) is None and await judged(stop(CC_SUBAGENT)) is None
             # a question, and jobs running: the first example
             await asked(p.job(), main)
-            await a.start_evaluation_job(main)
-            await b.start_evaluation_job(main)
+            a.start_evaluation_job(main)
+            b.start_evaluation_job(main)
             assert await judged(stop()) == blocked(*first[1:]) == {"decision": "block", "reason": "\n".join(first)}
             assert await judged(stop(CC_SUBAGENT)) is None             # nothing of the subagent's stands
             # a question only; two questions
@@ -1169,8 +1169,8 @@ def test_the_stop_rule_s_reason_per_row_of_section_7(transcript_path):
             assert await judged(stop()) == blocked(
                 "The proof construction on `lemma_A` is still running.",
                 "Call `check_construct` to wait for the running proof construction before you exit.")
-            await b.start_evaluation_job(main)
-            await c.start_evaluation_job(main)
+            b.start_evaluation_job(main)
+            c.start_evaluation_job(main)
             assert await judged(stop()) == blocked(
                 "The proof construction on `lemma_A` is still running.",
                 "The proof check on `lemma_B` and on `lemma_C` is still running.",

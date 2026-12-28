@@ -6,16 +6,19 @@ conversation forgets, and a conversation that the Isabelle begins itself.
 Run: python -m pytest test/test_conversation.py
 """
 
+import asyncio
+import contextlib
 import socket
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from Isabelle_RPC_Host import IsabelleError, Remote_Procedures
+from Isabelle_RPC_Host import IsabelleError, Remote_Procedures, isabelle_remote_procedure
 
 import stand_ins
 from baselines import DOCS, fenced_lines
-from harness import ERAS, MAX_CONCURRENT_CONSTRUCTION_JOBS, PACKAGES, client, text_of, until
+from harness import ERAS, NO_CLUSTER, PACKAGES, client, text_of, until
 from isabelle_theory_agent import compile, edit, isabelle_driver, jobs, model as M, toplevel
 from isabelle_theory_agent.exceptions import (
     DuplicateTheoryShortName, InvalidField, ReservedTheoryName, TAT_IsabelleError,
@@ -142,7 +145,7 @@ async def test_a_fresh_conversation_holds_nothing(conversation):
     assert plugins["data"]["name"] == "TAT.plugins_state"       # for the test plugin's tool
     assert served["data"]["name"] == "log" and served["data"]["arguments"][1] == f"TAT is serving on {conversation.url}"
     assert trip["data"] == {"name": "TAT.state_exists", "arguments": "nobody", "result": False,
-                            "duration": trip["data"]["duration"]}
+                            "duration": trip["data"]["duration"], "worker": 0}
     # the Isabelle side's own file (LOGGING.md §5): every callback it ran
     # once the directory was told, the lines for its user included
     isabelle = stand_ins.records("isabelle", conversation.log.directory)
@@ -890,6 +893,29 @@ async def test_a_schema_and_a_tool_read_the_plugins_state_after_reset(conversati
     assert await isabelle_driver.state_exists(conv, slots[1])
 
 
+@contextlib.contextmanager
+def unreliable(fails: Callable[[str, int], bool]):
+    """The two reports' procedures, of which a call fails when `fails` says
+    so of the procedure and the run id.  Yields the calls, in order."""
+    calls: list[tuple[str, int]] = []
+
+    def failing(name: str, procedure):
+        async def called(arg, connection):
+            id = arg if name == "job_started" else arg[0]
+            calls.append((name, id))
+            if fails(name, id):
+                raise RuntimeError("no answer")
+            await procedure(arg, connection)
+        isabelle_remote_procedure(name)(called)
+    failing("job_started", jobs.job_started)
+    failing("job_finished", jobs.job_finished)
+    try:
+        yield calls
+    finally:
+        isabelle_remote_procedure("job_started")(jobs.job_started)
+        isabelle_remote_procedure("job_finished")(jobs.job_finished)
+
+
 # --- the Isabelle first (MODULE_STRUCTURE §2.6, §4.7) -------------------------------
 
 async def test_an_isabelle_that_begins_a_conversation_is_its_major(harness, conversation, tmp_path_factory, monkeypatch):
@@ -920,9 +946,10 @@ async def test_an_isabelle_that_begins_a_conversation_is_its_major(harness, conv
     await until(lambda: "serving" in [r["event"] for r in logged("conversation")], "the conversation's start", 60)
     [(packages, working_directory, port, client_name, environment, threads)] = launches
     assert (packages, working_directory, port, client_name) == (PACKAGES, str(directory), 0, "claude-code")
-    assert ["TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS", MAX_CONCURRENT_CONSTRUCTION_JOBS] in environment, environment
+    assert NO_CLUSTER in environment, environment
     assert ["TAT_WORKER_PLACE", harness.place] in environment, environment
-    assert [(r["event"], r["data"]) for r in logged("cluster")] == [("worker_connected", {"id": 0, "cores": threads})]
+    assert [(r["event"], r["data"]) for r in logged("cluster")][1:] == [
+        ("worker_connected", {"id": 0, "cores": threads})]
     url = logged("conversation")[-1]["data"]["url"]
     async with client(url, ERAS[-1]) as session:
         text = text_of(await session.call_tool("edit", {
@@ -934,18 +961,29 @@ async def test_an_isabelle_that_begins_a_conversation_is_its_major(harness, conv
         with toplevel._held(directory):
             pass
 
-    [forest], id = forests, next(jobs._ids)
-    await call(forest.conversation, "TAT_test.fork_job", (id, ("wait", str(directory / "never"), True)))
-    ended_in, printed = await call(conversation.forest.conversation, "TAT_test.interrupt", None)
+    # one work that is cancelled as the call ends, and one whose report is tried until then
+    [forest], waiting, untold = forests, next(jobs._ids), next(jobs._ids)
+    with unreliable(lambda name, id: id == untold and name == "job_finished") as reports:
+        for id, work in ((waiting, "wait"), (untold, "pass")):
+            await call(forest.conversation, "TAT_test.fork_job", ((work, str(directory / "never"), True), (id, 0)))
+        await until(lambda: reports.count(("job_finished", untold)) >= 2, "the second try of the report", 30)
+        ended_in, printed = await call(conversation.forest.conversation, "TAT_test.interrupt", None)
+        tried = len(reports)
+        await asyncio.sleep(2.5)                                # a try takes a second at most
+        assert len(reports) <= tried + 1, reports               # one may have been under way
     assert ended_in == "Interrupt"
     (log_directory,) = (directory / toplevel.LOG).iterdir()
-    assert printed == [["writeln", f"Log: {log_directory}"], ["writeln", f"TAT is serving on {url}"]]
+    assert printed == [["writeln", "No cluster configured"], ["writeln", f"Log: {log_directory}"],
+                       ["writeln", f"TAT is serving on {url}"]]
     await until(lambda: logged("conversation")[-1]["event"] == "ended", "the conversation's end")
     [ending] = [r["data"] for r in logged("conversation") if r["event"] == "ending"]
     assert ending["message"].endswith(
         f"TAT's major Isabelle process on machine {socket.gethostname()} was lost: connection closed; TAT stops")
     with toplevel._held(directory):
         pass
-    await until(lambda: "job_ended" in [r["event"] for r in logged("isabelle")], "the job's end")
-    [ended], [reset] = ([r["data"] for r in logged("isabelle") if r["event"] == event] for event in ("job_ended", "reset"))
-    assert (ended["id"], ended["cancelled"], reset["futures_cancelled"]) == (id, True, 1)
+    def isabelle(event: str) -> list[dict]:
+        return [r["data"] for r in logged("isabelle") if r["event"] == event]
+    await until(lambda: len(isabelle("job_ended")) == 2, "the works' ends")
+    assert [(ended["id"], ended["cancelled"]) for ended in isabelle("job_ended")] == [(untold, False), (waiting, True)]
+    [reset], [undelivered] = isabelle("reset"), isabelle("report_undelivered")
+    assert (reset["futures_cancelled"], undelivered["id"]) == (1, untold)

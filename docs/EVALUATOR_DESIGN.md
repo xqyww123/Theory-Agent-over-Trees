@@ -227,7 +227,7 @@ fun load name =
   (`Pure/PIDE/interactive.ML`): it forks, and its failure is not the
   command's — measured with `Goal.prove_sorry` on `False` in `Par_List.map`,
   an error at `parallel_proofs` 0, none at 1 and 3. A job's work runs on a
-  worker too (CONSTRUCT_INTERACTION §3.3) and forks no proof: it applies no
+  worker too (CONSTRUCT_INTERACTION §3.5) and forks no proof: it applies no
   Toplevel transition and calls no `Goal.prove_future` or `Goal.prove_sorry`.
 - **A job's work runs beside a load.** A load changes only the session's
   PIDE document: its update discontinues and purges that document's

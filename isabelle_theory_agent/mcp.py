@@ -18,7 +18,7 @@ from .exceptions import (
     ConstructNotSupported, ConstructOwnedByAnother, FieldsNotSeen, HoldsNoChildren, MoveBesideItself,
     LocationNotEvaluated, LocationOutsideTheory, NoQuestionPending, ProtectedNode, RawASTError, TAT_Error,
     TAT_InternalError, series)
-from .jobs import RUNNING, Agent, Construction_Job, Job_Class, Standing, by_title, standing, state_lines
+from .jobs import RUNNING, Agent, Construction_Job, Job, Standing, by_title, standing, state_lines
 from .mcp_server import TOOL_TIMEOUT_SECONDS, Body, TAT_Server, Tool, Trailer, With_Trailer
 from .model import (
     BRIEFING, FIELDS, Evaluation, Forest, Isar_State_Slot, JSON_Schema, Location, Node, NonLeaf_Node,
@@ -272,9 +272,9 @@ def framework_tools(forest: Forest, loaded: Loaded,
         wait = min(max(arguments["wait_seconds"], WAIT_AT_LEAST), WAIT_AT_MOST)
         if not standing(forest, agent).jobs:
             return NO_JOB
-        had: dict[str, Job_Class] = {}            # the titles the caller had a job of during the call, each with the class wording it
+        had: dict[str, type[Job]] = {}            # the titles the caller had a job of during the call, each with the class wording it
 
-        def finished(stands: Standing) -> list[Job_Class]:
+        def finished(stands: Standing) -> list[type[Job]]:
             """The classes of the titles the caller had and has none of now,
             construction titles first, then evaluation titles, alphabetical within."""
             for job in stands.jobs:

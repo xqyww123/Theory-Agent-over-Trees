@@ -1,6 +1,7 @@
 """What a case that runs without Isabelle builds in place of the product's
 start: a `Log` and an `Ending` on the case's temporary directory, and a
-`Conversation` on them; `callbacks` in place of the ML side; a `Recorder`
+`Conversation` on them, whose `Driver` runs every job on the major at once;
+`callbacks` in place of the ML side; a `Recorder`
 in place of the RPC connection of an Isabelle that calls, and the RPC
 host's cancellation of a task; a `Recording_Launcher` in place of the one
 that started the RPC host.
@@ -20,8 +21,10 @@ import pytest
 from Isabelle_RPC_Host import Connection
 
 from isabelle_theory_agent import isabelle_driver, toplevel
-from isabelle_theory_agent.cluster.worker import Isabelle
-from isabelle_theory_agent.jobs import Agent
+from isabelle_theory_agent.cluster.job_driver import Job_Driver
+from isabelle_theory_agent.cluster.settings import Job_Driver_Settings
+from isabelle_theory_agent.cluster.worker import Isabelle, Machine, Worker, Worker_State
+from isabelle_theory_agent.jobs import Agent, Job
 from isabelle_theory_agent.launcher import Isabelle_Launcher, Launcher
 from isabelle_theory_agent.log import Log
 from isabelle_theory_agent.mcp_server import Ending
@@ -44,20 +47,53 @@ def ending() -> Ending:
 
 def callbacks(monkeypatch, table: Mapping[str, Callable[[Any], Any]]) -> list[tuple[str, Any]]:
     """The ML side as a table of callbacks by name, each a function from its
-    arguments to its answer: from here on `isabelle_driver.call` runs the
+    arguments to its answer: from here on every round trip runs the
     one of its name.  A name the table does not hold is looked up in the
     one given before.  Returns the calls made to this table, `(name,
     arguments)` in order, each entered before its callback runs."""
     calls: list[tuple[str, Any]] = []
-    before = isabelle_driver.call
+    before = isabelle_driver.round_trip
 
-    async def call(conversation, name, args):
+    async def round_trip(connection, name, args, log, worker=None):
         if name not in table:
-            return await before(conversation, name, args)
+            return await before(connection, name, args, log, worker)
         calls.append((name, args))
         return table[name](args)
-    monkeypatch.setattr(isabelle_driver, "call", call)
+    monkeypatch.setattr(isabelle_driver, "round_trip", round_trip)
     return calls
+
+
+class Driver(Job_Driver[Job_Driver_Settings]):
+    """The major alone, connected from the beginning over the case's
+    connection.  A job runs there at once; while `full`, the driver keeps
+    it, in `kept`, for the case to `_assign`.  `left` holds the jobs that
+    left the major."""
+
+    def __init__(self, conversation: Conversation, connection: Connection):
+        super().__init__(conversation, Job_Driver_Settings())
+        major = Worker(Machine(self, "local", "here"), 4)
+        major.state, major._connection = Worker_State.CONNECTED, connection
+        self.full = False
+        self.kept: list[Job] = []
+        self.left: list[Job] = []
+
+    async def provision(self) -> None: ...
+
+    async def start_workers(self, workers: Sequence[Worker]) -> None: ...
+
+    def schedule(self, job: Job) -> Worker | None:
+        if not self.full:
+            return self.major
+        self.kept.append(job)
+        return None
+
+    def on_job_withdrawn(self, job: Job) -> None:
+        self.kept.remove(job)
+
+    def on_job_left_worker(self, job: Job, worker: Worker) -> None:
+        self.left.append(job)
+
+    async def close(self) -> None: ...
 
 
 class Recorder(Connection):
@@ -104,8 +140,10 @@ def served(directory: Path, connection: Connection, port: int = 0, client: str =
            launcher: Launcher | None = None):
     """`toplevel.served` as `launch_TAT` enters it for the Isabelle that
     calls on `connection`; with a `launcher` of the case's, that one is
-    told."""
-    return toplevel.served(str(directory), port, client, environment, launcher or Isabelle_Launcher(connection),
+    told; without a cluster configured, whatever file the user has, unless
+    `environment` names one."""
+    variables = {"TAT_CLUSTER": "none", **dict(environment)}
+    return toplevel.served(str(directory), port, client, list(variables.items()), launcher or Isabelle_Launcher(connection),
                            connection.server, Isabelle(connection, list(python_packages), 4))
 
 
@@ -152,12 +190,14 @@ def working_directory() -> Path:
     return path
 
 
-def conversation(conn) -> Conversation:
+def conversation(conn, directory: Path | None = None) -> Conversation:
     """A `Conversation` for a case that runs without Isabelle, whose round
-    trips go to `conn`; it has no driver, as in a compile."""
+    trips go to `conn`, the major of its `Driver`; on the case's working
+    directory, or on `directory`."""
     the_log = log()
-    conv = Conversation(working_directory(), the_log, Ending(the_log))
+    conv = Conversation(directory or working_directory(), the_log, Ending(the_log))
     conv.connection = conn
+    conv.driver = Driver(conv, conn)
     return conv
 
 

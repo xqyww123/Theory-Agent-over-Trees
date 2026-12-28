@@ -379,21 +379,23 @@ setup \<open>
   strips, raises a Bug, meets a proper interrupt or a breakdown -- in every run,
   or in its first alone --, or waits for the file the case names to appear --
   for as long as the case likes, or until it is cancelled, which
-  `wait_breakdown` meets as a breakdown*)
+  `wait_breakdown` meets as a breakdown.  `priority` yields its task's*)
 let open MessagePackBinIO.Pack MessagePackBinIO.Unpack in
   TAT_Framework.register_callback {python_packages = []} (fn env =>
     {name = \<^unchecked_name>\<open>TAT_test.fork_job\<close>,
       on_interrupt = Remote_Procedure_Calling.Reraise,
-      arg_schema = unpackPair (unpackInt, unpackTuple3 (unpackString, unpackString, unpackBool)),
+      arg_schema = unpackPair (unpackTuple3 (unpackString, unpackString, unpackBool), #run_unpacker env),
       ret_schema = packUnit,
-      function = fn (id, (outcome, path, retry)) =>
+      function = fn ((outcome, path, retry), run) =>
         let
           val runs = Unsynchronized.ref 0
           fun wait () =
             let val file = Path.explode path
             in while not (File.exists file) do Time.sleep (Time.fromMilliseconds 50) end
-        in #fork_job env {id = id, retry = retry, work = fn () =>
+        in #fork_job env {run = run, retry = retry, work = fn () =>
           if outcome = "produce" then SOME (packString "made")
+          else if outcome = "priority" then
+            SOME (packInt (Task_Queue.pri_of_task (the (Future.worker_task ()))))
           else
             ((case outcome of
               "pass" => ()

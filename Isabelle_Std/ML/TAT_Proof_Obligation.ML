@@ -269,11 +269,11 @@ val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn
     on_interrupt = Remote_Procedure_Calling.Reraise,
     arg_schema =
       unpackPair (unpackPair (unpackList (unpackPair (#slot_unpacker env, unpack_setup)), unpack_switches),
-                  unpackInt),    (*`forked`'s (args, id)*)
+                  #run_unpacker env),    (*`Job._send`'s (args, run)*)
     ret_schema = packUnit,
-    function = fn ((goals, switches), id) =>
+    function = fn ((goals, switches), run) =>
       let val goals = map (apfst (fn slot => goal_of (#get slot ()))) goals in
-        #fork_job env {id = id, retry = false, work = construct_each switches goals}
+        #fork_job env {run = run, retry = false, work = construct_each switches goals}
       end,
     timeout = NONE}))
 
@@ -300,11 +300,11 @@ fun check_each goals () = if forall replays goals then NONE else error ""
 val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn env =>
   {name = \<^unchecked_name>\<open>TAT.Proof_Obligation.check\<close>,
     on_interrupt = Remote_Procedure_Calling.Reraise,
-    arg_schema = unpackPair (unpackList (unpackPair (#slot_unpacker env, unpackOption unpack_product)), unpackInt),
+    arg_schema = unpackPair (unpackList (unpackPair (#slot_unpacker env, unpackOption unpack_product)), #run_unpacker env),
     ret_schema = packUnit,
-    function = fn (goals, id) =>
+    function = fn (goals, run) =>
       let val goals = map (apfst (fn slot => goal_of (#get slot ()))) goals in
-        #fork_job env {id = id, retry = true, work = check_each goals}
+        #fork_job env {run = run, retry = true, work = check_each goals}
       end,
     timeout = NONE}))
 

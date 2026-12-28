@@ -1,9 +1,9 @@
 """The agents (CONSTRUCT_INTERACTION §4), the messages and the mailboxes
-(§3.4), the construction jobs with their questions (§3.1, §3.2), the
-evaluation jobs (§3.3) with their wire — the process's table from a
-job's id to the job, and the remote procedure `job_finished` the ML side
-reports a job's end through — and what a node still owes (`Unfinished`,
-ARCHITECTURE §3.2), as MODULE_STRUCTURE §4 lists them.
+(§3.4), what every job is, with the way its ML work goes to a worker
+(§3.5) — the process's table of reports, and the two remote procedures
+through which ML reports —, the construction jobs with their questions
+(§3.1, §3.2), the evaluation jobs (§3.3), and what a node still owes
+(`Unfinished`, ARCHITECTURE §3.2), as MODULE_STRUCTURE §4 lists them.
 """
 
 from __future__ import annotations
@@ -11,6 +11,8 @@ from __future__ import annotations
 import asyncio
 import itertools
 import json
+import math
+import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Generator, Iterable, Sequence
 from contextlib import contextmanager
@@ -20,13 +22,14 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, Self, final
 
 from Isabelle_RPC_Host import Connection, isabelle_remote_procedure
 
-from . import isabelle_driver
 from .exceptions import BadAnswer, TAT_InternalError, series
-from .log import current_agent
+from .log import current_agent, current_call
 
 if TYPE_CHECKING:
+    from .cluster.job_driver import Job_Driver
+    from .cluster.worker import Worker
     from .log import Log, _Job
-    from .model import Conversation, Forest, JSON_Schema, Node
+    from .model import Conversation, Evaluation, Forest, JSON_Schema, Node
 
 Key = tuple[int, str | None]            # a seen set's key: a node's identity and what of it was shown
 
@@ -170,6 +173,267 @@ def deliver(log: Log, agent: Agent) -> list[str]:
     return _merged_failures(delivered)
 
 
+# --- a job of either kind (CONSTRUCT_INTERACTION §3.5)
+
+@dataclass(frozen=True)
+class Threads:
+    """So many cores."""
+    count: int
+
+
+@dataclass(frozen=True)
+class CPU_Share:
+    """So many percent of the cores of the worker the job runs on."""
+    percent: float
+
+
+LONG = math.inf                         # a duration: how long the work takes is not known in advance
+
+
+@dataclass(frozen=True)
+class Load:
+    """What a job asks of a worker, for its driver's placement."""
+    cpu: Threads | CPU_Share
+    duration: float                     # the seconds it is expected to take on a standard machine, or LONG
+
+    @property
+    def long(self) -> bool:
+        return self.duration == LONG
+
+
+URGENCY = 10                            # a job's, and
+BLOCKING_URGENCY = 20                   # one's that a blocking evaluation waits for
+
+
+class Job(ABC):
+    """A job on a node: its words, what it asks of a worker, and the one
+    way of its ML work there and back, `_send`."""
+
+    def __init__(self, node: Node):
+        self.node = node
+        self.urgency = URGENCY              # the larger is run first
+        self._sending: _Sending | None = None       # its work on its way; one at a time
+        # recorded as the job starts, for the steps that may happen off the forest
+        self._conversation: Conversation | None = None
+        self._id = ""
+
+    @classmethod
+    @abstractmethod
+    def title(cls, plural: bool = False) -> str:
+        """The words for the work: `proof construction`."""
+
+    @abstractmethod
+    def load(self) -> Load:
+        """What the job asks of the worker it runs on; an evaluation job
+        always states its seconds.  Asked of every job at each look at the
+        queue, so it makes no round trip, and a class that works it out keeps
+        it."""
+
+    @property
+    def node_id(self) -> str:
+        """The node's full id as the forest gives it; once the node has left
+        the forest, the id recorded as the job started.  For logs and bugs,
+        stable; the sentences the agent reads use `shown_id`."""
+        return self.node.current_id() or self._id
+
+    @property
+    def shown_id(self) -> str:
+        """The node's id in its shortest unambiguous form, for the sentences
+        the agent reads (MCP_SPECIFICATION §2.1, PRINT §3); the recorded
+        full id once the node has left the forest."""
+        node = self.node
+        return node.forest().id_of(node) if node.current_id() is not None else self._id
+
+    @property
+    def conversation(self) -> Conversation:
+        if self._conversation is None:
+            raise TAT_InternalError(f"the {self.title()} was never started")
+        return self._conversation
+
+    @property
+    def _driver(self) -> Job_Driver[Any]:
+        driver = self.conversation.driver
+        assert driver is not None, "a job runs in a conversation, never in a compile"
+        return driver
+
+    @property
+    def _log(self) -> _Job:
+        return self.conversation.log.job
+
+    # -- where its work is
+
+    @property
+    def worker(self) -> Worker | None:
+        """The one it is on: from its assignment until its work has ended or
+        is given up."""
+        return self._sending.worker if self._sending is not None else None
+
+    @property
+    def started_at(self) -> float | None:
+        """When ML began the work, by `time.monotonic()`; None while it waits
+        for a thread there."""
+        return self._sending.started_at if self._sending is not None else None
+
+    @property
+    def priority(self) -> int:
+        """The work's in Isabelle's queue, which a change of the urgency
+        reaches no more once the work is there."""
+        sending = self._sending
+        return sending.priority if sending is not None and sending.priority is not None else self.urgency - URGENCY
+
+    @final
+    async def _send(self, name: str, args: Any) -> tuple[list[str], Any]:
+        """The work done by ML: the class's callback `name` called with
+        `(args, run)` on the worker that the driver chooses, now or once one
+        has room; the callback forks the work under `run` (MODULE_STRUCTURE
+        §2.4).  Answers what its report brings: the errors, none when the
+        work passed, and its product, None when it yielded none.  However
+        this ends, the work is given up unless it has ended.  A job sends one
+        work at a time."""
+        if self._sending is not None:
+            raise TAT_InternalError(f"the {self.title()} on `{self.node_id}` sends a second work beside its first")
+        sending = self._sending = _Sending(self)
+        try:
+            worker = self._driver.schedule(self)
+            if worker is None:
+                sending.kept = True
+            else:
+                self._driver._assign(self, worker)
+            # shielded: the task may be cancelled and an assignment or a report still come before it unwinds
+            worker = await asyncio.shield(sending.assigned)
+            if self._sending is not sending:            # withdrawn since it was assigned
+                raise asyncio.CancelledError
+            _reports[sending.id] = sending              # before the work begins, so that no report finds it missing
+            await worker._run_job(sending, name, args)
+            return await asyncio.shield(sending.reported)
+        finally:
+            self._withdraw(sending)
+
+    @final
+    def _withdraw(self, sending: _Sending | None, ev: Evaluation | None = None) -> None:
+        """Give `sending` up, in one synchronous step; nothing once it has
+        ended.  Whoever waits for it is cancelled, and so is its work, where
+        it was sent: by the one cancel of the walk or the edit `ev`, else by
+        a task at once.  On the ending's path no hook is called and nothing
+        is sent: the end of TAT's call cancels every work."""
+        if sending is None or self._sending is not sending:
+            return
+        self._sending = None
+        _reports.pop(sending.id, None)
+        sending.assigned.cancel()
+        sending.reported.cancel()
+        if self.conversation.ending.entered:
+            return
+        if sending.kept:
+            self._driver.on_job_withdrawn(self)
+        elif sending.worker is not None:                # None too once its report has come
+            cancel = sending.worker, sending.id
+            sending.leave()
+            if sending.priority is None:                # not sent yet
+                return
+            if ev is not None:
+                ev.withdrawn.append(cancel)
+            else:
+                self._driver._spawn(cancel_works([cancel]))
+
+
+class Reported(Protocol):
+    """What the report of a work needs, by its run id in the table: the
+    conversation it was made in — a report arrives on a pooled connection,
+    which belongs to no conversation —, the moment the work began, and the
+    body that takes the work's errors, none when it passed, and its product,
+    None when it yielded none."""
+    id: int
+    conversation: Conversation
+    started_at: float | None
+
+    def _report(self, errors: list[str], product: Any) -> None: ...
+
+
+# The process's: a run id is unique across the conversations a process hosts,
+# and what waits for a report is in the table from just before its work is sent
+# until its report arrives or it is given up.
+_ids = itertools.count(1)
+_reports: dict[int, Reported] = {}
+
+
+class _Sending:
+    """One work of a job's on its way: kept by the driver until a worker has
+    room, then on that worker until its report comes, unless it is
+    withdrawn."""
+
+    def __init__(self, job: Job):
+        loop = asyncio.get_running_loop()
+        self.job = job
+        self.conversation = job.conversation
+        self.id = next(_ids)                            # the run id
+        self.since = time.monotonic()
+        self.kept = False                               # by the driver, to be assigned later
+        self.assigned: asyncio.Future[Worker] = loop.create_future()
+        self.worker: Worker | None = None               # the one it is on
+        self.priority: int | None = None                # in Isabelle's queue, once it is sent
+        self.started_at: float | None = None
+        self.reported: asyncio.Future[tuple[list[str], Any]] = loop.create_future()
+
+    def leave(self) -> None:
+        """The job leaves its worker, and the driver hears of it."""
+        worker, self.worker = self.worker, None
+        assert worker is not None
+        del worker._jobs[self.job]
+        self.job._driver.on_job_left_worker(self.job, worker)
+
+    def _report(self, errors: list[str], product: Any) -> None:
+        self.reported.set_result((errors, product))
+        self.leave()
+
+
+async def cancel_works(withdrawn: Iterable[tuple[Worker, int]]) -> None:
+    """Cancel the works of sendings given up, each by its worker and its run
+    id, in one round trip for each worker."""
+    ids: dict[Worker, list[int]] = {}
+    for worker, id in withdrawn:
+        ids.setdefault(worker, []).append(id)
+    for worker, of_worker in ids.items():
+        await worker._cancel_jobs(of_worker)
+
+
+@isabelle_remote_procedure("job_started")
+async def job_started(id: int, connection: Connection) -> None:
+    """The ML side's report that a work has begun, answered at once.  An id
+    the table does not hold is nobody's."""
+    waiting = _reports.get(id)
+    if waiting is not None and waiting.started_at is None:      # a report may come twice
+        waiting.started_at = time.monotonic()
+
+
+@isabelle_remote_procedure("job_finished")
+async def job_finished(arg: tuple[int, list[Any]], connection: Connection) -> None:
+    """The ML side's report that a work ended, answered at once: the run id
+    and the outcome — `["ok"]`, `["ok", <product>]`, `["messages", [...]]` or
+    `["bug", <message>]`.  The body is synchronous and takes no lock.  A
+    `Bug`, and whatever the body raises, ends the conversation of the work.
+    A report for an id the table does not hold is nobody's, and a
+    conversation that has ended hears none."""
+    id, outcome = arg
+    waiting = _reports.pop(id, None)
+    if waiting is None or waiting.conversation.ending.entered:
+        return
+    try:
+        match outcome:
+            case ["ok"]:
+                waiting._report([], None)
+            case ["ok", product]:
+                waiting._report([], product)
+            case ["messages", [*messages]]:
+                waiting._report([str(message) for message in messages], None)
+            case ["bug", str(message)]:
+                raise TAT_InternalError(message)
+            case _:
+                raise TAT_InternalError(f"job_finished was told {outcome!r} of work {id}")
+    except Exception as bug:
+        waiting.conversation.ending.end(bug)
+
+
 # --- construction jobs (CONSTRUCT_INTERACTION §3.1, §3.2)
 
 class Not_Started:
@@ -292,7 +556,7 @@ def listed(ids: list[str], sentence: Callable[[str], str], header: str, preposit
     return header + "\n" + "\n".join(f"  - {id}" for id in ids)
 
 
-def phrased(cls: Job_Class, ids: list[str], opening: str, tail: str, plural_tail: str | None = None) -> str:
+def phrased(cls: type[Job], ids: list[str], opening: str, tail: str, plural_tail: str | None = None) -> str:
     """§5's two forms for the nodes `ids` name under the job class `cls`:
     `{opening} {title} {on}{tail}.` for up to three, `{opening} following
     {plural title}{plural_tail}:` over one id per line for more — the
@@ -319,15 +583,13 @@ class _Run:
     longer its job's, or its question, if it carries one, is no longer
     the job's pending question.  `attach` is an evaluation job attached
     from inside the run, applied at its settlement and gone with it
-    (§3.3); `forks` the ML works `forked` has waiting, from any task of
-    the run's, cancelled with it."""
+    (§3.3)."""
 
     def __init__(self, job: Construction_Job):
         self.job = job
         self.task: asyncio.Task[None] | None = None
         self.cancelled = False
         self.attach: Evaluation_Job | None = None
-        self.forks: list[_Fork] = []
 
     def dropped_for(self, message: Message) -> str | None:
         if self.cancelled:
@@ -349,10 +611,10 @@ def current_run() -> _Run | None:
     return _run_here.get()
 
 
-class Construction_Job(ABC):
+class Construction_Job(Job):
     """The job `construct` starts on a node (CONSTRUCT_INTERACTION §3.2),
     built with the node by the framework (`cls(node)`).  A class gives
-    the work, `_run`, its words and its two hooks; the framework owns the
+    the work, `_run`, its words, its load and `_check`; the framework owns the
     outcome, the run and its question.  A run is the job's from `start`
     until it settles or is cancelled; every legitimate cancellation
     detaches it first, so a run that is no longer the job's is one
@@ -361,31 +623,13 @@ class Construction_Job(ABC):
     compulsory: ClassVar[bool] = True       # the forest is not complete without the job
 
     def __init__(self, node: Node):
-        self.node = node
+        super().__init__(node)
         self.outcome: Outcome = NOT_STARTED
         self.auto_construct = False          # written by `edit`, `construct` and `cancel_construct` (§3.2)
         self.owner: Agent | None = None      # the agent whose `start` the last run was
         self._questions: list[_Pending] = []  # the FIFO question queue (§3.4); only the front is delivered/answerable
         self._current: _Run | None = None    # the job's run; None when none is
         self._runs: set[asyncio.Task[None]] = set()     # every run's task not yet unwound
-        # recorded at `start`, for the steps that may happen off the forest
-        self._conversation: Conversation | None = None
-        self._id = ""
-
-    @property
-    def node_id(self) -> str:
-        """The node's full id as the forest gives it; once the node has left
-        the forest, the id recorded at `start`.  For logs and bugs, stable;
-        the sentences the agent reads use `shown_id`."""
-        return self.node.current_id() or self._id
-
-    @property
-    def shown_id(self) -> str:
-        """The node's id in its shortest unambiguous form, for the sentences
-        the agent reads (MCP_SPECIFICATION §2.1, PRINT §3); the recorded
-        full id once the node has left the forest."""
-        node = self.node
-        return node.forest().id_of(node) if node.current_id() is not None else self._id
 
     @property
     def pending_question(self) -> Interactive_Question | None:
@@ -395,11 +639,6 @@ class Construction_Job(ABC):
         return self._questions[0].question if self._questions else None
 
     # --- the class's (§3.2)
-
-    @classmethod
-    @abstractmethod
-    def title(cls, plural: bool = False) -> str:
-        """The words for the work: `proof construction`."""
 
     @abstractmethod
     def failure_header(self, failure: Failed) -> str | None:
@@ -417,14 +656,6 @@ class Construction_Job(ABC):
         """The class's own condition for a start: whether the job can be
         started on the node as it stands.  True by default."""
         return True
-
-    def _on_context_change(self) -> None:
-        """The status of an operation the node's jobs depend on was written
-        by the walk while the job runs — a rerun's rewrite of `ready`
-        included; called as a completed hook is (MODULE_STRUCTURE §4.1).
-        Cancels the job by default; a class that can carry on overrides it
-        and reads the node's `job_operation_status()` itself."""
-        self.cancel("CONTEXT_CHANGED")
 
     # --- the wording, composed from `title` unless the class says otherwise
 
@@ -500,49 +731,27 @@ class Construction_Job(ABC):
         self._log.construction_started(node=self.node_id, owner=owner.identity)
         earlier = [task for task in self._runs if not task.done()]
         run = self._current = _Run(self)
-        run.task = self._conversation.ending.spawn(self._running(run, owner, earlier, forest.construction_slot()))
+        run.task = self.conversation.ending.spawn(self._running(run, owner, earlier))
         self._runs.add(run.task)
         run.task.add_done_callback(self._runs.discard)
         owner.wake()
 
     @final
     async def forked(self, name: str, args: Any) -> tuple[list[str], Any]:
-        """For a `_run` whose work is ML's (§3.2; MODULE_STRUCTURE §2.4): the class's
-        callback `name` called with `(args, id)`, `id` fresh, under which the
-        callback forks the work through `fork_job` (MODULE_STRUCTURE §2.4);
-        returns the report's errors — none when the work passed — and its
-        product, None when it yielded none.  The fork is the run's, from
-        whichever task of the run calls: `cancel` takes the run's forks out
-        of the table and cancels their works; the call's own failure does
-        the same for its fork — except on the ending's path, where the ML
-        side cancels every work as TAT's call ends."""
-        conversation, run = self._conversation, current_run()
-        assert conversation is not None and run is not None and run.job is self   # a run's
-        fork = _Fork(conversation)
-        run.forks.append(fork)
-        register(fork)
-        try:
-            await isabelle_driver.call(conversation, name, (args, fork.id))
-            return await fork.reported
-        except BaseException:
-            if fork in run.forks:                         # not `cancel`'s doing: the call failed
-                run.forks.remove(fork)
-                discard(fork.id)
-                if not conversation.ending.entered:
-                    conversation.ending.spawn(cancel_jobs_at_once(conversation, [fork.id]))
-            raise
-        finally:
-            if fork in run.forks:
-                run.forks.remove(fork)
+        """For a `_run` whose work is ML's (§3.2): the work sent (`_send`), from
+        whichever task of the run calls; it is given up with the run.  A run
+        sends one work at a time."""
+        if self._current is None or current_run() is not self._current:
+            raise TAT_InternalError(f"the {self.title()} on `{self.node_id}` sends a work from no run of its")
+        return await self._send(name, args)
 
-    async def _running(self, run: _Run, owner: Agent, earlier: list[asyncio.Task[None]],
-                       slot: Any) -> None:
+    async def _running(self, run: _Run, owner: Agent, earlier: list[asyncio.Task[None]]) -> None:
         """The wrapper around `_run` (§3.2), in order: the log's agent is the
         owner, and the run is the one `current_run` names here and in every
         task it spawns; every earlier run of the job is waited for to
-        unwind; the work, under the bound on runs (`slot`); then one
-        question — is the run still the job's?  A run that is settles
-        itself; one that is not was cancelled, and nothing is done.
+        unwind; the work; then one question — is the run still the job's?  A
+        run that is settles itself; one that is not was cancelled, and
+        nothing is done.
         Anything raised while the run is the job's — a cancellation it
         brought on itself included — is a bug and enters the ending; so is
         a cleanup that raised after a cancellation."""
@@ -551,8 +760,7 @@ class Construction_Job(ABC):
             _run_here.set(run)
             if earlier:
                 await asyncio.wait(earlier)
-            async with slot:
-                result = await self._run()
+            result = await self._run()
             if self._current is run:
                 self._settle(run, result)
         except asyncio.CancelledError:
@@ -580,13 +788,14 @@ class Construction_Job(ABC):
         self._log.construction_settled(node=self.node_id, outcome=job_image(outcome)[0],
                                        message=failure.message if failure else None,
                                        kind=failure.kind if failure else None)
-        post(self._log_of_conversation, Message(self._owned_by(), self.finished_notification(outcome),
-                                                interrupts=True))
+        post(self.conversation.log, Message(self._owned_by(), self.finished_notification(outcome), interrupts=True))
 
     @final
-    def cancel(self, reason: Cancel_Reason | None) -> None:
+    def cancel(self, reason: Cancel_Reason | None, ev: Evaluation | None = None) -> None:
         """Synchronous (§3.2): the run detached, its pending question
-        withdrawn, `NOT_STARTED`, the task cancelled.  `reason` says why
+        withdrawn, `NOT_STARTED`, the work it has sent given up (§3.5) — its
+        cancel the one of `ev`, the walk or the edit that cancels the job —,
+        the task cancelled.  `reason` says why
         the framework cancels — the owner is then told, even when the
         owner deleted or amended the node itself; `cancel_construct` and
         the ending pass None, and nothing is told.  Writes nothing: the
@@ -599,19 +808,13 @@ class Construction_Job(ABC):
         self.outcome = NOT_STARTED
         if run is not None:                      # its attach goes with it (§3.3)
             run.cancelled = True
+            self._withdraw(self._sending, ev)       # whichever task of the run waits for it
             if run.task is not None:
                 run.task.cancel()
-            forks, run.forks = run.forks, []     # its forked works too, whichever task waits for them
-            for fork in forks:
-                discard(fork.id)
-                fork.reported.cancel()
-            conversation = self._conversation
-            if forks and conversation is not None and not conversation.ending.entered:
-                conversation.ending.spawn(cancel_jobs_at_once(conversation, [fork.id for fork in forks]))
         self._log.construction_cancelled(node=self.node_id, reason=reason)
         owner = self._owned_by()
         if reason is not None:
-            post(self._log_of_conversation, Message(owner, self.cancelled_notification(reason), interrupts=True))
+            post(self.conversation.log, Message(owner, self.cancelled_notification(reason), interrupts=True))
         else:
             owner.wake()
 
@@ -712,8 +915,8 @@ class Construction_Job(ABC):
             raise TAT_InternalError(f"{where}: the schema carries `$defs`")
 
     def _post(self, question: Interactive_Question, run: _Run) -> None:
-        post(self._log_of_conversation, Message(self._owned_by(), self.question_message(question),
-                                                interrupts=True, subject=run, question=question))
+        post(self.conversation.log, Message(self._owned_by(), self.question_message(question),
+                                            interrupts=True, subject=run, question=question))
 
     @final
     def _drain(self) -> None:
@@ -740,20 +943,7 @@ class Construction_Job(ABC):
 
     @final
     def _bug(self, bug: BaseException) -> None:
-        self._conversation_of().ending.end(bug)
-
-    def _conversation_of(self) -> Conversation:
-        if self._conversation is None:
-            raise TAT_InternalError(f"the {self.title()} was never started")
-        return self._conversation
-
-    @property
-    def _log_of_conversation(self) -> Log:
-        return self._conversation_of().log
-
-    @property
-    def _log(self) -> _Job:
-        return self._conversation_of().log.job
+        self.conversation.ending.end(bug)
 
     def _owned_by(self) -> Agent:
         if self.owner is None:
@@ -796,41 +986,21 @@ def check_of_image(row: Any) -> Stored_Check | None:
             return None
 
 
-class Evaluation_Job(ABC):
+class Evaluation_Job(Job):
     """The job an evaluation starts on a node it passes (CONSTRUCT_INTERACTION
-    §3.3): the class builds it, does the work through its own ML callback
-    and writes `outcome`; the framework attaches it, starts it, reads the
-    outcome and drops it.  The job holds a process-unique `id` from its
-    making; it is in the process's table only from its start
-    (`start_evaluation_job`, which `register`s it just before the work
-    begins) until its report or drop, so a report for a dropped job is
-    nobody's (§3.3)."""
+    §3.3): the class builds it, says what its work is, `work_call`, and
+    writes `outcome`; the framework attaches it, starts it, reads the
+    outcome and drops it."""
 
     def __init__(self, node: Node, starter: Agent | None):
-        self.node = node
+        super().__init__(node)
         self.starter = starter                   # None when never started
-        self.id = next(_ids)
         self.outcome: Check_Outcome = RUNNING
         self._ended = asyncio.Event()            # settled by its report, or dropped
         self.started_construction = False        # its failure started the node's construction (§3.3)
         forest = node.forest()
-        self.conversation: Conversation = forest.conversation
-        self._id = forest.full_id(node)
-
-    @property
-    def node_id(self) -> str:
-        """The node's full id as the forest gives it; once the node has left
-        the forest, the id recorded when the job was built.  For logs,
-        stable; the agent's sentences use `shown_id`."""
-        return self.node.current_id() or self._id
-
-    @property
-    def shown_id(self) -> str:
-        """The node's id in its shortest unambiguous form, for the sentences
-        the agent reads (MCP_SPECIFICATION §2.1, PRINT §3); the recorded
-        full id once the node has left the forest."""
-        node = self.node
-        return node.forest().id_of(node) if node.current_id() is not None else self._id
+        self._conversation, self._id = forest.conversation, forest.full_id(node)
+        self._task: asyncio.Task[None] | None = None
 
     @property
     def ended(self) -> bool:
@@ -847,20 +1017,37 @@ class Evaluation_Job(ABC):
         await self._ended.wait()
 
     @classmethod
-    @abstractmethod
-    def title(cls, plural: bool = False) -> str:
-        """The words for the work: `proof check`."""
-
-    @classmethod
     def make(cls, node: Node, starter: Agent | None) -> Self:
         """Builds the instance and begins nothing; a class whose constructor
         takes more overrides it."""
         return cls(node, starter)
 
     @abstractmethod
-    async def _start(self) -> None:
-        """Begin the work through the class's own ML callback, passing
-        `self.id`, and return at once."""
+    def work_call(self) -> tuple[str, Any]:
+        """The class's ML callback that forks the work, and its arguments;
+        asked once, as the job starts, and makes no round trip.  The slots it
+        names are the node's input and slots of the node's own, whose names
+        never change."""
+
+    @final
+    def _start(self) -> None:
+        """The work sent, in a task of the job's, which takes its report."""
+        call = self.work_call()
+
+        async def working() -> None:
+            errors, product = await self._send(*call)
+            current_agent.set(None)                     # the report belongs to no agent and no call (LOGGING.md §2)
+            current_call.set(None)
+            self._report(errors, product)
+        self._task = self._driver._spawn(working())
+
+    @final
+    def _stop(self, ev: Evaluation | None) -> None:
+        """The work of a job dropped before its report given up (§3.5), its
+        cancel the one of `ev`, the walk or the edit that drops the job."""
+        self._withdraw(self._sending, ev)
+        if self._task is not None:
+            self._task.cancel()
 
     def _finished(self, errors: list[str]) -> None:
         """The ML report, synchronously, under no lock: `PASSED` on no
@@ -883,8 +1070,8 @@ class Evaluation_Job(ABC):
 
     @final
     def _report(self, errors: list[str], product: Any) -> None:
-        """The report's body, run only for a job the table still held — one
-        still on its node, since a drop discards it (§3.3): `_finished`, the
+        """The report's body, run only for a job still on its node, since a
+        drop gives the work up (§3.3): `_finished`, the
         outcome stored as the node's check in a transaction of its own,
         `evaluation_reported`, a failure posted to the starter — not
         interrupting, merged at delivery with the class's others; carrying
@@ -901,7 +1088,7 @@ class Evaluation_Job(ABC):
         if not isinstance(outcome, (Passed, Failed)):
             raise TAT_InternalError(f"{type(self).__name__}._finished left the job RUNNING")
         self.node._store_check(outcome)
-        log.evaluation_reported(id=self.id, outcome=check_image(outcome)[0], failure=errors or None)
+        log.evaluation_reported(node=self.node_id, outcome=check_image(outcome)[0], failure=errors or None)
         construction = None
         if isinstance(outcome, Failed) and self.starter is not None:
             job = self.node.job()
@@ -924,23 +1111,7 @@ class Evaluation_Job(ABC):
         return None if self.node.evaluation_job() is self else "the evaluation job is no longer on its node"
 
     def __repr__(self) -> str:
-        return f"{self.title()} {self.id} on `{self.node_id}`"
-
-
-async def cancel_jobs(conversation: Conversation, ids: list[int]) -> None:
-    """One `cancel(ids)` round trip for dropped jobs' works, recorded
-    `cancel_sent` (§3.3; MODULE_STRUCTURE §2.4)."""
-    conversation.log.job.cancel_sent(ids=ids)
-    await isabelle_driver.job_cancel(conversation, ids)
-
-
-async def cancel_jobs_at_once(conversation: Conversation, ids: list[int]) -> None:
-    """`cancel_jobs` from synchronous code, in a task of the ending's: what
-    it raises ends the conversation, as every spawned task's does."""
-    try:
-        await cancel_jobs(conversation, ids)
-    except Exception as bug:
-        conversation.ending.end(bug)
+        return f"{self.title()} on `{self.node_id}`"
 
 
 def _merged_failures(messages: list[Message]) -> list[str]:
@@ -967,10 +1138,6 @@ def _merged_failures(messages: list[Message]) -> list[str]:
 
 
 # --- what stands for an agent (CONSTRUCT_INTERACTION §4, §5, §7)
-
-Job = Construction_Job | Evaluation_Job                        # a job of either kind
-Job_Class = type[Construction_Job] | type[Evaluation_Job]
-
 
 @dataclass(frozen=True)
 class Standing:
@@ -1021,10 +1188,10 @@ def standing(forest: Forest | None, agent: Agent) -> Standing:
     return standings(forest, [agent])[agent]
 
 
-def by_title(jobs: Sequence[Job]) -> list[tuple[str, Job_Class, list[str]]]:
+def by_title(jobs: Sequence[Job]) -> list[tuple[str, type[Job], list[str]]]:
     """The jobs grouped by title, alphabetical: each group's title, the
     class of its first job — which words the group — and its nodes' ids."""
-    groups: dict[str, tuple[Job_Class, list[str]]] = {}
+    groups: dict[str, tuple[type[Job], list[str]]] = {}
     for job in jobs:
         groups.setdefault(type(job).title(), (type(job), []))[1].append(job.shown_id)
     return [(title, *groups[title]) for title in sorted(groups)]
@@ -1119,84 +1286,3 @@ class Unchecked(Unfinished):
 
     def title(self, plural: bool = False) -> str:
         return self.job_class.title(plural)
-
-
-# --- the forked jobs' wire (CONSTRUCT_INTERACTION §3.3; MODULE_STRUCTURE §2.4)
-
-class Reported(Protocol):
-    """What the report needs of a job whose work ML forked: its `id` (the
-    table's key), the conversation it was made in — the report arrives on
-    a pooled connection, which belongs to no conversation — and the body
-    that takes the work's errors, none when it passed, and its product,
-    None when it yielded none."""
-    id: int
-    conversation: Conversation
-
-    def _report(self, errors: list[str], product: Any) -> None: ...
-
-
-# The process's: an id is unique across the conversations a process hosts,
-# and a job is in the table from its id's making until its report arrives or
-# it is discarded.
-_ids = itertools.count(1)
-_forked_jobs: dict[int, Reported] = {}
-
-
-def register(job: Reported) -> None:
-    """Enter `job` into the table under its id, just before its ML work is
-    forked (`start_evaluation_job`, §3.3; a construction run's `forked`),
-    so that no report arrives for a job the table does not hold;
-    discarded at every drop, at the run's end and at the ending."""
-    _forked_jobs[job.id] = job
-
-
-def discard(id: int) -> None:
-    """Take a job out of the table whose report will not come, or is not
-    wanted — every drop and the ending (§3.3); one that is not there is not
-    an error."""
-    _forked_jobs.pop(id, None)
-
-
-class _Fork:
-    """The table's entry for the ML work of a construction run
-    (`Construction_Job.forked`): the report settles `reported` with the
-    work's errors and product."""
-
-    def __init__(self, conversation: Conversation):
-        self.id = next(_ids)
-        self.conversation = conversation
-        self.reported: asyncio.Future[tuple[list[str], Any]] = asyncio.get_running_loop().create_future()
-
-    def _report(self, errors: list[str], product: Any) -> None:
-        if not self.reported.done():
-            self.reported.set_result((errors, product))
-
-
-@isabelle_remote_procedure("job_finished")
-async def job_finished(arg: tuple[int, list[Any]], connection: Connection) -> None:
-    """The ML side's report that a job's work ended, answered at once: the
-    job's id and the failure — `["ok"]`, `["ok", <product>]`, `["messages",
-    [...]]` or `["bug", <message>]`.  The body is synchronous and takes no
-    lock.  A report carrying a `Bug` ends the conversation of the job the
-    table holds, whatever became of the job; any other is the job's to
-    take, and whatever its body raises ends the conversation too.  A
-    report for an id the table no longer holds is nobody's, and a
-    conversation that has ended hears none."""
-    id, failure = arg
-    job = _forked_jobs.pop(id, None)
-    if job is None or job.conversation.ending.entered:      # nobody's, or a conversation that ended
-        return
-    try:
-        match failure:
-            case ["ok"]:
-                job._report([], None)
-            case ["ok", product]:
-                job._report([], product)
-            case ["messages", [*messages]]:
-                job._report([str(message) for message in messages], None)
-            case ["bug", str(message)]:
-                raise TAT_InternalError(message)
-            case _:
-                raise TAT_InternalError(f"job_finished was told {failure!r} of job {id}")
-    except Exception as bug:
-        job.conversation.ending.end(bug)

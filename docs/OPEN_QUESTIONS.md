@@ -21,9 +21,9 @@ state in which the goal stands open in `Proof_Obligation`'s `goal_state`
 slot; the construction job calls AoA's `hammer_or_AoA'` on it through
 `Proof_Obligation`'s callback, no proof store read or written, the
 product and its times returned; the check replays the product on the same goal; the
-driver and the budget are Isabelle's configuration; the bound on
-concurrent runs and the experience switches are TAT's
-(CONFIGURATION.md); emission writes `by stored_proof` with the theory's
+driver and the budget are Isabelle's configuration; the experience
+switches are TAT's (CONFIGURATION.md), and how many searches run at once
+is the cluster's (CLUSTER.md); emission writes `by stored_proof` with the theory's
 proof store, each proof under the hash of its goal that the evaluation
 records (node_classes/COMMON.md §3). What remains of the round: the kinds of question the search
 asks — AoA's `request` tool, which today lets the AoA agent add subgoals
@@ -32,8 +32,8 @@ drives the job, as a question that agent answers (CONSTRUCT_INTERACTION
 §3.4): its text and schema, what the answer means, what AoA does
 meanwhile; AoA being told that it runs under TAT and given a way to
 talk to TAT; and whether a construction job continues through a context
-change and repairs its stored proof — today the default
-`_on_context_change` cancels it and the construction is started again.
+change and repairs its stored proof — today the
+change cancels it and the construction is started again.
 To measure at implementation: cancellation on the AoA side; and that
 TAT's process serves `IsaMini.AoA`. What `product` holds is decided: the
 method text AoA answers with its times

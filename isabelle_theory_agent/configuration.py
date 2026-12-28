@@ -18,14 +18,8 @@ class Bad_Value(Exception):
     """A parser's refusal of a value: its sentence (docs/CONFIGURATION.md)."""
 
 
-def _positive_integer(variable: str, text: str) -> int:
-    digits = text.lstrip("0")
-    if digits.isascii() and digits.isdecimal():
-        try:
-            return int(digits)
-        except ValueError:  # Python's limit on decimal digits
-            pass
-    raise Bad_Value(f"TAT requires {variable} to be a positive integer, but it is {text}")
+def _text(variable: str, text: str) -> str:
+    return text
 
 
 def _boolean(variable: str, text: str) -> bool:
@@ -44,7 +38,7 @@ def _parameter(unset: Any, parse: Callable[[str, str], Any]) -> Any:
 class Configuration:
     """The parameters, a plugin's included, each a field; its variable is
     `TAT_` and the field's name in upper case (`variable`)."""
-    max_concurrent_construction_jobs: int | None = _parameter(None, _positive_integer)  # None: no bound
+    cluster: str | None = _parameter(None, _text)       # the cluster's file, or `none` (CLUSTER.md)
     read_experience: bool = _parameter(True, _boolean)
     write_experience: bool = _parameter(True, _boolean)
 

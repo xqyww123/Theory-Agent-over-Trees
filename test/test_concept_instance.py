@@ -385,7 +385,7 @@ def test_the_jobs_sentences_are_section_7_s():
     assert job.failure_header(Failed("no")) is None
 
 
-def test_the_construction_and_the_check_take_the_goals_from_the_two_slots(monkeypatch):
+def test_the_construction_and_the_check_take_the_goals_from_the_two_slots():
     """§7: `_run` and the check call the class's callbacks with the slots of
     the two goals, the first None without equalities, and the check with the
     stored proof of each obligation in order, None for one the product
@@ -415,14 +415,13 @@ def test_the_construction_and_the_check_take_the_goals_from_the_two_slots(monkey
     assert outcome == Succeeded({k: {"text": t, "thread_cpu": c, "wall": w}
                                  for k, (t, c, w) in zip(keys, report["value"][1][1])})
     assert p.check_outcome() is PASSED
-    checks = stand_ins.callbacks(monkeypatch, {"TAT.ConceptInstance.check": lambda args: None})
     job.outcome = Succeeded({keys[1]: PROOF, AXIOMS: PROOF})
-    check = common.Proof_Check(p, None)
-    run(check._start())
+    checks = [common.Proof_Check(p, None).work_call()]
     evaluated_as(p)
-    run(common.Proof_Check(p, None)._start())
+    checks.append(common.Proof_Check(p, None).work_call())
     wire = common.proof_wire(PROOF)
-    assert [args[0] for _, args in checks] == [(slots, [None, wire, wire]), ((None, slots[1]), [wire])]
+    assert checks == [("TAT.ConceptInstance.check", (slots, [None, wire, wire])),
+                      ("TAT.ConceptInstance.check", ((None, slots[1]), [wire]))]
 
 
 def test_an_evaluation_with_other_obligations_clears_the_check(tmp_path, monkeypatch):

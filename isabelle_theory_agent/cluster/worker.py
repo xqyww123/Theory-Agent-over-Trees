@@ -16,7 +16,10 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from Isabelle_RPC_Host import Connection
 
+from .. import isabelle_driver
+
 if TYPE_CHECKING:
+    from ..jobs import Job, _Sending
     from .job_driver import Job_Driver
 
 
@@ -66,17 +69,53 @@ class Worker_State(Enum):
 class Worker:
     """An Isabelle of the cluster: id 0 the major, from 1 the servants."""
 
-    def __init__(self, machine: Machine):
+    def __init__(self, machine: Machine, cores: int):
+        """`cores`: what its Isabelle's `threads` is to be, until it connects
+        and reports it."""
         self.id = len(machine.driver.workers)
         self.machine = machine
         self.place = f"{machine.place}/{len(machine.workers) + 1}"
         self.state = Worker_State.STARTING
-        self.cores = 0                              # its Isabelle's `threads`, once it has connected
-        self.python_packages: list[str] = []        # likewise
+        self.cores = cores
+        self.python_packages: list[str] = []        # reported when it connects
+        self._jobs: dict[Job, None] = {}
         self._connection: Connection | None = None
         self._connected = asyncio.Event()
         self._released = asyncio.Event()            # its call is to be answered
         machine.driver.workers.append(self)
+
+    @property
+    def jobs(self) -> Sequence[Job]:
+        """The jobs on it, in the order they were assigned."""
+        return tuple(self._jobs)
+
+    async def _call(self, name: str, args: Any) -> Any:
+        """One round trip to its callback `name`, recorded in the
+        conversation's log.  When the connection of the major is gone, before
+        the call or under it, the call reports the loss and never enters the
+        ending itself: it waits for the ending and raises what ended the
+        conversation (MODULE_STRUCTURE §4.7)."""
+        driver = self.machine.driver
+        conversation = driver.conversation
+        assert self._connection is not None, "a call is made on a worker that has connected"
+        try:
+            return await isabelle_driver.round_trip(self._connection, name, args, conversation.log, self.id)
+        except ConnectionError:
+            driver._lost(self)
+        await conversation.ending.wait()
+        raise conversation.ending.ended_by
+
+    async def _run_job(self, sending: _Sending, name: str, args: Any) -> None:
+        """A job's work sent: the class's callback `name` called with `args`
+        and the run, under which the callback forks the work."""
+        sending.priority = sending.job.priority
+        await self._call(name, (args, (sending.id, sending.priority)))
+
+    async def _cancel_jobs(self, ids: list[int]) -> None:
+        """Cancel the works of these run ids; one that has ended is no
+        error."""
+        self.machine.driver.conversation.log.job.cancel_sent(ids=ids, worker=self.id)
+        await self._call("TAT.job_cancel", ids)
 
     async def _hold_connection(self, isabelle: Isabelle) -> None:
         """The worker serves on its Isabelle's connection until it is
@@ -88,6 +127,8 @@ class Worker:
         if self is driver.major:
             driver.conversation.connect(isabelle.connection)
         self._connected.set()
+        if not driver.conversation.ending.entered:
+            driver.on_worker_connected(self)
 
         async def serving() -> None:
             with suppress(ConnectionError):

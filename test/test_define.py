@@ -28,7 +28,7 @@ from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
 from isabelle_theory_agent import compile as C, edit, isabelle_driver, model as M
 from isabelle_theory_agent.configuration import Configuration
 from isabelle_theory_agent.exceptions import DuplicateName, InvalidField, InvalidName, RawASTError, TAT_StartupError
-from isabelle_theory_agent.jobs import NOT_STARTED, PASSED, RUNNING, Failed, Succeeded
+from isabelle_theory_agent.jobs import NOT_STARTED, PASSED, RUNNING, Failed, Load, Succeeded, Threads
 from isabelle_theory_agent.std import common, define
 from isabelle_theory_agent.std.common import Infix, Proof_Check, Proof_Job, Variable_With_Syntax
 from isabelle_theory_agent.std.define import (
@@ -478,24 +478,20 @@ def test_the_construction_is_one_call_with_every_open_obligation_under_its_setup
     assert [args[0] for _, args in calls] == [[(p.termination_state.to_msgpack(), termination_setup)]]
 
 
-def test_the_check_replays_every_open_obligation_s_stored_proof_in_one_call(monkeypatch):
+def test_the_check_replays_every_open_obligation_s_stored_proof_in_one_call():
     f, x = forest(SUM_UPTO)
     (p,) = x.sub_nodes
     evaluated(p, SEQUENTIAL, "pat_completeness auto", None)
-    calls = stand_ins.callbacks(monkeypatch, {"TAT.Proof_Obligation.check": lambda args: None})
     job = p.job()
     job.outcome = Succeeded({PATTERN_COMPLETENESS: {"text": "by pat_completeness auto", "thread_cpu": 1, "wall": 2},
                              TERMINATION: {"text": "by (relation \"measure id\") auto", "thread_cpu": 3, "wall": 5}})
     check = Proof_Check(p, None)
-    run(check._start())
-    [(name, (goals, id))] = calls
-    assert name == "TAT.Proof_Obligation.check" and id == check.id
+    name, goals = check.work_call()
+    assert name == "TAT.Proof_Obligation.check" and check.load() == Load(Threads(1), 0.005)
     assert goals == [(p.termination_state.to_msgpack(), ("by (relation \"measure id\") auto", 3, 5))]
     evaluated(p, SEQUENTIAL)                                     # both open, the product lacking the completeness proof
     job.outcome = Succeeded({TERMINATION: {"text": "by (relation \"measure id\") auto", "thread_cpu": 3, "wall": 5}})
-    calls.clear()
-    run(Proof_Check(p, None)._start())
-    [(_, (goals, _))] = calls
+    _, goals = Proof_Check(p, None).work_call()
     assert goals == [(p.completeness_state.to_msgpack(), None),
                      (p.termination_state.to_msgpack(), ("by (relation \"measure id\") auto", 3, 5))]
 

@@ -1015,10 +1015,8 @@ when the status goes from written to unwritten (ARCHITECTURE §3.4),
 fires `on_invalidated` when the instant status leaves `ready`
 (MODULE_STRUCTURE §4.1), and, when the operation is one the node's jobs
 depend on (CONSTRUCT_INTERACTION §3.1), at every write by the walk, a
-rerun's rewrite of `ready` included, tells a running construction job
-through `_on_context_change` — fired through `_completed` as
-`on_invalidated` is, so that whatever it raises is its class's bug
-(EXCEPTIONS.md §1) — drops the attached evaluation job, and clears the
+rerun's rewrite of `ready` included, cancels a running construction
+job, drops the attached evaluation job, and clears the
 node's stored check when the stored status leaves `Ready` (below;
 CONSTRUCT_INTERACTION §3.2, §3.3) *(decided)*. It discards
 the seen set's key for the operation's messages when they are to show

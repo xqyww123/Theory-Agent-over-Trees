@@ -17,7 +17,6 @@ import re
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass, field
 from enum import Enum
 from functools import partial
@@ -34,10 +33,9 @@ from .exceptions import (
     DuplicateTheoryShortName, InvalidField, InvalidName, NodeNotFound, ReservedSessionName,
     ReservedTheoryName, TAT_Error, TAT_InternalError, TAT_StartupError, compose_refusal)
 from .jobs import (
-    NOT_STARTED, RUNNING, Cancel_Reason, Check_Outcome, Dropped_By, Evaluation_Job, Failed, Passed, Stored_Check,
-    Succeeded, Unchecked, Unfinished, Unfinished_Check, Unfinished_Construction, call_seen, cancel_jobs,
-    cancel_jobs_at_once, check_image, check_of_image, current_run, discard, job_image, job_of_image,
-    register, with_message)
+    BLOCKING_URGENCY, NOT_STARTED, RUNNING, URGENCY, Cancel_Reason, Check_Outcome, Dropped_By, Evaluation_Job, Failed,
+    Passed, Stored_Check, Succeeded, Unchecked, Unfinished, Unfinished_Check, Unfinished_Construction, call_seen,
+    cancel_works, check_image, check_of_image, current_run, job_image, job_of_image, with_message)
 from .configuration import Configuration
 from .log import Log
 from .prose import _comments_translated, document_cartouche
@@ -45,6 +43,7 @@ from .store import Forest_Store, MissingRow, Node_Rows
 
 if TYPE_CHECKING:
     from .cluster.job_driver import Job_Driver
+    from .cluster.worker import Worker
     from .jobs import Agent, Construction_Job, Key
     from .mcp_server import Ending
 
@@ -279,7 +278,7 @@ class Evaluation:
         self.was_not_ready: set[Node] = set()       # the stored status of an operation these nodes' jobs depend on
                                                     # was not `ready` before the walk wrote it
         self.stored: set[Node] = set()       # the nodes whose status the walk wrote (COMPILATION.md §4)
-        self.dropped: list[int] = []         # the evaluation jobs dropped, their ids sent as cancel(ids) at flush
+        self.withdrawn: list[tuple[Worker, int]] = []   # the works given up (`Job._withdraw`), cancelled at flush
         self._released: set[str] = set()
         self.releases = 0                    # the slots deleted over every flush: `walk_ended`'s `slots_released`
 
@@ -294,14 +293,14 @@ class Evaluation:
 
     async def flush(self, conversation: Conversation) -> None:
         """The round trips a stretch ends on: the released slots deleted, the
-        dropped jobs' works cancelled (CONSTRUCT_INTERACTION §3.3)."""
+        works given up cancelled (CONSTRUCT_INTERACTION §3.5)."""
         if self._released:
             await isabelle_driver.state_delete(conversation, sorted(self._released))
             self.releases += len(self._released)
             self._released.clear()
-        if self.dropped:
-            ids, self.dropped = self.dropped, []
-            await cancel_jobs(conversation, ids)
+        if self.withdrawn:
+            withdrawn, self.withdrawn = self.withdrawn, []
+            await cancel_works(withdrawn)
 
 
 @dataclass(frozen=True)
@@ -684,7 +683,7 @@ class Node(ABC):
         run produced the write; when the node's jobs depend on the
         operation, the node's evaluation job dropped, the stored check
         cleared when the stored status leaves `Ready` (CONSTRUCT_INTERACTION
-        §3.3), and the running construction job told (§3.2); and, both
+        §3.3), and the running construction job cancelled (§3.2); and, both
         fields written, `on_invalidated` when the instant status, `old`
         before the write, left `Ready`."""
         new = self.evaluation_statuses()[index]
@@ -713,12 +712,10 @@ class Node(ABC):
             duration=duration)
         if isinstance(old, Ready) and not isinstance(new, Ready):
             _completed(self.on_invalidated, operation)
-        # a running construction job is told of every write of an operation
-        # its node's jobs depend on, a rerun's rewrite of `ready` included
-        # (CONSTRUCT_INTERACTION §3.2)
+        # by every write, a rerun's rewrite of `ready` included (CONSTRUCT_INTERACTION §3.2)
         job = self.job()
-        if jobs_depend and job is not None and job.outcome is RUNNING:
-            _completed(job._on_context_change)
+        if jobs_depend and job is not None:
+            job.cancel("CONTEXT_CHANGED", ev)
 
     def _forget_messages(self, index: int, new: EvaluationStatus) -> None:
         """A run of operation `index`, or its refusal, left `new`: its
@@ -1010,28 +1007,18 @@ class Node(ABC):
     @final
     def drop_evaluation_job(self, dropped_by: Dropped_By, ev: Evaluation | None = None) -> None:
         """One synchronous step (§3.3): the job taken off the node, marked
-        ended, its starter woken, `evaluation_dropped`; for a job whose work
-        is running, the cancel — the id onto `ev.dropped` for a walk's or an
-        edit's one `cancel(ids)`, else sent at once through a task of the
-        ending's; the ending itself sends none.  Nothing when no job is on
-        the node."""
+        ended, its starter woken, `evaluation_dropped`, the work of a running
+        one given up (§3.5).  Nothing when no job is on the node."""
         job = self._evaluation_job
         if job is None:
             return
         self._evaluation_job = None
-        discard(job.id)                                  # out of the process table at every drop (§3.3)
-        running = job.outcome is RUNNING
+        if job.outcome is RUNNING:
+            job._stop(ev)
         job.mark_ended()
-        conversation = job.conversation
-        conversation.log.job.evaluation_dropped(id=job.id, dropped_by=dropped_by)
+        job.conversation.log.job.evaluation_dropped(node=job.node_id, dropped_by=dropped_by)
         if job.starter is not None:
             job.starter.wake()
-        if not running:
-            return
-        if ev is not None:
-            ev.dropped.append(job.id)
-        elif dropped_by != "ending":
-            conversation.ending.spawn(cancel_jobs_at_once(conversation, [job.id]))
 
     @final
     def jobs_leave(self, reason: Cancel_Reason | None, dropped_by: Dropped_By,
@@ -1041,14 +1028,14 @@ class Node(ABC):
         tells the owner nothing — and the evaluation job dropped."""
         job = self.job()
         if job is not None:
-            job.cancel(reason)
+            job.cancel(reason, ev)
         self.drop_evaluation_job(dropped_by, ev)
 
     @final
-    async def start_evaluation_job(self, starter: Agent) -> None:
-        """§3.3, in this order: `make`, the attach — the job on its node with
-        its id before any work begins — `evaluation_started`, `_start`.  A
-        `TAT_Error` from `make` or `_start` is the class's bug."""
+    def start_evaluation_job(self, starter: Agent, urgency: int = URGENCY) -> None:
+        """§3.3, in this order: `make`, the attach — the job on its node
+        before any work begins — `evaluation_started`, the start.  A
+        `TAT_Error` from `make` or `work_call` is the class's bug."""
         job_class = type(self).evaluation_job_class
         if job_class is None:
             raise TAT_InternalError(f"{type(self).__name__} names no evaluation job class")
@@ -1056,14 +1043,14 @@ class Node(ABC):
             job = job_class.make(self, starter)
         except TAT_Error as e:
             raise TAT_InternalError(f"{job_class.__name__}.make raised a TAT_Error") from e
+        job.urgency = urgency
         self.attach_evaluation_job(job)
         starter.wake()                                   # its jobs changed (CONSTRUCT_INTERACTION §4)
-        job.conversation.log.job.evaluation_started(node=job.node_id, id=job.id, starter=starter.identity)
-        register(job)                                    # in the table only now, just before the work (§3.3)
+        job.conversation.log.job.evaluation_started(node=job.node_id, starter=starter.identity)
         try:
-            await job._start()
+            job._start()
         except TAT_Error as e:
-            raise TAT_InternalError(f"{job_class.__name__}._start raised a TAT_Error") from e
+            raise TAT_InternalError(f"{job_class.__name__}.work_call raised a TAT_Error") from e
 
     def _store_check(self, outcome: Stored_Check) -> None:
         """The report's write (§3.3): the settled outcome kept as the stored
@@ -1452,9 +1439,8 @@ class Node(ABC):
 
     def on_invalidated(self, operation: Operation_Name) -> None:
         """Completed: the status of `operation` truly left `ready`
-        (ARCHITECTURE §3.6).  A class with work in flight overrides it; a
-        running construction job is told by `_on_context_change`, of an
-        operation the node's jobs depend on alone."""
+        (ARCHITECTURE §3.6).  The node's jobs need none of it: the framework
+        cancels and drops them (CONSTRUCT_INTERACTION §3.2, §3.3)."""
 
     def on_deleting(self, reason: Literal["delete", "amend"]) -> None:
         """Gate: the node is to leave for good — `delete` takes the whole
@@ -1522,7 +1508,7 @@ class Node(ABC):
         return Evaluating()
 
     @final
-    async def _passes(self, ev: Evaluation, operation: Operation_Name) -> None:
+    def _passes(self, ev: Evaluation, operation: Operation_Name) -> None:
         """The walk settled `operation` of the node — rerun, or `ready` and
         left as it stands.  When it is `job_operation`, the node is passed:
         it joins `ev.passed` and its jobs start (`_jobs_of_passing`); any
@@ -1530,22 +1516,24 @@ class Node(ABC):
         walk settles each operation once, so no node is passed twice."""
         if operation is type(self).job_operation:
             ev.passed.append(self)
-            await self._jobs_of_passing(ev)
+            self._jobs_of_passing(ev)
 
-    async def _reached(self, ev: Evaluation) -> EvaluationResult:
+    def _reached(self, ev: Evaluation) -> EvaluationResult:
         """The walk reached the node, its last operation settled: the node is
         passed when that operation is its `job_operation`, and it is the
         walk's stop when that operation is not `Ready` and `ignore_error`
         is unset."""
-        await self._passes(ev, self._operation_names()[-1])
+        self._passes(ev, self._operation_names()[-1])
         stop = self if not isinstance(self._resulting_status(), Ready) and not ev.ignore_error else None
         return EvaluationResult(stop, self._mode_after(ev, stop))
 
-    async def _jobs_of_passing(self, ev: Evaluation) -> None:
+    def _jobs_of_passing(self, ev: Evaluation) -> None:
         """What an evaluation starts on a node it passes (CONSTRUCT_INTERACTION
         §3.3), `job_operation_status()` `ready`: the evaluation job — its
         class naming one, none on the node, `_unfinished()` answering
-        `Unchecked`, `checks` allowing — and, under automatic construction,
+        `Unchecked`, `checks` allowing; under `blocking`, which waits for it,
+        the one on the node or the new one is urgent (§3.5) — and, under
+        automatic construction,
         the construction job — `can_start()`, and the node holding no result
         worth keeping: the job `NOT_STARTED`, `FAILED` with an invalidation
         since, or `SUCCEEDED` with its check `FAILED`.  A walk with no
@@ -1554,9 +1542,13 @@ class Node(ABC):
             return
         # the class and the empty node follow from `Unchecked` under the
         # default `_unfinished()`; an override may answer it otherwise
-        if (ev.checks != "no" and type(self).evaluation_job_class is not None
-                and self.evaluation_job() is None and isinstance(self._unfinished(), Unchecked)):
-            await self.start_evaluation_job(ev.starter)
+        urgency = BLOCKING_URGENCY if ev.checks == "blocking" else URGENCY
+        check = self.evaluation_job()
+        if check is not None:
+            check.urgency = max(check.urgency, urgency)
+        elif (ev.checks != "no" and type(self).evaluation_job_class is not None
+              and isinstance(self._unfinished(), Unchecked)):
+            self.start_evaluation_job(ev.starter, urgency)
         job = self.job()
         if job is not None and job.auto_construct and job.can_start() and (
                 job.outcome is NOT_STARTED
@@ -1645,7 +1637,7 @@ class Leaf(Node):
             if isinstance(status, CannotEvaluate):
                 await self._copy_through(Operation_Name.THE_OPERATION)
             self._set_status(ev, status, duration)
-        return await self._reached(ev)
+        return self._reached(ev)
 
 
 class NonLeaf_Node(Node):
@@ -1930,7 +1922,7 @@ class StdBlock(NonLeaf_Node):
         if self.evaluation_status_beginning is NOT_EVALUATED:          # an obstacle is not rerun
             status, duration = await self._placed(Operation_Name.BEGINNING)
             self._set_beginning(ev, status, duration)
-        await self._passes(ev, Operation_Name.BEGINNING)       # settled, a failed beginning included: passed before the children
+        self._passes(ev, Operation_Name.BEGINNING)       # settled, a failed beginning included: passed before the children
         if isinstance(self.evaluation_status_beginning, CannotEvaluate):   # the children have no context
             for child in self.sub_nodes:
                 child._invalidate(ev)
@@ -1942,7 +1934,7 @@ class StdBlock(NonLeaf_Node):
             if not isinstance(self.evaluation_status_ending, Ready):
                 await self.state.copy_to(self.resulting_state())
                 self._set_ending(ev, READY_CLEAN, None)
-            return await self._reached(ev)
+            return self._reached(ev)
 
         if ev.beginning_only and ev.destination is self:
             return EvaluationResult(None, None)
@@ -1954,7 +1946,7 @@ class StdBlock(NonLeaf_Node):
             if isinstance(status, CannotEvaluate):
                 await self._copy_through(Operation_Name.ENDING)
             self._set_ending(ev, status, duration)
-        return await self._reached(ev)
+        return self._reached(ev)
 
 
 class Unchained_Node(NonLeaf_Node):
@@ -2231,8 +2223,6 @@ class Forest(Unchained_Node):
         self._index = None
         self._above = None
         self._agent = None
-        bound = conversation.configuration.max_concurrent_construction_jobs
-        self._construction_slots = asyncio.Semaphore(bound) if bound is not None else None
         try:
             if store.nodes():
                 seen = {self.identity}
@@ -2250,13 +2240,6 @@ class Forest(Unchained_Node):
     def _in_forest(self, node: Node) -> bool:
         """Whether the node's parent chain reaches this root."""
         return node is self or node._is_under(self)
-
-    def construction_slot(self) -> AbstractAsyncContextManager[Any]:
-        """One of the conversation's places for a construction run, held
-        around the work (CONSTRUCT_INTERACTION §3.2; CONSTRUCT_DECISIONS
-        §15): a run waits for its turn when every place is taken, and
-        nothing waits under no bound."""
-        return self._construction_slots if self._construction_slots is not None else nullcontext()
 
     def _store_node(self, node: Node) -> None:
         """Rewrite one node's rows, inside an open transaction: `kind`, a

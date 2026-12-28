@@ -2,7 +2,8 @@
 RPC library's own server: the case plays the watchdog and the major over the
 wire, so that each message comes when it says; the watchdog's process is one
 that never dials.  The acceptance and its refusals, the reports, a lost
-major, the ending, and what an Isabelle that called becomes.
+major, the ending, and what an Isabelle that called becomes; the queue and
+the placement of jobs, on workers made by hand.
 Run: python -m pytest test/test_cluster.py
 """
 
@@ -10,9 +11,13 @@ import asyncio
 import contextlib
 import json
 import logging
+import math
 import socket
+import time
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from Isabelle_RPC_Host import Server, isabelle_remote_procedure
@@ -20,21 +25,23 @@ from Isabelle_RPC_Host import Server, isabelle_remote_procedure
 import stand_in_isabelle
 import stand_ins
 from harness import place_of, running, until
-from isabelle_theory_agent import isabelle_driver, toplevel
+from isabelle_theory_agent import isabelle_driver, jobs, toplevel
 from isabelle_theory_agent.cluster import cluster_driver, job_driver
 from isabelle_theory_agent.cluster.cluster_driver import Cluster_Driver, runs_here, terminated
+from isabelle_theory_agent.cluster.configuration import Cluster
 from isabelle_theory_agent.cluster.job_driver import did_not_connect
 from isabelle_theory_agent.cluster.local import Local_Driver
-from isabelle_theory_agent.cluster.settings import Cluster_Settings
-from isabelle_theory_agent.cluster.worker import Isabelle, Machine, Worker
-from isabelle_theory_agent.exceptions import TAT_Interrupt, TAT_MajorError, TAT_StartupError
+from isabelle_theory_agent.cluster.settings import Cluster_Settings, Major_Settings
+from isabelle_theory_agent.cluster.worker import Isabelle, Machine, Worker, Worker_State
+from isabelle_theory_agent.exceptions import TAT_ClusterError, TAT_Interrupt, TAT_MajorError, TAT_StartupError
+from isabelle_theory_agent.jobs import LONG, CPU_Share, Load, Threads
 from isabelle_theory_agent.launcher import Isabelle_Launcher
 from isabelle_theory_agent.model import Conversation
 from stand_in_isabelle import Wire
 
 MACHINE = socket.gethostname()
-LAUNCH = {"working_directory": "", "port": 0, "client": "claude-code", "logic": "HOL", "directories": ["/d"],
-          "options": ["o=1"], "plugins": ["S.T"]}
+LAUNCH = {"working_directory": "", "port": 0, "client": "claude-code", "cores": 6, "logic": "HOL",
+          "directories": ["/d"], "options": ["o=1"], "plugins": ["S.T"]}
 
 
 def run(scenario):
@@ -50,7 +57,8 @@ class Case:
     `launch_TAT` serves it, and the watchdog and the major that the case
     plays."""
 
-    def __init__(self, directory: Path, monkeypatch: pytest.MonkeyPatch, driver: type[Cluster_Driver[Any]]):
+    def __init__(self, directory: Path, monkeypatch: pytest.MonkeyPatch, driver: type[Cluster_Driver[Any]],
+                 settings: Cluster_Settings):
         self.directory = directory / "work"
         self.directory.mkdir()
         self.place = f"{place_of(self.directory)}/local"
@@ -59,9 +67,10 @@ class Case:
         monkeypatch.setenv("ISABELLE_HOME_USER", str(directory))
         monkeypatch.setenv("STAND_IN_RECORDS", str(self.records))
         monkeypatch.setenv("STAND_IN_FAULT", "watchdog never dials")
-        monkeypatch.setattr(toplevel, "DRIVER", driver)
+        monkeypatch.setattr(toplevel, "read_cluster", lambda named: Cluster(driver, settings, None))
         self.launcher = stand_ins.Recording_Launcher()
         self.server = Server("127.0.0.1:0", logging.getLogger(stand_ins.LOGGER))
+        self.options = ["-o", "o=1", "-o", "threads=6"]     # Isabelle's, of the major's command
         self.wires: list[Wire] = []
         self.conversation: Conversation | None = None       # once it is served
         self.task: asyncio.Task[None] | None = None
@@ -88,14 +97,15 @@ class Case:
     async def watchdog(self) -> Wire:
         """The watchdog accepted, its launch received."""
         wire = await self.call("launch_TAT_watchdog", self.place, "a host name")
-        assert json.loads((await wire.receive())[1]) == {
+        self.launch = json.loads((await wire.receive())[1])
+        assert self.launch == {
             "keepalive": {"interval": 300, "timeout": 60}, "restart_backoff": [10, 60, 300],
             "memory_prover_kill_at": 0.9, "memory_restart_at": 0.95,
             "prover_executables": ["eprover", "vampire", "SPASS", "zipperposition", "cvc5-bin", "z3", "veriT"],
             "prover_memory_limit": 8, "prover_time_limit": 600,
             "workers": [{"place": f"{self.place}/1", "environment": {"RPC_Host": self.server.addr}, "major": True,
                          "command": [str(self.records.parent / "isabelle"), "TAT_worker",
-                                     "-n", "-l", "HOL", "-d", "/d", "-o", "o=1", "-P", "S.T"]}]}
+                                     "-n", "-l", "HOL", "-d", "/d", *self.options, "-P", "S.T"]}]}
         return wire
 
     async def major(self) -> Wire:
@@ -137,8 +147,8 @@ class Case:
 
 
 @contextlib.asynccontextmanager
-async def case(tmp_path, monkeypatch, driver: type[Cluster_Driver[Any]] = Local_Driver):
-    c = Case(tmp_path, monkeypatch, driver)
+async def case(tmp_path, monkeypatch, driver: type[Cluster_Driver[Any]] = Local_Driver, **settings: Any):
+    c = Case(tmp_path, monkeypatch, driver, Cluster_Settings(**settings))
     try:
         yield c
     finally:
@@ -178,7 +188,8 @@ def test_a_place_is_accepted_once_and_only_while_it_is_awaited(tmp_path, monkeyp
                 f"LookupError: no watchdog is awaited at {c.place}"
             watchdog.close()
             assert isinstance(await c.ended(), TAT_Interrupt)
-            assert [event for event, _ in c.cluster()] == ["worker_starting", "worker_connected", "worker_released"]
+            assert [event for event, _ in c.cluster()] == [
+                "configured", "worker_starting", "worker_connected", "worker_released"]
     run(scenario)
 
 
@@ -242,7 +253,7 @@ def test_another_machine_is_cleaned_up_before_the_lock_is_free(tmp_path, monkeyp
             watchdog.close()
             await closing.wait()
             assert [m[0] for m in c.launcher.told] == [
-                "log_directory", "build_base_heap", "serving", "ending", "cleaning_up"]
+                "line", "log_directory", "build_base_heap", "serving", "ending", "cleaning_up"]
             with pytest.raises(TAT_StartupError, match=" is held by another TAT conversation"):
                 with toplevel._held(c.directory):
                     pass
@@ -418,7 +429,7 @@ def test_an_isabelle_elsewhere_is_not_the_major(tmp_path, monkeypatch):
             await c.start(Isabelle(elsewhere, [], 4))
             watchdog, major = await c.watchdog(), await c.major()
             await elsewhere.served.wait()
-            assert elsewhere.calls[0][0] == "TAT.log_directory" and len(elsewhere.calls) == 1
+            assert [name for name, _ in elsewhere.calls] == ["TAT.log_directory"]
             assert c.task is not None
             c.task.cancel()
             assert await major.receive() == [0, None] == await watchdog.receive()
@@ -439,7 +450,7 @@ def test_an_isabelle_here_calls_is_the_major_and_goes(tmp_path):
         with Server("127.0.0.1:0", logging.getLogger(stand_ins.LOGGER)) as server:
             await server.start()
             wire = await Wire.dialled(server.addr)
-            await wire.send(0, ["launch_TAT", [[], str(tmp_path), 0, "claude-code", [], 4]])
+            await wire.send(0, ["launch_TAT", [[], str(tmp_path), 0, "claude-code", [["TAT_CLUSTER", "none"]], 4]])
             told: list[Any] = []
             while not told or not told[-1][1].startswith("TAT is serving on "):
                 callback = await wire.asked()
@@ -448,7 +459,8 @@ def test_an_isabelle_here_calls_is_the_major_and_goes(tmp_path):
                 told.append((name, argument[1] if name == "log" else argument))
                 await wire.send(number, [None, None])
             [log_directory] = (tmp_path / ".tat" / "log").iterdir()
-            assert told[:-1] == [("TAT.log_directory", str(log_directory)), ("log", f"Log: {log_directory}")]
+            assert told[:-1] == [("log", "No cluster configured"), ("TAT.log_directory", str(log_directory)),
+                                 ("log", f"Log: {log_directory}")]
             wire.close()
             await until(lambda: "ended" in stand_ins.events("conversation", log_directory), "the ending")
             *_, ending, _ = stand_ins.records("conversation", log_directory)
@@ -494,6 +506,283 @@ def test_an_isabelle_runs_here_when_its_address_is_this_machines():
                 assert await wire.receive() == [0, None]
                 wire.close()
         assert found == [True, False] * 2
+    run(scenario)
+
+
+# -- the start of a worker ---------------------------------------------------------
+
+def test_a_worker_is_started_as_the_configuration_says(tmp_path, monkeypatch):
+    """Its options are the ones TAT was started with, then the
+    configuration's, one of which drops the first of that name, then its
+    cores; its environment goes to the watchdog, which hands it on."""
+    monkeypatch.setitem(LAUNCH, "options", ["o=1", "p=1", "threads=3"])
+    environments: list[dict[str, str]] = []
+    watchdog_launch = Cluster_Driver._watchdog_launch
+
+    def recorded(self, machine):
+        launch = watchdog_launch(self, machine)
+        environments.append(launch[1])
+        return launch
+    monkeypatch.setattr(Cluster_Driver, "_watchdog_launch", recorded)
+
+    async def scenario():
+        async with case(tmp_path, monkeypatch, options={"p": "", "q": "2"}, major=Major_Settings(cores=5),
+                        cores_per_node=7, environment={"A": "1", "RPC_Host": "nowhere"}) as c:
+            c.options = ["-o", "o=1", "-o", "threads=3", "-o", "q=2", "-o", "threads=5"]    # Isabelle takes the last
+            await c.start()
+            await c.watchdog()
+            assert environments == [{"A": "1", "RPC_Host": c.server.addr, "TAT_WORKER_PLACE": c.place}]
+            assert dict(c.cluster())["worker_starting"]["cores"] == 5
+    run(scenario)
+
+
+# -- the placement -----------------------------------------------------------------
+
+CONSTRUCTION = Load(CPU_Share(45), LONG)
+
+
+def check(seconds: float = 10) -> Load:
+    return Load(Threads(1), seconds)
+
+
+class Work(jobs.Job):
+    """A job that is a load and an urgency."""
+
+    def __init__(self, load: Load, urgency: int = jobs.URGENCY):
+        super().__init__(cast(Any, SimpleNamespace(current_id=lambda: "a node")))
+        self.urgency = urgency
+        self._load = load
+
+    @classmethod
+    def title(cls, plural=False):
+        return "works" if plural else "work"
+
+    def load(self):
+        return self._load
+
+
+class Placing(Local_Driver):
+    """A driver whose workers are made by hand, all connected, and cost what
+    the case says to replay for."""
+
+    def __init__(self, *cores: int, costs: Sequence[float] = (0, 0, 0), **settings: Any):
+        super().__init__(stand_ins.conversation(None), Cluster_Settings(**settings), stand_ins.Recording_Launcher(),
+                         Server("127.0.0.1:0", logging.getLogger(stand_ins.LOGGER)), None, None)
+        cluster_driver._drivers.discard(self)
+        self.costs = costs
+        for n in cores:
+            Worker(Machine(self, "m", "m"), n).state = Worker_State.CONNECTED
+
+    def _replay_cost(self, job, worker):
+        return self.costs[worker.id]
+
+    def put(self, worker: int, *loads: Load, ran: float | None = None, urgency: int = jobs.URGENCY) -> None:
+        """Works on a worker: running for `ran` seconds, else waiting in its
+        Isabelle's queue."""
+        for load in loads:
+            work = Work(load, urgency)
+            work._sending = cast(Any, SimpleNamespace(
+                worker=self.workers[worker], priority=urgency - jobs.URGENCY,
+                started_at=None if ran is None else time.monotonic() - ran))
+            self.workers[worker]._jobs[work] = None
+
+    def chosen(self, load: Load) -> int | None:
+        """The id of the worker a job of this load goes to now."""
+        worker = self.fit(Work(load))
+        return None if worker is None else worker.id
+
+
+def test_a_worker_takes_a_job_it_has_room_for():
+    driver = Placing(8)
+    assert driver.chosen(CONSTRUCTION) == 0
+    driver.put(0, CONSTRUCTION, ran=0)
+    assert driver.chosen(CONSTRUCTION) == 0
+    driver.put(0, CONSTRUCTION, ran=0)                      # 90 % of its cores
+    assert driver.chosen(CONSTRUCTION) is None
+    assert Placing(8, overload=0.35).chosen(Load(CPU_Share(135), LONG)) == 0      # to the last core, rounded
+    driver = Placing(8, overload=0.35)
+    driver.put(0, CONSTRUCTION, CONSTRUCTION, ran=0)
+    assert driver.chosen(CONSTRUCTION) == 0
+    driver.put(0, CONSTRUCTION, ran=0)
+    assert driver.chosen(CONSTRUCTION) is None
+
+
+def test_checks_fill_a_worker_twice_and_do_not_count_for_a_construction():
+    driver = Placing(4)
+    driver.put(0, *[check()] * 7, ran=0)
+    assert driver.chosen(check()) == 0
+    driver.put(0, check(), ran=0)
+    assert driver.chosen(check()) is None and driver.chosen(CONSTRUCTION) == 0
+
+
+def test_constructions_count_for_a_check_with_their_share():
+    """The more of them run, the fewer checks are placed beside them."""
+    for overload, constructions, checks in ((0, 2, 8), (0.35, 3, 5), (0.8, 4, 1), (1.25, 5, 0)):
+        driver = Placing(8, overload=overload)
+        for load in (CONSTRUCTION, check()):
+            while driver.chosen(load) == 0:
+                driver.put(0, load, ran=0)
+        longs = [job.load().long for job in driver.major.jobs]
+        assert (longs.count(True), longs.count(False)) == (constructions, checks)
+
+
+def test_a_check_goes_to_the_major_and_a_construction_to_a_servant_while_either_has_room():
+    driver = Placing(4, 4, 8)
+    assert (driver.chosen(check()), driver.chosen(CONSTRUCTION)) == (0, 2)
+    driver.put(1, CONSTRUCTION, CONSTRUCTION, ran=0)
+    driver.put(2, CONSTRUCTION, CONSTRUCTION, ran=0)
+    assert driver.chosen(CONSTRUCTION) == 0
+    for jobs_, of_check, of_construction in (("short_only", 0, None), ("none", None, None)):
+        driver = Placing(4, major=Major_Settings(jobs=jobs_))
+        assert (driver.chosen(check()), driver.chosen(CONSTRUCTION)) == (of_check, of_construction)
+
+
+@pytest.mark.parametrize("prefer, chosen", [("idlest", 2), ("tightest", 1), ("nearest", 3)])
+def test_prefer_picks_among_the_workers_with_room(prefer, chosen):
+    driver = Placing(4, 4, 8, 8, costs=(0, 30, 20, 10), prefer=prefer)
+    driver.put(3, CONSTRUCTION, ran=0)
+    assert driver.chosen(CONSTRUCTION) == chosen
+    assert Placing(4, 8, 8, costs=(0, 20, 10), prefer="idlest").chosen(CONSTRUCTION) == 2      # then the lower cost
+
+
+def test_a_check_goes_to_the_full_major_when_that_starts_it_sooner_than_a_replay():
+    for left, chosen in ((3, 0), (8, 1)):
+        driver = Placing(1, 4, costs=(0, 5))
+        driver.put(0, check(10), ran=10 - left)
+        assert driver.chosen(check()) == chosen, left
+    driver = Placing(1, 4, costs=(0, 5), short_overload=0)       # no room there within the overload either
+    driver.put(0, check(10), ran=7)
+    assert driver.chosen(check()) == 1
+
+
+def test_a_check_that_finds_every_worker_full_goes_where_it_starts_soonest():
+    driver = Placing(1, 1, 1, costs=(0, 2, 6))
+    for worker, left in ((0, 9), (1, 4), (2, 1)):
+        driver.put(worker, check(10), ran=10 - left)
+    assert driver.chosen(check()) == 1                      # after 9 s, 4 s and 6 s, the replay's
+
+
+def test_when_a_worker_has_room_for_a_job():
+    """The jobs that run there give their cores back at their expected end —
+    past that at twice the time and 5 s, past that never, and a construction
+    never — and the jobs its Isabelle's queue puts before it go first."""
+    def wait(driver: Placing, load: Load = check(), urgency: int = jobs.URGENCY) -> Any:
+        return pytest.approx(driver._expected_wait(driver.major, Work(load, urgency)), abs=0.5)
+
+    driver = Placing(2)
+    assert wait(driver) == 0
+    driver.put(0, check(10), ran=4)
+    assert wait(driver) == 0 and wait(driver, Load(Threads(2), 1)) == 6
+    driver.put(0, check(10), ran=12)                        # late: expected at 25 s
+    assert wait(driver) == 6 and wait(driver, Load(Threads(2), 1)) == 13
+    driver = Placing(2)
+    driver.put(0, check(10), ran=26)
+    driver.put(0, Load(Threads(1), LONG), ran=0)
+    assert wait(driver) == math.inf
+
+    driver = Placing(1)
+    driver.put(0, check(10), ran=4)
+    driver.put(0, check(20))                                # waits there, before one that comes now
+    driver.put(0, check(0), urgency=jobs.BLOCKING_URGENCY)
+    assert wait(driver) == 26 and wait(driver, urgency=jobs.BLOCKING_URGENCY) == 6
+    driver.put(0, Load(Threads(1), LONG))
+    assert wait(driver) == math.inf
+
+    driver = Placing(20)
+    driver.put(0, CONSTRUCTION, CONSTRUCTION, ran=0)        # nine cores each
+    assert wait(driver) == 0 and wait(driver, Load(Threads(3), 1)) == math.inf
+
+
+def test_the_order_of_the_queue():
+    """By urgency, then by the time waited for each second expected; a stored
+    time of 0 is no division by 0."""
+    driver = Placing(1)
+    now = time.monotonic()
+    waiting = {"construction": (Work(CONSTRUCTION), 1801), "slow": (Work(check(99)), 200), "fast": (Work(check(9)), 30),
+               "at once": (Work(check(0)), 2.5), "blocking": (Work(check(99), jobs.BLOCKING_URGENCY), 0)}
+    driver.queue.update({work: now - waited for work, waited in waiting.values()})
+    order = sorted(waiting, key=lambda name: driver.priority_of(waiting[name][0]), reverse=True)
+    assert order == ["blocking", "fast", "at once", "slow", "construction"]
+
+
+def test_the_queue_is_worked_as_jobs_leave(monkeypatch):
+    """Two constructions run on the major alone and a third waits; the check
+    that a blocking walk waits for goes before it; what leaves makes room in
+    a task of the driver's, and nothing is placed ahead of the waiting ones
+    before that."""
+    calls = stand_ins.callbacks(monkeypatch, {"Case.work": lambda args: None, "TAT.job_cancel": lambda ids: None})
+
+    async def scenario():
+        driver = Placing(4, short_overload=0)
+        conversation = driver.conversation
+        conversation.driver = driver
+        driver.major._connection = cast(Any, object())
+
+        def begun(work: Work, name: str) -> asyncio.Task[Any]:
+            work._conversation = conversation
+            return asyncio.create_task(work._send("Case.work", name))
+        first, second, third = Work(CONSTRUCTION), Work(CONSTRUCTION), Work(CONSTRUCTION)
+        tasks = [begun(first, "first"), begun(second, "second"), begun(third, "third")]
+        await asyncio.sleep(0.01)
+        assert [args for _, (args, _) in calls] == ["first", "second"] and list(driver.queue) == [third]
+        urgent = Work(Load(Threads(2), 1), jobs.BLOCKING_URGENCY)       # beside one construction only
+        tasks.append(begun(urgent, "urgent"))
+        await asyncio.sleep(0.01)
+        assert list(driver.queue) == [third, urgent] and driver.major.jobs == (first, second)
+        tasks[0].cancel()                                   # given up, and cancelled there
+        await asyncio.sleep(0.01)
+        assert driver.major.jobs == (second, urgent, third) and driver.queue == {}
+        assert calls[2:] == [("TAT.job_cancel", [calls[0][1][1][0]]),
+                             ("Case.work", ("urgent", (urgent._sending.id, 10))),
+                             ("Case.work", ("third", (third._sending.id, 0)))]
+        await jobs.job_finished((second._sending.id, ["ok"]), cast(Any, None))
+        assert driver.major.jobs == (urgent, third)
+        fourth = Work(CONSTRUCTION)
+        assert driver.schedule(fourth) is None              # the queue is about to be worked: behind it
+        driver.on_job_withdrawn(fourth)
+        assert await tasks[1] == ([], None)
+
+        with pytest.raises(TAT_ClusterError) as raised:
+            driver.schedule(Work(Load(Threads(5), 1)))
+        assert str(raised.value) == ("No servant is left to run the evaluation jobs, and none can be started "
+                                     "(0 failed starts in the last hour); TAT stops.")
+        for work in (urgent, third):
+            work._withdraw(work._sending)
+        await asyncio.wait(tasks)
+    run(scenario)
+
+
+def test_a_job_that_comes_after_the_major_was_lost_is_kept_for_the_ending():
+    """While the driver explains the loss: the conversation ends by that
+    loss, not by the job that no worker can run."""
+    async def scenario():
+        explained = asyncio.Event()
+
+        class Explaining(Placing):
+            async def explain_loss(self, worker):
+                await explained.wait()
+                return "why"
+        driver = Explaining(4)
+        driver._lost(driver.major)
+        assert driver.schedule(Work(check())) is None
+        explained.set()
+        ending = driver.conversation.ending
+        await ending.wait()
+        assert isinstance(ending.ended_by, TAT_MajorError) and str(ending.ended_by) == "why"
+    run(scenario)
+
+
+def test_an_exception_of_the_users_placement_ends_the_conversation():
+    class Broken(Placing):
+        def priority_of(self, job):
+            raise RuntimeError("placement-bug")
+
+    async def scenario():
+        driver = Broken(4)
+        driver.queue[Work(check())] = 0
+        driver.on_job_left_worker(Work(check()), driver.major)
+        await driver.conversation.ending.wait()
+        assert str(driver.conversation.ending.ended_by) == "placement-bug"
     run(scenario)
 
 

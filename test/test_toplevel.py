@@ -38,10 +38,11 @@ def run(scenario):
 async def launch(directory, port, client="claude-code", environment=()):
     """A conversation started and serving: its task and recorder — or what
     refused it, raised.  `environment` as the wire delivers it, a list per
-    variable."""
+    variable; without a cluster configured, unless it names one."""
+    environment = {"TAT_CLUSTER": "none", **dict(environment)}
     connection = stand_ins.Recorder()
     task = asyncio.create_task(cast(Any, toplevel.launch_TAT(
-        cast(Any, ([], str(directory), port, client, [list(pair) for pair in environment], 4)), connection)))
+        cast(Any, ([], str(directory), port, client, [list(pair) for pair in environment.items()], 4)), connection)))
     served = asyncio.create_task(connection.served.wait())
     await asyncio.wait({task, served}, return_when=asyncio.FIRST_COMPLETED)
     if task.done():
@@ -69,7 +70,7 @@ def test_a_conversation_serves_until_its_major_goes_and_releases_the_lock(tmp_pa
         # the Isabelle that called told the directory, absolute, and to print
         # it; then, the lock holding the port, to print the URL
         assert connection.calls == [("TAT.log_directory", str(log_directory.absolute()))]
-        assert connection.lines == [f"Log: {log_directory.absolute()}",
+        assert connection.lines == ["No cluster configured", f"Log: {log_directory.absolute()}",
                                     f"TAT is serving on http://{HOST}:{port}/mcp"]
         assert connection.lock == f"{os.getpid()}\n{port}\n"
         records = stand_ins.records("conversation", log_directory)
@@ -86,8 +87,9 @@ def test_a_conversation_serves_until_its_major_goes_and_releases_the_lock(tmp_pa
         assert (tmp_path / "TAT.agents" / ".mcp.json").is_file() and (tmp_path / ".tat" / "hook.py").is_file()
         assert serving == {"url": f"http://{HOST}:{port}/mcp"}
         # the Isabelle adopted as the major, with the threads it reported
-        assert [(r["event"], r["data"]) for r in stand_ins.records("cluster", log_directory)] == [
-            ("worker_connected", {"id": 0, "cores": 4})]
+        [cluster, connected] = stand_ins.records("cluster", log_directory)
+        assert (cluster["event"], cluster["data"]["cluster"]) == ("configured", "local")
+        assert (connected["event"], connected["data"]) == ("worker_connected", {"id": 0, "cores": 4})
 
         # a second conversation on the directory, and a compile, are refused
         # while the first holds it, and told who holds it (here: this very
@@ -117,7 +119,7 @@ def test_a_conversation_serves_until_its_major_goes_and_releases_the_lock(tmp_pa
         assert (ending["event"], ending["level"]) == ("ending", "error")
         assert ending["data"]["class"] == "TAT_MajorError"
         assert ended["event"] == "ended" and list(ended["data"]) == ["duration"]
-        [_, record] = stand_ins.records("cluster", log_directory)
+        [*_, record] = stand_ins.records("cluster", log_directory)
         assert (record["event"], record["level"], record["data"]) == ("worker_lost", "error", {
             "id": 0, "reason": "connection closed", "message": str(lost.value)})
 
@@ -133,21 +135,24 @@ def test_a_conversation_serves_until_its_major_goes_and_releases_the_lock(tmp_pa
     run(scenario)
 
 
-def test_the_client_selects_the_server_and_the_bound_is_read(tmp_path):
+def test_the_client_selects_the_server_and_the_cluster_is_read(tmp_path):
     """MODULE_STRUCTURE §4.6: the client's name selects the `TAT_Server`
     subclass and is recorded in `start`; `edit` is built with the schema
     the class's `advertised_schema` gives (PLUGIN_SYSTEM §4);
-    `TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS` is taken empty, as no bound, or
-    as a positive integer, and any other text refuses the start before the
+    the user is told of the cluster that `TAT_CLUSTER` names, before
+    anything else, and one that cannot be used refuses the start before the
     directory is touched."""
     async def scenario():
-        for client, server_class, text, bound in (("claude-code", Claude_Code_Server, "", None),
-                                                  ("codex", Codex_Server, "3", 3)):
+        file = tmp_path / "cluster.yaml"
+        file.write_text("cluster: local\noverload: 0.5")
+        for client, server_class, cluster, line in (
+                ("claude-code", Claude_Code_Server, "none", "No cluster configured"),
+                ("codex", Codex_Server, str(file), f"Cluster: local, no local servants ({file})")):
             directory = tmp_path / client
             directory.mkdir()
             launcher = stand_ins.Recording_Launcher()
             async with stand_ins.served(directory, stand_ins.Recorder(), free_port(), client,
-                                        [("TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS", text)],
+                                        [("TAT_CLUSTER", cluster)],
                                         launcher=launcher) as (forest, _, server):
                 assert type(server) is server_class
                 defs = server._tools["edit"].input_schema["$defs"]
@@ -157,20 +162,26 @@ def test_the_client_selects_the_server_and_the_bound_is_read(tmp_path):
                     shown = plugin.GIVEN_LATER_ARM if client == "codex" else \
                         {"anyOf": [declared, plugin.GIVEN_LATER_ARM]}
                     assert defs[cls.__name__]["properties"]["children"] == {"description": description, **shown}
-                assert forest.conversation.configuration.max_concurrent_construction_jobs == bound
+                assert forest.conversation.driver.settings.overload == (0 if cluster == "none" else 0.5)
                 [log_directory] = log_directories(directory)
                 assert stand_ins.records("conversation", log_directory)[0]["data"]["client"] == client
                 # the launcher told the class's launch arguments for the agent directory's canonical path
                 agents = (directory / "TAT.agents").resolve()
-                assert launcher.told == [("log_directory", log_directory),
+                configured = stand_ins.records("cluster", log_directory)[0]
+                assert (configured["event"], configured["data"]["cluster"], configured["data"].get("file")) == \
+                    ("configured", "local", None if cluster == "none" else cluster)
+                assert launcher.told == [("line", line), ("log_directory", log_directory),
                                          ("serving", server.url, agents, server_class.launch_arguments(agents))]
         directory = tmp_path / "refused"
         directory.mkdir()
-        for text in ("0", "-1", "abc", "3.0", " 3", "+3"):
+        file.write_text("cluster: local\nmajor: {jobs: none}")
+        for cluster, refusal in (
+                (tmp_path / "nowhere", f"TAT_CLUSTER names {tmp_path / 'nowhere'}, which does not exist"),
+                (file, "TAT cannot use the local cluster: nothing could ever run: major.jobs is none and no servant "
+                       "can be started")):
             with pytest.raises(TAT_StartupError) as refused:
-                await launch(directory, free_port(), environment=[("TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS", text)])
-            assert str(refused.value) == ("TAT requires TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS to be a "
-                                          f"positive integer, but it is {text}")
+                await launch(directory, free_port(), environment=[("TAT_CLUSTER", str(cluster))])
+            assert str(refused.value) == refusal
         assert list(directory.iterdir()) == []
     run(scenario)
 

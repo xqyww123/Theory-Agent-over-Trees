@@ -70,6 +70,9 @@ time.sleep(3600)
 """
 
 
+NO_CLUSTER = "No cluster configured"
+
+
 def run(scenario):
     asyncio.run(asyncio.wait_for(scenario(), 30))
 
@@ -90,15 +93,22 @@ class Host:
         line = await self._stdout.readline()
         return json.loads(line) if line else None
 
-    async def base_heap(self, builds: bool = True) -> Path:
-        """The first two messages, answered as a launcher does whose build
+    async def log_directory(self, line: str = NO_CLUSTER) -> Path:
+        """The first two messages, the second of which names it; `line` is
+        the first."""
+        assert await self.told() == {"line": line}
+        message = await self.told()
+        assert message is not None and list(message) == ["log_directory"], message
+        return Path(message["log_directory"])
+
+    async def base_heap(self, builds: bool = True, line: str = NO_CLUSTER) -> Path:
+        """The first three messages, answered as a launcher does whose build
         succeeds; the log directory."""
-        first = await self.told()
-        assert first is not None and list(first) == ["log_directory"], first
+        log_directory = await self.log_directory(line)
         assert await self.told() == {"build_base_heap": True}
         if builds:
             self.stdin.write(b"\n")
-        return Path(first["log_directory"])
+        return log_directory
 
     async def serving(self) -> dict[str, Any]:
         await self.base_heap()
@@ -153,7 +163,7 @@ async def host(tmp_path: Path, fault: str | None = None, packages: list[str] | N
     plugins.mkdir(exist_ok=True)
     (plugins / "asking_pkg.py").write_text(PLUGIN)
     (plugins / "blocking_pkg.py").write_text(BLOCKING)
-    launch = {"working_directory": str(directory), "port": port, "client": "claude-code", "logic": "HOL",
+    launch = {"working_directory": str(directory), "port": port, "client": "claude-code", "cores": 6, "logic": "HOL",
               "directories": ["/a dir"], "options": ["quick_and_dirty=true", "browser_info"],
               "plugins": ["My_Nodes.Locale_Node"]}
     inherited = {name: value for name, value in os.environ.items() if not name.startswith("TAT_")}
@@ -224,7 +234,7 @@ def test_the_whole_start_a_call_served_and_the_users_end(tmp_path, end):
             assert address.startswith("127.0.0.1:")
             assert (worker["RPC_Host"], worker["place"], worker["argv"]) == (address, f"{place}/1", [
                 "-n", "-l", "HOL", "-d", "/a dir", "-o", "quick_and_dirty=true", "-o", "browser_info",
-                "-P", "My_Nodes.Locale_Node"])
+                "-o", "threads=6", "-P", "My_Nodes.Locale_Node"])
             assert os.getsid(watchdog["pid"]) == watchdog["pid"]        # out of reach of a signal to the host's group
             # the major is told the log directory before anything else
             assert [(c["name"], c["argument"]) for c in callbacks[:1]] == [("TAT.log_directory", str(log_directory))]
@@ -232,8 +242,8 @@ def test_the_whole_start_a_call_served_and_the_users_end(tmp_path, end):
             # the log: `start` before the major is there
             events = [r["event"] for r in stand_ins.records("conversation", log_directory)]
             assert events == ["start", "store_opened", "plugins_loaded", "configured", "serving"]
-            assert [(r["event"], r["data"]) for r in stand_ins.records("cluster", log_directory)] == [
-                ("worker_starting", {"id": 0, "place": f"{place}/1", "machine": MACHINE}),
+            assert [(r["event"], r["data"]) for r in stand_ins.records("cluster", log_directory)][1:] == [
+                ("worker_starting", {"id": 0, "place": f"{place}/1", "machine": MACHINE, "cores": 6}),
                 ("worker_connected", {"id": 0, "cores": 4})]
             assert "a line of the plugin's own\n" in h.log.read_text()
 
@@ -246,7 +256,7 @@ def test_the_whole_start_a_call_served_and_the_users_end(tmp_path, end):
                 assert result.is_error and text_of(result) == STOPPED_BY_USER
             await h.ended("Interrupt")
             assert h.events()[-1] == "dismissed"
-            assert [(r["event"], r["data"]) for r in stand_ins.records("cluster", log_directory)][2:] == [
+            assert [(r["event"], r["data"]) for r in stand_ins.records("cluster", log_directory)][3:] == [
                 ("worker_released", {"id": 0}), ("worker_ended", {"id": 0, "return_code": 0, "failed": []})]
             [ending, ended] = stand_ins.records("conversation", log_directory)[-2:]
             assert (ending["data"]["class"], ended["event"]) == ("TAT_Interrupt", "ended")
@@ -309,7 +319,7 @@ def test_an_end_before_the_start_waits_for_anything(tmp_path):
     async def scenario():
         async with host(tmp_path) as h:
             h.stdin.close()
-            assert list(await h.told() or {}) == ["log_directory"]
+            await h.log_directory()
             await h.ended("Interrupt")
             assert h.events() == []
     run(scenario)
@@ -356,13 +366,11 @@ def test_a_major_that_cannot_be_started(tmp_path, fault):
 
 def test_a_watchdog_that_does_not_come(tmp_path):
     async def scenario():
-        async with host(tmp_path, "watchdog never dials", code="""
-from isabelle_theory_agent import host, toplevel
-from isabelle_theory_agent.cluster.settings import Cluster_Settings
-toplevel.SETTINGS = Cluster_Settings(start_timeout=0.5)
-host.main()
-""") as h:
-            await h.base_heap()
+        file = tmp_path / "home" / "etc" / "TAT_cluster.yaml"       # the file read when none is named
+        file.parent.mkdir(parents=True)
+        file.write_text("cluster: local\nstart_timeout: 0.5")
+        async with host(tmp_path, "watchdog never dials") as h:
+            await h.base_heap(line=f"Cluster: local, no local servants ({file})")
             await h.ended(lost("did not connect within 0.5 seconds"))
     run(scenario)
 
@@ -396,33 +404,44 @@ def test_how_a_lost_major_ended_is_in_the_log(tmp_path):
             assert "serving" in (await h.told() or {})
             os.kill((await h.recorded("callback"))["pid"], signal.SIGKILL)
             await h.ended(lost("was lost: connection closed"))
-            [_, _, lost_record, ended_record] = stand_ins.records("cluster", log_directory)
+            [*_, lost_record, ended_record] = stand_ins.records("cluster", log_directory)
             assert (lost_record["event"], ended_record["event"], ended_record["data"]) == (
                 "worker_lost", "worker_ended", {"id": 0, "return_code": 2, "failed": stand_in_isabelle.KILLED})
     run(scenario)
 
 
 def test_a_plugin_that_does_not_load(tmp_path):
-    """Any other end is told by its traceback."""
     async def scenario():
         async with host(tmp_path, packages=["no_such_pkg"]) as h:
             await h.base_heap()
+            await h.ended("cannot load no_such_pkg: ModuleNotFoundError: No module named 'no_such_pkg'")
+    run(scenario)
+
+
+def test_a_bug_is_told_by_its_traceback(tmp_path):
+    async def scenario():
+        async with host(tmp_path, code="""
+from isabelle_theory_agent import host
+from isabelle_theory_agent.cluster.local import Local_Driver
+async def provision(self):
+    raise RuntimeError("provision-bug")
+Local_Driver.provision = provision
+host.main()
+""") as h:
+            await h.log_directory()
             message = await h.told()
             assert message is not None
             [text] = message["ending"]["messages"]
             assert text.startswith("Traceback (most recent call last):\n")
-            assert text.splitlines()[-1].startswith("isabelle_theory_agent.plugin.CannotLoadPlugin: ")
-            assert await h.told() is None and await h.process.wait() == 0
-            await h.left_nothing()
+            assert text.splitlines()[-1] == "RuntimeError: provision-bug"
+            assert await h.told() is None
+            await h.exited()
     run(scenario)
 
 
 async def refused(h: Host, refusal: str) -> None:
-    """The end by `refusal`, told by its traceback, and nothing started."""
-    message = await h.told()
-    assert message is not None
-    [text] = message["ending"]["messages"]
-    assert text.splitlines()[-1] == f"isabelle_theory_agent.exceptions.TAT_StartupError: {refusal}"
+    """The end by `refusal`, and nothing started."""
+    assert await h.told() == {"ending": {"code": 2, "messages": [refusal]}}
     assert await h.told() is None and await h.process.wait() == 0
     assert h.events() == []
 
@@ -434,7 +453,7 @@ def test_a_port_in_use_is_refused_before_anything_is_started(tmp_path):
             taken.listen()
             port = taken.getsockname()[1]
             async with host(tmp_path, port=port) as h:
-                assert list(await h.told() or {}) == ["log_directory"]
+                await h.log_directory()
                 await refused(h, f"TAT cannot serve on {HOST}:{port}: Address already in use")
                 await h.left_nothing()
     run(scenario)
@@ -446,6 +465,7 @@ def test_a_held_directory_is_refused_before_anything_is_started(tmp_path):
         directory.mkdir()
         with toplevel._held(directory):
             async with host(tmp_path) as h:
+                assert await h.told() == {"line": NO_CLUSTER}
                 await refused(h, f"{directory} is held by another TAT conversation or compile"
                                  f" (its Python process is pid {os.getpid()})")
         assert not (directory / ".tat").exists()
@@ -456,6 +476,18 @@ def test_a_bad_variable_is_refused_before_anything_is_touched(tmp_path):
     async def scenario():
         async with host(tmp_path, TAT_NO_SUCH="1") as h:
             await refused(h, "TAT does not know the environment variable TAT_NO_SUCH.")
+            assert list(h.directory.iterdir()) == []
+    run(scenario)
+
+
+def test_a_bad_cluster_file_is_refused_before_anything_is_touched(tmp_path):
+    file = tmp_path / "cluster.yaml"
+    file.write_text("cluster: local\nmajor: {cores: 0}\n")
+
+    async def scenario():
+        async with host(tmp_path, TAT_CLUSTER=str(file)) as h:
+            await refused(h, f"TAT cannot read the cluster configuration {file}: "
+                             "major.cores: Input should be greater than or equal to 1")
             assert list(h.directory.iterdir()) == []
     run(scenario)
 

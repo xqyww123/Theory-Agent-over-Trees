@@ -422,19 +422,20 @@ failed on, `failed_obligation`, for the sentences below. An interrupt and
 a breakdown are the report's errors, which name no goal: `FAILED` with no
 kind, and `failed_obligation` is `None`, as it is after a success. The
 proofs found before the failure are not kept: the next run proves them
-again. A run waiting
-for its turn under the framework's bound on runs (CONSTRUCT_INTERACTION
-§3.2) is `RUNNING`, and shows as any running one, `proving`. AoA's Python half, the remote
+again. The load is `CPU_Share(45)` and `LONG`: a construction counts as
+using 45 % of its worker's cores (CONSTRUCT_INTERACTION §3.5). A run whose
+work waits for a worker is `RUNNING`, and shows as any running one,
+`proving`. AoA's Python half, the remote
 procedure `IsaMini.AoA`, is served by TAT's own process — the plugin's
-package imports it —, so a question the search asks reaches the job
-through the process's job table (CONSTRUCT_INTERACTION §3.3); the
+package imports it —, so a question the search asks can reach the job
+there; the
 questions themselves — AoA's `request` as a question to the owner, what
 it asks and what the answer does, and AoA being told it runs under TAT
 — are the AoA round's remainder (CONSTRUCT_INTERACTION §10). On success
 the run attaches `Proof_Check.passed(node)` to the node and returns
 `SUCCEEDED` with the product — the proof of a `Proof_Obligation`'s one
 goal, else each obligation's proof under its key —: a run that reaches its end saw no context
-change (the default `_on_context_change` below), so the proof AoA
+change, which would have cancelled it, so the proof AoA
 verified holds in the current context and the node is `proven` from
 the run's settlement on. `_check()` answers whether a proof can be
 constructed on the node as it stands — the framework's `can_start()`
@@ -451,12 +452,12 @@ construction, with no sentence of its own:
 | `SUCCEEDED`, no proof check yet or one `RUNNING` | false: the proof is checked first |
 | `SUCCEEDED`, the proof check `FAILED` | true |
 
-`_on_context_change` is the default: the job is cancelled with
+The framework cancels the job with
 `CONTEXT_CHANGED` whenever the walk writes the status of an operation
 the node's jobs depend on while it runs — leaving `ready`, or rewriting
 it on a rerun; a block's ending, written after a child edit, is no such
-operation when the goal opens on the beginning. Overriding it to
-continue on the new context and repair the stored proof is the AoA
+operation when the goal opens on the beginning. A job that
+continues on the new context and repairs the stored proof is the AoA
 round's (OPEN_QUESTIONS §2). Its sentences read the same for every
 class (the rest are the framework's defaults from `title`):
 
@@ -494,11 +495,10 @@ two values; otherwise the instance's name in place of the node's
 (CONCEPT_INSTANCE.md §7).
 
 `Proof_Check`: `title()` is `proof check`, `title(plural=True)` `proof
-checks`. `make` is the default; `_start` makes the check call, with the
+checks`. `make` is the default; `work_call` is the check call, with the
 proof the product holds for each open obligation, or none where it lacks
-one, and the job's `id`, once the framework has put the job
-on the node (CONSTRUCT_INTERACTION §3.3). Its work, the Future task the
-callback forks, is the check loop: each goal is `Proof.goal` of the
+one. The load is one thread, for the sum of the proofs' `wall` times. Its
+work is the check loop: each goal is `Proof.goal` of the
 `Proof.state` its slot holds
 — the goal the construction worked on; no Toplevel transition — and its
 proof, the text with its times, is replayed on it by
@@ -519,7 +519,7 @@ the proof constructed again; the callback reports it as one empty
 error. A check that breaks down in every run is `FAILED` with the
 breakdown's message (MODULE_STRUCTURE §2.5). Nothing in the work applies a Toplevel transition or forks a
 proof, so it never enters Isabelle's execution table
-(CONSTRUCT_INTERACTION §3.3). `_finished` is the default. The class
+(CONSTRUCT_INTERACTION §3.5). `_finished` is the default. The class
 method `passed(node)` builds an instance with `outcome = PASSED` without
 running, for `Proof_Job`. Its sentences: with an empty message the
 failure block is the header alone, its colon a period; the

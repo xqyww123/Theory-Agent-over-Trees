@@ -505,11 +505,11 @@ val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn
    on_interrupt = Remote_Procedure_Calling.Reraise,
    arg_schema =
      unpackPair (unpackPair (unpackPair (#slot_unpacker env, unpack_monos), TAT_Proof_Obligation.unpack_switches),
-                 unpackInt),    (*`forked`'s (args, id)*)
+                 #run_unpacker env),    (*`Job._send`'s (args, run)*)
    ret_schema = packUnit,
-   function = fn (((input, (_, lemmas)), switches), id) =>
+   function = fn (((input, (_, lemmas)), switches), run) =>
      let val items = goals input lemmas ~~ map setup lemmas in
-       #fork_job env {id = id, retry = false, work = TAT_Proof_Obligation.construct_each switches items}
+       #fork_job env {run = run, retry = false, work = TAT_Proof_Obligation.construct_each switches items}
      end,
    timeout = NONE}))
 
@@ -519,11 +519,11 @@ val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn
   {name = \<^unchecked_name>\<open>TAT.Inductive.check\<close>,
    on_interrupt = Remote_Procedure_Calling.Reraise,
    arg_schema = unpackPair (unpackTuple3 (#slot_unpacker env, unpack_monos,
-     unpackList (unpackOption TAT_Proof_Obligation.unpack_product)), unpackInt),
+     unpackList (unpackOption TAT_Proof_Obligation.unpack_product)), #run_unpacker env),
    ret_schema = packUnit,
-   function = fn ((input, (_, lemmas), proofs), id) =>
+   function = fn ((input, (_, lemmas), proofs), run) =>
      let val items = goals input lemmas ~~ proofs in
-       #fork_job env {id = id, retry = true, work = TAT_Proof_Obligation.check_each items}
+       #fork_job env {run = run, retry = true, work = TAT_Proof_Obligation.check_each items}
      end,
    timeout = NONE}))
 

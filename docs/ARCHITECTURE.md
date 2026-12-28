@@ -428,7 +428,7 @@ stay with the node and re-evaluation writes them again. A walk collects what
 it releases and deletes it in one round trip at each tree's end and again
 when it ends; there it also stores every node whose status it wrote,
 whole, in one transaction (COMPILATION.md §4), and cancels the
-evaluation jobs it dropped (CONSTRUCT_INTERACTION §3.3). Deleting a node
+work of the jobs it dropped or cancelled (CONSTRUCT_INTERACTION §3.5). Deleting a node
 releases every state its subtree owns and cancels any work in flight on it.
 
 Inserting or deleting a node changes which slot its predecessor's resulting
@@ -567,14 +567,12 @@ proof check replays the stored proof in the current context, and its
 `FAILED` outcome, not the evaluation's, is what `bad proof` on the node's
 line means.
 
-A construction job is told when its context changes under it through the
-framework hook `_on_context_change`, called from the status setters on every
-write by the walk, while the job runs, of the status of an operation the
+When the context of a running construction job changes, the job is
+cancelled: the status setters do it on every
+write by the walk of the status of an operation the
 node's jobs depend on (CONSTRUCT_INTERACTION §3.1) —
-a rerun rewrites `ready` in one step, and that rewrite counts; the setter
-fires it as it fires a completed hook, after the write, so anything it
-raises is its class's bug (EXCEPTIONS.md §1); the default
-cancels the job, and `Theorem` keeps the default. An evaluation job is
+a rerun rewrites `ready` in one step, and that rewrite counts. An
+evaluation job is
 dropped on every such write too (CONSTRUCT_INTERACTION §3.3). A job that
 continues on a new context is the AoA round's (CONSTRUCT_INTERACTION §10).
 
@@ -767,12 +765,12 @@ input into the node's resulting slot as its ending's write, when the walk
 goes on after the block (§3.2, §3.5); no class writes that copy.
 
 A class's callback is a local callback of the conversation's one RPC command
-(§9, MODULE_STRUCTURE §2.6), named after the class that owns it. For an
-evaluation job the framework's ML half also offers one function that forks
-the job's work as a Future task and reports its end through the
-remote procedure `job_finished`, and one callback, `cancel(ids)`,
-that cancels such tasks (CONSTRUCT_INTERACTION §3.3, MODULE_STRUCTURE
-§2.5).
+(§9, MODULE_STRUCTURE §2.6), named after the class that owns it. For the
+jobs the framework's ML half also offers one function, `fork_job`, that forks
+a job's work as a Future task and reports its beginning and its end to
+Python, and one callback, `TAT.job_cancel`,
+that cancels such tasks (CONSTRUCT_INTERACTION §3.5, MODULE_STRUCTURE
+§2.4).
 
 ### 6.3 Two kinds of ML
 

@@ -1,9 +1,10 @@
 # Jobs and the agents
 
 Status: decided, last on 2026-10-02, after four design reviews
-(ai-artifacts/review/CONSTRUCT_RULING*.md); §3.1's carry and §3.2's
-bound revised 2026-10-12 with the node-class rounds
-(ai-artifacts/review/NODE_CLASS_RULINGS.md); the AoA round (§10) is
+(ai-artifacts/review/CONSTRUCT_RULING*.md); §3.1's carry revised
+2026-10-12 with the node-class rounds
+(ai-artifacts/review/NODE_CLASS_RULINGS.md); §3.5 decided 2026-12-24
+(ai-artifacts/CLUSTER_PLAN.md §6); the AoA round (§10) is
 open. What the classes with a proof obligation make of the machinery is
 node_classes/COMMON.md §3, what each class makes of it its own document.
 
@@ -127,8 +128,8 @@ base's default is its last operation. The jobs depend on
 `job_operation` and on every own operation before it: these are **the
 operations the node's jobs depend on**. A write of one of them drops the
 node's evaluation job, clears the stored check when the stored status
-leaves `Ready`, calls a running construction job's
-`_on_context_change`, and, when it writes `ready` over a stored status
+leaves `Ready`, cancels a running construction job
+(`CONTEXT_CHANGED`), and, when it writes `ready` over a stored status
 that was not `ready`, counts as the invalidation since a failed run
 that automatic construction asks for (§3.2, §3.3); a write of any other
 operation of the node does none of these. `job_operation_status()`, the
@@ -209,16 +210,16 @@ not.
 | --- | --- | --- |
 | `title(plural=False)` | class method, abstract | the words for the work |
 | `compulsory` | class | true when the forest is not complete without the job, as it is by default; read by `_unfinished` alone, never by the stop hook |
+| `load()` | class, abstract | what its ML work asks of the Isabelle process it runs on (§3.5) |
 | `_run()` | class, hook | the work; returns the outcome; a cancellation propagates out of it: its `try/finally` is its cleanup, which never starts a round trip on the ending's path (MODULE_STRUCTURE §4.3) |
 | `_check() -> bool` | class, hook, default true | the class's own condition for a start: whether the job can be started on the node as it stands |
 | `auto_construct` | framework, a boolean, false by default | automatic construction, on or off; written by `edit`, `construct` and `cancel_construct` on every node of the call that has a construction job (§5); persisted in a reserved framework field of its own, which the call that writes it stores at once, in a transaction of its own, on every node it wrote — started, cancelled or skipped — and read back at load; no class reads or writes it |
 | `can_start() -> bool` | framework | not `RUNNING`, the node's `job_operation_status()` `ready` (§3.1) — no class reads a slot the walk has not filled —, and `_check()` |
-| `_on_context_change()` | class, hook | called from the status setter on every write by the walk, while the job runs, of the status of an operation the node's jobs depend on (§3.1) — a rewrite of `ready` on a rerun included — independently of the node's `on_invalidated`, through `_completed` as a completed hook is, after the write; whatever it raises, a `TAT_Error` included, is its class's bug — `TAT_InternalError`, the conversation ends (EXCEPTIONS.md §1); default: cancel with `CONTEXT_CHANGED` |
 | `ask(question) -> None` | framework, for `_run` | enqueues an `Interactive_Question` on the job's FIFO queue, posts it to the owner's mailbox when it is the front, and suspends until an answer to it is accepted (§3.4); a cancellation while it waits withdraws that question |
 | `repeat_question()` | framework | posts the front question to the owner again when the mailbox no longer holds it — `check_construct`'s delivery of a question again (§5) |
 | `start(owner)` | framework, synchronous | called only when `can_start()`: records the owner; drops the node's evaluation job, clearing the stored check; sets `RUNNING`; stores the node in a transaction of its own; spawns the run |
-| `forked(name, args)` | framework, for a `_run` whose work is ML's | the class's callback `name` called with `(args, id)`, `id` fresh, under which the callback forks the work through `fork_job` (§3.3); returns the report's errors — none when the work passed — and its product, None when it yielded none; a cancellation meanwhile takes the id out of the table and cancels the work |
-| `cancel(reason)` | framework, synchronous | detaches the run, drains its question queue (§3.4), sets `NOT_STARTED`, cancels the task; `reason` is `NODE_DELETED`, `NODE_AMENDED` or `CONTEXT_CHANGED` when the framework cancels, and the owner is then told, even when the owner deleted or amended the node itself; `cancel_construct` passes `None`, and nothing is told |
+| `forked(name, args)` | framework, for a `_run` whose work is ML's | sends the work, whose callback is `name`, and returns what its report brings (§3.5); called from the run or a task it spawned |
+| `cancel(reason)` | framework, synchronous | detaches the run, drains its question queue (§3.4), sets `NOT_STARTED`, withdraws the work it has sent (§3.5), cancels the task; `reason` is `NODE_DELETED`, `NODE_AMENDED` or `CONTEXT_CHANGED` when the framework cancels, and the owner is then told, even when the owner deleted or amended the node itself; `cancel_construct` passes `None`, and nothing is told |
 | wording | class, overridable defaults from `title` | `starting_notice(ids)`, `cancelling_notice(ids)` — `ids` the nodes' ids in their shortest form (§5) —, `answered_notice`, `owned_by_another_refusal`, `finished_notification(outcome)`, `cancelled_notification(reason)`, `short_construct_line()` — the line telling the agent to call `construct` once it has seen `construct_line()` for the node's class (PRINT.md §2), by default `construct_line()` itself |
 | `construct_line()` | framework, class method | the line telling the agent to call `construct`, the first time it sees it for the node's class (PRINT.md §2): ``Call the `construct` tool to run the {title}.`` |
 | `failure_header(failure)` | method, abstract | the header of its failure block (§6), printed when the outcome is `FAILED`; asked of the job, so that a class may name what its node owes; `None` prints nothing |
@@ -242,14 +243,7 @@ started on a failed check is spawned from the report's path and would
 inherit none; `call` it inherits, the `construct`'s or none; waits for
 every earlier run's task of the job that has not unwound yet
 (`asyncio.wait` over them — an `await` of a cancelled task would cancel
-this run too); `result = await self._run()`, under the bound on runs
-when the conversation has one — the runs of every class's construction
-jobs at once, the parameter `TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS`
-(CONFIGURATION.md), unset meaning no bound — the place is held from
-the start of `_run` until it returns or its cancellation has propagated
-out of it, the wait in `ask` and a cancelled run's cleanup included; a
-run waiting for its place is `RUNNING`, and a cancellation while it
-waits detaches it like any other; then asks one thing: is
+this run too); `result = await self._run()`; then asks one thing: is
 the run still the job's? Every legitimate cancellation — `cancel`, by
 `cancel_construct`, the framework or the ending — detaches the run
 first, so a run that is no longer the job's is one somebody cancelled,
@@ -271,27 +265,25 @@ locked call, which then sees it as a settlement made just before (§9).
 node's jobs depend on (§3.1) as they were when the run began. A rerun of
 such an operation writes its status again in one step — `ready` over
 `ready` when it was `ready`; it does not pass through `not_evaluated` —
-and every write of its status by the walk, that rewrite included, calls
-`_on_context_change` and drops the node's evaluation job; the default
-hook cancels the job. A write of any other operation of the node — a
-`QuotientType`'s ending after a child edit — does neither. A class that
-can carry on overrides the hook and reads the node's
-`job_operation_status()` itself: `ready` means the slots the jobs read
-hold the new context.
+and every write of its status by the walk, that rewrite included, cancels
+the running construction job with `CONTEXT_CHANGED` and drops the node's
+evaluation job. A write of any other operation of the node — a
+`QuotientType`'s ending after a child edit — does neither.
 
 ### 3.3 `Evaluation_Job`
 
 The framework settles no evaluation job: it has the class build one,
 attaches it, starts it, reads its outcome and drops it. The class builds
-the instance, does the work, and writes the outcome.
+the instance, says what its ML work is, and writes the outcome.
 
 | member | who | what |
 | --- | --- | --- |
-| `__init__(node, starter)` | base | sets `node`, `starter` (`None` when never started), `id` (the framework's counter, unique across the process, for matching the ML report) and `outcome = RUNNING` |
-| `outcome` | the class writes, the framework reads | `RUNNING`, `PASSED`, `FAILED(message, kind)`. A settled outcome is also kept on the node, as the **stored check**: a framework attribute beside the node's stored statuses, persisted in the reserved field `check` and restored at load (ARCHITECTURE §4.1, COMPILATION.md §4). It is written when the `finished` report's body, or an attach applied at a run's settlement, settles the job, and each such step stores the node in a transaction of its own. It is cleared exactly when the stored status of an operation the node's jobs depend on (§3.1) leaves `Ready` — in the status setter —, when a construction job starts on the node, when another evaluation job is attached in its place, and when the node's class clears it in its evaluation hook, the hook having recorded other obligations (node_classes/COMMON.md §3); a rerun that confirms `Ready` over `Ready` does not clear it by itself, whatever its messages, nor does a drop by itself, nor the conversation's ending, nor a write of an operation the jobs do not depend on. `Node.check_outcome()` is its one accessor: `RUNNING` while a running evaluation job is on the node, the stored check otherwise; every reader goes through it — `_unfinished()` (§3.1), emission, a class's mark and `_check()`, the failure blocks and the summary of §6. A loaded forest re-attaches no job |
+| `__init__(node, starter)` | base | sets `node`, `starter` (`None` when never started) and `outcome = RUNNING` |
+| `outcome` | the class writes, the framework reads | `RUNNING`, `PASSED`, `FAILED(message, kind)`. A settled outcome is also kept on the node, as the **stored check**: a framework attribute beside the node's stored statuses, persisted in the reserved field `check` and restored at load (ARCHITECTURE §4.1, COMPILATION.md §4). It is written when the body of the work's report, or an attach applied at a run's settlement, settles the job, and each such step stores the node in a transaction of its own. It is cleared exactly when the stored status of an operation the node's jobs depend on (§3.1) leaves `Ready` — in the status setter —, when a construction job starts on the node, when another evaluation job is attached in its place, and when the node's class clears it in its evaluation hook, the hook having recorded other obligations (node_classes/COMMON.md §3); a rerun that confirms `Ready` over `Ready` does not clear it by itself, whatever its messages, nor does a drop by itself, nor the conversation's ending, nor a write of an operation the jobs do not depend on. `Node.check_outcome()` is its one accessor: `RUNNING` while a running evaluation job is on the node, the stored check otherwise; every reader goes through it — `_unfinished()` (§3.1), emission, a class's mark and `_check()`, the failure blocks and the summary of §6. A loaded forest re-attaches no job |
 | `title(plural=False)` | class method, abstract | the words for the work |
-| `make(node, starter) -> Self` | class method, synchronous, default `cls(node, starter)` | builds the instance and begins nothing; a class whose constructor takes more overrides it; what a class needs from Isabelle to set its job up it fetches in `_start` |
-| `_start()` | hook, async, abstract | begins the work through the class's own ML callback, passing `self.id`, and returns at once; called by the framework once the job is on its node |
+| `make(node, starter) -> Self` | class method, synchronous, default `cls(node, starter)` | builds the instance and begins nothing; a class whose constructor takes more overrides it |
+| `load()` | class, abstract | what its work asks of the Isabelle process it runs on (§3.5); an evaluation job always states its seconds |
+| `work_call()` | hook, synchronous, abstract | the class's ML callback that forks the work, by name, and its arguments; asked once, when the job is on its node, and makes no round trip. The arguments name only the node's input slot and slots of the node's own, whose names never change |
 | `_finished(errors)` | hook, default given | called by the framework on the ML report, synchronously, under no lock; default: `PASSED` on no errors, else `FAILED` with the errors joined by newlines and no kind |
 | `failure_header(failure)` | class method, abstract | the header of its failure block (§6), printed from a `FAILED` check's outcome whether or not a job is on the node; `None` prints nothing |
 | `failure_notification(ids, automatic)` | class, abstract | the sentence its failure sends (§3.4) for the nodes these ids name, in their shortest form — one, two or three, or more, in the forms of §5 — `automatic` saying that the failure started their construction |
@@ -310,11 +302,10 @@ node it passes, there, when the node's `job_operation_status()` is
 argument says so (§5); no other node gets one. The framework's
 `Node.start_evaluation_job()` does it, in this order: `job =
 cls.make(node, caller)`, `cls` the node class's `evaluation_job_class`;
-`attach_evaluation_job(job)`; `await job._start()`. Nothing runs
-between the test and the attach, so no `construct` can slip in and
-start a construction beside the check; and the job is on its node, with
-its id, before any work begins, so a report can never arrive for a job
-the framework does not hold. `make` and `_start` run once the status of
+`attach_evaluation_job(job)`; the task that sends its work (§3.5), for
+which the walk does not wait. It is one synchronous step, so no
+`construct` can slip in and
+start a construction beside the check. `make` and `work_call` run once the status of
 the node's `job_operation` is written, like a completed hook, and follow
 its rule (EXCEPTIONS.md §1): anything either raises, a
 `TAT_Error` included, is its class's bug — `start_evaluation_job()`
@@ -344,62 +335,14 @@ once, the job's starter its owner. Nothing else starts a construction
 automatically, and automatic construction starts no evaluation of its
 own.
 
-**The work.** The class's ML callback forks the work as a Future task —
-`Future.fork`, on Isabelle's worker pool — and returns; when the task
-ends it calls the framework's remote procedure `job_finished(id, failure)`,
-`failure` the work's errors, none on success, or the message of a `Bug`
-the work raised (MODULE_STRUCTURE §2.4). A construction job whose work
-is ML's forks it the same way, through `Construction_Job.forked` (§3.2),
-and its report carries the product the work yields (node_classes/COMMON.md §3).
-The framework's ML half offers the fork and the report as one function:
-it forks the work, keeps the future under the job's id in a table of its
-own, and runs the report after the work with interrupts deferred, so
-that a work which ended is always reported. The callback
-`cancel(ids)` looks the ids up in that table and cancels the futures;
-it goes through the existing callback table, the remote procedure
-through Isabelle_RPC's registry, declared with a timeout of five minutes —
-it answers at once, so a report unanswered that long means the Python
-side answers no more, and the task ends the process as a disaster
-(MODULE_STRUCTURE §2.4) — on the wire
-`TAT.job_cancel` and `job_finished`, the function `fork_job` of the
-class's ML environment (MODULE_STRUCTURE §2.4–§2.6). The callback reads
-what the work needs of the node's slots before the fork — `Theorem` its
-`goal_state` —; the work bounds its own time, and the framework sets no
-limit. An evaluation job's work that ends in a breakdown is run again, a
-construction's is not, and the last breakdown is the work's failure
-(MODULE_STRUCTURE §2.4, §2.5). The work applies no Toplevel
-transition and registers nothing in Isabelle's execution table — a
-construction's, AoA's search, forks Future
-tasks under the job's group alone, every call inside it synchronous
-(node_classes/COMMON.md §3) — and a library load beside it touches none
-of it (EVALUATOR_DESIGN §6), so no lock orders the jobs against a load. `Proof_Check`'s work replays the stored product on the goal
-`goal_state` holds, by auto_sledgehammer's `replay_record` (node_classes/COMMON.md §3).
-
-**The report.** `finished` answers at once. Its body is synchronous and
-takes no lock; the table from a job's id to the job is the process's —
-the report arrives on a pooled connection of the RPC host's, which
-belongs to no conversation — and the job holds the `Conversation` it
-was made in, through which the report reaches the conversation and its
-log. A job is in the table from its start (`start_evaluation_job`
-registers it just before the work begins) until its report or a drop —
-a construction run's fork from `forked`'s call until its report or the
-run's end —:
-every drop discards it (§4.2), so a report whose job the table no longer
-holds — dropped, or its conversation already ended — is **nobody's**,
-and is ignored whole, a `Bug` included: nothing is stored, nothing is
-told, the conversation does not end.
-For a job the table still holds — one still on its node — a report that
-carries a `Bug` raises `TAT_InternalError` with the `Bug`'s message and
-so enters the ending (§9): `_finished` never sees it, nothing is stored
-and nothing is told to the starter. Otherwise the body calls
+**The report.** The job's task takes what the report of its work brings
+(§3.5), in one synchronous stretch and under no lock. It calls
 the job's `_finished(errors)`, then reads `outcome` — on `FAILED` it
 posts `failure_notification` to the starter and, under automatic
 construction, starts the node's construction job (above); a success is
-silent — marks the job ended and wakes the starter. A report whose job is off
-its node is a dropped job's and is ignored. Anything the body raises,
-and an `outcome` that `_finished` leaves `RUNNING`, is a bug that enters
-the ending (§9); `finished` answers all the same. No Isabelle thread
-ever waits for the forest lock (MODULE_STRUCTURE §4). Like a run's
+silent — marks the job ended and wakes the starter. Anything this
+raises, a product in the report, and an `outcome` that `_finished` leaves
+`RUNNING`, is a bug that enters the ending (§9). Like a run's
 settlement, a report may land between two awaits of a locked call (§9).
 
 **Running and dropping.** An evaluation job is **running** when its
@@ -412,15 +355,8 @@ invalidation, or a rerun, which rewrites `ready` in one step), on a
 delete or an amend, when a construction job starts on the node, and
 when another job is attached in its place; nothing else drops it. The
 status setter does both: the drop at every such write by the walk, the
-clearing when the stored status leaves `Ready` (COMPILATION.md §4). Cancelling the task is a separate,
-best-effort step: a walk collects the ids it dropped and sends one
-`cancel(ids)` at its `flush`; an edit collects the ids its commit block
-dropped — in its invalidation and its completed events — and sends one
-`cancel(ids)` after the block, with its other round trips
-(MODULE_STRUCTURE §4.2 step 4); any other drop sends it at once,
-from synchronous code through a task spawned on the ending object
-(MODULE_STRUCTURE §4.6); the ending drops every job and sends none (§9). A dropped job's later
-report is ignored, as above.
+clearing when the stored status leaves `Ready` (COMPILATION.md §4). The
+drop withdraws the work of a running job (§3.5).
 
 ### 3.4 Messages and questions
 
@@ -522,6 +458,79 @@ Answer with the `answer` tool, node_id `lemma_P`; the answer must follow the JSO
 
 The schema is shown less every `default` it declares (`plugin.as_shown`,
 PLUGIN_SYSTEM §4).
+
+### 3.5 The work of a job
+
+A job's **work** is what ML does for it: an evaluation job has one, whose
+callback and arguments `work_call` gives, and a construction's run sends
+one whenever it calls `forked`. `Job`, the base class of both kinds of
+job, sends it, one at a time.
+
+**What it asks for.** `load()` answers a `Load`, from which the driver
+(MODULE_STRUCTURE §4.7) places the work:
+
+| field | value |
+| --- | --- |
+| `cpu` | `Threads(n)`, n cores; or `CPU_Share(p)`, p % of the cores of the worker it runs on |
+| `duration` | the seconds it is expected to take on a standard machine, or `LONG`: not known in advance |
+
+**Its way there and back.**
+
+1. The driver chooses the **worker**, the Isabelle process that does the
+   work, among the conversation's. When none has room, the job waits in the
+   driver's queue until one has. A job is on its worker from its assignment
+   to it until its work is reported or withdrawn.
+2. The class's callback is called on the worker with `(args, run)`. `run` is
+   the work's **run id** and its priority in Isabelle's queue. The run id
+   numbers this one sending, unique in the process; a construction's run has
+   one for each work it sends. The callback reads what the work needs of the node's
+   slots, forks it under `run` with `fork_job` (MODULE_STRUCTURE §2.4) and
+   returns.
+3. ML reports the beginning of the work, when a thread takes it, by the
+   remote procedure `job_started`, and its end by `job_finished`: the
+   errors, none when it passed, with the product that a construction's work
+   yields (node_classes/COMMON.md §3), or the message of a `Bug`.
+
+**Urgency.** A job's `urgency` is 10. That of an evaluation job which a
+blocking `evaluate_to` waits for (§5) is 20, from where the walk passes its
+node. The driver's queue takes the larger first. The priority in Isabelle is
+the urgency less 10 at the moment the work is sent; a later raise does not
+reach Isabelle, which cannot reorder a forked task.
+
+**The reports.** They arrive on a pooled connection, which belongs to no
+conversation, so the process keeps a table from each run id to what waits
+for it. A report for an id that the table does not hold — withdrawn, or its
+conversation over — is nobody's: it is ignored whole, a `Bug` included.
+Otherwise a `Bug` ends the conversation as a `TAT_InternalError` (§9), and
+`_finished` never sees it. Both procedures answer at once and take no lock:
+no Isabelle thread ever waits for the forest (MODULE_STRUCTURE §4). ML sends
+a report again until it is answered, so a network that stops for a while
+loses none; a second arrival finds the id gone.
+
+**Withdrawing.** A work is withdrawn when its construction is cancelled,
+when its evaluation job is dropped, and when the task that waits for it is
+cancelled. It is one synchronous step: the id leaves the table and whoever
+waits is cancelled. Once the report has come, it does nothing. A job in the
+driver's queue leaves it. A job on a worker leaves that, and the worker is
+told to cancel the work, by the callback `TAT.job_cancel(ids)`. That one
+follows the class's callback on the same connection, so it finds the work
+forked, and a work that has ended meanwhile is no error. A walk sends the
+cancels of all it withdrew at its `flush`, an edit after its commit block
+(MODULE_STRUCTURE §4.2 step 4), one round trip for each worker; anything
+else at once, from a task. The ending sends none, since the end of TAT's
+call cancels every work.
+
+**What it may do.** The work bounds its own time; the framework sets no
+limit. An evaluation job's work fails itself when it has run for about twice
+the seconds that its `load()` states and 5 s: past that, the driver takes its
+cores as never coming back (MODULE_STRUCTURE §4.7). An evaluation job's work
+that ends in a breakdown is run again, a
+construction's is not, and the last breakdown is the work's failure
+(MODULE_STRUCTURE §2.4, §2.5). It applies no Toplevel transition and
+registers nothing in Isabelle's execution table; the tasks that a
+construction's forks are in its own group, every call inside it synchronous
+(node_classes/COMMON.md §3). A library load touches none of this
+(EVALUATOR_DESIGN §6), so no lock orders the jobs against a load.
 
 ## 4. The agents
 
@@ -1157,9 +1166,9 @@ the slots of the goals the evaluation left open, for each goal one call
 of AoA's `hammer_or_AoA'` — the entry beside `hammer_or_AoA` with the replay
 times beside the text — forked through `fork_job`, no proof store read or
 written, the product returned with its times —, the
-driver and the budget from Isabelle's configuration, the bound on
-concurrent runs and the experience switches from TAT's configuration
-(§3.2, CONFIGURATION.md), the function auto_sledgehammer
+driver and the budget from Isabelle's configuration, the experience
+switches from TAT's configuration (CONFIGURATION.md), how many run at once
+the cluster's to say (§3.5, CLUSTER.md), the function auto_sledgehammer
 exports for the replay of one record, and emission writing `by
 stored_proof` with the theory's proof store (node_classes/COMMON.md §3).
 

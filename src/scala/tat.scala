@@ -820,6 +820,7 @@ Usage: isabelle TAT_new [OPTIONS] WORKING_DIRECTORY
         "working_directory" -> File.platform_path(dir),
         "port" -> port,
         "client" -> client_name,
+        "cores" -> Multithreading.num_processors(),
         "logic" -> base.logic,
         "directories" -> base.dirs.map(_.absolute.implode),
         "options" -> base.option_texts,
@@ -852,7 +853,9 @@ Usage: isabelle TAT_mcp [OPTIONS] WORKING_DIRECTORY
     -p PORT      the port of the MCP server (default: a random one the system assigns)
     -d DIR       as Isabelle's -d: a further directory whose ROOT declares
                  Isabelle sessions
-    -o OPTION    as Isabelle's -o: override an Isabelle system option
+    -o OPTION    as Isabelle's -o: override an Isabelle system option, except
+                 threads, which the cluster's configuration sets
+                 (docs/CLUSTER.md)
 
   Start a TAT conversation on WORKING_DIRECTORY, providing the MCP service
   at http://127.0.0.1:PORT/mcp.
@@ -891,7 +894,9 @@ Usage: isabelle TAT [OPTIONS] WORKING_DIRECTORY [CLIENT_ARGS ...]
     -p PORT      the port of the MCP server, as isabelle TAT_mcp -p
     -d DIR       as Isabelle's -d: a further directory whose ROOT declares
                  Isabelle sessions
-    -o OPTION    as Isabelle's -o: override an Isabelle system option
+    -o OPTION    as Isabelle's -o: override an Isabelle system option, except
+                 threads, which the cluster's configuration sets
+                 (docs/CLUSTER.md)
 
   Create WORKING_DIRECTORY for TAT when it does not exist, start a TAT
   conversation on it, and start CLIENT in its agent directory,

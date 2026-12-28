@@ -31,7 +31,7 @@ from IsaMini.AoA.task import TASK_REGISTRY
 from isabelle_theory_agent import compile as C, edit, model as M
 from isabelle_theory_agent.configuration import Configuration
 from isabelle_theory_agent.exceptions import InvalidField, InvalidName, RawASTError, ordinal
-from isabelle_theory_agent.jobs import NOT_STARTED, PASSED, RUNNING, Failed, Succeeded
+from isabelle_theory_agent.jobs import NOT_STARTED, PASSED, RUNNING, Failed, Load, Succeeded, Threads
 from isabelle_theory_agent.std import common, inductive, statement
 from isabelle_theory_agent.std.common import Proof_Check, Proof_Job, Variable_With_Syntax
 from isabelle_theory_agent.std.inductive import Inductive, Inductive_Rule, Mono_Lemma, Monos
@@ -832,11 +832,9 @@ def test_a_record_decided_again_keeps_a_lemma_by_its_goal_not_its_name(monkeypat
     assert p.job().failure_header(p.job().outcome) == header
     evaluated(p, Monos((), (myor,)))                          # the failed lemma gone, its name another's
     assert p.job().failure_header(p.job().outcome) is None
-    calls = stand_ins.callbacks(monkeypatch, {"TAT.Inductive.check": lambda args: None})
     p.job().outcome = Succeeded({myimpf.goal(): PROOF})      # proved under the name `ev_mono_`
     evaluated(p, Monos((), (myor, renamed)))
-    run(Proof_Check(p, None)._start())
-    [(_, ((_, _, proofs), _))] = calls
+    _, (_, _, proofs) = Proof_Check(p, None).work_call()
     assert proofs == [None, ("by (auto simp: le_fun_def)", 1, 2)]
     # row K: one statement at two type instances, two goals
     at_nat = replace(myimpf, variables=tuple(Variable(v.name, term("nat ⇒ bool")) for v in myimpf.variables))
@@ -895,7 +893,7 @@ def test_a_record_decided_again_after_a_restart_clears_the_check(tmp_path, monke
         f2.store.close()
 
 
-def test_the_check_replays_every_lemma_s_stored_proof_in_one_call(monkeypatch):
+def test_the_check_replays_every_lemma_s_stored_proof_in_one_call():
     """§7: one call of `TAT.Inductive.check` with the input slot, the record
     and each lemma's proof in record order, None for one the product
     lacks."""
@@ -903,12 +901,11 @@ def test_the_check_replays_every_lemma_s_stored_proof_in_one_call(monkeypatch):
     (p,) = x.sub_nodes
     monos = Monos((), (MYORF_LEMMA, CHOOSE))
     evaluated(p, monos)
-    calls = stand_ins.callbacks(monkeypatch, {"TAT.Inductive.check": lambda args: None})
     p.job().outcome = Succeeded({CHOOSE.goal(): PROOF})
     check = Proof_Check(p, None)
-    run(check._start())
-    [(name, ((slot, record, proofs), id))] = calls
-    assert (name, slot, record, id) == ("TAT.Inductive.check", p.state.to_msgpack(), monos.wire(), check.id)
+    name, (slot, record, proofs) = check.work_call()
+    assert (name, slot, record) == ("TAT.Inductive.check", p.state.to_msgpack(), monos.wire())
+    assert check.load() == Load(Threads(1), 0.002)
     assert proofs == [None, ("by (auto simp: le_fun_def)", 1, 2)]
 
 

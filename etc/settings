@@ -6,8 +6,8 @@ ISABELLE_TOOLS="$ISABELLE_TOOLS:$TAT_HOME/lib/Tools"
 
 # TAT's parameters (docs/CONFIGURATION.md); copy a line into your own
 # $ISABELLE_HOME_USER/etc/settings to set it.
-# The bound on the construction jobs running at once: a positive integer; unset, no bound.
-#TAT_MAX_CONCURRENT_CONSTRUCTION_JOBS=4
+# The cluster's configuration (docs/CLUSTER.md): a file, or none; unset, the file below when it exists.
+#TAT_CLUSTER="$ISABELLE_HOME_USER/etc/TAT_cluster.yaml"
 # Whether agents and AoA runs read stored experiences: true or false; unset, true.
 #TAT_READ_EXPERIENCE=true
 # Whether agents and AoA runs save experiences: true or false; unset, true.

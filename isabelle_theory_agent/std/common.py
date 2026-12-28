@@ -22,6 +22,7 @@ import re
 from abc import abstractmethod
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import Any, ClassVar, Literal, NotRequired, Self, TypedDict, cast, final, overload
 
@@ -30,7 +31,7 @@ from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode, is_identifier, 
 
 from .. import isabelle_driver, jobs
 from ..exceptions import ID_NAME_TEXT, Id_Name_Grammar, InvalidField, InvalidName, TAT_InternalError, series
-from ..jobs import PASSED, RUNNING, Failed, Succeeded, with_message
+from ..jobs import LONG, PASSED, RUNNING, CPU_Share, Failed, Load, Succeeded, Threads, with_message
 from ..model import (
     BRIEFING, RECALL, CannotEvaluate, Isar_State_Slot, JSON_Schema, Node, NodeConfig, NonLeaf_Node, Operation_Call,
     Operation_Name, Ready, StdBlock, Theory, Tree_Output, emit_lines, print_name, status_of_errors, string_token)
@@ -756,6 +757,9 @@ class Proof_Job(jobs.Construction_Job):
         configuration = self.node.forest().conversation.configuration
         return configuration.read_experience, configuration.write_experience
 
+    def load(self):
+        return Load(CPU_Share(45), LONG)                # a first value, to be measured
+
     async def _run(self):
         node = self.node
         assert isinstance(node, With_Proof_Obligations)
@@ -807,15 +811,29 @@ class Proof_Check(jobs.Evaluation_Job):
         job.outcome = PASSED
         return job
 
-    async def _start(self):
+    def _proofs(self) -> list[dict[str, Any] | None]:
+        """What the check replays: the open obligations' proofs, None where
+        there is none."""
         node = self.node
         assert isinstance(node, With_Proof_Obligations)
         job, obligations = node.job(), node.open_obligations()
         # a check runs on an evaluated node whose proof SUCCEEDED (CONSTRUCT_INTERACTION §3.3)
         assert obligations is not None and job is not None and isinstance(job.outcome, Succeeded)
-        proofs = [proof_in(job.outcome.product, o) for o in obligations]
-        callback, arguments = node.check_call([proof_wire(p) if p is not None else None for p in proofs])
-        await isabelle_driver.call(self.conversation, callback, (arguments, self.id))
+        return [proof_in(job.outcome.product, o) for o in obligations]
+
+    def load(self):
+        return self._load
+
+    @cached_property
+    def _load(self) -> Load:
+        """One thread, for as long as the proofs' replay took when they were
+        made; kept, since the proofs stand as long as the job does."""
+        return Load(Threads(1), sum(proof["wall"] for proof in self._proofs() if proof is not None) / 1000)
+
+    def work_call(self):
+        node = self.node
+        assert isinstance(node, With_Proof_Obligations)
+        return node.check_call([proof_wire(p) if p is not None else None for p in self._proofs()])
 
 
 # --- the proofs a tree's file carries (§3; COMPILATION.md §3)

@@ -165,11 +165,10 @@ A refused edit is a `tool` `result` with its `TAT_Error`.
 | `construction_started` | info | the node, the owner |
 | `construction_settled` | info | the node, the outcome; `FAILED`'s message and kind |
 | `construction_cancelled` | info | the node, the reason: `NODE_DELETED`, `NODE_AMENDED`, `CONTEXT_CHANGED`, or none for `cancel_construct` and the ending |
-| `evaluation_started` | info | the node, the job's id, the starter |
-| `evaluation_reported` | info | the id, the outcome, the failure the report carried |
-| `evaluation_dropped` | info | the id, what dropped it: a status write, a delete, an amend, a construction starting, another job attached, the ending |
-| `report_ignored` | info | the id of a job no longer on its node |
-| `cancel_sent` | info | the ids sent to `TAT.job_cancel` |
+| `evaluation_started` | info | the node, the starter |
+| `evaluation_reported` | info | the node, the outcome, the failure the report carried |
+| `evaluation_dropped` | info | the node, what dropped the job: a status write, a delete, an amend, a construction starting, another job attached, the ending |
+| `cancel_sent` | info | the run ids (CONSTRUCT_INTERACTION §3.5) sent to `TAT.job_cancel`, the id of the worker they went to |
 | `message_posted` | info | the recipient, notification or question, what it comes from, whether it interrupts, the text |
 | `message_delivered` | info | the recipient |
 | `message_dropped` | info | the recipient, why delivery dropped it |
@@ -180,7 +179,7 @@ A refused edit is a `tool` `result` with its `TAT_Error`.
 
 | event | level | data |
 | --- | --- | --- |
-| `round_trip` | info | the callback's name, its arguments, its result or the error — the connection error, when the connection went — the duration |
+| `round_trip` | info | the callback's name, its arguments, its result or the error — the connection error, when the connection went — the duration, the id of the worker it went to; no worker in a compile |
 
 ### `store`
 
@@ -191,14 +190,17 @@ A refused edit is a `tool` `result` with its `TAT_Error`.
 
 ### `cluster`
 
-The conversation's Isabelle processes (MODULE_STRUCTURE §4.7).
+The conversation's Isabelle processes, and which of them runs a job's work
+(MODULE_STRUCTURE §4.7).
 
 | event | level | data |
 | --- | --- | --- |
-| `worker_starting` | info | the worker's id, its place, its machine; not written for an Isabelle that began the conversation |
+| `configured` | info | the name of the cluster, the configuration's file, none without one, the settings (CLUSTER.md) |
+| `worker_starting` | info | the worker's id, its place, its machine, its cores; not written for an Isabelle that began the conversation |
 | `worker_connected` | info | the id, and the number of threads its Isabelle runs |
 | `worker_lost` | error | the major is lost: the id, the reason, `message`; the `TAT_MajorError` follows in `conversation` |
 | `worker_released` | info | the id |
+| `assigned` | info | a job's work goes to a worker: the job's node, the run id, the worker's id, the seconds it was queued |
 | `worker_ended` | info | the id, the return code and what the worker said of its failure; when the watchdog killed it to free memory, `killed_for_memory`: the GiB in use on its machine, the limit, and the GiB the worker used; may follow `worker_lost` or `worker_released` |
 | `memory_running_out` | warning | the major's machine, the GiB in use there, the limit, the GiB the major uses, `message`: `Memory is running out on machine <machine>: <used> of <limit> GiB in use, <the major's use> GiB by TAT's major Isabelle process, and no prover or servant is left to kill. If it runs out, the system may kill the major, which ends the conversation.` |
 
@@ -210,12 +212,12 @@ Written by the Isabelle side: what the Python side cannot see.
 | --- | --- | --- |
 | `callback` | info | the callback's name, how long its function ran, whether it returned, raised or was interrupted |
 | `theory_loaded` | info | a library theory loaded from source: its name, the duration |
-| `job_forked` | info | the id of a job whose work ML forked — an evaluation job's, or a construction run's fork (CONSTRUCT_INTERACTION §3.3) |
-| `job_ended` | info | the id, the failure reported — `["ok"]` for a work that yielded a product, the product itself not recorded —, the duration; whether it was cancelled |
-| `report_undelivered` | warning | the id, the failure that went unreported, `message`: `The result of job <id> could not be reported to the Python side: <reason>` — the reason the report could not be delivered |
+| `job_forked` | info | the run id of a job's work that ML forked (CONSTRUCT_INTERACTION §3.5) |
+| `job_ended` | info | the run id, the failure reported — `["ok"]` for a work that yielded a product, the product itself not recorded —, the duration; whether it was cancelled |
+| `report_undelivered` | warning | the first try of a report failed; it is made again until it is answered. The run id, for the report of the end the failure it carries, `message`: `The result of job <id> could not be reported to the Python side: <reason>`, or `The start of job <id> could not …` for the report of the beginning |
 | `reset` | info | the futures cancelled, the slots and theories cleared |
-| `bug` | error | a `TAT_Framework.Bug` that left a callback or an evaluation job's work: its message |
-| `breakdown` | warning | a transition, an operation or a job's work that ended in a breakdown (MODULE_STRUCTURE §2.5): the number of the run, the job's id for a job's work, `message`: `Isabelle raised Interrupt_Breakdown in run <n> of at most <m>.` A callback's comes before its `callback` record; the cancel of a job leaves none |
+| `bug` | error | a `TAT_Framework.Bug` that left a callback or a job's work: its message and, for a job's work, the run id |
+| `breakdown` | warning | a transition, an operation or a job's work that ended in a breakdown (MODULE_STRUCTURE §2.5): the number of the run, the run id for a job's work, `message`: `Isabelle raised Interrupt_Breakdown in run <n> of at most <m>.` A callback's comes before its `callback` record; the cancel of a job leaves none |
 
 ## 5. Writing
 

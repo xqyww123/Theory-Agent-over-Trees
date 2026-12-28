@@ -38,6 +38,8 @@ are implemented.**
 | [docs/CLIENT_HOOKS.md](docs/CLIENT_HOOKS.md) | The agent client's files, written at every launch (the MCP entry, the hooks, the sandbox settings), its launch arguments, and the endpoint the hooks call |
 | [docs/RENDER_BASELINES.md](docs/RENDER_BASELINES.md) | The approved agent-facing wording: every error, and the lines the framework writes |
 | [docs/node_classes/SESSION_AND_THEORY.md](docs/node_classes/SESSION_AND_THEORY.md) | The `Session` and `Theory` node classes |
+| [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | The parameters you may set |
+| [docs/CLUSTER.md](docs/CLUSTER.md) | The cores and the memory TAT uses, and how many jobs run at once |
 | [docs/OPEN_QUESTIONS.md](docs/OPEN_QUESTIONS.md) | What is undecided, and what it blocks |
 
 ## How it runs

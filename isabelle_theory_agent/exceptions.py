@@ -110,8 +110,8 @@ class TAT_IsabelleError(TAT_InternalError):
 
 class TAT_StartupError(Exception):
     """TAT cannot start in this environment -- the working directory, its
-    database.  Reaches the user as a bug does; never rendered to the agent
-    (EXCEPTIONS.md §1)."""
+    database.  Its message is what the user is told; never rendered to the
+    agent (EXCEPTIONS.md §1)."""
 
 
 class TAT_DisasterError(Exception):
@@ -123,6 +123,12 @@ class TAT_DisasterError(Exception):
 
 class TAT_MajorError(Exception):
     """The conversation's major is lost, or could not be started
+    (MODULE_STRUCTURE §4.7).  The message is the one line the user is told,
+    without a traceback."""
+
+
+class TAT_ClusterError(Exception):
+    """The conversation's cluster can no longer run its jobs
     (MODULE_STRUCTURE §4.7).  The message is the one line the user is told,
     without a traceback."""
 

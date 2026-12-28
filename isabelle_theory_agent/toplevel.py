@@ -30,9 +30,9 @@ from typing import Any, NoReturn
 from Isabelle_RPC_Host import Connection, Server, _load_remote_procedures, isabelle_remote_procedure
 
 from . import isabelle_driver, mcp, plugin
-from .cluster.cluster_driver import Cluster_Driver, runs_here
-from .cluster.local import Local_Driver
-from .cluster.settings import Cluster_Settings
+from .cluster.cluster_driver import runs_here
+from .cluster.configuration import Cluster
+from .cluster.configuration import read as read_cluster
 from .cluster.worker import Isabelle
 from .compile import compile, report_lines
 from .configuration import Configuration
@@ -49,10 +49,6 @@ LOCK = "tat.lock"
 LOG = Path(DOT_TAT) / "log"             # the logs' directory, under the working directory (LOGGING.md §2)
 
 Announce = Callable[[int], None]        # the lock's port line, written once the server accepts
-
-# The cluster of every conversation, until a configuration can name one
-DRIVER: type[Cluster_Driver[Any]] = Local_Driver
-SETTINGS = Cluster_Settings()
 
 
 @contextmanager
@@ -168,16 +164,18 @@ async def _uncancelled(work: Coroutine[Any, Any, None]) -> None:
 
 
 @asynccontextmanager
-async def with_major(conversation: Conversation, store: Forest_Store, launcher: Launcher, server: Server,
-                     launch: Launch | None, adopted: Isabelle | None
+async def with_major(conversation: Conversation, store: Forest_Store, cluster: Cluster, launcher: Launcher,
+                     server: Server, launch: Launch | None, adopted: Isabelle | None
                      ) -> AsyncGenerator[tuple[Forest, plugin.Loaded]]:
-    """The second layer: the driver; the major, `adopted` or else started as
+    """The second layer: the cluster's driver; the major, `adopted` or else started as
     `launch` says; and the `Forest` of the plugins it reports.  Every long
     wait is the ending's to cancel, and then raises what ended the
     conversation.  On the way out, the server stopped, the launcher is told
     of the end, and the driver ends its workers and what it launched."""
     ending = conversation.ending
-    driver = conversation.driver = DRIVER(conversation, SETTINGS, launcher, server, launch, adopted)
+    conversation.log.cluster.configured(cluster=cluster.driver.cluster, file=str(cluster.file) if cluster.file else None,
+                                        settings=cluster.settings.model_dump())
+    driver = conversation.driver = cluster.driver(conversation, cluster.settings, launcher, server, launch, adopted)
     launcher.ends(ending)
 
     async def leave() -> None:
@@ -202,8 +200,9 @@ async def with_major(conversation: Conversation, store: Forest_Store, launcher: 
 async def served(working_directory: str, port: int, client: str, environment: Iterable[tuple[str, str]],
                  launcher: Launcher, server: Server, caller: Isabelle | None = None
                  ) -> AsyncGenerator[tuple[Forest, plugin.Loaded, TAT_Server]]:
-    """The whole start.  First the `TAT_` variables, `environment`, before
-    anything is touched (CONFIGURATION.md); then a conversation, the port
+    """The whole start.  First the `TAT_` variables, `environment`, and the
+    cluster's configuration, before anything is touched (CONFIGURATION.md,
+    CLUSTER.md), the user told of the cluster; then a conversation, the port
     bound, 0 for one the system assigns, so that every refusal that needs no
     Isabelle comes before the major; then its server — the `TAT_Server`
     subclass `client` names — which writes the client's files and accepts,
@@ -217,14 +216,17 @@ async def served(working_directory: str, port: int, client: str, environment: It
     environment = list(environment)
     configuration = read_configuration(environment)
     launch = Launch.read(environment)
+    cluster = await asyncio.to_thread(read_cluster, configuration.cluster)
     adopted = caller if caller is not None and runs_here(caller.connection) else None
     if adopted is None and launch is None:
-        raise TAT_StartupError(f"TAT was started the wrong way for the {DRIVER.cluster} cluster: it must be "
+        raise TAT_StartupError(f"TAT was started the wrong way for the {cluster.driver.cluster} cluster: it must be "
                                "started with isabelle TAT or isabelle TAT_mcp")
+    await cluster.driver.check(cluster.settings, launch)
+    await launcher.line(cluster.line())
     async with conversation(configuration, Path(working_directory), server.logger, launcher.log_directory,
                             port, client) as (conv, store, announce):
         with _bind(port) as sock:           # the port is TAT's from here on: the files name its URL
-            async with with_major(conv, store, launcher, server, launch, adopted) as (forest, loaded):
+            async with with_major(conv, store, cluster, launcher, server, launch, adopted) as (forest, loaded):
                 tat_server = SERVERS[client](conv.ending, sock, await mcp.tools(forest, loaded, SERVERS[client]),
                                              conv.agents)
                 tat_server.configure(conv.working_directory, loaded.guidance)

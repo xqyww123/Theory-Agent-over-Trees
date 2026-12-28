@@ -33,7 +33,7 @@ callback answers every failure of its operation as data — the messages of a
 failed header or `end`, a record per command — so whatever it lets through
 is either the ML side's `TAT_Framework.Bug`, raised on purpose where TAT
 caught itself out, or something the callback did not foresee; neither is
-the agent's to act on. Every round trip goes through `isabelle_driver.call`,
+the agent's to act on. Every round trip goes through `isabelle_driver.round_trip`,
 which raises `TAT_IsabelleError`, a `TAT_InternalError`, from the RPC
 library's `IsabelleError` — an escaped exception, or a failure of the wire
 contract such as no callback registered under the name (MODULE_STRUCTURE
@@ -48,9 +48,9 @@ callback follows the same rule, and `TAT_Common_Nodes.operation` is the
 helper that keeps it: an exception under the operation becomes its
 messages, an interrupt too (MODULE_STRUCTURE §2.5), and a `Bug`
 propagates as it arrived. A `Bug`
-raised in an evaluation job's work is a bug of this kind too: the job's
+raised in a job's work is a bug of this kind too: the work's
 report carries it to Python, which raises it as a `TAT_InternalError`
-(CONSTRUCT_INTERACTION §3.3).
+(CONSTRUCT_INTERACTION §3.5).
 
 `TAT_StartupError` is the third kind: TAT cannot run in this
 environment — the working directory's database was written by another
@@ -80,9 +80,9 @@ request of the client's, at an agent's announcement, or at such a
 call — before
 the request or the call concerned is served, which is then refused and
 enters the conversation's ending, as one raised at start does once the
-conversation's log exists (MODULE_STRUCTURE §4.6) — reaches the user as a
-bug does, and is never rendered
-to the agent. It inherits from neither of the other two.
+conversation's log exists (MODULE_STRUCTURE §4.6). Its message is what the
+user is told, without a traceback (MODULE_STRUCTURE §4.7); it is never
+rendered to the agent. It inherits from neither of the other two.
 
 `TAT_DisasterError` is the fourth: the forest in memory and the forest in
 the working directory's database (ARCHITECTURE §4.1) have parted. A write
@@ -103,9 +103,10 @@ nothing answers it to the agent: the conversation ends, and the database holds t
 committed forest, which the next start loads. It inherits from none of the
 other three.
 
-Two more end a conversation and are no fault of TAT's (MODULE_STRUCTURE
-§4.7). `TAT_MajorError`: the major is lost, or could not be started. Its
-message is the one line the user is told, without a traceback.
+Three more end a conversation and are no fault of TAT's (MODULE_STRUCTURE
+§4.7). `TAT_MajorError`: the major is lost, or could not be started.
+`TAT_ClusterError`: no worker of the cluster can ever run a job. The
+message of either is the one line the user is told, without a traceback.
 `TAT_Interrupt`: the user ended the conversation; the user is told
 `Interrupt`.
 
@@ -136,10 +137,7 @@ The same line sorts what node classes raise:
   still the job's, anything it raises is its class's bug, a cancellation
   it brought on itself included, and so is what its cleanup raises after
   a cancellation (CONSTRUCT_INTERACTION §3.2); so is
-  anything its `_on_context_change` raises, `TAT_Error` included, which
-  the status setter fires through `_completed` as it fires a completed
-  hook; so is
-  anything an evaluation job's `make` or `_start` raises, and anything a
+  anything an evaluation job's `make` or `work_call` raises, and anything a
   settlement raises — a run's end, a job's report — since a settlement
   answers no agent (CONSTRUCT_INTERACTION §9), but for the
   `TAT_DisasterError` of its own store's transaction (above);

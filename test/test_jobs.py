@@ -1,16 +1,16 @@
 """`jobs.py` with no Isabelle: the construction jobs — the run and its
 settlement, the cancels and what they tell, the questions, what delivery
-drops, the context change, the carry on an amend, the store's image, the
-ending's cancel and the bound on runs (CONSTRUCT_INTERACTION §3.1, §3.2,
-§3.4, §9) — and the process's table of evaluation jobs with the report
-`job_finished` hands to a job (§3.3), whose wire is test_fork_job.py's.
+drops, the context change, the carry on an amend, the store's image
+and the ending's cancel (CONSTRUCT_INTERACTION §3.1, §3.2,
+§3.4, §9) —, the evaluation jobs (§3.3), and the work of a job of either
+kind sent to its worker, reported and given up (§3.5), whose wire is
+test_fork_job.py's.
 The node classes are the case's own, as test_model.py's are: the leaf of
 kind `lemma` carries the construction job titled `proof construction`.
 Run: python -m pytest test/test_jobs.py
 """
 
 import asyncio
-import dataclasses
 import json
 from types import SimpleNamespace
 
@@ -19,13 +19,12 @@ import pytest
 import invariants
 import stand_ins
 import test_model as tm
-from isabelle_theory_agent import edit, isabelle_driver, jobs, model as M, plugin
+from isabelle_theory_agent import edit, jobs, model as M, plugin
 from isabelle_theory_agent.exceptions import (
     BadAnswer, InvalidName, NoQuestionPending, TAT_InternalError, TAT_StartupError)
-from isabelle_theory_agent.jobs import NOT_STARTED, PASSED, RUNNING, Answered, Failed, Message, Succeeded
-from isabelle_theory_agent.configuration import Configuration
+from isabelle_theory_agent.jobs import (
+    LONG, NOT_STARTED, PASSED, RUNNING, Answered, CPU_Share, Failed, Load, Message, Succeeded, Threads)
 from isabelle_theory_agent.log import current_agent
-from isabelle_theory_agent.store import Forest_Store
 from test_model import CONN, READY, Block, T, add, locked, run, slot
 
 
@@ -35,20 +34,24 @@ async def until(agent, holds) -> None:
     await asyncio.wait_for(agent.sleep_until(holds), 2.0)
 
 CANCELS: list[list[int]] = []               # every `TAT.job_cancel` round trip's ids
+WORKS: dict[int, object] = {}               # the works of the case's checks, by their run ids: each its arguments
 
 
 def isolated(monkeypatch):
     """A case's jobs with no Isabelle: `TAT.job_cancel`'s round trips land
-    in CANCELS, and the process's table of evaluation jobs is the case's
-    own.  For a fixture's `yield from`."""
+    in CANCELS, the works of `Check`s in WORKS, and the process's table of
+    reports is the case's own.  For a fixture's `yield from`."""
     CANCELS.clear()
+    WORKS.clear()
 
-    async def job_cancel(conversation, ids):
-        CANCELS.append(list(ids))
-    monkeypatch.setattr(isabelle_driver, "job_cancel", job_cancel)
-    jobs._forked_jobs.clear()
+    def begin(arguments):
+        args, (id, priority) = arguments
+        WORKS[id] = args
+    stand_ins.callbacks(monkeypatch, {"TAT.job_cancel": lambda ids: CANCELS.append(list(ids)),
+                                      "Case.check": begin})
+    jobs._reports.clear()
     yield
-    jobs._forked_jobs.clear()
+    jobs._reports.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -87,6 +90,9 @@ class Proof(jobs.Construction_Job):
 
     def failure_header(self, failure):
         return "No proof was found:"
+
+    def load(self):
+        return Load(CPU_Share(45), LONG)
 
     def __init__(self, node):
         super().__init__(node)
@@ -129,8 +135,8 @@ class Lemma(T):
 
 
 class Check(jobs.Evaluation_Job):
-    """A check whose work is the case's to end: `_start` begins nothing, the
-    report settles it."""
+    """A check whose work is the case's to end: its callback begins nothing,
+    the report settles it."""
 
     @classmethod
     def title(cls, plural=False):
@@ -147,12 +153,11 @@ class Check(jobs.Evaluation_Job):
         return head + (", so its proof construction was started automatically." if automatic
                        else ". Call `construct` to prove it again.")
 
-    def __init__(self, node, starter):
-        super().__init__(node, starter)
-        self.began = False
+    def load(self):
+        return Load(Threads(1), 0)
 
-    async def _start(self):
-        self.began = True
+    def work_call(self):
+        return "Case.check", self.node.name
 
 
 class Checked(Lemma):
@@ -647,38 +652,34 @@ def test_a_runs_own_notification_is_dropped_once_the_run_is_cancelled():
 
 # --- the context (§3.2; MODULE_STRUCTURE §4.1) ------------------------------
 
-def test_a_write_of_the_status_by_the_walk_tells_the_running_job():
+def test_a_write_of_the_status_by_the_walk_cancels_the_running_job():
     """Every write by the walk of the status of an operation the node's
-    jobs depend on while the job runs — a rerun's rewrite of `ready`
-    included — calls `_on_context_change`, which cancels
-    by default with `CONTEXT_CHANGED`; a class that can carry on overrides
-    it; one that raises a `TAT_Error` is the class's bug, under an edit as
-    under a walk."""
+    jobs depend on while the job runs, a rerun's rewrite of `ready`
+    included, cancels it with `CONTEXT_CHANGED`; the works they had sent are
+    cancelled in the walk's one round trip."""
     async def scenario():
         f, thy, t1, p, q = build()
         owner = stand_ins.agent(f.conversation)
         await thy.evaluate_to(None, False)                         # takes the lock itself
         assert p._status == READY
-        job = p.job()
-        job.start(owner)
+        sending = {}
+        for node in (p, q):
+            async def working(job):
+                await job.forked("Case.check", job.node.name)
+            node.job().ends_with = working
+            node.job().release.set()
+            node.job().start(owner)
+            sending[node] = await sent(node.job())
         ev = M.Evaluation(None, False)
         p._set_status(ev, M.Ready(), 0.1)                    # `ready` over `ready`: a rerun
-        assert job.outcome is NOT_STARTED
-        assert records("construction_cancelled") == [{"node": P, "reason": "CONTEXT_CHANGED"}]
-        assert deliver(f, owner) == [f"The proof construction on `{P}` was cancelled: its context changed."]
-        noticed = []
-        job._on_context_change = lambda: noticed.append(p._status)   # type: ignore[method-assign]
-        job.start(owner)
-        p._set_status(ev, M.NOT_EVALUATED, None)
-        assert noticed == [M.NOT_EVALUATED] and job.outcome is RUNNING
-        job.cancel(None)
-
-        def fussy():
-            raise NoQuestionPending("x")
-        q.job()._on_context_change = fussy                   # type: ignore[method-assign]
-        q.job().start(owner)
-        with pytest.raises(TAT_InternalError, match="hook .* raised"):
-            await locked(f, edit.delete(t1))                 # invalidates P and Q: the hook raises
+        q._set_status(ev, M.NOT_EVALUATED, None)
+        assert p.job().outcome is NOT_STARTED and q.job().outcome is NOT_STARTED
+        assert records("construction_cancelled") == [{"node": P, "reason": "CONTEXT_CHANGED"},
+                                                     {"node": Q, "reason": "CONTEXT_CHANGED"}]
+        assert deliver(f, owner) == [f"The proof construction on `{P}` was cancelled: its context changed.",
+                                     f"The proof construction on `{Q}` was cancelled: its context changed."]
+        await ev.flush(f.conversation)
+        assert CANCELS == [[sending[p], sending[q]]]
     run(scenario())
 
 
@@ -810,7 +811,7 @@ def test_the_rows_across_a_reload():
     run(scenario())
 
 
-# --- the ending (§9) and the bound (CONSTRUCT_DECISIONS §15) ----------------
+# --- the ending (§9) ---------------------------------------------------------
 
 def test_the_ending_cancels_every_running_job_with_no_round_trip_and_no_write():
     async def scenario():
@@ -831,71 +832,39 @@ def test_the_ending_cancels_every_running_job_with_no_round_trip_and_no_write():
     run(scenario())
 
 
-class Bounded(tm.OneTreeForest):
-    """A forest of a conversation bounding its construction runs to one."""
-    def __init__(self, conn):
-        conversation = dataclasses.replace(stand_ins.conversation(conn),
-                                           configuration=Configuration(max_concurrent_construction_jobs=1))
-        M.Forest.__init__(self, conversation, Forest_Store(":memory:", stand_ins.log()), KINDS)
-        self._end = M.Isar_State_Slot.assign(self.conversation)
-
-
-def test_the_bound_holds_a_run_which_is_running_meanwhile():
-    async def scenario():
-        f = Bounded(CONN)
-        f.conversation.ending.forest = f
-        thy = add(f, Block(f, slot(), "Theory"))
-        p = add(thy, Lemma(thy, slot(), "P"), "lemma")
-        q = add(thy, Lemma(thy, slot(), "Q"), "lemma")
-        owner = stand_ins.agent(f.conversation)
-        p.job().start(owner)
-        q.job().start(owner)
-        await asyncio.sleep(0.01)
-        assert (p.job().began, q.job().began) == (1, 0) and q.job().outcome is RUNNING
-        p.job().cancel(None)                                 # frees the place
-        await asyncio.sleep(0.01)
-        assert q.job().began == 1
-        q.job().release.set()
-        await until(owner,lambda: q.job().outcome is not RUNNING)
-        assert q.job().outcome == Succeeded("by simp")
-    run(scenario())
-
-
-def test_the_bound_holds_a_run_s_place_while_it_waits_for_an_answer():
-    """§3.2: the place is held for the whole of `_run`, the wait in `ask`
-    included — a second run begins only once the first's question is
-    answered and its run has returned."""
-    async def scenario():
-        f = Bounded(CONN)
-        f.conversation.ending.forest = f
-        thy = add(f, Block(f, slot(), "Theory"))
-        p = add(thy, Lemma(thy, slot(), "P"), "lemma")
-        q = add(thy, Lemma(thy, slot(), "Q"), "lemma")
-        owner = stand_ins.agent(f.conversation)
-        p.job().ends_with = asking
-        p.job().release.set()
-        q.job().release.set()
-        p.job().start(owner)
-        q.job().start(owner)
-        await until(owner, lambda: p.job().pending_question is not None)
-        assert (p.job().began, q.job().began) == (1, 0) and q.job().outcome is RUNNING
-        p.job().receive_answer({"verdict": "accept"})
-        await until(owner, lambda: q.job().outcome is not RUNNING)
-        assert (p.job().outcome, q.job().outcome) == (Succeeded("by simp"), Succeeded("by simp"))
-    run(scenario())
-
-
 # --- the evaluation jobs (§3.3; ARCHITECTURE §4.1) ---------------------------
 
+async def holds_soon(holds) -> None:
+    """Polled, bounded: a wrong implementation fails the case instead of
+    hanging the suite."""
+    for _ in range(400):
+        if holds():
+            return
+        await asyncio.sleep(0.005)
+    assert holds()
+
+
+async def sent(job) -> int:
+    """Until the job's work is on the ML side; its run id."""
+    await holds_soon(lambda: job._sending is not None and job._sending.id in WORKS)
+    return job._sending.id
+
+
+async def finished(id: int, outcome: list) -> None:
+    """ML's report that the work `id` ended."""
+    await jobs.job_finished((id, outcome), None)        # type: ignore[arg-type]
+
+
 async def report(job, errors=()):
-    """The ML side's report of the job's work, as `job_finished` hands it on."""
-    await jobs.job_finished((job.id, ["messages", list(errors)] if errors else ["ok"]), None)   # type: ignore[arg-type]
+    """The work of an evaluation job reported, and the report taken."""
+    await finished(await sent(job), ["messages", list(errors)] if errors else ["ok"])
+    await holds_soon(job._task.done)
 
 
 def test_an_evaluation_job_is_attached_started_and_settled_by_its_report():
-    """`start_evaluation_job`: `make`, the attach — the job on its node with
-    its id before any work begins, the node stored in a transaction of its
-    own — `evaluation_started`, `_start`; the report settles it: the
+    """`start_evaluation_job`: `make`, the attach — the job on its node
+    before any work begins, the node stored in a transaction of its
+    own — `evaluation_started`, the work sent; the report settles it: the
     outcome the node's stored check, stored in a transaction of its own,
     `evaluation_reported`, a failure posted to the starter, not
     interrupting, a success silent.  `_unfinished` follows §3.1's table;
@@ -910,33 +879,36 @@ def test_an_evaluation_job_is_attached_started_and_settled_by_its_report():
         assert p._unfinished() == jobs.Unchecked(Check) and not p.is_finished()
         assert p._unfinished().title(plural=True) == "proof checks"
         tm.TABLE.clear_writes()
-        await p.start_evaluation_job(starter)
+        p.start_evaluation_job(starter)
         job = p.evaluation_job()
-        assert isinstance(job, Check) and job.began and job.starter is starter and job.id in jobs._forked_jobs
+        assert isinstance(job, Check) and job.starter is starter and job.started_at is None
         assert p.check_outcome() is RUNNING and p._unfinished() == jobs.Unfinished_Check(RUNNING, Check)
         assert tm.TABLE.transactions == 1 and "check" not in f.store.fields(p.identity)
-        assert records("evaluation_started") == [{"node": P_CHECKED, "id": job.id, "starter": "main"}]
+        assert records("evaluation_started") == [{"node": P_CHECKED, "starter": "main"}]
+        id = await sent(job)
+        assert WORKS[id] == "P" and job.worker is f.conversation.driver.major
         await report(job)
         assert job.outcome is PASSED and job.ended and p.check_outcome() is PASSED
         assert p._unfinished() is None and p.is_finished()
         assert f.store.get(p.identity, "check") == ["PASSED"] and tm.TABLE.transactions == 2
-        assert records("evaluation_reported") == [{"id": job.id, "outcome": "PASSED"}]
-        assert deliver(f, starter) == [] and job.id not in jobs._forked_jobs
-        await p.start_evaluation_job(starter)                 # another in its place
+        assert records("evaluation_reported") == [{"node": P_CHECKED, "outcome": "PASSED"}]
+        assert deliver(f, starter) == [] and jobs._reports == {} and job.worker is None
+        p.start_evaluation_job(starter)                 # another in its place
         second = p.evaluation_job()
         assert second is not job and p.check_outcome() is RUNNING and "check" not in f.store.fields(p.identity)
-        assert records("evaluation_dropped") == [{"id": job.id, "dropped_by": "attached"}]
-        await asyncio.sleep(0)
+        assert records("evaluation_dropped") == [{"node": P_CHECKED, "dropped_by": "attached"}]
+        await sent(second)
         assert CANCELS == []                                  # a settled job's work is not cancelled
         await report(second, ["bad", "worse"])
         assert second.outcome == Failed("bad\nworse") and p.check_outcome() == Failed("bad\nworse")
         assert p._unfinished() == jobs.Unfinished_Check(Failed("bad\nworse"), Check) and not p.is_finished()
         assert f.store.get(p.identity, "check") == ["FAILED", "bad\nworse", None]
-        assert records("evaluation_reported")[-1] == {"id": second.id, "outcome": "FAILED", "failure": ["bad", "worse"]}
+        assert records("evaluation_reported")[-1] == {
+            "node": P_CHECKED, "outcome": "FAILED", "failure": ["bad", "worse"]}
         assert deliver(f, starter) == [f"The proof on `{P_CHECKED}` no longer holds. Call `construct` to prove it again."]
         posted = records("message_posted")[-1]
         assert (posted["kind"], posted["interrupts"], posted["source"]) == (
-            "notification", False, f"proof check {second.id} on `{P_CHECKED}`")
+            "notification", False, f"proof check on `{P_CHECKED}`")
         q._status = READY
         q.job().compulsory = False
         assert q._unfinished() is None                        # not compulsory: nothing owed, check or none
@@ -951,19 +923,19 @@ def test_failures_of_one_class_merge_at_delivery():
         f, thy, t1, p, q = build(Checked)
         starter = stand_ins.agent(f.conversation)
         for node in (p, q):
-            await node.start_evaluation_job(starter)
+            node.start_evaluation_job(starter)
         await report(p.evaluation_job(), ["no"])
         jobs.post(f.conversation.log, Message(starter, "meanwhile", interrupts=False))
         q.evaluation_job().started_construction = True
         await report(q.evaluation_job(), ["no"])
         r = add(thy, Checked(thy, slot(), "R"), "checked")
-        await r.start_evaluation_job(starter)
+        r.start_evaluation_job(starter)
         await report(r.evaluation_job(), ["no"])
         assert deliver(f, starter) == [
             f"The proof on `{P_CHECKED}` and on `block_Theory.checked_R` no longer holds. Call `construct` to prove it again.",
             "meanwhile",
             f"The proof on `{Q_CHECKED}` no longer holds, so its proof construction was started automatically."]
-        await p.start_evaluation_job(starter)
+        p.start_evaluation_job(starter)
         await report(p.evaluation_job(), ["again"])
         p.drop_evaluation_job("status_write", M.Evaluation(None, False))
         assert deliver(f, starter) == []
@@ -987,7 +959,7 @@ def test_the_drops_and_the_stored_checks_clearings():
         await thy.evaluate_to(None, False)
         assert p._status == READY and q._status == READY
         for node in (p, q):
-            await node.start_evaluation_job(starter)
+            node.start_evaluation_job(starter)
             await report(node.evaluation_job())              # settled, still on its node, PASSED stored
         CANCELS.clear()
         settled = [p.evaluation_job(), q.evaluation_job()]
@@ -996,53 +968,56 @@ def test_the_drops_and_the_stored_checks_clearings():
         assert p.evaluation_job() is None and settled[0].ended and p.check_outcome() is PASSED
         q._set_status(ev, M.NOT_EVALUATED, None)              # leaves `Ready`: dropped, the check cleared
         assert q.evaluation_job() is None and q.check_outcome() is None
-        assert ev.dropped == [] and CANCELS == []             # a settled job's work is not cancelled
-        assert [(r["id"], r["dropped_by"]) for r in records("evaluation_dropped")] == [
-            (settled[0].id, "status_write"), (settled[1].id, "status_write")]
+        assert ev.withdrawn == [] and CANCELS == []           # a settled job's work is not cancelled
+        assert [(r["node"], r["dropped_by"]) for r in records("evaluation_dropped")] == [
+            (P_CHECKED, "status_write"), (Q_CHECKED, "status_write")]
         await thy.evaluate_to(None, False)                          # q rerun, p kept
         assert p.check_outcome() is PASSED and q.check_outcome() is None
         for node in (p, q):
-            await node.start_evaluation_job(starter)          # running: a drop cancels the work
-        running = [p.evaluation_job(), q.evaluation_job()]
+            node.start_evaluation_job(starter)          # running: a drop cancels the work
+        running = [await sent(p.evaluation_job()), await sent(q.evaluation_job())]
         assert p.check_outcome() is RUNNING                   # the attach cleared the stored PASSED
         p._set_status(ev, M.Ready(), 0.1)
         q._set_status(ev, M.NOT_EVALUATED, None)
-        assert ev.dropped == [running[0].id, running[1].id] and CANCELS == []
+        assert [id for _, id in ev.withdrawn] == running and CANCELS == []
         await ev.flush(f.conversation)
-        assert CANCELS == [[running[0].id, running[1].id]] and ev.dropped == []
-        assert records("cancel_sent") == [{"ids": [running[0].id, running[1].id]}]
+        assert CANCELS == [running] and ev.withdrawn == []
+        assert records("cancel_sent") == [{"ids": running, "worker": 0}]
         await thy.evaluate_to(None, False)                          # q rerun again
         p.job().start(starter)                                # a construction start clears the stored check
         assert p.check_outcome() is None
         p.job().cancel(None)
-        await p.start_evaluation_job(starter)                 # and drops the job on the node
+        p.start_evaluation_job(starter)                 # and drops the job on the node
         third = p.evaluation_job()
+        id = await sent(third)
         p.job().start(starter)
         assert p.evaluation_job() is None and p.check_outcome() is None and third.ended
-        assert records("evaluation_dropped")[-1] == {"id": third.id, "dropped_by": "construction_start"}
-        await asyncio.sleep(0)
-        assert CANCELS[-1] == [third.id]
+        assert records("evaluation_dropped")[-1] == {"node": P_CHECKED, "dropped_by": "construction_start"}
+        await holds_soon(lambda: CANCELS[-1] == [id])
         p.job().cancel(None)
-        await q.start_evaluation_job(starter)
+        q.start_evaluation_job(starter)
         fourth = q.evaluation_job()
+        id = await sent(fourth)
         await locked(f, edit.delete(q))                       # the edit's one cancel after its block
-        assert fourth.ended and records("evaluation_dropped")[-1] == {"id": fourth.id, "dropped_by": "delete"}
-        assert CANCELS[-1] == [fourth.id]
-        await p.start_evaluation_job(starter)
+        assert fourth.ended and records("evaluation_dropped")[-1] == {"node": Q_CHECKED, "dropped_by": "delete"}
+        assert CANCELS[-1] == [id]
+        p.start_evaluation_job(starter)
         fifth = p.evaluation_job()
+        id = await sent(fifth)
         (p2,) = await locked(f, edit.amend(p, [{"kind": "checked", "name": "P2"}]))
-        assert fifth.ended and records("evaluation_dropped")[-1] == {"id": fifth.id, "dropped_by": "amend"}
-        assert CANCELS[-1] == [fifth.id] and p2.evaluation_job() is None
-        await p2.start_evaluation_job(starter)
+        assert fifth.ended and records("evaluation_dropped")[-1] == {"node": P_CHECKED, "dropped_by": "amend"}
+        assert CANCELS[-1] == [id] and p2.evaluation_job() is None
+        p2.start_evaluation_job(starter)
         sixth = p2.evaluation_job()
+        id = await sent(sixth)
         CANCELS.clear()
         f.conversation.ending.end(RuntimeError("over"))
         assert sixth.ended and p2.evaluation_job() is None
-        assert records("evaluation_dropped")[-1] == {"id": sixth.id, "dropped_by": "ending"}
-        await asyncio.sleep(0)
-        assert CANCELS == []
-        await report(sixth)                                   # a dropped job's report, the conversation ended
-        assert records("report_ignored") == [] and sixth.outcome is RUNNING
+        assert records("evaluation_dropped")[-1] == {"node": "block_Theory.checked_P2", "dropped_by": "ending"}
+        await asyncio.sleep(0.01)
+        assert CANCELS == [] and sixth._task.cancelled()
+        await finished(id, ["ok"])                            # a dropped job's report, the conversation ended
+        assert sixth.outcome is RUNNING
     run(scenario())
 
 
@@ -1050,20 +1025,22 @@ def test_a_dropped_jobs_late_report_is_ignored_and_a_stuck_finished_is_a_bug():
     async def scenario():
         f, thy, t1, p, q = build(Checked)
         starter = stand_ins.agent(f.conversation)
-        await p.start_evaluation_job(starter)
+        p.start_evaluation_job(starter)
         job = p.evaluation_job()
+        id = await sent(job)
         p.drop_evaluation_job("status_write", M.Evaluation(None, False))
-        assert job.id not in jobs._forked_jobs             # the drop discarded it (§3.3, R9)
+        assert jobs._reports == {}                             # the drop gave its work up (§3.5)
         tm.TABLE.clear_writes()
-        await report(job)                                      # its late report is nobody's: no record, no settle
-        assert records("report_ignored") == [] and job.outcome is RUNNING
+        await finished(id, ["ok"])                             # its late report is nobody's
+        await holds_soon(job._task.cancelled)
+        assert job.outcome is RUNNING
         assert tm.TABLE.transactions == 0 and p.check_outcome() is None and not f.conversation.ending.entered
 
         class Stuck(Check):
             def _finished(self, errors):
                 pass
         q.__class__ = type("Stuck_Checked", (Checked,), {"evaluation_job_class": Stuck})
-        await q.start_evaluation_job(starter)
+        q.start_evaluation_job(starter)
         await report(q.evaluation_job())
         ended_by = f.conversation.ending.ended_by
         assert isinstance(ended_by, TAT_InternalError) and "left the job RUNNING" in str(ended_by)
@@ -1120,13 +1097,13 @@ def test_a_job_class_raising_a_tat_error_at_its_start_is_a_bug():
         f, thy, t1, p, q = build(Checked)
 
         class Fussy(Check):
-            async def _start(self):
+            def work_call(self):
                 raise NoQuestionPending("x")
         p.__class__ = type("Fussy_Checked", (Checked,), {"evaluation_job_class": Fussy})
-        with pytest.raises(TAT_InternalError, match="_start raised a TAT_Error"):
-            await p.start_evaluation_job(stand_ins.agent(f.conversation))
+        with pytest.raises(TAT_InternalError, match="work_call raised a TAT_Error"):
+            p.start_evaluation_job(stand_ins.agent(f.conversation))
         with pytest.raises(TAT_InternalError, match="names no evaluation job class"):
-            await t1.start_evaluation_job(stand_ins.agent(f.conversation))
+            t1.start_evaluation_job(stand_ins.agent(f.conversation))
     run(scenario())
 
 
@@ -1134,7 +1111,7 @@ def test_the_check_row_across_a_reload():
     async def scenario():
         f, thy, t1, p, q = build(Checked)
         starter = stand_ins.agent(f.conversation)
-        await p.start_evaluation_job(starter)
+        p.start_evaluation_job(starter)
         invariants.assert_store_mirrors(f)
         twin = tm.OneTreeForest(CONN, f.store, KINDS)
         loaded = twin.sub_nodes[0].sub_nodes[1]
@@ -1164,21 +1141,22 @@ class Ending:
         self.ended_by = self.ended_by or ended_by
 
 
-class Job:
-    """A stand-in for an evaluation job; `_report` notes whether the table
-    still held the job when its body ran."""
+class Waiting:
+    """A stand-in for what waits for a report; `_report` notes whether the
+    table still held it when its body ran."""
 
     def __init__(self, raises: BaseException | None = None):
         self.conversation = SimpleNamespace(ending=Ending())
+        self.started_at: float | None = None
         self.reports: list[list[str]] = []
         self.products: list = []
         self.in_the_table_at_the_report: bool | None = None
         self.raises = raises
         self.id = next(jobs._ids)
-        jobs.register(self)                 # type: ignore[arg-type]  # a started job: in the table
+        jobs._reports[self.id] = self        # type: ignore[assignment]
 
     def _report(self, errors: list[str], product=None) -> None:
-        self.in_the_table_at_the_report = self.id in jobs._forked_jobs
+        self.in_the_table_at_the_report = self.id in jobs._reports
         self.reports.append(errors)
         self.products.append(product)
         if self.raises is not None:
@@ -1210,7 +1188,7 @@ class Broken_Lemma(Lemma):
 
 class Spawning(Proof):
     """A run whose work is forked from a task of its own, which it never
-    awaits: the fork is the run's all the same."""
+    awaits: the work is the run's all the same."""
     async def _run(self):
         self.side = asyncio.create_task(self.forked("TAT_test.construct", "aside"))
         await self.release.wait()
@@ -1221,38 +1199,29 @@ class Spawning_Lemma(Lemma):
     construction_job_class = Spawning
 
 
-async def holds_soon(holds) -> None:
-    """Polled, bounded: a wrong implementation fails the case instead of
-    hanging the suite."""
-    for _ in range(400):
-        if holds():
-            return
-        await asyncio.sleep(0.005)
-    assert holds()
-
-
 def forking_callback(monkeypatch) -> list:
     """`TAT_test.construct` as the forking cases see it: each call's
-    arguments recorded with whether its id was in the table already — a
-    report for an id the table does not hold is nobody's —; the args
-    `broken` fail the call."""
+    arguments and run id recorded with whether the id was in the table
+    already — a report for an id the table does not hold is nobody's —;
+    the args `broken` fail the call."""
     calls: list = []
 
-    def construct(args):
-        calls.append((args, args[1] in jobs._forked_jobs))
-        if args[0] == "broken":
+    def construct(arguments):
+        args, (id, priority) = arguments
+        calls.append(((args, id), id in jobs._reports))
+        if args == "broken":
             raise RuntimeError("the callback failed")
     stand_ins.callbacks(monkeypatch, {"TAT_test.construct": construct})
     return calls
 
 
 def test_a_run_forks_its_work_and_takes_the_reports_product(monkeypatch):
-    """`Construction_Job.forked` (§3.2, §3.3): the class's callback called
-    with the args and a fresh id, in the table before the call; the report
-    settles the run — `["ok", <product>]` with the product, `["messages",
+    """`Construction_Job.forked` (§3.2, §3.5): the class's callback called
+    with the args and the run, its fresh id in the table before the call; the
+    report settles the job — `["ok", <product>]` with the product, `["messages",
     ...]` as a failure; a cancellation meanwhile takes the id out of the
-    table and cancels the work; a call that fails does the same for its
-    own fork, and is the run's bug."""
+    table and cancels the work; a call that fails does the same, and is the
+    job's bug."""
     calls = forking_callback(monkeypatch)
 
     async def scenario():
@@ -1264,29 +1233,28 @@ def test_a_run_forks_its_work_and_takes_the_reports_product(monkeypatch):
         await holds_soon(lambda: len(calls) == 3)
         ids = {}
         for (args, id), registered in calls:
-            assert args == "the slot" and registered and id in jobs._forked_jobs
+            assert args == "the slot" and registered and id in jobs._reports
             ids[id] = id
         (id_p, id_q, id_r) = ids
-        await jobs.job_finished((id_p, ["ok", ["by simp", 3, 5]]), None)    # type: ignore[arg-type]
+        await finished(id_p, ["ok", ["by simp", 3, 5]])
         await holds_soon(lambda: p.job().outcome == Succeeded(["by simp", 3, 5]))
-        await jobs.job_finished((id_r, ["messages", ["no proof"]]), None)   # type: ignore[arg-type]
+        await finished(id_r, ["messages", ["no proof"]])
         await holds_soon(lambda: r.job().outcome == Failed("no proof"))
-        assert set(jobs._forked_jobs) == {id_q}
+        assert set(jobs._reports) == {id_q}
         q.job().cancel(None)
         await holds_soon(lambda: CANCELS == [[id_q]])
-        assert jobs._forked_jobs == {} and q.job().outcome is NOT_STARTED
+        assert jobs._reports == {} and q.job().outcome is NOT_STARTED
         s = add(thy, Broken_Lemma(thy, slot(), "S"), "lemma")
         s.job().start(me)
         await holds_soon(lambda: f.conversation.ending.entered)   # the run's exception: a bug the ending takes
         ((_, id_s), registered) = calls[-1]
-        assert registered and id_s not in jobs._forked_jobs       # its fork discarded; `TAT.reset` cancels the works
+        assert registered and jobs._reports == {}                 # given up; the end of TAT's call cancels the works
     run(scenario())
 
 
-def test_a_fork_from_a_task_of_the_run_is_cancelled_with_the_run(monkeypatch):
-    """`cancel` takes the run's forks out of the table and cancels their
-    works, whichever task of the run waits for them, and the waiting task
-    unwinds."""
+def test_a_work_sent_from_a_task_of_the_run_is_cancelled_with_the_run(monkeypatch):
+    """`cancel` gives the work up, whichever task of the run waits for it,
+    and the waiting task unwinds."""
     calls = forking_callback(monkeypatch)
 
     async def scenario():
@@ -1295,31 +1263,39 @@ def test_a_fork_from_a_task_of_the_run_is_cancelled_with_the_run(monkeypatch):
         p.job().start(me)
         await holds_soon(lambda: len(calls) == 1)
         ((_, id), registered) = calls[0]
-        assert registered and id in jobs._forked_jobs
+        assert registered and id in jobs._reports
         p.job().cancel(None)
         await holds_soon(lambda: CANCELS == [[id]])
-        assert jobs._forked_jobs == {} and p.job().outcome is NOT_STARTED
+        assert jobs._reports == {} and p.job().outcome is NOT_STARTED
         side = p.job().side
         await holds_soon(side.done)
         assert side.cancelled()
     run(scenario())
 
 
-def finished(id: int, failure: list) -> None:
-    asyncio.run(jobs.job_finished((id, failure), None))        # type: ignore[arg-type]
-
-
-def test_a_report_is_handed_to_its_job_alone_and_takes_it_out_of_the_table():
-    one, other, producing = Job(), Job(), Job()
-    finished(one.id, ["ok"])
-    finished(other.id, ["messages", ["first", "second"]])
-    finished(producing.id, ["ok", ["by simp", 3, 5]])    # a construction's work yields its product
+def test_a_report_is_handed_to_its_work_alone_and_takes_it_out_of_the_table():
+    one, other, producing = Waiting(), Waiting(), Waiting()
+    run(finished(one.id, ["ok"]))
+    run(finished(other.id, ["messages", ["first", "second"]]))
+    run(finished(producing.id, ["ok", ["by simp", 3, 5]]))      # a construction's work yields its product
     assert (one.reports, other.reports, producing.reports) == ([[]], [["first", "second"]], [[]])
     assert (one.products, other.products, producing.products) == ([None], [None], [["by simp", 3, 5]])
     assert one.in_the_table_at_the_report is False      # taken out before the body runs
-    assert jobs._forked_jobs == {} and not one.conversation.ending.entered
-    finished(one.id, ["messages", ["again"]])            # a second report is nobody's
+    assert jobs._reports == {} and not one.conversation.ending.entered
+    run(finished(one.id, ["messages", ["again"]]))      # a second report is nobody's
     assert one.reports == [[]]
+
+
+def test_the_report_of_a_beginning_is_told_once_and_only_to_what_waits():
+    async def scenario():
+        one = Waiting()
+        await jobs.job_started(one.id, None)            # type: ignore[arg-type]
+        began = one.started_at
+        assert began is not None and one.reports == []
+        await jobs.job_started(one.id, None)            # type: ignore[arg-type]  # made again: its answer was lost
+        assert one.started_at == began
+        await jobs.job_started(10 ** 9, None)           # type: ignore[arg-type]  # nobody's
+    run(scenario())
 
 
 def test_a_product_for_an_evaluation_job_is_a_bug():
@@ -1328,49 +1304,157 @@ def test_a_product_for_an_evaluation_job_is_a_bug():
     async def scenario():
         f, thy, t1, p, q = build(Checked)
         me = stand_ins.agent(f.conversation)
-        await p.start_evaluation_job(me)
+        p.start_evaluation_job(me)
         check = p.evaluation_job()
-        await jobs.job_finished((check.id, ["ok", "made"]), None)          # type: ignore[arg-type]
+        await finished(await sent(check), ["ok", "made"])
+        await f.conversation.ending.wait()
         exn = f.conversation.ending.ended_by
         assert isinstance(exn, TAT_InternalError) and "yielded a product" in str(exn)
     run(scenario())
 
 
-def test_a_bug_ends_the_conversation_of_its_job_and_no_other():
-    one, other = Job(), Job()
-    finished(one.id, ["bug", "the work caught itself out"])
+def test_a_bug_ends_the_conversation_of_its_work_and_no_other():
+    one, other = Waiting(), Waiting()
+    run(finished(one.id, ["bug", "the work caught itself out"]))
     exn = one.conversation.ending.ended_by
     assert isinstance(exn, TAT_InternalError) and str(exn) == "the work caught itself out"
     assert one.reports == [] and not other.conversation.ending.entered
-    assert set(jobs._forked_jobs) == {other.id}
+    assert set(jobs._reports) == {other.id}
 
 
 def test_what_the_body_raises_and_a_report_of_no_known_shape_end_the_conversation():
-    raising, malformed = Job(raises=RuntimeError("body-bug")), Job()
-    finished(raising.id, ["ok"])
+    raising, malformed = Waiting(raises=RuntimeError("body-bug")), Waiting()
+    run(finished(raising.id, ["ok"]))
     assert isinstance(raising.conversation.ending.ended_by, RuntimeError)
-    finished(malformed.id, ["passed"])
+    run(finished(malformed.id, ["passed"]))
     assert isinstance(malformed.conversation.ending.ended_by, TAT_InternalError) and malformed.reports == []
 
 
-def test_a_report_for_no_job_or_for_a_conversation_that_ended_is_dropped():
-    gone, ended = Job(), Job()
-    jobs.discard(gone.id)
-    jobs.discard(gone.id)                                # not there: no error
-    finished(gone.id, ["bug", "nobody hears"])           # nobody's
-    finished(10 ** 9, ["ok"])
+def test_a_report_for_a_conversation_that_ended_is_dropped():
+    ended = Waiting()
     ended.conversation.ending.end(RuntimeError("ended"))
-    finished(ended.id, ["messages", ["late"]])
-    assert gone.reports == [] and ended.reports == [] and not gone.conversation.ending.entered
+    run(finished(ended.id, ["messages", ["late"]]))
+    assert ended.reports == []
 
 
-def test_an_id_is_never_handed_out_twice():
-    first = Job()
-    jobs.discard(first.id)
-    second = Job()
-    assert second.id > first.id
-    finished(first.id, ["ok"])                           # the discarded job's late report
-    assert second.reports == [] and set(jobs._forked_jobs) == {second.id}
+# --- a job's work on its way (§3.5) ------------------------------------------
+
+class Twice(Proof):
+    """A run that gives up its first work and sends another."""
+    async def _run(self):
+        first = asyncio.create_task(self.forked("TAT_test.construct", "first"))
+        await self.release.wait()
+        first.cancel()
+        await asyncio.wait({first})
+        errors, product = await self.forked("TAT_test.construct", "second")
+        return Succeeded(product)
+
+
+class Twice_Lemma(Lemma):
+    construction_job_class = Twice
+
+
+def test_a_run_gives_up_a_kept_work_and_a_running_one_then_sends_another(monkeypatch):
+    """The first work given up while the driver keeps it is withdrawn from the
+    driver and nothing is cancelled; given up on its worker it leaves the
+    worker and is cancelled there.  Either way the run's next work goes its
+    own way, under an id of its own."""
+    calls = forking_callback(monkeypatch)
+
+    async def scenario():
+        f, thy, t1, p, q = build(Twice_Lemma)
+        me, driver = stand_ins.agent(f.conversation), f.conversation.driver
+        driver.full = True
+        p.job().start(me)
+        await holds_soon(lambda: driver.kept == [p.job()])
+        assert p.job().worker is None and driver.major.jobs == ()
+        driver.full = False
+        p.job().release.set()
+        await holds_soon(lambda: len(calls) == 1)
+        (((args, id), _),) = calls
+        assert args == "second" and driver.kept == driver.left == [] and driver.major.jobs == (p.job(),)
+        await finished(id, ["ok", "made"])
+        assert driver.left == [p.job()] and driver.major.jobs == ()     # as the report comes
+        await until(me, lambda: p.job().outcome == Succeeded("made"))
+        assert CANCELS == []
+        q.job().start(me)
+        await holds_soon(lambda: len(calls) == 2)
+        ((_, first), _) = calls[1]
+        q.job().release.set()
+        await holds_soon(lambda: len(calls) == 3)
+        ((args, second), _) = calls[2]
+        assert args == "second" and second != first and driver.major.jobs == (q.job(),)
+        await holds_soon(lambda: CANCELS == [[first]])
+        await finished(first, ["ok", "late"])                           # nobody's
+        await finished(second, ["ok", "made too"])
+        await until(me, lambda: q.job().outcome == Succeeded("made too"))
+        assert [(r["node"], r["worker"]) for r in assigned()] == [(P, 0), (Q, 0), (Q, 0)]
+    run(scenario())
+
+
+def assigned() -> list[dict]:
+    return [r["data"] for r in stand_ins.records("cluster") if r["event"] == "assigned"]
+
+
+def test_a_work_the_driver_keeps_goes_once_it_is_assigned(monkeypatch):
+    calls = forking_callback(monkeypatch)
+
+    async def scenario():
+        f, thy, t1, p, q = build(Forking_Lemma)
+        me, driver = stand_ins.agent(f.conversation), f.conversation.driver
+        driver.full = True
+        p.job().start(me)
+        q.job().start(me)
+        await holds_soon(lambda: len(driver.kept) == 2)
+        driver.kept.remove(p.job())
+        driver._assign(p.job(), driver.major)
+        q.job().cancel(None)                                    # kept: withdrawn, nothing to cancel
+        await holds_soon(lambda: len(calls) == 1)
+        assert driver.kept == [] and driver.left == [] and CANCELS == []
+        # given up between the assignment and the sending: it leaves its worker, and nothing is sent
+        q.job().start(me)
+        await holds_soon(lambda: driver.kept == [q.job()])
+        driver.kept.clear()
+        driver._assign(q.job(), driver.major)
+        assert driver.major.jobs == (p.job(), q.job())
+        q.job().cancel(None)
+        await runs_unwound(q.job())
+        assert driver.major.jobs == (p.job(),) and driver.left == [q.job()] and len(calls) == 1 and CANCELS == []
+        p.job().cancel(None)
+    run(scenario())
+
+
+def test_a_second_work_beside_the_first_and_one_from_no_run_are_bugs(monkeypatch):
+    calls = forking_callback(monkeypatch)
+
+    class Both(Proof):
+        async def _run(self):
+            await asyncio.gather(self.forked("TAT_test.construct", "one"), self.forked("TAT_test.construct", "two"))
+
+    class Both_Lemma(Lemma):
+        construction_job_class = Both
+
+    async def scenario():
+        f, thy, t1, p, q = build(Both_Lemma)
+        with pytest.raises(TAT_InternalError, match="from no run of its"):
+            await p.job().forked("TAT_test.construct", "outside")
+        p.job().start(stand_ins.agent(f.conversation))
+        await f.conversation.ending.wait()
+        assert "sends a second work beside its first" in str(f.conversation.ending.ended_by) and len(calls) <= 1
+    run(scenario())
+
+
+def test_the_priority_of_a_work_is_its_job_s_urgency_as_it_is_sent():
+    async def scenario():
+        f, thy, t1, p, q = build(Checked)
+        me = stand_ins.agent(f.conversation)
+        p.start_evaluation_job(me, jobs.BLOCKING_URGENCY)
+        q.start_evaluation_job(me)
+        await sent(p.evaluation_job())
+        await sent(q.evaluation_job())
+        q.evaluation_job().urgency = jobs.BLOCKING_URGENCY          # too late: the work is there
+        assert (p.evaluation_job().priority, q.evaluation_job().priority) == (10, 0)
+    run(scenario())
 
 
 # --- the cases of the tests reader of steps 8 and 9 (STEPS_8_9_REVIEW.md §3) -------
@@ -1523,12 +1607,12 @@ def test_a_passing_report_and_a_drop_wake_the_starter():
     async def scenario():
         f, thy, t1, p, q = build(Checked)
         starter = stand_ins.agent(f.conversation)
-        await p.start_evaluation_job(starter)
+        p.start_evaluation_job(starter)
         job = p.evaluation_job()
         loop = asyncio.get_running_loop()
         assert await woken_by(starter, lambda: job.ended,
                               lambda: loop.create_task(report(job)))          # PASSED: nothing posted
-        await q.start_evaluation_job(starter)
+        q.start_evaluation_job(starter)
         other = q.evaluation_job()
         assert await woken_by(starter, lambda: other.ended,
                               lambda: q.drop_evaluation_job("status_write", M.Evaluation(None, False)))
@@ -1543,7 +1627,7 @@ def test_a_start_stores_the_cleared_failure_and_the_cleared_check():
         job = p.job()
         job.ends_with = ends(Failed("no proof"))
         await run_to_end(job, owner)
-        await p.start_evaluation_job(owner)
+        p.start_evaluation_job(owner)
         await report(p.evaluation_job())
         assert f.store.get(p.identity, "job") == ["FAILED", "no proof", None] and f.store.get(p.identity, "check") == ["PASSED"]
         job.release = asyncio.Event()
@@ -1729,14 +1813,14 @@ def test_a_walks_drop_sends_nothing_before_its_flush():
     async def scenario():
         f, thy, t1, p, q = build(Checked)
         starter = stand_ins.agent(f.conversation)
-        await p.start_evaluation_job(starter)
-        job = p.evaluation_job()
+        p.start_evaluation_job(starter)
+        id = await sent(p.evaluation_job())
         ev = M.Evaluation(None, False)
         p.drop_evaluation_job("status_write", ev)
         await asyncio.sleep(0.01)                            # any task spawned has run
         assert CANCELS == []
         await ev.flush(f.conversation)
-        assert CANCELS == [[job.id]]
+        assert CANCELS == [[id]]
     run(scenario())
 
 
@@ -1770,7 +1854,7 @@ def test_a_tat_error_from_make_is_the_classs_bug():
         f, thy, t1, p, q = build(Checked)
         p.__class__ = type("Fussy_Make", (Checked,), {"evaluation_job_class": Fussy})
         with pytest.raises(TAT_InternalError, match="make raised a TAT_Error"):
-            await p.start_evaluation_job(stand_ins.agent(f.conversation))
+            p.start_evaluation_job(stand_ins.agent(f.conversation))
     run(scenario())
 
 
@@ -1785,7 +1869,7 @@ def test_the_check_row_of_a_node_with_no_construction_job_is_restored():
         f.conversation.ending.forest = f
         thy = add(f, tm.Block(f, slot(), "Theory"))
         o = add(thy, Only_Checked(thy, slot(), "O"), "only")
-        await o.start_evaluation_job(stand_ins.agent(f.conversation))
+        o.start_evaluation_job(stand_ins.agent(f.conversation))
         await report(o.evaluation_job(), ["no"])
         twin = tm.OneTreeForest(CONN, f.store, kinds)
         assert twin.sub_nodes[0].sub_nodes[0].check_outcome() == Failed("no")
@@ -1848,9 +1932,9 @@ def test_the_walk_starts_a_check_where_unchecked_and_none_under_no():
         assert p._operations_ready() and p.evaluation_job() is None and q.evaluation_job() is None
         await walk(thy, me, "quick")                      # P proven and unchecked; Q unproven; T1 names no class
         check = p.evaluation_job()
-        assert isinstance(check, Check) and check.starter is me and check.began and check.outcome is RUNNING
+        assert isinstance(check, Check) and check.starter is me and check.outcome is RUNNING
         assert q.evaluation_job() is None and t1.evaluation_job() is None
-        assert records("evaluation_started") == [{"node": P, "id": check.id, "starter": "main"}]
+        assert records("evaluation_started") == [{"node": P, "starter": "main"}]
         await walk(thy, me, "quick")                      # a check on it already: no second
         assert p.evaluation_job() is check
         await report(check)
@@ -1984,8 +2068,8 @@ def test_a_failed_report_starts_the_construction_under_automatic_construction():
 
 def test_blocking_waits_for_the_passed_nodes_checks_whoever_started_them():
     """§5 under `blocking`: the walk keeps the lock until every evaluation
-    job running on a node it passed has ended, another agent's included;
-    a failure goes to its starter."""
+    job running on a node it passed has ended, another agent's included,
+    and makes each urgent; a failure goes to its starter."""
     async def scenario():
         f, thy, t1, p, q = build(Careful_Lemma)
         me = stand_ins.agent(f.conversation)
@@ -1993,11 +2077,12 @@ def test_blocking_waits_for_the_passed_nodes_checks_whoever_started_them():
         for node in (p, q):
             node.job().outcome = Succeeded("by simp")
         await walk(p, me)
-        await p.start_evaluation_job(other)
+        p.start_evaluation_job(other)
         task = asyncio.ensure_future(walk(thy, me, "blocking"))
         await asyncio.sleep(0.05)
         assert not task.done() and f.lock.locked()
         assert q.evaluation_job().starter is me
+        assert p.evaluation_job().urgency == q.evaluation_job().urgency == jobs.BLOCKING_URGENCY
         await report(p.evaluation_job())
         await asyncio.sleep(0.05)
         assert not task.done()
@@ -2068,7 +2153,7 @@ def test_a_child_edit_leaves_the_jobs_of_a_block_whose_jobs_read_its_beginning()
         assert job.can_start()                                              # the ending not evaluated
         await thy.evaluate_to(None, False)
         invariants.assert_store_mirrors(f)                     # the ending's rerun stored by the walk
-        await q.start_evaluation_job(me)
+        q.start_evaluation_job(me)
         check = q.evaluation_job()
         await report(check)
         assert q.check_outcome() is PASSED
@@ -2077,7 +2162,7 @@ def test_a_child_edit_leaves_the_jobs_of_a_block_whose_jobs_read_its_beginning()
         assert tm.st(q) == (READY, M.NOT_EVALUATED)
         await locked(f, edit.insert(thy, 1, [{"kind": "t", "name": "T2"}]))   # before the block
         assert q.evaluation_job() is None and q.check_outcome() is None
-        assert records("evaluation_dropped") == [{"id": check.id, "dropped_by": "status_write"}]
+        assert records("evaluation_dropped") == [{"node": f.full_id(q), "dropped_by": "status_write"}]
         await thy.evaluate_to(None, False)
         job.start(me)
         await locked(f, edit.insert(thy, 1, [{"kind": "t", "name": "T3"}]))
@@ -2106,7 +2191,7 @@ def test_the_walk_passes_a_block_whose_jobs_read_its_beginning_before_its_childr
         ev = await tm.walked(f, c1, me, "quick")
         check = q.evaluation_job()
         assert ev.passed == [t1, q, c1] and ev.started == []
-        assert isinstance(check, Check) and check.began and check.outcome is RUNNING
+        assert isinstance(check, Check) and check.outcome is RUNNING
         assert tm.st(q) == (READY, M.NOT_EVALUATED)
         task = asyncio.ensure_future(walk(c1, me, "blocking"))
         await asyncio.sleep(0.05)
@@ -2154,13 +2239,13 @@ def test_a_block_that_declares_no_job_operation_has_jobs_depending_on_every_oper
         assert job.outcome is NOT_STARTED and not job.can_start() and tm.st(q) == (READY, M.NOT_EVALUATED)
         assert records("construction_cancelled") == [{"node": f.full_id(q), "reason": "CONTEXT_CHANGED"}]
         await thy.evaluate_to(None, False)
-        await q.start_evaluation_job(me)
+        q.start_evaluation_job(me)
         check = q.evaluation_job()
         await report(check)
         assert q.check_outcome() is PASSED
         await locked(f, edit.insert(q, 2, [{"kind": "t", "name": "C3"}]))
         assert q.evaluation_job() is None and q.check_outcome() is None
-        assert records("evaluation_dropped") == [{"id": check.id, "dropped_by": "status_write"}]
+        assert records("evaluation_dropped") == [{"node": f.full_id(q), "dropped_by": "status_write"}]
     run(scenario())
 
 
@@ -2174,7 +2259,7 @@ def test_a_failing_beginning_clears_the_check_a_reload_restored_on_a_block_whose
         f, thy, t1, q, c1 = build_block(Default_Block, "default_block")
         me = stand_ins.agent(f.conversation)
         await thy.evaluate_to(None, False)
-        await q.start_evaluation_job(me)
+        q.start_evaluation_job(me)
         await report(q.evaluation_job())
         assert q.check_outcome() is PASSED
         twin = tm.OneTreeForest(CONN, f.store, BLOCK_KINDS)

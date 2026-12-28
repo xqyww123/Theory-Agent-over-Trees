@@ -49,6 +49,7 @@ pytestmark = pytest.mark.skipif(
     shutil.which("isabelle") is None, reason="isabelle must be on the path")
 
 WAITING_LINE = "Starting TAT... It may take a while"    # isabelle TAT's first line (MODULE_STRUCTURE §5)
+CLUSTER_LINE = "No cluster configured"                  # then the RPC host's (CLUSTER.md §4)
 URL_LINE = "TAT is serving on "                          # what precedes the URL
 
 
@@ -491,9 +492,10 @@ ESCAPE_SEQUENCE_MODES_OFF = (b"\x1b[<99u\x1b[>4m\x1b[?1000l\x1b[?1002l\x1b[?1003
 def environment(path_first: Path | None = None) -> dict[str, str]:
     """A tool's environment: its RPC host runs under this interpreter
     (`ISABELLE_RPC_PYTHON`), which has the package; AoA's gate shut
-    (`AOA_ALLOW_NONINTERACTIVE=no`), so no case calls a language model;
-    `path_first` before everything on `PATH`."""
-    env = {**os.environ, "ISABELLE_RPC_PYTHON": sys.executable, "AOA_ALLOW_NONINTERACTIVE": "no"}
+    (`AOA_ALLOW_NONINTERACTIVE=no`), so no case calls a language model; no
+    cluster of the user's; `path_first` before everything on `PATH`."""
+    env = {**os.environ, "ISABELLE_RPC_PYTHON": sys.executable, "AOA_ALLOW_NONINTERACTIVE": "no",
+           **dict([H.NO_CLUSTER])}
     if path_first is not None:
         env["PATH"] = f"{path_first}{os.pathsep}{env['PATH']}"
     return env
@@ -637,15 +639,16 @@ async def test_claude_code_runs_in_the_agent_directory_until_it_exits(launcher, 
                                              fake.variables("exit_on_marker", second_report))
             assert second.returncode == 2 and second.stdout == "", second
             lines = second.stderr.splitlines()
-            assert lines[0] == WAITING_LINE and all(line.startswith("***") for line in lines[1:]), second
+            assert lines[:2] == [WAITING_LINE, CLUSTER_LINE], second
+            assert all(line.startswith("***") for line in lines[2:]), second
             assert lines[-1].endswith(f"{wd} is held by another TAT conversation or compile"
                                       f" (its Python process is pid {pid})"), second
             assert not second_report.exists()
             marker.touch()
             assert await h.exited == fake.MARKER_EXIT
         assert h.stdout == fake.LINE + "\n"
-        waiting, log, url = h.stderr.splitlines()
-        assert (waiting, log) == (WAITING_LINE, f"Log: {log_directory(wd)}")
+        *before, url = h.stderr.splitlines()
+        assert before == [WAITING_LINE, CLUSTER_LINE, f"Log: {log_directory(wd)}"]
         given = report_of(report)
         assert given["cwd"] == str(wd / AGENTS) and given["url"] == url_of(url), given
         assert isinstance(given["status"], int) and given["signals"] == ["SIGINT"], given
@@ -696,9 +699,9 @@ async def test_the_conversation_ending_first_ends_the_client(launcher, tmp_path)
                              fake.variables("refused", report)) as h:
         assert await h.exited == 2
     lines = h.stderr.splitlines()
-    assert lines[:2] == [WAITING_LINE, f"Log: {log_directory(wd)}"], lines
-    assert is_url_line(lines[2]) and lines[3] == fake.SIGTERM_LINE, lines
-    assert all(line.startswith("***") for line in lines[4:]), lines
+    assert lines[:3] == [WAITING_LINE, CLUSTER_LINE, f"Log: {log_directory(wd)}"], lines
+    assert is_url_line(lines[3]) and lines[4] == fake.SIGTERM_LINE, lines
+    assert all(line.startswith("***") for line in lines[5:]), lines
     assert lines[-1].endswith(f"TAT cannot serve this client: it is claude-code {fake.VERSION}; "
                               f"TAT requires claude-code {Claude_Code_Server.measured_version} or newer."), lines
     assert not any(line.startswith("###") for line in lines), lines
@@ -751,8 +754,8 @@ async def test_a_client_that_cannot_be_started_ends_the_conversation(launcher, f
                                  {"PATH": f"{fake_clients.broken}{os.pathsep}{launcher.env['PATH']}"},
                                  stdin=devnull, stdout=devnull, terminal=slave) as h:
             assert await h.exited == 2
-        waiting, log, url, failure = h.stderr.splitlines()
-        assert (waiting, log) == (WAITING_LINE, f"Log: {log_directory(wd)}") and is_url_line(url)
+        *before, url, failure = h.stderr.splitlines()
+        assert before == [WAITING_LINE, CLUSTER_LINE, f"Log: {log_directory(wd)}"] and is_url_line(url)
         assert failure.startswith("*** TAT cannot start claude: "), failure
         await nothing_left(wd)
     finally:
@@ -782,8 +785,8 @@ async def test_tat_mcp_serves_until_the_launcher_is_terminated(launcher, tmp_pat
         (log_directory(wd) / "agent.jsonl").write_text("not json\n" + json.dumps(record) + "\n")
         await h.line("stdout", lambda line: line.startswith("###"))
         h.signal_group(signal.SIGTERM)
-    log, url, warning = h.stdout.splitlines()
-    assert log == f"Log: {log_directory(wd)}" and is_url_line(url)
+    *before, url, warning = h.stdout.splitlines()
+    assert before == [CLUSTER_LINE, f"Log: {log_directory(wd)}"] and is_url_line(url)
     assert warning == "### The transcript moved. (agent.jsonl, 07:24:05.039123Z)"
     await nothing_left(wd)
 
@@ -797,7 +800,7 @@ async def test_an_interrupt_before_the_client(launcher, tmp_path):
         await until(lambda: "poly" in [p.comm for p in placed(place_of(wd))], "the major's Isabelle", 60)
         h.signal_group(signal.SIGINT)
         assert await h.exited == 2
-    assert h.stderr.splitlines() == [WAITING_LINE, f"Log: {log_directory(wd)}", "*** Interrupt"]
+    assert h.stderr.splitlines() == [WAITING_LINE, CLUSTER_LINE, f"Log: {log_directory(wd)}", "*** Interrupt"]
     assert not report.exists()
     await nothing_left(wd)
 
@@ -823,7 +826,7 @@ async def test_a_plugin_that_does_not_load(launcher, tmp_path):
                              fake.variables("exit_on_marker", report)) as h:
         assert await h.exited == 2
     assert h.stderr.splitlines() == [
-        WAITING_LINE, f"Log: {log_directory(wd)}",
+        WAITING_LINE, CLUSTER_LINE, f"Log: {log_directory(wd)}",
         f"*** TAT's major Isabelle process on machine {socket.gethostname()} cannot be started: "
         "Fail to load `No_Such.Theory` because it is not found.; TAT stops"]
     assert not report.exists()
@@ -837,8 +840,9 @@ async def test_a_refusal_that_needs_no_isabelle_comes_before_one_is_started(laun
 
     async def refused(refusal: str, *options: str) -> None:
         r = await launcher.run_tool(["isabelle", "TAT_mcp", *options, str(wd)])
-        log, *lines = r.stdout.splitlines()
-        assert r.returncode == 2 and log == f"Log: {log_directory(wd)}" and lines[-1] == f"*** {refusal}", r
+        lines = r.stdout.splitlines()
+        assert r.returncode == 2 and lines[:2] == [CLUSTER_LINE, f"Log: {log_directory(wd)}"], r
+        assert lines[-1] == f"*** {refusal}", r
         assert stand_ins.records("cluster", log_directory(wd)) == []
         await nothing_left(wd)
 
@@ -846,13 +850,11 @@ async def test_a_refusal_that_needs_no_isabelle_comes_before_one_is_started(laun
         taken.bind((HOST, 0))
         taken.listen()
         port = taken.getsockname()[1]
-        await refused("isabelle_theory_agent.exceptions.TAT_StartupError: "
-                      f"TAT cannot serve on {HOST}:{port}: Address already in use", "-p", str(port))
+        await refused(f"TAT cannot serve on {HOST}:{port}: Address already in use", "-p", str(port))
     shutil.rmtree(wd / LOG)
     with sqlite3.connect(wd / DATABASE) as db:
         db.execute("UPDATE meta SET value = ? WHERE key = 'schema_version'", (store._pack(store.SCHEMA_VERSION + 1),))
-    await refused(f"isabelle_theory_agent.store.IncompatibleStore: {wd / DATABASE}: "
-                  f"schema version {store.SCHEMA_VERSION + 1}, this TAT reads {store.SCHEMA_VERSION}")
+    await refused(f"{wd / DATABASE}: schema version {store.SCHEMA_VERSION + 1}, this TAT reads {store.SCHEMA_VERSION}")
 
 
 @asynccontextmanager
@@ -887,8 +889,8 @@ async def test_a_major_killed_during_an_operation(launcher, tmp_path):
         os.kill(isabelle_process.pid, signal.SIGKILL)
         assert text_of(await call) == stopped_for("Isabelle is gone")
         assert await h.exited == 2
-    log, url, lost = h.stdout.splitlines()
-    assert log == f"Log: {log_directory(wd)}" and is_url_line(url)
+    *before, url, lost = h.stdout.splitlines()
+    assert before == [CLUSTER_LINE, f"Log: {log_directory(wd)}"] and is_url_line(url)
     assert lost == (f"*** TAT's major Isabelle process on machine {socket.gethostname()} was lost: "
                     "connection closed; TAT stops")
     await nothing_left(wd)
@@ -906,6 +908,6 @@ async def test_an_rpc_host_killed_during_an_operation(launcher, tmp_path):
         await asyncio.wait({call})
         assert call.exception() is not None         # the client's own, its server gone
     # what follows is the end of its log
-    assert h.stdout.splitlines()[2] == "*** TAT's RPC host terminated: return code 137 (KILL SIGNAL)"
+    assert h.stdout.splitlines()[3] == "*** TAT's RPC host terminated: return code 137 (KILL SIGNAL)"
     await nothing_left(wd, 30)
     assert not running(process)
