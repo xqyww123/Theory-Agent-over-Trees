@@ -7,7 +7,10 @@ Implemented 2026-12-23.
 A `ConceptInstance` defines an instance of a concept as a constant or a
 function — the group of the integers, `zmod p` for an `int` `p` — and
 leaves to be proved that it satisfies the concept: the command
-`concept_instance` of the concept mechanism (contrib/concept). A
+`concept_instance` of the concept mechanism (contrib/concept). Where a
+component is assigned several values that Isabelle cannot show equal, it
+leaves their equality to be proved first, and the command
+`satisfies_concept_axioms` then states what the concept demands (§6). A
 `ConceptFamily` declares a name under which instances are defined along
 the lattice of concepts, from general to specific, `int.monoid`,
 `int.group`: the command `concept_family` (§9).
@@ -20,10 +23,10 @@ Where the instance stands decides what it is:
 | the theory, `name` a family | a member of the family, which takes over the components of the earlier members | `int.group` |
 | the context of a concept, opened by `Concept` or `ConceptContext` | a nested one, which takes the context's structure `𝒮` as its first argument | `group.sub` |
 
-`ConceptInstance` is a `Leaf` with a proof obligation, on the plugin's
-`Proof_Obligation` (COMMON.md §3) — `class
-ConceptInstance(Proof_Obligation, Leaf)` —, and derives from it its
-evaluation, its proof check and the two slots of its mark.
+`ConceptInstance` is a `Leaf` with proof obligations, on the plugin's
+`With_Proof_Obligations` (COMMON.md §3) — `class
+ConceptInstance(With_Proof_Obligations, Leaf)` —, from which it derives
+its jobs and the two slots of its mark; its evaluation is its own (§6).
 `ConceptFamily` is a `Leaf` with no obligation and no jobs. The Python
 half of both is `isabelle_theory_agent/std/concept_instance.py`, the ML
 half `Isabelle_Std/ML/TAT_Concept_Instance.ML`. Their agent-facing
@@ -45,6 +48,8 @@ are headed by `instance` and `family` (`id_head`, PLUGIN_SYSTEM §2):
 | `conditions` | what the parameters must satisfy, each a `Premise` of either form (THEOREM.md §2); empty when there are none | authored |
 | `where` | the values of the components, each a `ComponentSpec` (CONCEPT.md §2), or `inherit from family`; an empty list when the agent leaves it out | authored |
 | `full_name` | `str`, the instance's name in Isabelle, recorded by every evaluation that goes through (§6); None until one has | recorded |
+| `equalities` | the equations the instance leaves to be proved, each an `Equality` (§6), recorded with `full_name`; None until then | recorded |
+| `failed_obligation` | the key of the obligation the last construction did not prove (§7), or None | recorded |
 
 Every field is stored, `name` as authored, and read with `rows.get`, so
 that a missing row is refused at start. The node keeps `name` as
@@ -210,8 +215,8 @@ COMMON.md §4); `parameters` by `check_variables`, a type holding `_`
 included (COMMON.md §4); `conditions` by `check_premises`, their written
 names and a `concept` holding `_` (THEOREM.md §4);
 of each entry of `where`, a `component` that is not identifiers joined
-by dots, and a blank `term`. A component given twice is Isabelle's to judge, which takes
-the same value twice.
+by dots, and a blank `term`. A component given twice is Isabelle's to
+judge (§6).
 
 **The amend.** `goal_structure()` is every field but `english`: the
 declared name, the concept, the parameters, the conditions with the names
@@ -220,7 +225,8 @@ default. A proof can cite the constant and the conditions by name, and
 `transparent` and the order of the entries can change the subgoals. An
 amend that changes none of them carries the outcome of the proof
 construction over (COMMON.md §3), and with it, under the same question,
-`full_name`, which the failure block writes (§7).
+`full_name`, `equalities` and `failed_obligation`, from which the failure
+block is written (§7).
 
 An edit of a family or of an earlier member needs nothing here: every
 later node is evaluated again, and the stored proof is checked on the new
@@ -230,7 +236,7 @@ goal.
 
 The `text` line without a lead (COMMON.md §2); then the command, the
 clauses `where`, `if` and `for` each when there are any, one entry and
-one condition a line, and the terminal proof:
+one condition a line, and the proof:
 
 ```
 text ‹The subgroup N of a group, given that N is normal.›
@@ -248,6 +254,38 @@ concept_instance normal: "'a group"
   form as its proposition, then `(structure)` where it sets `use_syntax`.
 - Every piece of Isabelle text but an entry's path goes through the
   theory's `print_name`.
+- The proof is `proof_text`'s (COMMON.md §3), `.` where the concept
+  demands nothing that Isabelle does not see by itself.
+
+Where there are equalities, their proofs come first, each under `subgoal`
+when there are several, and `satisfies_concept_axioms` states the rest:
+
+```
+text ‹The integers from n on, under addition.›
+concept_instance above: "int monoid"
+  where carrier = "{x. n ≤ x}" (transparent)
+    mult = "(+)" (transparent)
+    one = n (transparent)
+    carrier = "{n..}" (transparent)
+    one = "n + 0" (transparent)
+  if nonneg: "0 ≤ n"
+  for n :: int
+  subgoal by stored_proof
+  subgoal by stored_proof
+  done
+satisfies_concept_axioms
+  by stored_proof
+```
+
+```
+text ‹The naturals among the integers, ordered.›
+concept_instance nats: "int ordered_set"
+  where carrier = "{0..}" (transparent)
+    ord = "int.order" (transparent)
+  by stored_proof
+satisfies_concept_axioms
+  .
+```
 
 ## 6. Evaluation
 
@@ -260,13 +298,17 @@ one at any depth (COMMON.md §1). In the context of an instance, opened by
 `ConceptContext`, the command is refused too; that class's `cannot_hold`
 answers (CONCEPT_CONTEXT.md §6).
 
-**The message** of `TAT.ConceptInstance.evaluate`: the goal structure
+The callback, `TAT.ConceptInstance.evaluate`, is one operation, from the
+input slot into the resulting slot, with the slots of the two goals (below)
+and the message as its further arguments.
+
+**The message**: the goal structure
 (§4); the name as written where it is a member's full name; and the
 conditions' `concept` fields, each its path and its text, which step 2
 below judges.
 
-**`open_goal`** (COMMON.md §3), from the input state. The instance is a
-member of a family where it stands in no concept's context and its
+**The first command**, `open_goal` in the ML, from the input state. The
+instance is a member of a family where it stands in no concept's context and its
 declared name is a family, the command's own test
 (`Concept_Instance.is_family`).
 
@@ -303,9 +345,8 @@ declared name is a family, the command's own test
    ```
 
    Every other refusal is Isabelle's text: a concept that is none, a path
-   that names no component, components not specified or given different
-   values, a reserved name of a condition, and all that concerns the
-   earlier members of the family.
+   that names no component, components not specified, a reserved name of a
+   condition, and all that concerns the earlier members of the family.
 
 4. On the open goal, whose context assumes the conditions first, in the
    order written, a parameter that occurs in no condition and in no term
@@ -317,7 +358,40 @@ declared name is a family, the command's own test
    variable nor a type variable occurs, and the sentences below that name
    a structure.
 
-The command may leave several subgoals, or none (COMMON.md §3).
+**The equalities and the axioms.** The goal states what the concept
+demands of the instance, its axioms: one subgoal, several or none. Or it
+states, in their place, that the values assigned to one component are
+equal, one equation a subgoal, where Isabelle cannot show it by itself. A
+component is assigned two values
+
+- by two entries of `where`: `carrier = {0..}`, and `ord = int.order`,
+  whose own `carrier` the concept makes the instance's;
+- by an entry and an earlier member of the family;
+- by one entry, a structure two components of which the concept makes the
+  same.
+
+`Concept_Instance.equalities_of`, asked of the goal's context, tells the
+two kinds of goal apart, and of each equation the component and what
+assigned its two sides. A goal of equations goes into the slot
+`equalities_state` and is admitted, which defines the constant; then
+`satisfies_concept_axioms` (`Concept_Instance.axioms_cmd`) states the
+axioms. Their goal goes into the slot `axioms_state` and is admitted. A
+refusal anywhere empties both slots, and `equalities_state` is empty where
+there are no equations.
+
+`equalities` records each equation, in the order of the subgoals; one that
+stands for several components or assignments is told by the first:
+
+| `Equality` | |
+| --- | --- |
+| `component` | the component's path, `ops.add.carrier` |
+| `stored` | what assigned the left side: the index of an entry of `where`, or the full name of the earlier member |
+| `given` | the index of the entry that assigned the right side |
+| `routes` | the two paths by which one entry assigned both sides; None otherwise |
+| `equation` | its text |
+
+`goal_hashes` (COMMON.md §3) holds the hash of each equation, taken as a
+goal of its own, then that of the axioms where they have a subgoal.
 
 **What no structure reads.** An instance is one statement for the
 sentences of THEOREM.md §6, its fields the conditions and the terms of
@@ -347,9 +421,9 @@ parameter's `type` names a concept's type:
 In the fields `conditions[1]` and `where[0]`, `*` is not read as a structure's: the instance has no condition with `use_syntax` true. If you mean a structure's, give it such a condition, or write the subscript, e.g. `*⇘...⇙`.
 ```
 
-**The notices.** `after_admission` yields the instance's name in Isabelle,
-which the node records as `full_name`, and what the command defined. The
-`Ready` carries a message on it, the constant as `Concept`'s notice
+**The notices.** After the last admission the callback yields the
+instance's name in Isabelle, which the node records as `full_name`, and
+what was defined. The `Ready` carries a message on it, the constant as `Concept`'s notice
 writes one (CONCEPT.md §6), with the short way of writing it in a
 concept's context (`TAT_Subscript_Syntax`, COMMON.md §4):
 
@@ -374,10 +448,22 @@ No parameter occurs in the conditions `p` and `q`.
 
 ## 7. The jobs and the mark
 
+**The obligations** (COMMON.md §3) are the equalities, each under its
+component and its equation, `carrier: {0..} = UNIV`, then the axioms, under
+the key `axioms`, unless they have no subgoal. An equality is known by what
+it states, so that its proof stands wherever a later evaluation states it
+again; the axioms' proof is checked on whatever goal a later evaluation
+leaves. Each is proved by an AoA call of its own, one after another, under
+AoA's usual task. The class's callbacks `TAT.ConceptInstance.construct` and
+`TAT.ConceptInstance.check` take the goals from `equalities_state` and
+`axioms_state` and run `TAT_Proof_Obligation`'s two loops on them. A
+construction stops at the first goal it does not prove, and
+`failed_obligation` names it.
+
 The mark's words are `valid instance`, `unverified instance` and `invalid
 instance`, the class being one that defines (COMMON.md §3): under `ready`
-the line is `valid instance` alone once the proof stands, and until then
-`unverified instance` with the proof's word. The line reads one of
+the line is `valid instance` alone once the proofs stand, or where none is
+owed, and until then `unverified instance` with the proof's word. The line reads one of
 `LiftDefinition`'s eleven ways (LIFT_DEFINITION.md §7), with `instance`
 for `definition`. While it reads `unverified instance`, the node says what
 it owes:
@@ -387,16 +473,29 @@ The instance is unverified until it is proven to satisfy the concept.
 ```
 
 `construction_job_class` is `ConceptInstance_Proof_Job`, a `Proof_Job`
-whose `failure_header` names the instance, `full_name`, in place of the
-node: the header of a failure, and of a refutation —
+with a `failure_header` of its own. Of an equality, refuted or not proven,
+it names what assigned the two values — two entries of `where` as written,
+an entry and the earlier member, or one entry with the concept and the two
+paths — and the equation:
+
+```
+The assignments `carrier = {0..}` and `ord = int.order` may disagree on the component `carrier`. Cannot prove `{0..} = UNIV`:
+The assignment `add = int_add.group` may disagree with `int.monoid` on the component `carrier`. Cannot prove `{0..} = UNIV`:
+The assignment `ops = G1` may violate the concept `rng`, which requires `ops.add.carrier` and `ops.mul.carrier` to be the same. Cannot prove `{0..} = UNIV`:
+```
+
+Of the axioms, and where the failure names no obligation, it names the
+instance, `full_name`, in place of the node; the header of a failure, and
+of a refutation —
 
 ```
 Failed to prove that `int.group` satisfies the concept:
 `int.group` may not satisfy the concept:
 ```
 
-The notification names the node; without an assertion a failure's is the
-shared sentence, and the class gives the refutation's:
+The notification names the node, whichever obligation failed; without an
+assertion a failure's is the shared sentence, and the class gives the
+refutation's:
 
 ```
 No proof of `theory_X.instance_int_group` was found:

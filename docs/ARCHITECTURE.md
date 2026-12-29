@@ -127,8 +127,8 @@ context that state holds (THEOREM.md §6).
 No proof structure enters a tree. Every proof is emitted as the
 `stored_proof` proof method, `by stored_proof` or `by (stored_proof
 ID<N>)`, which replays the proof the node's construction found; while a
-node has no proof, or its stored check is not `PASSED`, it emits `sorry`
-instead (§2.2). The compile writes each proof, from the database, into
+proof the node owes is missing, or its stored check is not `PASSED`, it
+emits `sorry` instead (§2.2). The compile writes each proof, from the database, into
 the theory's proof store, `<short name>.proof-store` beside the file
 (node_classes/COMMON.md §3), so a build of the file replays it and
 searches nothing. A `Theorem` node carries what is claimed, never a

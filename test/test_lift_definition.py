@@ -25,7 +25,7 @@ import test_define as tdf
 import test_model as tm
 import test_session_theory as ts
 from baselines import DOCS, fenced_blocks, fenced_lines, no_dummy_type_refusal
-from harness import text_of, until
+from harness import text_of
 from invariants import assert_store_mirrors
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
 from isabelle_theory_agent import compile as C, edit, isabelle_driver, model as M
@@ -372,14 +372,16 @@ def test_the_emitted_text_is_section_5_s():
     def admitted(block):
         """The block with `sorry` for `by stored_proof`: the proof not standing."""
         return expected(block[0], block[1].replace(" by stored_proof", " sorry"))
+    t.goal_hashes = ()                                                 # its goal has no subgoal (COMMON §3)
     with pytest.raises(AssertionError):                                # nothing recorded: never written (`can_emit`; COMMON §5)
         p.emit(1, tree_output(p))
     p.with_code_dt = r.with_code_dt = False                            # as an evaluation recorded them
     no_option = [three[0], three[1].replace("(code_dt) ", "")]         # `code_dt` authored, `with_code_dt` recorded false
     assert emitted(p) == admitted(one) and emitted(r) == admitted(no_option)
-    for node, recorded in ((p, False), (q, False), (r, True), (t, False)):      # as §5's examples record them
+    for node, recorded in ((p, False), (q, False), (r, True)):         # as §5's examples record them
         node.with_code_dt = recorded
         with_proof(node, M.READY_CLEAN, PROVED, PASSED)
+    t.with_code_dt, t._status = False, M.READY_CLEAN                   # no proof: none is owed
     assert [emitted(n) for n in (p, q, r, t)] == [expected(*block) for block in (one, two, three, four)]
     for outcome, check in ((PROVED, BAD), (PROVED, None), (PROVED, RUNNING), (Failed("no"), None)):
         with_proof(p, M.READY_CLEAN, outcome, check)                                     # not proven: `sorry`
@@ -389,9 +391,9 @@ def test_the_emitted_text_is_section_5_s():
     assert emitted(p) == expected(one[0], 'lift_definition "dl_rev" :: "\'a dlist ⇒ \'a dlist" is "rev" by stored_proof')
     assert emitted(q)[1] == ('  lift_definition "dl_cons" :: "\'a ⇒ \'a dlist ⇒ \'a dlist" (infixr "##" 65)'
                              ' is "λx xs. if x ∈ set xs then xs else x # xs" by stored_proof')
-    assert emitted(t)[1] == '  lift_definition dl_length :: "\'a dlist ⇒ nat" is "length" by stored_proof'
+    assert emitted(t)[1] == '  lift_definition dl_length :: "\'a dlist ⇒ nat" is "length" .'
     x.keywords = frozenset()
-    assert emitted(t)[1] == '  lift_definition dl_length :: "\'a dlist ⇒ nat" is length by stored_proof'
+    assert emitted(t)[1] == '  lift_definition dl_length :: "\'a dlist ⇒ nat" is length .'
     t.english = "Sums of n²"                                      # prose through `latex_of` (COMPILATION.md §3)
     assert emitted(t)[0] == "  text ‹Sums of ‹n²›.›"
 
@@ -419,10 +421,60 @@ def test_the_two_spellings_are_kept_apart():
     assert out.getvalue().splitlines()[1] == 'lift_definition dl_mem :: "\'α ⇒ \'α dlist ⇒ bool" (infix "∈⇩d" 50) is "λx xs. x ∈ set xs" sorry'
 
 
+# --- a goal with no subgoal (COMMON §3) ----------------------------------------
+
+def test_a_goal_with_no_subgoal_is_owed_no_proof_and_a_change_of_that_clears_the_check(tmp_path, monkeypatch):
+    """COMMON §3: the evaluation answers no hash for a goal with no subgoal:
+    the node records none, is finished and `valid definition`, its failure
+    block gone, and emits `.` with no record for the store.  The store
+    reopened, a proof found and checked where one was owed, or `-` found
+    before the rule, does not outlive an evaluation that owes none, nor the
+    reverse: the stored check is cleared; the same answer keeps it."""
+    proof = {"text": "-", "thread_cpu": 0, "wall": 0}
+    for k, (old, new) in enumerate(((HASH, None), (None, HASH), (None, None), (HASH, HASH))):
+        path = tmp_path / f"{k}.sqlite"
+        f = Forest_Under_Test(store=Forest_Store(path, ts.stand_ins.log()), kinds=KINDS)
+        (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [DL_LENGTH]})])
+        (p,) = s.sub_nodes[0].sub_nodes
+        answer = {"hash": old}
+        calls = stand_ins.callbacks(monkeypatch, {
+            "TAT.LiftDefinition.evaluate": lambda args: [[], [answer["hash"], [False, None]]],
+            "TAT.Proof_Obligation.check": lambda args: None})
+        run(s.sub_nodes[0].evaluate_to(None, False))
+        p.job().outcome, p._check_outcome = Succeeded(proof), PASSED
+        with f.store.transaction():
+            f._store_node(p)
+        f.store.close()
+        f2 = Forest_Under_Test(store=Forest_Store(path, ts.stand_ins.log()), kinds=KINDS)
+        x2 = f2.sub_nodes[0].sub_nodes[0]
+        (q,) = x2.sub_nodes
+        assert q.check_outcome() is PASSED and q.goal_hashes == (() if old is None else (old,))
+        calls.clear()
+        answer["hash"] = new
+        run(x2.evaluate_to(stand_ins.agent(f2.conversation), False, "quick"))
+        assert q.goal_hashes == (() if new is None else (new,)), k
+        if old == new:
+            assert [name for name, _ in calls] == ["TAT.LiftDefinition.evaluate"] and q.check_outcome() is PASSED, k
+        else:                                                   # the proof checked on the goal now owed one, if any
+            assert [name for name, _ in calls] == ["TAT.LiftDefinition.evaluate"] + ["TAT.Proof_Obligation.check"] * (
+                new is not None), k
+            q.drop_evaluation_job("ending")
+            assert q.check_outcome() is None
+        if new is None:
+            for outcome in (NOT_STARTED, Failed("no"), Succeeded(proof)):
+                q.job().outcome = outcome
+                assert q.mark(M.BRIEFING, 0) == "valid definition" and q.owing_line() is None
+                assert q.is_finished() and not q.job()._check()
+            assert q.job().failure_header(Failed("no")) is None
+            out = tree_output(x2)
+            assert q.proof_text(out, None) == "." and out.data(common.Proof_Keys).records == []
+        f2.store.close()
+
+
 # --- the evaluation, in the plugin's run of the harness (§5, §6, §7, §8) -------
 
 @pytest.mark.isabelle(deadline=600)
-async def test_a_function_is_lifted_the_option_tried_and_a_proof_constructed(std_conversation, std_harness, tmp_path):
+async def test_a_function_is_lifted_the_option_tried_and_a_goal_without_subgoal_owed_no_proof(std_conversation, std_harness, tmp_path):
     """§6 through `TAT.LiftDefinition.evaluate`: a theory of test_typedef's
     `dlist` block holding §2's three functions, `dl_rev` and `dl_cons` asking for the
     option and judged not needed — recorded false, nothing said —,
@@ -431,10 +483,9 @@ async def test_a_function_is_lifted_the_option_tried_and_a_proof_constructed(std
     without effect — recorded false, no trial —, then a theorem parsing
     through the lifted constants and `##`; every node `Ready`, `goal_state`
     and the resulting slot written; `recall` as §8 shows; the theory
-    rendered as §5 shows with `sorry` and read back whole by Isabelle; then
-    `construct` on `dl_length`: the product `-`, the check `PASSED`, the
-    mark `valid definition` and no owing line, the emitted line ending `by
-    stored_proof`.  Beside it a theory `Y`: test_quotient_type's `fset` block
+    rendered as §5 shows with `sorry`, `dl_length`'s line ending `.`, and
+    read back whole by Isabelle; `dl_length` `valid definition` from its
+    evaluation on, no owing line, `construct` skipping it.  Beside it a theory `Y`: test_quotient_type's `fset` block
     holding, inside a `lifting_context` opening `dlist` — the one place
     with both setups open —, `dl_pair`, undecided — a constructor step, no
     composition — and its trial refused, the option dropped, nothing said.  Then the
@@ -489,7 +540,7 @@ async def test_a_function_is_lifted_the_option_tried_and_a_proof_constructed(std
             "      - lift_definition_dl_rev (unverified definition, proof not started)",
             "      - lift_definition_dl_cons (unverified definition, proof not started)",
             "      - lift_definition_dl_tl_opt (unverified definition, proof not started)",
-            "      - lift_definition_dl_length (unverified definition, proof not started)",
+            "      - lift_definition_dl_length (valid definition)",
             "      - lift_definition_dl_wrap (unverified definition, proof not started)",
             "    - lemma_uses_the_definitions (valid statement, proof not started)"], shown
         # the theory rendered as §5 shows, with `sorry`, and its body read back whole under what it imports
@@ -502,24 +553,17 @@ async def test_a_function_is_lifted_the_option_tried_and_a_proof_constructed(std
         assert ascii_of_unicode('lift_definition dl_wrap :: "\'a dlist ⇒ \'a dlist dlist" is "λxs. [xs]" sorry\n') in file, file
         assert "(code_dt) dl_wrap" not in file
         await read_back(std_harness, file, tmp_path)
-        # `construct` on the goal with no subgoal (§6; COMMON §3): the product `-`, the check passed, `valid definition`
-        result = await session.call_tool("construct", {"node_ids": ["lift_definition_dl_length"]})
-        assert not result.is_error and "Started the proof construction on `lift_definition_dl_length`" in text_of(result)
-        job = length.job()
-        await until(lambda: job.outcome is not RUNNING, "the proof construction's outcome", 240.0)
-        assert isinstance(job.outcome, Succeeded), job.outcome
-        assert job.outcome.product == {"text": "-", "thread_cpu": 0, "wall": 0}, job.outcome.product
-        assert length.check_outcome() is PASSED and length.mark(M.BRIEFING, 0) == "valid definition"
+        # the goal with no subgoal (§6; COMMON §3): no proof owed, `construct` on the theory's nodes starting none on it
+        assert length.goal_hashes == () and length.open_obligations() == () and rev.goal_hashes == (A_HASH,)
+        assert length.is_finished() and length._unfinished() is None and not length.job()._check()
         assert length.owing_line() is None
-        result = await session.call_tool("check_construct", {})
-        assert "`lift_definition_dl_length` is proven." in text_of(result), text_of(result)
         recalled = await session.call_tool("recall", {"node_id": "lift_definition_dl_length"})
         assert text_of(recalled).splitlines() == [
             "- lift_definition_dl_length (valid definition)", '  dl_length :: "\'a dlist ⇒ nat" is length',
             "  The length of a list without repetition"], text_of(recalled)
-        out = tree_output(length)
-        length.emit(0, out)
-        assert out.getvalue().splitlines()[-1] == 'lift_definition dl_length :: "\'a dlist ⇒ nat" is length by stored_proof'
+        result = await session.call_tool("construct", {"node_ids": ["lift_definition_dl_length"]})
+        assert text_of(result).startswith("No construction job was started."), text_of(result)
+        assert length.job().outcome is NOT_STARTED
         # the callback alone, on slots beside the tree's (COMMON §3, §5): under a recorded `with_code_dt` the command run
         # as recorded, alone, `[[], [hash, [a, nil]]]`; a refused admission the refusal, never a switch
         async def evaluate(node, recorded, definition=None):

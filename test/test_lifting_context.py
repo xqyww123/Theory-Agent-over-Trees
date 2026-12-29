@@ -553,7 +553,7 @@ async def test_a_block_opens_setups_again_and_its_ending_stores_the_rules_and_cl
         lines = text_of(recalled).splitlines()
         assert not recalled.is_error and "Error:" not in text_of(recalled), text_of(recalled)
         assert lines[:2] == ["- lifting_context_fset_size for fset (incomplete)",
-                             "  - lift_definition_fempty (unverified definition, proof not started)"], lines
+                             "  - lift_definition_fempty (valid definition)"], lines                 # its goal has no subgoal
         recalled = await session.call_tool("recall", {"node_id": "lifting_context_in_fset"})
         assert text_of(recalled).splitlines() == [
             "- lifting_context_in_fset for fset (complete)",

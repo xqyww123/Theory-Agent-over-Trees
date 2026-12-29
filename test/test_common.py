@@ -420,8 +420,7 @@ def test_a_proof_obligation_takes_its_goal_s_hooks_from_the_class_that_sets_its_
             for hook in operation_hooks if hook in vars(setter))
     loaded = plugin.load(["isabelle_theory_agent.std"])
     obligations = {cls for cls in loaded.kinds.values() if issubclass(cls, Proof_Obligation)}
-    assert obligations == {theorem.Theorem, typedef.Typedef, lift_definition.LiftDefinition, quotient_type.QuotientType,
-                           concept_instance.ConceptInstance}
+    assert obligations == {theorem.Theorem, typedef.Typedef, lift_definition.LiftDefinition, quotient_type.QuotientType}
     assert all(takes_its_hooks_from_the_class_that_sets_its_job_operation(cls) for cls in obligations)
     assert takes_its_hooks_from_the_class_that_sets_its_job_operation(Block_Stand_In)
 
@@ -787,15 +786,15 @@ async def test_a_compiled_proof_replays_from_the_store_written_beside_its_file(s
     `isabelle TAT_compile` writes it with the stores beside the files
     (`TAT_new -P`, as test_theorem's compile does), each file with exact
     counts of the bare `by stored_proof`, of `by (stored_proof ID…)` and of
-    `sorry`, so that no proven obligation is written as `sorry`; each file
-    read back as a build reads it, its master directory its folder: every
+    `sorry`, so that no proven obligation is written as `sorry`, and `.`
+    for a goal with no subgoal; each file read back as a build reads it, its master directory its folder: every
     proof whose hash no other proof took is the bare `by stored_proof` and
     replays, so does `by (stored_proof ID1)`; the stores removed, every
     file fails.
     The forest leaves out no std class with proof obligations or blocks."""
     from harness import text_of
     from test_concept import CMONOID
-    from test_concept_instance import MOD
+    from test_concept_instance import C_ABOVE, MOD
     from test_define import COMMON_FACTOR
     from test_inductive import EV5, MYOR, MYORF
     from test_launcher import compiled, tat_new
@@ -812,19 +811,21 @@ async def test_a_compiled_proof_replays_from_the_store_written_beside_its_file(s
         "TAT_Parity_C": [CMONOID | {"children": [lemma("in_concept", conclusion="one = one", **simple)]},
                          {"kind": "concept_context", "target": "cmonoid",
                           "children": [lemma("in_context", conclusion="one = one", **simple)]},
-                         MOD]}
+                         MOD, C_ABOVE]}
     products = {
         "parity_rev": proved("simp"), "parity_rev_auto": proved("auto"), "parity_rev_again": proved("simp"),
         "sum_upto": {define.TERMINATION: proved('(relation "measure (\\<lambda>(i, N). N + 1 - i)", auto)')},
         "common_factor": {define.PATTERN_COMPLETENESS: proved("(auto intro!: Suc_lessI)")},
         "in_section": proved("simp"),
         "ev": proved("(cases P1; cases Q1; cases P2; cases Q2; simp add: le_bool_def)"),     # the one lemma, below
-        "dlist": proved('(rule exI[of _ "[]"], simp)'), "dl_rev": proved("simp"), "dl_length": proved("-"),
+        "dlist": proved('(rule exI[of _ "[]"], simp)'), "dl_rev": proved("simp"),
         "dl_length_rev": proved("(transfer, simp)"),
         "fset": proved("(auto intro!: equivpI reflpI sympI transpI)"), "fmember_fempty": proved("(transfer, simp)"),
         "fcard_fempty": proved("(transfer, simp)"),
         "in_concept": proved("(rule refl)"), "in_context": proved("(rule refl)"),
-        "int_mod_cmonoid": proved("(simp add: pos)")}
+        "int_mod_cmonoid": {concept_instance.AXIOMS: proved("(simp add: pos)")},
+        "above_cmonoid": {"carrier: {x. n ≤ x} = {n..}": proved("(rule refl | auto)"), "one: n = n + 0": proved("simp"),
+                          concept_instance.AXIOMS: proved("(insert nonneg, auto)")}}
     wd = tmp_path / "wd"
     wd.mkdir()
     assert tat_new("-P", std_harness.plugin, str(wd)).returncode == 0
@@ -871,8 +872,11 @@ async def test_a_compiled_proof_replays_from_the_store_written_beside_its_file(s
     assert proofs.count("by (stored_proof ID1)") == 1 and "ID2" not in "".join(proofs), proofs
     counts = {name: (text.count("by stored_proof"), text.count("by (stored_proof ID"), text.count("sorry"))
               for name, text in files.items()}
-    assert counts == {"TAT_Parity_A": (6, 1, 0), "TAT_Parity_T": (4, 0, 0), "TAT_Parity_Q": (3, 0, 3),
-                      "TAT_Parity_C": (3, 0, 0)}, files
+    assert counts == {"TAT_Parity_A": (6, 1, 0), "TAT_Parity_T": (3, 0, 0), "TAT_Parity_Q": (3, 0, 2),
+                      "TAT_Parity_C": (6, 0, 0)}, files
+    assert files["TAT_Parity_C"].count(
+        "  subgoal by stored_proof\n  subgoal by stored_proof\n  done\nsatisfies_concept_axioms\n  by stored_proof\n") == 1, files
+    assert files["TAT_Parity_T"].count(" is length .\n") == files["TAT_Parity_Q"].count(' is "[]" .\n') == 1, files
     assert "apply pat_completeness\n  by stored_proof\n" in files["TAT_Parity_A"], files["TAT_Parity_A"]
     assert all((folder / f"{name}.proof-store").is_file() for name in theories)
 

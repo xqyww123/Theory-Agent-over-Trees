@@ -3,9 +3,10 @@
 The ML half of the plugin's `ConceptInstance` and `ConceptFamily`
 (isabelle_theory_agent/std/concept_instance.py; docs/node_classes/CONCEPT_INSTANCE.md §6, §9).
 An instance is the goal of `concept_instance`, opened with the checks on its place in a
-family, its conditions and its parameters; after the admission, what the command defined.
-Its callback is built by `TAT_Proof_Obligation.register` (COMMON.md §3).  A family is one
-transition, `concept_family`.  The commands are the concept package's (contrib/concept).
+family, its conditions and its parameters: the axioms, or, where a component is assigned
+several values, their equalities, after which `satisfies_concept_axioms` states the axioms;
+each goal admitted, then what was defined.  A family is one transition, `concept_family`.
+The commands are the concept package's (contrib/concept).
 *)
 
 structure TAT_Concept_Instance =
@@ -83,7 +84,7 @@ fun condition_messages lthy (((_, _, parameters, conditions, _), _, concepts) : 
   in TAT_Theorem.concept_messages lthy concepts @ map_filter a_type (map_index I conditions) end
 
 
-(*** the goal (§6) ***)
+(*** the first goal (§6) ***)
 
 (*the concept with its type arguments, as the command reads it, those of a concept written
   without any left to inference*)
@@ -165,11 +166,11 @@ fun checked member ((_, _, parameters, conditions, entries) : goal) ctxt0 st =
     |> TAT_Framework.map_answer (fn () => (st, closed_conditions))
   end
 
-(*`open_goal` (COMMON.md §3).  The undeclared variables of the conditions are told in place of
-  the command's own messages, which name internal constants.  THEOREM.md §6's sentences on what no
-  structure reads follow each refusal from the command on, the one that names no structure only the
-  command's own messages; with the goal open, those that name one are yielded, before the names of
-  the closed conditions*)
+(*from the input state to the state with the first command's goal open.  The undeclared variables
+  of the conditions are told in place of the command's own messages, which name internal constants.
+  THEOREM.md §6's sentences on what no structure reads follow each refusal from the command on, the
+  one that names no structure only the command's own messages; with the goal open, those that name
+  one are yielded, before the names of the closed conditions*)
 fun open_goal (message as (goal as (name, _, parameters, _, _), _, concepts) : message) st =
   let
     val lthy = Toplevel.context_of st
@@ -195,13 +196,41 @@ fun open_goal (message as (goal as (name, _, parameters, _, _), _, concepts) : m
   end
 
 
-(*** after the admission: what the command defined (§6) ***)
+(*** the goals owed (§7) ***)
+
+(*the equations the first command states in place of the axioms, one a subgoal, each with the
+  component and what assigned its two sides: the package tells several of an equation that
+  stands for several, and the first is taken; none where the command states the axioms*)
+fun equalities_in st =
+  let
+    val (ctxt, goal) = TAT_Proof_Obligation.goal_of st
+    fun equality (prop, abouts) =
+      let val {path, stored, given, routes} = hd abouts
+      in (space_implode "." path, stored, given, routes, TAT_Theorem.term_text ctxt prop) end
+  in
+    (case Concept_Instance.equalities_of ctxt of
+      [] => []
+    | abouts => map equality (Thm.prems_of goal ~~ abouts))
+  end
+
+(*the goals owed a proof, from the slots of the two commands' goals, the first none where the
+  command states the axioms at once: each equation, which has no parameter and no premise, a
+  goal of its own in the context it is stated in; then the axioms, where they have a subgoal*)
+fun owed_goals (equalities : TAT_Framework.slot option, axioms : TAT_Framework.slot) =
+  let
+    fun equations slot =
+      let val (ctxt, goal) = TAT_Proof_Obligation.goal_of (#get slot ())
+      in map (pair ctxt o Goal.init) (Thm.cprems_of goal) end
+  in maps equations (the_list equalities) @ the_list (TAT_Proof_Obligation.owed_goal (#get axioms ())) end
+
+
+(*** what the command defined (§6) ***)
 
 (*the instance's name, `int.group`, `zmod` or `group.sub`; the constant defined, its name, its
   type and the short way of writing it, which only a concept's context has, or none; for a member
   that defines none, its concept, the concept whose type that one shares and the member whose
   constant is used*)
-fun after_admission (((name, concept, _, _, _), _, _) : message) st =
+fun defined (((name, concept, _, _, _), _, _) : message) st =
   let
     val lthy = Toplevel.context_of st
     val thy = Proof_Context.theory_of lthy
@@ -210,31 +239,116 @@ fun after_admission (((name, concept, _, _, _), _, _) : message) st =
     val full_name =
       if member then Concept_Type.member_name name D
       else Long_Name.qualify (the_default "" (Option.map Long_Name.base_name (Concept_Package.block_of lthy))) name
-    val defined =
-      (case if member then Concept_Type.get_member thy full_name else NONE of
-        SOME {head = Concept_Type.Continued c, ...} =>
-          let val {concept = (_, P), ...} = the (Concept_Type.get_instance thy c)
-          in (NONE, SOME (Long_Name.base_name D, Long_Name.base_name P, Concept_Type.member_name name c)) end
-      | _ =>
+  in
+    (case if member then Concept_Type.get_member thy full_name else NONE of
+      SOME {head = Concept_Type.Continued c, ...} =>
+        let val {concept = (_, P), ...} = the (Concept_Type.get_instance thy c)
+        in (full_name, NONE, SOME (Long_Name.base_name D, Long_Name.base_name P, Concept_Type.member_name name c)) end
+    | _ =>
+        let
+          val (shown, T) = TAT_Theorem.constant_texts thy (Sign.full_name thy (Binding.qualified_name full_name))
+          val short = the_single (TAT_Subscript_Syntax.of_state [name] st)
+        in (full_name, SOME (shown, T, Option.map (enclose "(" ")" o quote) short), NONE) end)
+  end
+
+
+(*** the evaluation (§6) ***)
+
+(*the command's own transition (concept_instance.ML); it takes the most recent declaration of
+  the place that waits, here the one just admitted*)
+val axioms_transition =
+  TAT_Framework.transition "satisfies_concept_axioms"
+  |> Toplevel.local_theory_to_proof NONE NONE Concept_Instance.axioms_cmd
+
+(*from the input state to the state after the instance, with what `open_goal` yields, the
+  equalities, what was defined and the hashes of the goals owed; both slots emptied first, the
+  evaluation alone writing them, the first left empty without equalities*)
+fun run message {equalities, axioms} st =
+  let
+    val _ = (#put equalities NONE; #put axioms NONE)
+    fun axioms_opened st' [] = Accepted st'
+      | axioms_opened st' _ =
+          (#put equalities (SOME st');
+           TAT_Proof_Obligation.admit st'
+           |> TAT_Framework.bind_answer (TAT_Framework.apply_transition axioms_transition))
+  in
+    open_goal message st |> TAT_Framework.bind_answer (fn (st', yielded) =>
+      let val equations = equalities_in st' in
+        axioms_opened st' equations |> TAT_Framework.bind_answer (fn st'' =>
           let
-            val (shown, T) = TAT_Theorem.constant_texts thy (Sign.full_name thy (Binding.qualified_name full_name))
-            val short = the_single (TAT_Subscript_Syntax.of_state [name] st)
-          in (SOME (shown, T, Option.map (enclose "(" ")" o quote) short), NONE) end)
-  in Accepted (st, (full_name, #1 defined, #2 defined)) end
+            val _ = #put axioms (SOME st'')
+            val goals = owed_goals (if null equations then NONE else SOME equalities, axioms)
+          in
+            TAT_Proof_Obligation.admit st'' |> TAT_Framework.map_answer (fn result =>
+              (result, (yielded, equations, defined message result, map TAT_Proof_Obligation.goal_hash goals)))
+          end)
+      end)
+  end
 
 
 (*** the callbacks ***)
 
-val _ = Theory.setup (TAT_Proof_Obligation.register
+fun pack_assigned (Concept_Instance.Clause i) = packInt i
+  | pack_assigned (Concept_Instance.Member member) = packString member
+
+(*the callback: the input slot, the slots of the two goals, the resulting slot and the message;
+  one operation into the resulting slot, a failure anywhere its messages, both goal slots
+  emptied*)
+val _ = Theory.setup (TAT_Framework.register_callback {python_packages = [\<^unchecked_name>\<open>isabelle_theory_agent.std\<close>]} (fn env =>
   {name = \<^unchecked_name>\<open>TAT.ConceptInstance.evaluate\<close>,
-   message = unpack_message,
-   open_goal = open_goal,
-   after_admission = after_admission,
-   records =
-     packPair (packPair (packList packString, packList packString),
-       packTuple3 (packString,
-         packOption (packTuple3 (packString, packString, packOption packString)),
-         packOption (packTuple3 (packString, packString, packString))))})
+    on_interrupt = Remote_Procedure_Calling.Reraise,
+    arg_schema =
+      unpackTuple5 (#slot_unpacker env, #slot_unpacker env, #slot_unpacker env, #slot_unpacker env, unpack_message),
+    ret_schema = TAT_Framework.pack_answer
+      (packTuple4
+        (packPair (packList packString, packList packString),
+           (*the messages on what no structure reads, the conditions in which no variable occurs*)
+         packList (packTuple5
+           (packString, pack_assigned, packInt, packOption (packPair (packString, packString)), packString)),
+         packTuple3 (packString,
+           packOption (packTuple3 (packString, packString, packOption packString)),
+           packOption (packTuple3 (packString, packString, packString))),
+         packList packString)),
+    function = fn (input, equalities, axioms, result, message) =>
+      let
+        val answer =
+          TAT_Common_Nodes.operation' result (fn () =>
+            run message {equalities = equalities, axioms = axioms} (#get input ()))
+        val _ = (case answer of Refused _ => (#put equalities NONE; #put axioms NONE) | Accepted _ => ())
+      in answer end,
+    timeout = NONE}))
+
+(*the proof construction (§7): the slots of the two goals, the first none without equalities,
+  and the conversation's switches; the construction loop over the goals owed as the job's work*)
+val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn env =>
+  {name = \<^unchecked_name>\<open>TAT.ConceptInstance.construct\<close>,
+    on_interrupt = Remote_Procedure_Calling.Reraise,
+    arg_schema =
+      unpackPair (unpackPair (unpackPair (unpackOption (#slot_unpacker env), #slot_unpacker env),
+          TAT_Proof_Obligation.unpack_switches),
+        unpackInt),    (*`forked`'s (args, id)*)
+    ret_schema = packUnit,
+    function = fn ((slots, switches), id) =>
+      let val goals = map (rpair TAT_Proof_Obligation.no_setup) (owed_goals slots) in
+        #fork_job env {id = id, retry = false, work = TAT_Proof_Obligation.construct_each switches goals}
+      end,
+    timeout = NONE}))
+
+(*the proof check (§7): the same slots and the stored proof of each goal owed, or none; the
+  check loop as the job's work*)
+val _ = Theory.setup (TAT_Framework.register_callback {python_packages = []} (fn env =>
+  {name = \<^unchecked_name>\<open>TAT.ConceptInstance.check\<close>,
+    on_interrupt = Remote_Procedure_Calling.Reraise,
+    arg_schema =
+      unpackPair (unpackPair (unpackPair (unpackOption (#slot_unpacker env), #slot_unpacker env),
+          unpackList (unpackOption TAT_Proof_Obligation.unpack_product)),
+        unpackInt),
+    ret_schema = packUnit,
+    function = fn ((slots, proofs), id) =>
+      let val goals = owed_goals slots ~~ proofs in
+        #fork_job env {id = id, retry = true, work = TAT_Proof_Obligation.check_each goals}
+      end,
+    timeout = NONE}))
 
 (*a family: the command's own transition*)
 fun family_transition name =

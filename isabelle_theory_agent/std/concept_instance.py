@@ -1,23 +1,27 @@
 """`ConceptInstance` and `ConceptFamily`, the node classes of the plugin
 `Isabelle_Std` for the instances of a concept
 (node_classes/CONCEPT_INSTANCE.md): `concept_instance`, which defines an
-instance and leaves to be proved that it satisfies the concept — a leaf
-with a proof obligation —, and `concept_family`, which declares a name
+instance and leaves to be proved that it satisfies the concept, and, where
+a component is assigned several values, that they are equal — a leaf with
+proof obligations —, and `concept_family`, which declares a name
 under which instances are defined from general to specific, a leaf."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from dataclasses import asdict, dataclass
 from typing import Any, Literal, NotRequired, TypedDict
 
 from Isabelle_RPC_Host.unicode import IsaTerm
 
 from ..exceptions import InvalidField, InvalidName, series
-from ..model import INDENT, Leaf, Operation_Call, Theory, emit_lines, print_name
+from ..model import (
+    INDENT, Isar_State_Slot, Leaf, Operation_Call, Ready, Theory, Tree_Output, emit_lines, print_name,
+    status_of_errors)
 from ..plugin import TAT_node
 from .common import (
-    MOVE_IT_OUT, REFUTE, Proof_Job, Proof_Obligation, check_dotted_name, check_no_dummy_type, concept_predicate,
-    id_name, is_id_name, normalised, require_id_name, text_line, unverified)
+    MOVE_IT_OUT, REFUTE, Proof_Job, With_Proof_Obligations, check_dotted_name, check_no_dummy_type,
+    concept_predicate, id_name, is_id_name, normalised, require_id_name, text_line, unverified)
 from .concept import COMPONENT_SPEC_DEFS, Component_Spec, ComponentSpec_RawAST, constants_notice
 from .lifting_context import LiftingContext
 from .section import Section
@@ -30,6 +34,7 @@ KINDS = ("concept_instance",)
 FAMILY_KINDS = ("concept_family",)
 INHERIT = "inherit from family"             # `where` as a string (§2)
 OWING_LINE = "The instance is unverified until it is proven to satisfy the concept."
+AXIOMS = "axioms"                           # the axioms' key among the obligations (§7)
 
 
 # --- the instance
@@ -79,22 +84,58 @@ def closed_notice(names: Sequence[str]) -> str:
     return f"No parameter occurs in the condition{'' if len(names) == 1 else 's'} {series([f'`{n}`' for n in names], 'and')}."
 
 
+@dataclass(frozen=True)
+class Equality:
+    """An equation the command leaves to be proved, that two values assigned
+    to one component are equal (§6), every text in the `unicode` spelling."""
+    component: str                      # its path: `ops.add.carrier`
+    stored: int | str                   # what assigned the left side: an entry of `where`, by its index, or the
+                                        # earlier member of the family, by its full name
+    given: int                          # the entry that assigned the right side
+    routes: tuple[str, str] | None      # the two paths by which one entry assigned both sides
+    equation: str
+
+    @property
+    def key(self) -> str:
+        """Its key among the obligations (§7): `carrier: {0..} = UNIV`."""
+        return f"{self.component}: {self.equation}"
+
+    @classmethod
+    def of_wire(cls, wire: Any) -> Equality:
+        def text(s: str) -> str:
+            return IsaTerm.from_isabelle(s).unicode
+        component, stored, given, routes, equation = wire
+        return cls(text(component), text(stored) if isinstance(stored, str) else stored, given,
+                   (text(routes[0]), text(routes[1])) if routes is not None else None, text(equation))
+
+    @classmethod
+    def of_image(cls, image: dict[str, Any]) -> Equality:
+        routes = image["routes"]
+        return cls(**{**image, "routes": tuple(routes) if routes is not None else None})
+
+
 class ConceptInstance_Proof_Job(Proof_Job):
     """`ConceptInstance`'s proof construction (§7): `Proof_Job`'s, but for the
-    header of a failure under the node, which names the instance; the
-    notification names the node."""
+    header of a failure under the node, which names the assignments that may
+    disagree, or the instance; the notification names the node."""
 
     def failure_header(self, failure):
+        if super().failure_header(failure) is None:
+            return None                                                          # no longer owed
         node = self.node
         assert isinstance(node, ConceptInstance) and node.full_name is not None   # a goal was opened, here or on
                                                                                  # the node the outcome comes from
+        if (equality := node.failed_equality()) is not None:
+            return f"{node.disagreement(equality)}:"
+        if node.failed_obligation not in (None, AXIOMS):
+            return None                                                          # an equality dropped before the amend
         if failure.kind == REFUTE:
             return f"{node.refutation_sentence(node.full_name)}:"
         return f"Failed to prove that `{node.full_name}` satisfies the concept:"
 
 
 @TAT_node
-class ConceptInstance(Proof_Obligation, Leaf):
+class ConceptInstance(With_Proof_Obligations, Leaf):
     construct_schema = {
         "type": "object",
         "description": "Defines an instance of a concept as a constant/function",
@@ -122,11 +163,10 @@ class ConceptInstance(Proof_Obligation, Leaf):
         "$defs": {**VARIABLE_DEFS, **PREMISE_DEFS, **COMPONENT_SPEC_DEFS},
     }
     argument_schema = ConceptInstance_RawAST
-    evaluation_callback = "TAT.ConceptInstance.evaluate"
     construction_job_class = ConceptInstance_Proof_Job
     id_head = "instance"                                                    # `instance_int_group` (§4)
     valid_word, invalid_word = "valid instance", "invalid instance"         # the mark's words (§7) ...
-    unverified_word = "unverified instance"                                 # ... while the proof is owed
+    unverified_word = "unverified instance"                                 # ... while a proof is owed
 
     english: str
     written_name: str                       # the field `name` as authored: `int`, or `int.group` (§4)
@@ -137,10 +177,15 @@ class ConceptInstance(Proof_Obligation, Leaf):
     where: tuple[Component_Spec, ...] | None        # None: `inherit from family`
     full_name: str | None                   # recorded by every evaluation that goes through (§6): `int.group`, `zmod`
                                             # or `group.sub`
+    equalities: tuple[Equality, ...] | None     # with it: what the first command leaves to be proved before the axioms
+    failed_obligation: str | None           # recorded by the construction (§7): the obligation its last run did not prove
+    equalities_state: Isar_State_Slot       # the two goal slots (§6), each written while the node is `ready`: the goal of
+    axioms_state: Isar_State_Slot           # the equalities, empty where there are none, and that of the axioms
 
     def __init__(self, parent, state, english: str, written_name: str, concept: IsaTerm,
                  parameters: tuple[Variable, ...], conditions: tuple[Any_Premise, ...],
-                 where: tuple[Component_Spec, ...] | None, full_name: str | None = None):
+                 where: tuple[Component_Spec, ...] | None, full_name: str | None = None,
+                 equalities: tuple[Equality, ...] | None = None, failed_obligation: str | None = None):
         super().__init__(parent, state)
         self.english = english
         self.written_name = written_name
@@ -154,13 +199,17 @@ class ConceptInstance(Proof_Obligation, Leaf):
         self.conditions = conditions
         self.where = where
         self.full_name = full_name
+        self.equalities = equalities
+        self.failed_obligation = failed_obligation
+        self.equalities_state = Isar_State_Slot.assign(state.conversation)      # as `Proof_Obligation` mints `goal_state`
+        self.axioms_state = Isar_State_Slot.assign(state.conversation)
 
     @classmethod
     async def gen(cls, config, raw: ConceptInstance_RawAST):
         """§4: `concept` ending with a name, then `name`; the rest read
-        normalised.  On an amend, `full_name` comes from the replaced node
-        exactly when the commit carries its outcome, whose failure block
-        names the instance (§7)."""
+        normalised.  On an amend, `full_name`, `equalities` and
+        `failed_obligation` come from the replaced node exactly when the
+        commit carries its outcome, whose failure block they write (§7)."""
         concept = IsaTerm.from_agent(normalised(raw["concept"]))
         if not concept.ascii:
             raise InvalidField("concept", "must not be blank")
@@ -174,7 +223,8 @@ class ConceptInstance(Proof_Obligation, Leaf):
             raise InvalidName(raw["name"], "constant name")
         old = config.replaces()
         if isinstance(old, ConceptInstance) and node._carries_job_from(old):
-            node.full_name = old.full_name
+            node.full_name, node.equalities = old.full_name, old.equalities
+            node.failed_obligation = old.failed_obligation
         return node
 
     def check_fields(self):
@@ -195,7 +245,7 @@ class ConceptInstance(Proof_Obligation, Leaf):
         return MOVE_IT_OUT if isinstance(ancestor, LiftingContext) else None
 
     # --- the store (§1): the authored fields in the `unicode` spelling, the construct's shape, `name` as written,
-    #     `where` None for the string, and the recorded one; every row read with `get`, so that a missing one is
+    #     `where` None for the string, and the recorded ones; every row read with `get`, so that a missing one is
     #     refused at start
 
     def _fields_to_store(self, rows):
@@ -206,15 +256,20 @@ class ConceptInstance(Proof_Obligation, Leaf):
         rows.put("conditions", [c.image() for c in self.conditions])
         rows.put("where", [w.image() for w in self.where] if self.where is not None else None)
         rows.put("full_name", self.full_name)
+        rows.put("equalities", [asdict(e) for e in self.equalities] if self.equalities is not None else None)
+        rows.put("failed_obligation", self.failed_obligation)
 
     @classmethod
     def _fields_from_store(cls, config, rows):
         where: list[ComponentSpec_RawAST] | None = rows.get("where")
+        equalities = rows.get("equalities")
         return cls(config.parent, config.state, rows.get("english"), rows.get("name"),
                    IsaTerm.from_agent(rows.get("concept")), variables_of(rows.get("parameters")),
                    premises_of(rows.get("conditions")),
                    tuple(Component_Spec.of_image(w) for w in where) if where is not None else None,
-                   rows.get("full_name"))
+                   rows.get("full_name"),
+                   tuple(Equality.of_image(e) for e in equalities) if equalities is not None else None,
+                   rows.get("failed_obligation"))
 
     # --- evaluation (§6)
 
@@ -241,16 +296,90 @@ class ConceptInstance(Proof_Obligation, Leaf):
         return (self.goal_structure(), self.written_name if self.written_name != self.declared_name else None,
                 concept_fields(self.conditions, "conditions"))
 
-    def record_from_evaluation(self, what):
-        """§6: the instance's name in Isabelle, recorded; the notices of what is
-        read as no structure's, as they come; that of what the command defined;
-        and, where there are any, that of the conditions in which no parameter
-        occurs."""
-        (unmarked, closed), (self.full_name, constant, shared) = what
+    def _states_inside(self, out=None):
+        out = super()._states_inside(out)
+        out += [self.equalities_state, self.axioms_state]
+        return out
+
+    def _slots_written_by(self, operation):
+        return (self.equalities_state, self.axioms_state)
+
+    def _opr_call(self):
+        """The callback with the input slot, the two goal slots, the resulting
+        slot and `message()` (§6)."""
+        return Operation_Call(
+            "TAT.ConceptInstance.evaluate",
+            (self.state.to_msgpack(), self.equalities_state.to_msgpack(), self.axioms_state.to_msgpack(),
+             self.resulting_state().to_msgpack(), self.message()))
+
+    def _opr_answer(self, answer):
+        """The messages make the node an obstacle, the records untouched; none
+        records the instance's name in Isabelle, the equalities and the
+        hashes of the goals owed, and the `Ready` carries the notices (§6):
+        those of what is read as no structure's, as they come; that of what
+        was defined; and, where there are any, that of the conditions in
+        which no parameter occurs."""
+        messages, what = answer
+        if messages:
+            return status_of_errors(messages)
+        (unmarked, closed), equalities, (full_name, constant, shared), hashes = what
+        stored = self.open_obligations()
+        self.full_name = full_name
+        self.equalities = tuple(Equality.of_wire(e) for e in equalities)
+        self._record_goal_hashes(stored, hashes)
         notices = [instance_notice(constant, shared)]
         if closed:
             notices.append(closed_notice([IsaTerm.from_isabelle(n).unicode for n in closed]))
-        return (*map(IsaTerm.from_isabelle, unmarked), *map(IsaTerm.from_agent, notices))
+        return Ready((*map(IsaTerm.from_isabelle, unmarked), *map(IsaTerm.from_agent, notices)))
+
+    # --- the obligations (§7)
+
+    def open_obligations(self):
+        """Each equality by its key, then the axioms, where a hash is recorded
+        for them, their goal then having a subgoal; None before any
+        evaluation."""
+        if self.equalities is None or self.goal_hashes is None:
+            return None
+        keys = [e.key for e in self.equalities]
+        return [*keys, AXIOMS] if len(self.goal_hashes) > len(keys) else keys
+
+    def _goal_slots(self) -> tuple[Any, Any]:
+        """The two goal slots as the jobs' callbacks read them, the first None
+        where there are no equalities."""
+        return (self.equalities_state.to_msgpack() if self.equalities else None, self.axioms_state.to_msgpack())
+
+    def construct_call(self):
+        """§7: the two goal slots, from which the callback takes the goals."""
+        return "TAT.ConceptInstance.construct", self._goal_slots()
+
+    def check_call(self, proofs):
+        """§7: the same, and the goals' proofs."""
+        return "TAT.ConceptInstance.check", (self._goal_slots(), proofs)
+
+    def failed_equality(self) -> Equality | None:
+        """The recorded equality the last construction did not prove; None
+        where it was the axioms, where the failure names no obligation, or
+        where an evaluation has dropped the equality."""
+        return next((e for e in self.equalities or () if e.key == self.failed_obligation), None)
+
+    def disagreement(self, equality: Equality) -> str:
+        """§7's sentence on an equality not proven, without the colon: the
+        entries of `where` that assigned its two sides, as written."""
+        def assignment(i: int) -> str:
+            assert self.where is not None           # an equality comes of an entry
+            return f"`{self.where[i].component.unicode} = {self.where[i].term.unicode}`"
+        if equality.routes is not None:
+            first, second = equality.routes
+            sentence = (f"The assignment {assignment(equality.given)} may violate the concept"
+                        f" `{concept_predicate(self.concept.unicode)}`, which requires `{first}` and `{second}`"
+                        " to be the same")
+        elif isinstance(equality.stored, str):
+            sentence = (f"The assignment {assignment(equality.given)} may disagree with `{equality.stored}`"
+                        f" on the component `{equality.component}`")
+        else:
+            sentence = (f"The assignments {assignment(equality.stored)} and {assignment(equality.given)}"
+                        f" may disagree on the component `{equality.component}`")
+        return f"{sentence}. Cannot prove `{equality.equation}`"
 
     def owing_line(self):
         """§7: what the node waits for, while its line reads `unverified
@@ -291,11 +420,22 @@ class ConceptInstance(Proof_Obligation, Leaf):
 
     # --- emission (§5)
 
+    def _proof_lines(self, out: Tree_Output) -> list[str]:
+        """The proofs after the clauses (§5): the axioms'; where there are
+        equalities, first theirs, under `subgoal` when there are several, and
+        the command that states the axioms."""
+        assert self.equalities is not None          # a node written is one an evaluation recorded (`can_emit`)
+        proofs = [self.proof_text(out, e.key) for e in self.equalities]
+        if len(proofs) > 1:
+            proofs = [*(f"subgoal {p}" for p in proofs), "done"]
+        return [*(f"  {p}" for p in proofs), *(["satisfies_concept_axioms"] if proofs else []),
+                f"  {self.proof_text(out, AXIOMS)}"]
+
     def emit(self, indent, out):
         """§5: the `text` line; the command, the clauses `where`, `if` and `for`
         each when there are any, one entry of `where` and one condition a
         line, every piece of Isabelle text but an entry's path through the
-        theory's `print_name`; the terminal proof."""
+        theory's `print_name`; the proofs."""
         write = self.enclosing(Theory).print_name
         clauses = [w.text(write) + ("" if w.transparent is False else " (transparent)") for w in self.where or ()]
         lines = [f"{self.kind} {write(self.declared_name)}: {write(self.concept)}",
@@ -303,7 +443,7 @@ class ConceptInstance(Proof_Obligation, Leaf):
                  *(("  if " if i == 0 else "    and ") + c
                    for i, c in enumerate(self._condition_texts(write, "(structure)"))),
                  *(["  for " + variables_text(self.parameters, write)] if self.parameters else []),
-                 "  " + self.proof_text(out, None)]
+                 *self._proof_lines(out)]
         emit_lines(indent, out, text_line(self.english))
         emit_lines(indent, out, "\n".join(lines))
         return indent

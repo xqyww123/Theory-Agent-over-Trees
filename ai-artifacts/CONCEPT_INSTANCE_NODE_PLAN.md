@@ -1,10 +1,10 @@
 # `ConceptInstance` and `ConceptFamily`: design
 
-Status: rev 2, 2026-12-23, implemented. The design was reviewed
-(`wf_989f7366-7c7`) and proofread, the code reviewed (`wf_7a93028b-396`); both accepted, the judges' changes
-made, no re-review required. Rev 3, 2026-12-28, adds the second command of the concept package (D18 to D21, §7a,
-T16), not yet implemented. It was reviewed (`wf_b2c25962-e39`): accepted, the judge's changes made, no re-review
-required. Every text is approved but T16's form in the notification, which is all that is still open (§13, O4).
+Status: rev 3, 2026-12-28, implemented. Rev 2's design was reviewed
+(`wf_989f7366-7c7`) and proofread, its code reviewed (`wf_7a93028b-396`). Rev 3 adds the second command of the
+concept package (D18 to D21, §7a, T16); its design (`wf_b2c25962-e39`) and its code (`wf_ecabd4fe-734`) were
+reviewed. All four reviews accepted, the judges' changes made, no re-review required. Every text is approved but
+T16's form in the notification, which is all that is still open and not implemented (§13, O4).
 Maintained by the session "TAT ConceptInstance". The owner allowed this plan to be written and sent to review
 (2026-12-22 09:10:20: 「3. 可以」), `ConceptFamily` included, and left to this session what needs no discussion
 (2026-12-23: 「不需要跟我讨论的我交给你自决」).
@@ -340,7 +340,7 @@ a node with a failed outcome always has it.
 
 ## 7a. The second command
 
-Rev 3, 2026-12-28: reviewed, not implemented. Where it differs from §7 to §9, it replaces them.
+Rev 3, 2026-12-28. Where it differs from §7 to §9, it replaces them.
 
 **What the command does** (C 2.1, 5; contrib/concept 5256cd0; run). A component may be assigned several values:
 twice by its own path, or once by its path and once through a structure, as `carrier = {0..}` beside
@@ -679,7 +679,7 @@ For rev 3 (§7a):
 - The shared rule (D19), with COMPILATION.md §4 and §5 where they speak of the store and the proof text:
   - COMMON.md §3: "A goal with no subgoal", and what the section says of such a goal elsewhere: the product `-`, the
     goals' hashes, the callback's answer, `open_obligations()`, the mark and the emission. MODULE_STRUCTURE.md's row
-    `Proof_Obligation`.
+    `Proof_Obligation`; ARCHITECTURE.md §2.1's sentence on `sorry`.
   - The documents' examples whose goal Isabelle closes by itself, which now end in `.`: `dl_length`
     (LIFT_DEFINITION.md §5 and §6, TYPEDEF.md §5) and `fempty` (QUOTIENT_TYPE.md §5; by reading, the tests decide).
     LIFT_DEFINITION.md §5's list of terminal proofs gains `.`.

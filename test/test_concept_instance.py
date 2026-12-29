@@ -1,10 +1,12 @@
 """`ConceptInstance` and `ConceptFamily` (node_classes/CONCEPT_INSTANCE.md):
 with no Isabelle, the schemas and the descriptions (§2, §3, §9), the names
 and `gen`'s refusals, the field check and the amend (§4), the store (§1),
-the place, the message and the notices (§6), the mark and the jobs'
-sentences (§7), what the nodes print (§8, §9) and the emitted text (§5,
-§9); through the std harness, instances of every kind admitted with their
-notices, the file read back, two proofs replayed, and the refusals of §6.
+the place, the message, the notices and the records (§6), the obligations,
+the mark and the jobs' sentences (§7), what the nodes print (§8, §9) and
+the emitted text (§5, §9); through the std harness, instances of every
+kind admitted with their notices, the file read back, two proofs replayed,
+the refusals of §6, and the two commands: their records, their proofs
+constructed, checked and read back, a failure's sentences.
 Run: python -m pytest test/test_concept_instance.py
 """
 
@@ -23,14 +25,15 @@ from harness import text_of
 from Isabelle_RPC_Host.unicode import IsaTerm, ascii_of_unicode
 from isabelle_theory_agent import compile as C, edit, model as M, plugin
 from isabelle_theory_agent.exceptions import InvalidField, InvalidName
-from isabelle_theory_agent.jobs import NOT_STARTED, PASSED, Failed, Succeeded
+from isabelle_theory_agent.jobs import NOT_STARTED, PASSED, RUNNING, Failed, Succeeded
 from isabelle_theory_agent.std import common, concept, concept_instance, statement
-from isabelle_theory_agent.std.concept_instance import ConceptFamily, ConceptInstance
+from isabelle_theory_agent.std.concept_instance import AXIOMS, ConceptFamily, ConceptInstance, Equality
+from isabelle_theory_agent.store import Forest_Store
 from ml_process import read_back
 from std_forest import (
     HASH, KINDS, assert_a_missing_row_is_refused_at_start, assert_goal_hashes_stored, field_check, forest, insert, inv,
     refused, reloaded)
-from test_concept import CCOMM_GROUP, CGROUP, CMONOID, ORDERED_GROUP, constant, declared
+from test_concept import CCOMM_GROUP, CGROUP, CMONOID, CORDER, ORDERED_GROUP, constant, declared
 from test_descriptions import descriptions
 from test_lifting_context import block as lifting_context
 from test_model import locked, run
@@ -55,6 +58,19 @@ def instance(name="int", concept="int group", where=(), english="The group of th
     entries = where if isinstance(where, str) else [
         w if isinstance(w, dict) else {"component": w[0], "term": w[1]} for w in where]
     return {"kind": "concept_instance", "english": english, "name": name, "concept": concept, "where": entries, **fields}
+
+
+CARRIERS = Equality("carrier", 0, 1, None, "{0..} = UNIV")      # §7's three: two entries, ...
+MEMBER = Equality("carrier", "int.monoid", 0, None, "{0..} = UNIV")     # ... an entry and the earlier member, ...
+ONE_ENTRY = Equality("carrier", 0, 0, ("ops.add.carrier", "ops.mul.carrier"), "{0..} = UNIV")   # ... one entry
+PROOF = {"text": "by auto", "thread_cpu": 1, "wall": 2}
+
+
+def evaluated_as(node, *equalities, axioms=True, full_name="int.group"):
+    """The node with what an evaluation records (§6): its equalities, and a
+    hash for each and for the axioms where they have a subgoal."""
+    node.full_name, node.equalities = full_name, equalities
+    node.goal_hashes = tuple(f"{i:016x}" for i in range(len(equalities) + axioms))
 
 
 def printed(node, mode=M.RECALL, depth=0) -> list[str]:
@@ -181,30 +197,41 @@ def test_the_field_check_s_order_and_fields():
 def test_an_amend_carries_the_outcome_and_the_name_with_the_goal():
     """§4: `english`, a condition's omitted name spelled out, `transparent`
     after its default and the member's full name carry; every other field
-    does not; `full_name` goes with the outcome."""
+    does not; `full_name`, `equalities` and `failed_obligation` go with the
+    outcome, and the failure block is written before the node is evaluated
+    again, none for an equality no longer recorded."""
     raw = instance(conditions=[{"term": "0 < p"}], parameters=[{"name": "p"}], where=[("one", "p")])
     refute = Failed("gave up", "refute")
-    for same in (raw | {"english": "Other words"}, raw | {"name": "int.group"},
-                 raw | {"conditions": [{"name": "cond", "term": "0 < p"}]},
-                 raw | {"where": [{"component": "one", "term": "p", "transparent": True}]}):
+    instance_, equality = ("`int.group` may not satisfy the concept:",
+                           "The assignment `one = p` may disagree with `int.monoid` on the component `carrier`."
+                           " Cannot prove `{0..} = UNIV`:")
+    for same, failed, header in (
+            (raw | {"english": "Other words"}, AXIOMS, instance_), (raw | {"name": "int.group"}, MEMBER.key, equality),
+            (raw | {"conditions": [{"name": "cond", "term": "0 < p"}]}, None, instance_),
+            (raw | {"where": [{"component": "one", "term": "p", "transparent": True}]}, MEMBER.key, equality),
+            (raw | {"english": "Other words"}, "one: p = 0", None)):            # an equality dropped before the amend
         f, x = forest(raw)
         (p,) = x.sub_nodes
-        p.full_name = "int.group"
+        evaluated_as(p, MEMBER)
         with_proof(p, M.READY_CLEAN, refute)
+        p.failed_obligation = failed
         (q,) = run(locked(f, edit.amend(p, [same])))
         assert q.goal_structure() == p.goal_structure() and q.job().outcome == refute, same
         assert q.full_name == "int.group" == f.store.get(q.identity, "full_name")
-        assert q.job().failure_header(q.job().outcome) == "`int.group` may not satisfy the concept:"
+        assert (q.equalities, q.failed_obligation) == ((MEMBER,), failed) and q.goal_hashes is None
+        assert q.job().failure_header(q.job().outcome) == header
         inv(f)
     for other in (raw | {"name": "nat"}, raw | {"concept": "int Group.group"}, raw | {"parameters": [{"name": "p", "type": "int"}]},
                   raw | {"conditions": [{"name": "pos", "term": "0 < p"}]}, raw | {"where": "inherit from family"},
                   raw | {"where": [{"component": "one", "term": "p", "transparent": False}]}):
         f, x = forest(raw)
         (p,) = x.sub_nodes
-        p.full_name = "int.group"
+        evaluated_as(p, MEMBER)
+        p.failed_obligation = MEMBER.key
         with_proof(p, M.READY_CLEAN, refute)
         (q,) = run(locked(f, edit.amend(p, [other])))
-        assert q.job().outcome is NOT_STARTED and q.full_name is None, other
+        assert q.job().outcome is NOT_STARTED, other
+        assert (q.full_name, q.equalities, q.failed_obligation) == (None, None, None), other
         inv(f)
 
 
@@ -222,9 +249,26 @@ def test_the_fields_are_stored_and_a_missing_row_is_refused_at_start(tmp_path):
     assert before[0].where[0].transparent is False and before[0].where[1].transparent is None and after[1].where is None
     assert (after[2].english, after[2].name) == (FAMILY["english"], "int")
     assert_a_missing_row_is_refused_at_start(tmp_path / "TAT.sqlite", after[0].identity, (
-        "english", "name", "concept", "parameters", "conditions", "where", "full_name"))
+        "english", "name", "concept", "parameters", "conditions", "where", "full_name", "equalities", "failed_obligation"))
     assert_a_missing_row_is_refused_at_start(tmp_path / "TAT.sqlite", after[2].identity, ("english", "name"))
     assert_goal_hashes_stored(tmp_path / "hashes.sqlite", full, [HASH])
+
+
+def test_the_records_are_stored(tmp_path):
+    """§1: the three recorded fields after a restart, the failure block with them."""
+    path = tmp_path / "TAT.sqlite"
+    f, x = forest(instance(where=[("others", "x"), ("ops", "G")]), store=Forest_Store(path, ts.stand_ins.log()))
+    (p,) = x.sub_nodes
+    evaluated_as(p, MEMBER, ONE_ENTRY)
+    p.failed_obligation, p.job().outcome = MEMBER.key, Failed("no")
+    with f.store.transaction():
+        f._store_node(p)
+    f.store.close()
+    f2 = Forest_Under_Test(store=Forest_Store(path, ts.stand_ins.log()), kinds=KINDS)
+    f2.store.close()
+    (q,) = f2.sub_nodes[0].sub_nodes[0].sub_nodes
+    assert (q.full_name, q.equalities, q.failed_obligation) == ("int.group", (MEMBER, ONE_ENTRY), MEMBER.key)
+    assert q.job().failure_header(Failed("no")).startswith("The assignment `others = x` may disagree with `int.monoid`")
 
 
 # --- the place (§6, §9) ----------------------------------------------------------
@@ -254,21 +298,35 @@ def test_the_message_is_section_6_s():
     assert q.message() == (("int", "int Group.group", [], [], None), "int.group", [])
 
 
-def test_the_notices_are_section_6_s(monkeypatch):
-    """The answer's records make the messages; `full_name` is recorded, and
-    stays None where the command refuses."""
+def test_the_notices_and_the_records_are_section_6_s(monkeypatch):
+    """The callback gets the four slots and the message; the answer's records
+    make the messages; `full_name`, the equalities, in the `unicode`
+    spelling, and the hashes are recorded, and stay None where a command
+    refuses.  The obligations are the equalities and, where a hash is left
+    for them, the axioms."""
     a = ascii_of_unicode
     own = ("group.sub", a("'a group ⇒ 'a set ⇒ 'a group"), a('("sub⇘𝒮⇙")'))
-    answers = {"normal": [[], [HASH, [[[a(m) for m in UNMARKED], []], ["group.sub", own, None]]]],
-               "int": [[], [HASH, [[[], ["p", "q"]], ["int.group", None, ["comm_group", "group", "int.group"]]]]],
+    wires = [["carrier", 0, 1, None, a("{x. n ≤ x} = UNIV")], ["one", "int.monoid", 1, None, "0 = 1 - 1"],
+             ["carrier", 2, 2, ["add.carrier", "mul.carrier"], "A = B"]]
+    answers = {"normal": [[], [[[a(m) for m in UNMARKED], []], [], ["group.sub", own, None], [HASH]]],
+               "int": [[], [[[], ["p", "q"]], wires, ["int.group", None, ["comm_group", "group", "int.group"]],
+                            ["1" * 16, "2" * 16, "3" * 16]]],
                "no": [["Isabelle's words"], None]}
     f = Forest_Under_Test(kinds=KINDS)
     (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [
         NORMAL, instance(), instance("no")]})])
     (x,) = s.sub_nodes
-    stand_ins.callbacks(monkeypatch, {"TAT.ConceptInstance.evaluate": lambda args: answers[args[3][0][0]]})
+    calls = stand_ins.callbacks(monkeypatch, {"TAT.ConceptInstance.evaluate": lambda args: answers[args[4][0][0]]})
     run(x.evaluate_to(None, False))
     p, q, no = x.sub_nodes
+    assert [args for _, args in calls] == [
+        (n.state.to_msgpack(), n.equalities_state.to_msgpack(), n.axioms_state.to_msgpack(), n.resulting_state().to_msgpack(),
+         n.message()) for n in (p, q, no)]
+    assert (p.equalities, p.goal_hashes, p.open_obligations()) == ((), (HASH,), [AXIOMS])
+    assert q.equalities == (Equality("carrier", 0, 1, None, "{x. n ≤ x} = UNIV"), Equality("one", "int.monoid", 1, None, "0 = 1 - 1"),
+                            Equality("carrier", 2, 2, ("add.carrier", "mul.carrier"), "A = B"))
+    assert q.open_obligations() == ["carrier: {x. n ≤ x} = UNIV", "one: 0 = 1 - 1", "carrier: A = B"] and q.owes_proof()
+    assert (no.equalities, no.goal_hashes, no.open_obligations()) == (None, None, None)
     assert [m.unicode for m in p._status.messages] == [*UNMARKED, "\n".join(OWN)] and p.full_name == "group.sub"
     assert [m.unicode for m in q._status.messages] == [SHARED[0], CLOSED[1]] and q.full_name == "int.group"
     assert isinstance(no._status, M.CannotEvaluate) and no.full_name is None
@@ -278,30 +336,136 @@ def test_the_notices_are_section_6_s(monkeypatch):
 # --- the mark and the jobs (§7) ----------------------------------------------------
 
 def test_the_mark_reads_one_of_eleven_ways_and_the_owing_line_stands_while_unverified():
-    [owing], sentences, _ = fenced_blocks(CI, "7.")
+    [owing], *_ = fenced_blocks(CI, "7.")
     f, x = forest(NORMAL)
     (p,) = x.sub_nodes
     [block] = [b for b in fenced_blocks(DOCS / "node_classes" / "LIFT_DEFINITION.md", "7.")
                if "(valid definition)" in "\n".join(b)]
+    evaluated_as(p)
     assert_the_eleven_ways(p, [line.replace(" definition", " instance") for line in block], owing, "instance")
+    evaluated_as(p, axioms=False)                                   # nothing owed
+    with_proof(p, M.READY_CLEAN, NOT_STARTED)
+    assert p.mark(M.BRIEFING, 0) == "valid instance" and p.owing_line() is None and p.is_finished()
 
 
 def test_the_jobs_sentences_are_section_7_s():
-    """The failure block's header names the instance, the notification the node."""
-    _, (failed, refuted), (not_found, may_not) = fenced_blocks(CI, "7.")
-    f, x = forest(instance("int.group"))
-    (p,) = x.sub_nodes
-    p.full_name = "int.group"
+    """The failure block's header names what assigned the two values of an
+    equality, refuted or not, and the instance of the axioms or where no
+    obligation is named; the notification the node.  Nothing is printed once
+    an evaluation has gone through that owes no proof of what failed."""
+    _, disagreements, (failed, refuted), (not_found, may_not) = fenced_blocks(CI, "7.")
+    two = instance("m2", "int ordered_set", [("carrier", "{0..}"), ("ord", "int.order")])
+    f, x = forest(instance("int.group"), two, instance("int", "int ring", [("add", "int_add.group")]),
+                  instance("m3", "int rng", [("ops", "G1")]))
+    p, *nodes = x.sub_nodes
+    for node, equality, sentence in zip(nodes, (CARRIERS, MEMBER, ONE_ENTRY), disagreements, strict=True):
+        evaluated_as(node, equality, axioms=False, full_name="m")
+        node.failed_obligation = equality.key
+        for failure in (Failed("no"), Failed("no", "refute"), Failed("no", "surrender")):
+            assert node.job().failure_header(failure) == sentence
+        evaluated_as(node, full_name="m")                           # the equality gone, the axioms left
+        assert node.job().failure_header(Failed("no")) is None
+    evaluated_as(p, CARRIERS)
     with_proof(p, M.READY_CLEAN, Failed("no"))
     job = p.job()
     for kind in (None, "surrender", "resource_exhausted"):
         failure = Failed("no", kind) if kind else Failed("no")
-        assert job.failure_header(failure) == failed
+        for p.failed_obligation in (None, AXIOMS):
+            assert job.failure_header(failure) == failed
         assert job.finished_notification(failure) == not_found.replace("theory_X.instance_int_group", f.id_of(p)) + "\n  no"
     assert job.failure_header(Failed("no", "refute")) == refuted
     assert job.finished_notification(Failed("no", "refute")) == (
         may_not.replace("theory_X.instance_int_group", f.id_of(p)) + "\n  no")
     assert job.finished_notification(PROVED) == f"`{f.id_of(p)}` is proven."
+    evaluated_as(p, CARRIERS, axioms=False)                         # the axioms owed no more, an equality still
+    assert job.failure_header(Failed("no")) is None
+    p.failed_obligation = None                                      # a failure on none: while anything is owed
+    assert job.failure_header(Failed("no")) == failed
+    evaluated_as(p, axioms=False)
+    assert job.failure_header(Failed("no")) is None
+
+
+def test_the_construction_and_the_check_take_the_goals_from_the_two_slots(monkeypatch):
+    """§7: `_run` and the check call the class's callbacks with the slots of
+    the two goals, the first None without equalities, and the check with the
+    stored proof of each obligation in order, None for one the product
+    lacks; the failed goal's obligation is recorded, none for an error on
+    no goal; the product holds each proof under its obligation's key, two
+    equations of one text on two components apart."""
+    f, x = forest(instance())
+    (p,) = x.sub_nodes
+    zero = Equality("p", 0, 1, None, "0 = 0 + 0")
+    evaluated_as(p, zero, Equality("q", 2, 3, None, "0 = 0 + 0"))
+    keys = ["p: 0 = 0 + 0", "q: 0 = 0 + 0", AXIOMS]
+    slots = (p.equalities_state.to_msgpack(), p.axioms_state.to_msgpack())
+    job, calls, report = p.job(), [], {}
+
+    async def forked(name, args):
+        calls.append((name, args))
+        return report["value"]
+    job.forked = forked
+    for i, key in enumerate(keys):
+        report["value"] = ([], ["failed", [i, "refute", "no"]])
+        assert run(job._run()) == Failed("no", "refute") and p.failed_obligation == key
+    assert calls == [("TAT.ConceptInstance.construct", (slots, (True, True)))] * 3
+    report["value"] = (["Interrupt"], None)
+    assert run(job._run()) == Failed("Interrupt") and p.failed_obligation is None
+    report["value"] = ([], ["proofs", [["by simp", 1, 2], ["by auto", 1, 2], ["-", 0, 0]]])
+    outcome = run(job._run())
+    assert outcome == Succeeded({k: {"text": t, "thread_cpu": c, "wall": w}
+                                 for k, (t, c, w) in zip(keys, report["value"][1][1])})
+    assert p.check_outcome() is PASSED
+    checks = stand_ins.callbacks(monkeypatch, {"TAT.ConceptInstance.check": lambda args: None})
+    job.outcome = Succeeded({keys[1]: PROOF, AXIOMS: PROOF})
+    check = common.Proof_Check(p, None)
+    run(check._start())
+    evaluated_as(p)
+    run(common.Proof_Check(p, None)._start())
+    wire = common.proof_wire(PROOF)
+    assert [args[0] for _, args in checks] == [(slots, [None, wire, wire]), ((None, slots[1]), [wire])]
+
+
+def test_an_evaluation_with_other_obligations_clears_the_check(tmp_path, monkeypatch):
+    """COMMON.md §3, §7: a node proved and checked, the store reopened.  The
+    same obligations keep the check; an equality gone, another in its place,
+    or the axioms' goal another, and the check runs on what is owed now,
+    each obligation with the proof under its own key; where nothing is owed
+    any more, no check runs."""
+    first, second = ["carrier", 0, 1, None, "A = B"], ["one", 2, 3, None, "0 = 0 + 0"]
+    h = ["1" * 16, "2" * 16, "3" * 16]
+    wire = common.proof_wire(PROOF)
+
+    def answer(equalities, hashes):
+        return [[], [[[], []], equalities, ["int.group", ["int.group", "int group", None], None], hashes]]
+    for k, (new, sent) in enumerate((
+            (answer([first, second], h), None), (answer([second], h[1:]), [wire, wire]),
+            (answer([["carrier", 0, 1, None, "A = C"], second], ["4" * 16, *h[1:]]), [None, wire, wire]),
+            (answer([first, second], [*h[:2], "5" * 16]), [wire, wire, wire]), (answer([], []), []))):
+        path = tmp_path / f"{k}.sqlite"
+        f = Forest_Under_Test(store=Forest_Store(path, ts.stand_ins.log()), kinds=KINDS)
+        (s,) = insert(f, f, 0, [session("Arith", theory("X", kind="fake_theory") | {"children": [instance()]})])
+        (p,) = s.sub_nodes[0].sub_nodes
+        now = {"answer": answer([first, second], h)}
+        calls = stand_ins.callbacks(monkeypatch, {"TAT.ConceptInstance.evaluate": lambda args: now["answer"],
+                                                  "TAT.ConceptInstance.check": lambda args: None})
+        run(s.sub_nodes[0].evaluate_to(None, False))
+        p.job().outcome, p._check_outcome = Succeeded({o: PROOF for o in p.open_obligations()}), PASSED
+        with f.store.transaction():
+            f._store_node(p)
+        f.store.close()
+        f2 = Forest_Under_Test(store=Forest_Store(path, ts.stand_ins.log()), kinds=KINDS)
+        x2 = f2.sub_nodes[0].sub_nodes[0]
+        (q,) = x2.sub_nodes
+        calls.clear()
+        now["answer"] = new
+        run(x2.evaluate_to(stand_ins.agent(f2.conversation), False, "quick"))
+        checks = [args[0][1] for name, args in calls if name == "TAT.ConceptInstance.check"]
+        assert checks == ([sent] if sent else []), k
+        q.drop_evaluation_job("ending")
+        assert q.check_outcome() is (PASSED if sent is None else None), k
+        if sent == []:
+            assert q.mark(M.BRIEFING, 0) == "valid instance" and q.is_finished()
+        f2.store.close()
 
 
 # --- what the nodes print (§8, §9) ---------------------------------------------------
@@ -311,6 +475,7 @@ def test_the_node_prints_as_section_8_has_it():
     f, x = forest(NORMAL, instance("int.group", where="inherit from family"), instance("zg"),
                   instance("m", where=[{"component": "one", "term": "0", "transparent": False}, ("mult", "(+)")]), FAMILY)
     p, inherits, empty, opaque, family = x.sub_nodes
+    evaluated_as(p, full_name="group.normal")
     p._status = M.Ready((IsaTerm.from_agent(concept_instance.instance_notice(
         ("group.normal", "'a group ⇒ 'a set ⇒ 'a group", '("normal⇘𝒮⇙")'), None)),))
     me = stand_ins.agent(f.conversation)
@@ -345,7 +510,7 @@ def test_a_condition_resent_as_it_is_printed_keeps_the_goal():
 
 
 def test_the_emitted_text_is_section_5_s_and_section_9_s():
-    [text] = fenced_blocks(CI, "5.")
+    text, *of_equalities = fenced_blocks(CI, "5.")
     *_, family_text = fenced_blocks(CI, "9.")
     marked = instance("m", "'a group", parameters=[{"name": "K", "type": "'a group"}, {"name": "n"}],
                       conditions=[{"structure": "K", "concept": "'a group", "use_syntax": True}],
@@ -353,17 +518,38 @@ def test_the_emitted_text_is_section_5_s_and_section_9_s():
     f, x = forest(NORMAL, instance("int.group", where="inherit from family"), marked, FAMILY)
     x.keywords = frozenset()                                 # recorded by a header run, which emission presupposes
     p, inherits, marked, family = x.sub_nodes
+    for node in (p, inherits, marked):
+        evaluated_as(node)
     assert emitted(p) == [*text[:-1], "  sorry"]
     for node in (p, inherits, marked):
-        with_proof(node, M.READY_CLEAN, PROVED, PASSED)
+        with_proof(node, M.READY_CLEAN, Succeeded({AXIOMS: PROOF}), PASSED)
     assert emitted(p) == text
     assert emitted(inherits)[1:] == ['concept_instance int: "int group"', "  by stored_proof"]
     assert emitted(marked)[1:] == [
         "concept_instance m: \"'a group\"", '  where monoid.one = "0"', "    others = K (transparent)",
         "  if group_K: \"group (K :: 'a group)\" (structure)", "  for K :: \"'a group\" and n", "  by stored_proof"]
     assert emitted(family) == family_text
+    # nothing demanded by the concept; then the two commands (§5's second and third)
+    evaluated_as(inherits, axioms=False)
+    assert emitted(inherits)[1:] == ['concept_instance int: "int group"', "  ."]
+    (several, one) = insert(f, x, 0, [ABOVE, NATS])
+    keys = (Equality("carrier", 0, 3, None, "{x. n ≤ x} = {n..}"), Equality("one", 2, 4, None, "n = n + 0"))
+    for node, equalities, axioms, block in ((several, keys, True, of_equalities[0]), (one, (CARRIERS,), False, of_equalities[1])):
+        evaluated_as(node, *equalities, axioms=axioms)
+        assert emitted(node) == [line.replace("by stored_proof", "sorry") for line in block]
+        with_proof(node, M.READY_CLEAN, Succeeded({o: PROOF for o in node.open_obligations()}), PASSED)
+        node.goal_hashes = node.goal_hashes[:len(equalities) + axioms]
+        assert emitted(node) == block
     x.keywords = frozenset({"int"})
     assert emitted(inherits)[1] == 'concept_instance "int": "int group"' and emitted(family)[1] == 'concept_family "int"'
+
+
+# The instances of §5's second and third example
+ABOVE = instance("above", "int monoid", [("carrier", "{x. n ≤ x}"), ("mult", "(+)"), ("one", "n"), ("carrier", "{n..}"),
+                                         ("one", "n + 0")], "The integers from n on, under addition",
+                 parameters=[{"name": "n", "type": "int"}], conditions=[{"name": "nonneg", "term": "0 ≤ n"}])
+NATS = instance("nats", "int ordered_set", [("carrier", "{0..}"), ("ord", "int.order")],
+                "The naturals among the integers, ordered")
 
 
 # --- the family's evaluation (§9) -----------------------------------------------------
@@ -468,6 +654,11 @@ async def evaluated(conversation, name, children):
     return t.sub_nodes
 
 
+def proofs(node, *texts):
+    return Succeeded({o: {"text": t, "thread_cpu": 2000, "wall": 2000}
+                      for o, t in zip(node.open_obligations(), texts, strict=True)})
+
+
 @pytest.mark.isabelle(deadline=900)
 async def test_instances_of_every_kind_are_defined_with_their_notices_and_the_file_is_read_back(
         std_conversation, std_harness, tmp_path):
@@ -517,8 +708,8 @@ async def test_instances_of_every_kind_are_defined_with_their_notices_and_the_fi
     assert '\nconcept_instance z: "int ccomm_group"\n  sorry\n' in file
     assert ' for K :: "\'a cgroup"\n' in file and '"cgroup (K :: \'a cgroup)" (structure)' in file
     await read_back(std_harness, file, tmp_path)
-    modulo.job().outcome = Succeeded({"text": "(simp add: pos)", "thread_cpu": 2000, "wall": 2000})
-    ev.job().outcome = Succeeded({"text": "(transfer, simp)", "thread_cpu": 2000, "wall": 2000})
+    modulo.job().outcome = proofs(modulo, "(simp add: pos)")
+    ev.job().outcome = proofs(ev, "(transfer, simp)")
     await tm._invalidate(modulo)
     async with std_conversation.client() as client:
         result = await client.call_tool("evaluate_to", {"node_id": "theory_TAT_Std_CI", "checks": "blocking"})
@@ -601,6 +792,147 @@ async def test_what_an_instance_is_refused_for_is_section_6_s(std_conversation):
         assert isinstance(sentences, list) or not any("not read as" in m for m in messages), (node.name, messages)
         if isinstance(node, ConceptInstance):
             assert node.full_name is None
+
+
+# --- the two commands (§6, §7), in the plugin's run of the harness ------------------------
+
+# Concepts whose components can be assigned twice: `rng` makes the two carriers of its `ops` the same; `two_zeros` has
+# two components of different types; ABOVE on `cmonoid`; a family whose second and third member assign another value
+# than the first, the third with no constant of its own
+ORDERED_SET = declared("ordered_set", "A set with a reflexive relation", components=[
+    constant("carrier", "'a set"), {"name": "ord", "concept": "'a corder", "where": [{"component": "carrier", "term": "carrier"}]}])
+TWO = declared("two", "Two monoids", components=[{"name": "add", "concept": "'a cmonoid"}, {"name": "mul", "concept": "'a cmonoid"}])
+RNG = declared("rng", "Two monoids on one carrier", components=[
+    constant("carrier", "'a set"),
+    {"name": "ops", "concept": "'a two", "where": [{"component": "add.carrier", "term": "carrier"},
+                                                   {"component": "mul.carrier", "term": "carrier"}]}])
+BIG = declared("big", "One inside another", components=[{"name": "inner", "concept": "'a rng"}])
+TWO_ZEROS = declared("two_zeros", "Two zeros", components=[constant("p", "'a"), constant("q", "nat")])
+C_ABOVE = ABOVE | {"concept": "int cmonoid"}
+FAMILY_V = FAMILY | {"name": "v"}
+V_ORDER = instance("v", "int corder", [("carrier", "UNIV"), ("le", "(≤)")], "The integers in their order")
+V_MONOID = instance("v", "int cmonoid", [("carrier", "UNIV"), ("mult", "(+)"), ("one", "0::int")], "The monoid of the integers")
+V_GROUP = instance("v", "int cgroup", [("inv", "uminus"), ("one", "1 - 1")], "The group, its one written otherwise")
+V_COMM = instance("v", "int ccomm_group", [("cmonoid", "v.cmonoid"), ("one", "2 - 2")], "It commutes, its one written otherwise")
+C_NATS = NATS | {"where": [{"component": "carrier", "term": "{0..}"}, {"component": "ord", "term": "v.corder"}]}
+OF_ONE, INSIDE = (
+    instance(name, concept, [(path, "G")], "One structure for both", parameters=[{"name": "G", "type": "'a two"}],
+             conditions=[{"structure": "G", "concept": "'a two", "use_syntax": False}])
+    for name, concept, path in (("of_one", "'a rng", "ops"), ("inside", "'a big", "inner.ops")))
+ZEROS = instance("zeros", "int two_zeros", [("p", "0"), ("p", "0 + 0"), ("q", "0"), ("q", "0 + 0")], "Zeros of two types")
+AFTER_OTHERS = instance("after_others", "int cmonoid", [("others", "v.cmonoid"), ("one", "0"), ("one", "1 - 1")],
+                        "The rest from the integers")
+NESTED = instance("again", "'a cgroup", [("carrier", "carrier"), ("carrier", "carrier ∪ {}"), ("others", "𝒮")],
+                  "The group itself, its carrier written twice")
+THE_CONCEPTS = [CMONOID, CGROUP, CCOMM_GROUP, CORDER, ORDERED_SET, TWO, RNG, BIG, TWO_ZEROS]
+
+
+@pytest.mark.isabelle(deadline=900)
+async def test_values_not_shown_equal_are_equalities_to_be_proved_before_the_axioms(std_conversation, std_harness, tmp_path):
+    """§6, §7 through `TAT.ConceptInstance.evaluate`: the equalities of two
+    entries, of an entry and the earlier member, with a constant of its own
+    and without, and of one entry, the concept's rule in its own header or
+    in a component's concept, each with what assigned its sides, counting
+    `others` and an entry that restates the earlier member; two of one text
+    on components of different types; in a concept's context; the hashes of
+    the goals owed, the axioms' among them where they have a subgoal; the
+    slots written where there is a goal.  The file read back whole by
+    Isabelle.  Proofs for each obligation, checked, and one missing."""
+    nodes = await evaluated(std_conversation, "TAT_Std_CE", [
+        *THE_CONCEPTS, FAMILY_V, V_ORDER, V_MONOID, V_GROUP, V_COMM, C_ABOVE, C_NATS, OF_ONE, INSIDE, ZEROS, AFTER_OTHERS,
+        in_context(NESTED)])
+    _, order, monoid, group, comm, above, nats, of_one, inside, zeros, after_others, context = nodes[len(THE_CONCEPTS):]
+    (nested,) = context.sub_nodes
+    carriers = [f"{'inner.' if node is inside else ''}ops.{part}.carrier" for node in (of_one, inside) for part in ("add", "mul")]
+    of_G = "carrier⇘two.add G⇙ = carrier⇘two.mul G⇙"
+    for node, axioms, equalities in (
+            (order, True, []), (monoid, False, []),
+            (group, True, [Equality("one", "v.cmonoid", 1, None, "0 = 1 - 1")]),
+            (comm, True, [Equality("one", "v.cgroup", 1, None, "0 = 2 - 2")]),
+            (above, True, [Equality("carrier", 0, 3, None, "{x. n ≤ x} = {n..}"), Equality("one", 2, 4, None, "n = n + 0")]),
+            (nats, False, [Equality("carrier", 0, 1, None, "{0..} = UNIV")]),
+            (of_one, False, [Equality("carrier", 0, 0, tuple(carriers[:2]), of_G)]),
+            (inside, False, [Equality("inner.carrier", 0, 0, tuple(carriers[2:]), of_G)]),
+            (zeros, False, [Equality("p", 0, 1, None, "0 = 0 + 0"), Equality("q", 2, 3, None, "0 = 0 + 0")]),
+            (after_others, False, [Equality("one", 1, 2, None, "0 = 1 - 1")]),
+            (nested, False, [Equality("carrier", 0, 1, None, "carrier = carrier ∪ {}")])):
+        assert isinstance(node._status, M.Ready), (node.name, node._status)
+        assert list(node.equalities) == equalities, (node.name, node.equalities)
+        assert node.open_obligations() == [e.key for e in equalities] + [AXIOMS] * axioms, (node.name, node.goal_hashes)
+        assert await node.axioms_state.is_initialized() and await node.resulting_state().is_initialized()
+        assert await node.equalities_state.is_initialized() is bool(equalities), node.name
+    assert [m.unicode for m in comm._status.messages] == [SHARED[0].replace("`int.group`", "`v.cgroup`").replace(
+        "`comm_group`", "`ccomm_group`").replace("`group`", "`cgroup`")]
+    file = C.render(std_conversation.forest).files[C.Path("TAT_Suite/TAT_Std_CE.thy")]
+    assert "\n  subgoal sorry\n  subgoal sorry\n  done\nsatisfies_concept_axioms\n  sorry\n" in file, file
+    assert "\n  sorry\nsatisfies_concept_axioms\n  .\n" in file, file
+    await read_back(std_harness, file, tmp_path)
+    above.job().outcome = proofs(above, "auto", "simp", "(insert nonneg, auto)")
+    zeros.job().outcome = proofs(zeros, "simp", "simp")
+    group.job().outcome = Succeeded({"one: 0 = 1 - 1": {"text": "simp", "thread_cpu": 2000, "wall": 2000}})
+    nats.job().outcome = proofs(nats, "auto")                       # false: no proof replays
+    await tm._invalidate(group)
+    async with std_conversation.client() as client:
+        result = await client.call_tool("evaluate_to", {"node_id": "theory_TAT_Std_CE", "checks": "blocking"})
+        assert not result.is_error, text_of(result)
+    for node in (above, zeros):
+        assert node.check_outcome() is PASSED and node.mark(M.BRIEFING, 0) == "valid instance", node.name
+    for node in (group, nats):
+        assert node.check_outcome() == Failed(""), node.name
+
+
+@pytest.mark.isabelle(deadline=900)
+async def test_each_obligation_is_constructed_by_a_call_of_its_own_and_a_failed_equality_is_told(std_conversation):
+    """§7 through `TAT.ConceptInstance.construct`: every obligation of one
+    instance proved, by Sledgehammer's automation, the product holding each
+    under its key; and, in a theory that declares AoA's test driver, which
+    runs without Sledgehammer, a false equality on which its case, proving
+    nothing, gives up: the run `FAILED`, `failed_obligation` the equality's,
+    the notification the shared one, the header under the node the sentence
+    on its two assignments."""
+    from IsaMini.AoA import test as aoa_test
+    from harness import until
+
+    async def script(root, file):
+        return None
+
+    class Scripted(aoa_test.ModelTestCase):           # no golden: nothing compared, nothing written
+        def correct_yaml_path(self):
+            return None
+
+        def write_expected_yaml(self, yaml):
+            pass
+
+    aoa_test.TESTS["tat_define_termination"] = Scripted("tat_define_termination", "", 0, script, isolated_db=True)
+    forest = std_conversation.forest
+    try:
+        with aoa_test._isolated_semantic_db_process():
+            async with std_conversation.client() as session:
+                result = await session.call_tool("edit", {
+                    "action": "append", "target_id": "Sessions", "evaluate": True,
+                    "constructs": [ts.session(
+                        "TAT_Suite", ts.theory("TAT_Std_CF") | {"children": [CMONOID, C_ABOVE]},
+                        ts.theory("TAT_Std_CG", "Main", "Theory_Agent_over_Trees.TAT_Define_Helper") | {"children": [
+                            CORDER, ORDERED_SET, FAMILY_V, V_ORDER, C_NATS]})]})
+                assert not result.is_error and "Error:" not in text_of(result), text_of(result)
+                (s,) = forest.sub_nodes
+                above, nats = (x.sub_nodes[-1] for x in s.sub_nodes)
+                result = await session.call_tool("construct", {"node_ids": ["instance_above_cmonoid", "instance_nats_ordered_set"]})
+                assert not result.is_error, text_of(result)
+                for node in (above, nats):
+                    await until(lambda: node.job().outcome is not RUNNING, f"the outcome of {node.name}", 600.0)
+                assert isinstance(above.job().outcome, Succeeded), above.job().outcome
+                assert set(above.job().outcome.product) == set(above.open_obligations()) and len(above.open_obligations()) == 3
+                assert above.check_outcome() is PASSED and above.mark(M.BRIEFING, 0) == "valid instance"
+                assert isinstance(nats.job().outcome, Failed) and nats.job().outcome.kind == "resource_exhausted"
+                assert nats.failed_obligation == "carrier: {0..} = UNIV"
+                told = text_of(await session.call_tool("check_construct", {}))
+                assert "No proof of `instance_nats_ordered_set` was found:" in told, told
+                sentence = fenced_blocks(CI, "7.")[1][0].replace("int.order", "v.corder")
+                recalled = text_of(await session.call_tool("recall", {"node_id": "instance_nats_ordered_set"}))
+                assert f"\n  {sentence}\n" in recalled, recalled
+    finally:
+        aoa_test.TESTS.pop("tat_define_termination", None)
 
 
 def test_the_field_check_refuses_a_type_holding_an_underscore():

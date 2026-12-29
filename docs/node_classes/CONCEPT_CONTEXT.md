@@ -284,6 +284,7 @@ activating the following structures in order:
 infixl ‹*› 70
   'a ⇒ 'a ⇒ 'a     ↝  monoid.mult (group.sub 𝒮 H)
   ?'a ⇒ ?'a ⇒ ?'a  ↝  times
+infixl ‹*⇩∅› 70    ?'a ⇒ ?'a ⇒ ?'a  ↝  times
 ‹𝟭›    'a  ↝  monoid.one (group.sub 𝒮 H)
 ```
 
@@ -300,6 +301,7 @@ activating the following structure:
 infixl ‹*› 70
   'a ⇒ 'a ⇒ 'a     ↝  monoid.mult 𝒮
   ?'a ⇒ ?'a ⇒ ?'a  ↝  times
+infixl ‹*⇩∅› 70    ?'a ⇒ ?'a ⇒ ?'a  ↝  times
 ‹𝟭›    'a  ↝  monoid.one 𝒮
 ```
 
@@ -397,6 +399,7 @@ child:
   infixl ‹*› 70
     'a ⇒ 'a ⇒ 'a     ↝  monoid.mult (group.sub 𝒮 H)
     ?'a ⇒ ?'a ⇒ ?'a  ↝  times
+  infixl ‹*⇩∅› 70    ?'a ⇒ ?'a ⇒ ?'a  ↝  times
   ‹𝟭›    'a  ↝  monoid.one (group.sub 𝒮 H)
   concept context:
     - lemma_closed (valid statement, proven)

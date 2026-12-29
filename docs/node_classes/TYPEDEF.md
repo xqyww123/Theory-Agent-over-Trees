@@ -280,7 +280,7 @@ text ‹Reversal of a list without repetition.›
 lift_definition dl_rev :: "'a dlist ⇒ 'a dlist" is rev by stored_proof
 
 text ‹The length of a list without repetition.›
-lift_definition dl_length :: "'a dlist ⇒ nat" is length by stored_proof
+lift_definition dl_length :: "'a dlist ⇒ nat" is length .
 
 lifting_update dlist.lifting
 lifting_forget dlist.lifting

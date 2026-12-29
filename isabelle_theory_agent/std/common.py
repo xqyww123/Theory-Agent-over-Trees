@@ -915,7 +915,9 @@ class With_Proof_Obligations(Node):
     """The base of a class whose commands open proof obligations (§3):
     `Proof_Obligation` below, one command opening one goal; `Define`, up
     to two goals on two commands (DEFINE.md); `Inductive`, one lemma per
-    monotonicity fact its evaluation supplies as a lemma (INDUCTIVE.md).
+    monotonicity fact its evaluation supplies as a lemma (INDUCTIVE.md);
+    `ConceptInstance`, the equalities of a component's values and the
+    axioms, on two commands (CONCEPT_INSTANCE.md).
     It holds the two job classes, which every such class shares and which
     read its obligations by `open_obligations()` and reach its callbacks by
     `construct_call()` and `check_call()`, and what the proofs' standing
@@ -959,7 +961,8 @@ class With_Proof_Obligations(Node):
         """The obligations the last evaluation left open, in command order
         (§3), each its key — what the product holds its proof under and
         `failed_obligation` names it by; None, no key, for the one goal of a
-        `Proof_Obligation` —; None while no evaluation has gone through."""
+        `Proof_Obligation` —; None while no evaluation has gone through.  A
+        goal with no subgoal is owed no proof and is none of them."""
 
     @abstractmethod
     def construct_call(self) -> tuple[str, Any]:
@@ -981,10 +984,10 @@ class With_Proof_Obligations(Node):
         obligations — their keys and their goals' hashes — differ from the
         stored ones (§3).  A node stored with no hashes is so checked
         again."""
-        hashes = tuple(hashes)
-        if (stored, self.goal_hashes) != (self.open_obligations(), hashes):
+        before = stored, self.goal_hashes
+        self.goal_hashes = tuple(hashes)
+        if before != (self.open_obligations(), self.goal_hashes):
             self._clear_check()
-        self.goal_hashes = hashes
 
     @abstractmethod
     def _fields_to_store(self, rows: Node_Rows) -> None:
@@ -1044,15 +1047,19 @@ class With_Proof_Obligations(Node):
         return proof_mark(self)
 
     def proof_text(self, out: Tree_Output, obligation: str | None) -> str:
-        """The terminal proof of an open obligation after its command, `out`
-        the tree's (§3): while the proof stands, the obligation's proof
-        under its key in the tree's `Proof_Keys` — `by stored_proof` or `by
-        (stored_proof ID<N>)` —, which a build finds in the theory's store;
-        `sorry` otherwise."""
+        """The terminal proof of an obligation after its command, `out` the
+        tree's (§3): `.` for one not open, whose goal has no subgoal; while
+        the proof stands, the obligation's proof under its key in the tree's
+        `Proof_Keys` — `by stored_proof` or `by (stored_proof ID<N>)` —,
+        which a build finds in the theory's store; `sorry` otherwise."""
+        obligations = self.open_obligations()
+        assert obligations is not None              # a node written is one evaluated (`can_emit`)
+        if obligation not in obligations:
+            return "."
         if not proven(self):
             return "sorry"
-        job, obligations = self.job(), self.open_obligations()
-        assert job is not None and isinstance(job.outcome, Succeeded) and obligations is not None
+        job = self.job()
+        assert job is not None and isinstance(job.outcome, Succeeded)
         proof = proof_in(job.outcome.product, obligation)
         assert proof is not None                    # the check passed: every open obligation has its proof
         hash_ = self.goal_hashes[obligations.index(obligation)] if self.goal_hashes is not None else None
@@ -1139,7 +1146,9 @@ class Proof_Obligation(With_Proof_Obligations):
         return (self.goal_state,) if operation is type(self).job_operation else ()
 
     def open_obligations(self):
-        return (None,)                      # its one goal, owed from the start
+        """Its one goal, owed from the start; none once an evaluation has
+        found it without a subgoal, and recorded no hash (§3)."""
+        return () if self.goal_hashes == () else (None,)
 
     def construct_call(self):
         """`goal_state` with the empty setup (§3)."""
@@ -1171,14 +1180,15 @@ class Proof_Obligation(With_Proof_Obligations):
     @final
     def _goal_answer(self, answer: Any) -> Ready | CannotEvaluate:
         """The answer is the messages and, when there are none, the goal's
-        hash and what the two steps yielded: the messages make the
-        operation an obstacle; none records the hash and is `Ready`
-        carrying what `record_from_evaluation` answers."""
+        hash, None for a goal with no subgoal, and what the two steps
+        yielded: the messages make the operation an obstacle; none records
+        the hash and is `Ready` carrying what `record_from_evaluation`
+        answers."""
         messages, what = answer
         if messages:
             return status_of_errors(messages)
         hash_, what = what
-        self._record_goal_hashes(self.open_obligations(), [hash_])
+        self._record_goal_hashes(self.open_obligations(), [hash_] if hash_ is not None else [])
         return Ready(self.record_from_evaluation(what))
 
     @final

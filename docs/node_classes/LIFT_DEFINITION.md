@@ -225,8 +225,8 @@ lift_definition dl_rev :: "'a dlist ⇒ 'a dlist" is rev by stored_proof
 ```
 
 and, with a syntax, then with the recorded `with_code_dt` true, then a
-definition whose obligation Isabelle proved by itself (§6), the same
-terminal proof:
+definition whose obligation Isabelle proved by itself (§6), which ends in
+`.`:
 
 ```
 text ‹Insertion at the front, unless the element is already there.›
@@ -240,7 +240,7 @@ lift_definition (code_dt) dl_tl_opt :: "'a dlist ⇒ 'a dlist option" is "λxs. 
 
 ```
 text ‹The length of a list without repetition.›
-lift_definition dl_length :: "'a dlist ⇒ nat" is length by stored_proof
+lift_definition dl_length :: "'a dlist ⇒ nat" is length .
 ```
 
 - The `text` line: `english` alone, no lead (COMMON.md §2).
@@ -256,8 +256,8 @@ lift_definition dl_length :: "'a dlist ⇒ nat" is length by stored_proof
   helper of lift_definition.py, which §8's lines use too, given the
   writer of each piece: here the theory's `print_name`; `is` stands
   between them.
-- The terminal proof, `by stored_proof`, `by (stored_proof ID<N>)` or
-  `sorry`, after the term on the same line, is `Proof_Obligation`'s
+- The terminal proof, `by stored_proof`, `by (stored_proof ID<N>)`, `.`
+  or `sorry`, after the term on the same line, is `Proof_Obligation`'s
   `proof_text()` (COMMON.md §3); the `stored_proof` method's import is
   the plugin's (PLUGIN_SYSTEM §1; SESSION_AND_THEORY §2).
 - Every piece of Isabelle text — the name, the type, the term — is
@@ -516,9 +516,8 @@ taken, where the proof construction and the proof check find it. The
 command first tries to prove the statement by itself, and when it
 succeeds — a type copy, a function from the subtype to a type without
 it, such as `dl_length :: "'a dlist ⇒ nat" is length` — the goal opens with
-no subgoal: to `Proof_Obligation` a goal like any other (COMMON.md §3),
-whose construction costs no search and whose file text is `by
-stored_proof`.
+no subgoal and is owed no proof (COMMON.md §3): the node is `valid
+definition` at once, and its file text ends in `.`.
 
 The admission — the half of `sorry` that ends a toplevel goal, applied
 by `Proof_Obligation`'s callback between the two steps — runs the
@@ -554,7 +553,7 @@ with, as decided or as recorded (COMMON.md §5) — and answers no message
 (COMMON.md §3). The proof check and the proof construction,
 with their callbacks `TAT.Proof_Obligation.check` and
 `TAT.Proof_Obligation.construct`, are `Proof_Obligation`'s (COMMON.md
-§3): the goal they work on has one subgoal or none.
+§3): the goal they work on has one subgoal.
 
 ## 7. The jobs and the mark
 

@@ -337,7 +337,7 @@ quotient_type 'a fset = "'a list" / "λxs ys. set xs = set ys"
   by stored_proof
 
 text ‹The empty finite set.›
-lift_definition fempty :: "'a fset" is "[]" by stored_proof
+lift_definition fempty :: "'a fset" is "[]" .
 
 text ‹Membership.›
 lift_definition fmember :: "'a ⇒ 'a fset ⇒ bool" is "λx xs. x ∈ set xs" by stored_proof

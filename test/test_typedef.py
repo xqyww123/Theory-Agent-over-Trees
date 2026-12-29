@@ -615,6 +615,7 @@ def test_the_emitted_text_is_section_5_s():
         for c in node.sub_nodes:
             c.with_code_dt = False                                  # no `(code_dt)`
             with_proof(c, M.READY_CLEAN, PROVED, PASSED)
+    p.sub_nodes[1].goal_hashes = ()                                 # `dl_length`'s goal has no subgoal (COMMON §3)
     assert emitted(p) == expected(*one) and emitted(q) == expected(*two) and emitted(r) == expected(*three)
     assert emitted(fm) == expected(*four)
     for outcome, check in ((PROVED, BAD), (PROVED, None), (PROVED, RUNNING), (Failed("no"), None)):
@@ -780,7 +781,7 @@ async def test_a_subtype_is_defined_lifting_set_up_and_the_block_closed(std_conv
             "    - typedef_dlist (unverified definition, proof not started)", *("      " + line for line in one),
             "      " + OWING_LINE, "      " + construct_line,
             "      - lift_definition_dl_rev (unverified definition, proof not started)",
-            "      - lift_definition_dl_length (unverified definition, proof not started)",
+            "      - lift_definition_dl_length (valid definition)",                     # its goal has no subgoal
             "      - lemma_dl_length_rev (valid statement, proof not started)",
             "    - typedef_poly (unverified definition, proof not started)",
             '      \'a poly = "{f :: nat ⇒ \'a::zero. ∀⇩∞ n. f n = 0}" morphisms coeff Abs_poly',

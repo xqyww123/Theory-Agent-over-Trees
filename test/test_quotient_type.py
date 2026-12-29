@@ -503,6 +503,7 @@ def test_the_emitted_text_is_section_5_s():
         for c in node.sub_nodes:
             c.with_code_dt = False                               # as §5's examples record them: no `(code_dt)`
             with_proof(c, M.READY_CLEAN, PROVED, PASSED)
+    p.sub_nodes[0].goal_hashes = ()                              # `fempty`'s goal has no subgoal (COMMON §3)
     assert emitted(p) == expected(*one) and emitted(z) == expected(*two) and emitted(q) == expected(*three)
     for outcome, check in ((PROVED, BAD), (PROVED, None), (PROVED, RUNNING), (NOT_STARTED, None)):
         with_proof(z, M.READY_CLEAN, outcome, check)                                     # not proven: `sorry`
@@ -635,11 +636,11 @@ async def test_a_quotient_type_is_defined_its_setup_closed_and_a_proof_checked(s
         recalled = await session.call_tool("recall", {"node_id": "quotient_type_fset"})
         lines = text_of(recalled).splitlines()
         construct_line = common.Proof_Job.short_construct_line()
-        assert not recalled.is_error and lines[:16] == [
+        assert not recalled.is_error and lines[:14] == [
             "- quotient_type_fset (unverified definition, proof not started)", *("  " + line for line in one), "  " + OWING_LINE,
             "  " + construct_line,
-            "  - lift_definition_fempty (unverified definition, proof not started)", '    fempty :: "\'a fset" is "[]"',
-            "    The empty finite set", "    " + LD_OWING_LINE, "    " + construct_line,
+            "  - lift_definition_fempty (valid definition)", '    fempty :: "\'a fset" is "[]"',    # its goal has no subgoal
+            "    The empty finite set",
             "  - lift_definition_fmember (unverified definition, proof not started)",
             '    fmember :: "\'a ⇒ \'a fset ⇒ bool" is "λx xs. x ∈ set xs"', "    Membership", "    " + LD_OWING_LINE,
             "    " + construct_line,

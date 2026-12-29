@@ -27,10 +27,10 @@ sig
       into the resulting slot, the half of `sorry` that ends a toplevel goal
       and `after_admission`, from the admitted state -- refused with messages
       when a command of the class's after the admission refuses.  The answer is
-      `Refused` with the messages, or `Accepted` with the goal's `goal_hash`
-      and the pair of what the two steps yielded, packed by
-      TAT_Framework.pack_answer: on the wire [[msgs], nil] or
-      [[], [hash, [a, b]]].  When either operation answers
+      `Refused` with the messages, or `Accepted` with the goal's `goal_hash`,
+      none where it has no subgoal, and the pair of what the two steps
+      yielded, packed by TAT_Framework.pack_answer: on the wire [[msgs], nil]
+      or [[], [hash or nil, [a, b]]].  When either operation answers
       `Refused`, `goal_state` is emptied -- the framework releases it only
       when the operation goes from written to unwritten, which a failed run
       is not, so the goal `open_goal` opened would stand there -- and
@@ -57,6 +57,8 @@ sig
   type product = string * int * int
   type setup =
     MiniLang_Agent_Plugin.task * (string * string list) option * (string * string) list * bool
+  val no_setup : setup
+    (*AoA's `usual` task and nothing else, the twin of the Python side's NO_SETUP*)
   val unpack_product : product MessagePackBinIO.Unpack.unpacker
   type switches = bool * bool
     (*the conversation's experience switches, reading and saving formalization
@@ -65,6 +67,8 @@ sig
   val goal_of : Toplevel.state -> goal
     (*the goal a state with a toplevel goal open holds: the Proof.state's context
       and goal*)
+  val owed_goal : Toplevel.state -> goal option
+    (*that goal; none where it has no subgoal, which is owed no proof (COMMON.md §3)*)
   val goal_hash : goal -> string
     (*the goal's hash as `stored_proof` computes it in a build, its hex: the key
       a compiled proof is stored under (COMMON.md §3)*)
@@ -104,19 +108,23 @@ fun goal_of st =
   let val {context, goal, ...} = Proof.goal (Toplevel.proof_of st)
    in (context, goal) end
 
+fun owed_goal st =
+  let val goal = goal_of st
+   in if Thm.no_prems (#2 goal) then NONE else SOME goal end
+
 (*the hash of every subgoal, which the bare `stored_proof` looks its record up by*)
 val goal_hash = Hasher.hex o Hasher.all_goals
 
 (*the body of a class's evaluation callback: `register`'s contract; each
   step is applied to the message inside its operation, so that whatever the
-  step does on the message is the operation's too; the goal hashed inside the
-  first*)
+  step does on the message is the operation's too; the goal, where one is
+  owed, hashed inside the first*)
 fun evaluate (input, goal, result) open_goal after_admission message =
   let
     val answer =
       TAT_Common_Nodes.operation' goal (fn () =>
         open_goal message (#get input ())
-        |> TAT_Framework.map_answer (fn (st, a) => (st, (goal_hash (goal_of st), a))))
+        |> TAT_Framework.map_answer (fn (st, a) => (st, (Option.map goal_hash (owed_goal st), a))))
       |> TAT_Framework.bind_answer (fn (hash, a) =>
           TAT_Common_Nodes.operation' result (fn () =>
             admit (#get goal ()) |> TAT_Framework.bind_answer (after_admission message))
@@ -129,7 +137,7 @@ fun register {name, message, open_goal, after_admission, records} =
     {name = name,
      on_interrupt = Remote_Procedure_Calling.Reraise,
      arg_schema = unpackTuple4 (#slot_unpacker env, #slot_unpacker env, #slot_unpacker env, message),
-     ret_schema = TAT_Framework.pack_answer (packPair (packString, records)),
+     ret_schema = TAT_Framework.pack_answer (packPair (packOption packString, records)),
      function = fn (input, goal, result, m) =>
        evaluate (input, goal, result) open_goal after_admission m,
      timeout = NONE})
@@ -161,6 +169,8 @@ fun gave_up (reason, detail) =
   automatic Intro not inserted on it*)
 type setup =
   MiniLang_Agent_Plugin.task * (string * string list) option * (string * string) list * bool
+
+val no_setup : setup = (MiniLang_Agent_AoA.usual, NONE, [], false)
 
 (*the setup as the Python side sends it, the task built: its name and its
   payload, a pair of string lists, or none for `usual`*)

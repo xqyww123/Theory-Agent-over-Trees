@@ -177,7 +177,9 @@ block, `None` being no operation of a block, as it refuses
 `Proof_Obligation` derives from `With_Proof_Obligations`, the base of
 every class whose commands open proof obligations — `Define`'s open up
 to two, on two commands (DEFINE.md); `Inductive`'s one per lemma among
-the monotonicity facts its evaluation supplies (INDUCTIVE.md) —, which
+the monotonicity facts its evaluation supplies (INDUCTIVE.md);
+`ConceptInstance`'s the equalities of the values assigned to one component
+and the axioms, on two commands (CONCEPT_INSTANCE.md) —, which
 holds the two job classes (the jobs, below) and what the
 proofs' standing decides for every such class: the mark's three words
 and `mark` (the mark, below), `proof_text()` (the emission, below),
@@ -186,9 +188,9 @@ obligation is open — and `_unfinished`, the
 framework's (CONSTRUCT_INTERACTION §3.1) when the node owes a proof and
 `None` otherwise; it derives from `Node`, so that its abstract methods,
 `goal_structure()`, `message()`, `open_obligations()`,
-`construct_call()` and `check_call()`, are enforced. `Theorem`,
-`LiftDefinition` and `ConceptInstance` derive from `Proof_Obligation`
-(THEOREM.md, LIFT_DEFINITION.md, CONCEPT_INSTANCE.md), `Typedef` and
+`construct_call()` and `check_call()`, are enforced. `Theorem` and
+`LiftDefinition` derive from `Proof_Obligation`
+(THEOREM.md, LIFT_DEFINITION.md), `Typedef` and
 `QuotientType` from `Beginning_Proof_Obligation` (TYPEDEF.md,
 QUOTIENT_TYPE.md); `Instantiation`, whose goal
 opens on a `StdBlock`'s ending, decides in its own document how it
@@ -197,22 +199,16 @@ with a subclass whose goal opens on the ending.
 
 **A goal with no subgoal.** A command may open its goal with no subgoal
 — `lift_definition`'s when Isabelle proves the respectfulness by itself
-(LIFT_DEFINITION.md §6), `interpretation`'s, `global_interpretation`'s
-and `sublocale`'s of a locale with no assumption —, which Isabelle's own
-library closes with `.`. To `Proof_Obligation` it is a goal like any
-other, and nothing below branches on it: the admission, the half of
-`sorry`, passes on such a state and leaves no `skip_proof` oracle; the
-proof construction's call of AoA answers at once with the product `-`
-and zero times, no search having run — `async_prove`'s short circuit
-for a sequent with no subgoal
-(`contrib/auto_sledgehammer/library/sledgehammer_solver.ML`), on which
-`hammer_or_AoA'` answers `-` (`contrib/Isa-Mini/Agent/agent_server.ML`)
-—; the proof check replays
-`-`, the method that does nothing, and passes; and the file's `by
-stored_proof` passes in a build at once, the method answering a state
-with no subgoal unchanged before any lookup. So the node is `proven`
-after one construction that costs no search, and the file carries `by
-stored_proof` as for every other goal.
+(LIFT_DEFINITION.md §6), the axioms of a concept instance when Isabelle
+sees by itself that they hold (CONCEPT_INSTANCE.md §6),
+`interpretation`'s, `global_interpretation`'s and `sublocale`'s of a
+locale with no assumption. Such a goal is owed no proof, in every class.
+The evaluation admits it like any other, the half of `sorry` passing on
+it and leaving no `skip_proof` oracle, and answers no hash for it;
+`open_obligations()` leaves it out. A node with no other obligation owes
+nothing: `construct` skips it, its line is that of a node whose proofs
+stand (the mark, below), and its file closes the goal with `.`, which
+needs no record in the theory's store.
 
 The tree holds no proof (ARCHITECTURE §2.1): every evaluation admits
 the goal; the construction job, the proof construction, finds the
@@ -224,8 +220,8 @@ the file naming it by `stored_proof` (the emission, below). What
 **The product.** `proof` is the construction job's outcome
 (CONSTRUCT_INTERACTION §3.1): `NOT_STARTED`, `RUNNING`,
 `SUCCEEDED(product)` or `FAILED(message, kind)`, `product` being the proof:
-the method text AoA answers, such as `(simp add: …)`, `aoa_replay "…"`
-or, on a goal with no subgoal, `-` (above), with the two times of its
+the method text AoA answers, such as `(simp add: …)` or
+`aoa_replay "…"`, with the two times of its
 replay — the thread's
 CPU time and the wall time, in milliseconds, as AoA records them beside
 a proof, in the standard-machine form its store holds — which the proof
@@ -248,12 +244,14 @@ mark, `_check()`, `proof_text()` and the failure block read it there.
 
 **The goals' hashes.** `goal_hashes` holds the hash of each open
 obligation's goal, in `open_obligations()` order, recorded by the
-evaluation that records the obligations; None before any evaluation.
+evaluation that records the obligations: empty where no proof is owed,
+None before any evaluation.
 The hash is the one the method `stored_proof` computes in a build, the
 hex of `Hasher.all_goals` (`TAT_Proof_Obligation.goal_hash`), taken of
 the goal where the evaluation admits it: `Proof_Obligation`'s
-evaluation answers it beside what the two steps yielded (below), `Define`'s and
-`Inductive`'s with their records (DEFINE.md §6, INDUCTIVE.md §6). Each
+evaluation answers it beside what the two steps yielded (below), `Define`'s,
+`Inductive`'s and `ConceptInstance`'s with their records (DEFINE.md §6,
+INDUCTIVE.md §6, CONCEPT_INSTANCE.md §6). Each
 records it through `_record_goal_hashes`, which makes the comparison
 above. `With_Proof_Obligations` stores it around the class's own
 fields, its `to_store` and `from_store` final and wrapping the class's
@@ -331,7 +329,7 @@ everything passed. The answer is `Refused` with the messages or
 `Accepted (hash, (a, b))`, packed by `TAT_Framework.pack_answer` — on
 the wire `[[msgs], nil]` or `[[], [hash, [a, b]]]`: the messages, and
 when there are none the goal's hash, taken once `open_goal` has opened
-it, and the pair of what the two steps yielded. `_goal_answer` returns
+it, nil for a goal with no subgoal, and the pair of what the two steps yielded. `_goal_answer` returns
 `CannotEvaluate(messages)` when there are messages — the operation is
 an obstacle — and otherwise records the hash and returns
 `Ready(self.record_from_evaluation(what))`.
@@ -356,7 +354,8 @@ are:
 - `open_obligations()` — the obligations the last evaluation left open,
   in command order, each its key, by which the product holds its proof
   and `failed_obligation` names it; `None` while no evaluation has gone
-  through. `Proof_Obligation` answers its one goal, which has no key.
+  through. `Proof_Obligation` answers its one goal, which has no key,
+  until an evaluation finds it without a subgoal.
 - `construct_call()` — the construction callback and its arguments, to
   which the job adds the experience switches. `Proof_Obligation` and
   `Define` name `TAT.Proof_Obligation.construct`, whose argument is a list,
@@ -368,7 +367,9 @@ are:
   `TAT.Proof_Obligation.check`.
 
 `Inductive` names callbacks of its own, which open its goals from the
-input slot before the fork (INDUCTIVE.md §7). All four callbacks fork one
+input slot before the fork (INDUCTIVE.md §7), and `ConceptInstance`
+callbacks of its own, which take its goals from its two slots
+(CONCEPT_INSTANCE.md §7). All six callbacks fork one
 of the two loops of `TAT_Proof_Obligation`: the construction
 loop, each goal's construction in turn under its setup, stopping at the
 first goal it does not prove, its report one proof per goal in order or
@@ -381,7 +382,7 @@ and `TAT_Proof_Obligation` builds it as it unpacks the setup. Every
 construction also takes the conversation's experience switches, reading
 and saving formalization experiences (CONFIGURATION.md), a required
 argument of `construction` and of the construction loop apart from the
-setup: both construct callbacks receive the pair, which `Proof_Job`'s
+setup: every construct callback receives the pair, which `Proof_Job`'s
 `_switches` reads from the configuration, and a switch off puts AoA's
 `AoA_enable_read_memory` or `AoA_enable_write_memory` off for the call,
 one on leaving the option as the theory declares it.
@@ -488,8 +489,9 @@ lemma's monotonicity (INDUCTIVE.md §7), `Typedef` for its set
 (TYPEDEF.md §7), `QuotientType` for its relation (QUOTIENT_TYPE.md §7),
 `LiftDefinition` for its term (LIFT_DEFINITION.md §7).
 `ConceptInstance` names no assertion, has a refutation sentence, and
-writes a `failure_header` of its own, with the instance's name in place
-of the node's (CONCEPT_INSTANCE.md §7).
+writes a `failure_header` of its own: of an equality, what assigned the
+two values; otherwise the instance's name in place of the node's
+(CONCEPT_INSTANCE.md §7).
 
 `Proof_Check`: `title()` is `proof check`, `title(plural=True)` `proof
 checks`. `make` is the default; `_start` makes the check call, with the
@@ -573,8 +575,8 @@ own document why its goal is not decided by those fields alone. No
 class's `gen` reads the replaced node for it; `Define`'s reads it for
 `failed_obligation`, which goes with the outcome, under the same
 question (DEFINE.md §7), `Inductive`'s for `failed_obligation` and
-`monos` (INDUCTIVE.md §4), `ConceptInstance`'s for `full_name`
-(CONCEPT_INSTANCE.md §4). `Theorem`'s is its
+`monos` (INDUCTIVE.md §4), `ConceptInstance`'s for `full_name`,
+`equalities` and `failed_obligation` (CONCEPT_INSTANCE.md §4). `Theorem`'s is its
 statement, names included (THEOREM.md §4); `Typedef`'s is
 `type_parameters` and `set` (TYPEDEF.md §4); `LiftDefinition`'s is
 `type` and `is` (LIFT_DEFINITION.md §4).
@@ -614,7 +616,7 @@ its definition is valid only once its obligation is discharged, so under
 `ready` the first slot is `valid_word` alone, the proof slot left out,
 when the node owes no proof — its `owes_proof()` false, `Define`'s with
 no open obligation (DEFINE.md §7), `Inductive`'s with no lemma in its
-`monos` (INDUCTIVE.md §7), or `proof` `SUCCEEDED` and the proof check
+`monos` (INDUCTIVE.md §7), any class's whose goal has no subgoal, or `proof` `SUCCEEDED` and the proof check
 `PASSED` — and `unverified_word` with the proof slot's word while it
 does; `proven` never stands on such a line, `valid definition` saying
 it. Such a line reads one of eleven ways too, listed in the class's
@@ -626,8 +628,9 @@ node owes, in the sentence the class's document gives: `Define`'s `The
 definition is unverified until termination is proven.` (DEFINE.md §7).
 
 **The emission.** `proof_text(out, obligation)` is the terminal proof
-the class writes after its command for an open obligation, `out` the
-tree's `Tree_Output` (COMPILATION.md §3): while `proof` is `SUCCEEDED`
+the class writes after its command for an obligation, `out` the
+tree's `Tree_Output` (COMPILATION.md §3): `.` for one that is not open,
+its goal having no subgoal; while `proof` is `SUCCEEDED`
 and the proof check's stored outcome is `PASSED`, the obligation's
 proof named by its key, `sorry` otherwise — an unchecked proof is
 written as `sorry`. The keys are the tree's, `out.data(Proof_Keys)`,
