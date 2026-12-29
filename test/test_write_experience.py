@@ -15,7 +15,7 @@ import test_model as tm
 import test_session_theory as ts
 from baselines import DOCS, fenced_blocks, stated
 from harness import text_of
-from isabelle_theory_agent import jobs, mcp, plugin
+from isabelle_theory_agent import isabelle_driver, jobs, mcp, plugin
 from isabelle_theory_agent.configuration import Configuration
 from isabelle_theory_agent.exceptions import InvalidField
 from isabelle_theory_agent.jobs import Agent
@@ -189,18 +189,23 @@ async def test_the_engine_reads_its_configuration_in_the_plugins_theories(std_co
     assert len(answers) == 1 and isinstance(answers[0], str)
 
 
-async def test_the_engine_reads_the_declared_experiences_in_the_plugins_theories(std_conversation, monkeypatch):
-    """§6: the declared experiences of the plugins' slot, read as the engine
-    reads them at a write."""
+async def test_the_callbacks_of_declared_experiences_answer_over_the_plugins_slot(std_conversation, monkeypatch):
+    """§6: the three callbacks of declared experiences answer over the plugins'
+    slot, which declares none: the engine's read, then the other two asked as
+    the engine asks them."""
     answers = []
+    conversation = std_conversation.forest.conversation
 
     async def engine(connection, ctxt, *_, **__):
         answers.append(await declared_experiences(connection, ctxt, "formalization"))
+        answers.append(await isabelle_driver.call(conversation, "Experience.declared_keys",
+                                                  (ctxt, "formalization")))
+        answers.append(await isabelle_driver.call(conversation, "Experience.declared_records",
+                                                  (ctxt, [])))
         return Saved(K1), None
 
     monkeypatch.setattr(we, "write_experience", engine)
     async with std_conversation.client() as session:
         result = await session.call_tool(we.NAME, {"name": "n", "when_to_use": "When.", "experience": "Do."})
     assert not result.is_error
-    [declared] = answers
-    assert all(record.declared for record in declared.values())
+    assert answers == [{}, [b"", []], []]
