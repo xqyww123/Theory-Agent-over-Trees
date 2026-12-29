@@ -1504,6 +1504,9 @@ CONCEPT_CASES = r"""
   val _ = hinted "its premise unmarked" st0 (definition [("rel", relT, NONE)] [] [rel_rule ("a", [group_G])] NONE);
   val _ = hinted "its premise unmarked, accepted" st0 (definition [("pi", "int group \<Rightarrow> int \<Rightarrow> bool", NONE)] []
     [("a", "pi G (x * x)", ["group (G :: int group)"], vars ["G", "x"])] NONE);
+  (*a rule read alone as the command reads it: the constant's type in full, so `n * n` is nat's (design D 14 item 113)*)
+  val _ = hinted "rules sharing a constant's type" st0 (definition [("up", "'a group \<Rightarrow> nat \<Rightarrow> bool", NONE)] []
+    [("one", "up G (Suc 0)", [], vars ["G"]), ("sq", "up G (n * n)", ["group (G :: 'a group)", "up G n"], vars ["G", "n"])] NONE);
   val _ = hinted "its premise unmarked, a bare name" st0 (definition [("gen", genT, NONE)] []
     [("base", "gen G A x", [group_G, "x \<in> carrier"], vars ["G", "A", "x"])] NONE);
   val _ = hinted "no structure in any rule" st0 (definition [("gen", genT, NONE)] [] (gen [] "x * y") NONE);
@@ -1611,6 +1614,7 @@ its premise unmarked: Refused Type unification failed: Variable 'a::type not of 
   sentence In the field `inductive_rules[0].statement`, `*` is not read as `G`'s. If you mean `G`'s, give `Probe.group G` as the premise `{"structure": "G", "concept": "'a group", "use_syntax": true}`.
 its premise unmarked, accepted: Accepted
   notice In the field `inductive_rules[0].statement`, `*` is not read as `G`'s. If you mean `G`'s, give `Probe.group G` as the premise `{"structure": "G", "concept": "int group", "use_syntax": true}`.
+rules sharing a constant's type: Accepted
 its premise unmarked, a bare name: Refused Undeclared variable `carrier` in `inductive_rules[0]`: if it is a variable, declare it in that rule's `for_any`.
   sentence In the field `inductive_rules[0].statement`, `carrier` is not read as `G`'s. If you mean `G`'s, give `Probe.group G` as the premise `{"structure": "G", "concept": "'a group", "use_syntax": true}`.
 no structure in any rule: Refused Type unification failed: Variable 'a::type not of sort times

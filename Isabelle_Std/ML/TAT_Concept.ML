@@ -155,59 +155,69 @@ fun declaration_transition concept_header ask told =
         val _ = told := SOME (name, read)
       in Named_Target.init_other [] (Concept_Package.target (Concept_Package.concept_block thy'' name)) thy'' end)
 
-(*the structure, the keys and the fact that the first of the concept package's two
-  lines on a structure not marked quotes (CONCEPT_DESIGN_D_NOTATION.md 12.2): the
-  line taken where it is the one the package writes of them; none for any other*)
-fun unmarked_line line =
-  let
-    val quoted =
-      map_index I (space_explode "\"" line) |> map_filter (fn (i, s) => if i mod 2 = 1 then SOME s else NONE)
-  in
-    (case quoted of
-      K :: (rest as _ :: _ :: _) =>
-        let
-          val (keys, fact) = split_last rest
-          val written =
-            "The structure " ^ quote K ^ " does not provide " ^ Concept_Type.commas_and (map quote keys) ^
-              " here, as " ^ quote fact ^ " is not marked as an implicit structure"
-        in if line = written then SOME {K = K, keys = keys, fact = fact} else NONE end
-    | _ => NONE)
-  end
+(*the texts of a line between its quotes*)
+fun quoted_texts line =
+  map_index I (space_explode "\"" line) |> map_filter (fn (i, s) => if i mod 2 = 1 then SOME s else NONE)
 
-(*a refused declaration's message with the package's two lines on each structure that
-  the agent's premises `unmarked` -- per axiom, those of the second form written
-  without the mark, each its structure and its concept -- answer with one concept
-  taken out, each followed by THEOREM.md §6's sentence as a message of its own:
-  the field the statement of the axiom holding the premise, which need not be the
-  one refused, `assumes` where the premise stands in several;
-  the lines of any other structure left as they are (§6)*)
-fun reworded (unmarked : (string * string) list list) message =
+(*the structure, the keys, the fact and the subscripted keys that the concept
+  package's two lines on a structure not marked quote (CONCEPT_DESIGN_D_NOTATION.md
+  12.2): the lines taken where they are the ones the package writes of them; none for
+  any others*)
+fun unmarked_lines first second =
+  (case (quoted_texts first, quoted_texts second) of
+    (K :: (rest as _ :: _ :: _), _ :: _ :: (subscripted as _ :: _)) =>
+      let
+        val (keys, fact) = split_last rest
+        val written =
+          "The structure " ^ quote K ^ " does not provide " ^ Concept_Type.commas_and (map quote keys) ^
+            " here, as " ^ quote fact ^ " is not marked as an implicit structure"
+        val written' =
+          "If " ^ quote K ^ " is meant, please write " ^ quote (fact ^ " \<lbrakk>structure\<rbrakk>") ^
+            (case keys of [_] => " or " | _ => ", or ") ^ Concept_Type.commas_and (map quote subscripted)
+      in
+        if first = written andalso second = written' andalso length subscripted = length keys
+        then SOME {K = K, keys = keys, fact = fact, subscripted = subscripted}
+        else NONE
+      end
+  | _ => NONE)
+
+(*a refused declaration's message with the package's two lines on each structure
+  taken out, each followed by THEOREM.md §6's sentence as a message of its own (§6
+  step 7), by the first rule that applies, `axioms` each the names of its `for_any`
+  variables and its premises of the second form written without the mark, each its
+  structure and its concept: a premise on the structure gives the premise sentence,
+  the field the statement of the axiom holding it, which need not be the one
+  refused, `assumes` where it stands in several, its concept `...` where they
+  differ; a `for_any` variable of that name gives it with the field `assumes` and
+  the concept `...`; otherwise the subscript sentence with no field*)
+fun reworded (axioms : (string list * (string * string) list) list) message =
   let
-    fun sentence {K, keys, fact} =
-      (case maps (fn (i, premises) => map_filter (fn (K', C) => if K' = K then SOME (i, C) else NONE) premises)
-          (map_index I unmarked) of
-        [] => NONE
-      | found as ((_, C) :: _) =>
-          if exists (fn (_, C') => C' <> C) found then NONE
-          else
-            let
-              val path =
-                (case distinct (op =) (map #1 found) of
-                  [i] => "assumes[" ^ string_of_int i ^ "].statement"
-                | _ => "assumes")
-              val remedy =
-                TAT_Theorem.premise_remedy {fact = fact, noun = "premise", named = false, K = K,
-                  concept = "\"" ^ TAT_Theorem.json_text C ^ "\""}
-            in SOME (TAT_Theorem.structure_sentence (TAT_Theorem.not_read_head_of [path] keys) K remedy) end)
+    fun sentence {K, keys, fact, subscripted} =
+      let
+        fun premise_sentence path concept =
+          TAT_Theorem.structure_sentence (TAT_Theorem.not_read_head_of [path] keys) K
+            (TAT_Theorem.premise_remedy {fact = fact, noun = "premise", named = false, K = K, concept = concept})
+        val found =
+          maps (fn (i, (_, premises)) => map_filter (fn (K', C) => if K' = K then SOME (i, C) else NONE) premises)
+            (map_index I axioms)
+      in
+        (case found of
+          (_, C) :: _ =>
+            premise_sentence
+              (case distinct (op =) (map #1 found) of
+                [i] => "assumes[" ^ string_of_int i ^ "].statement"
+              | _ => "assumes")
+              (if forall (fn (_, C') => C' = C) found then "\"" ^ TAT_Theorem.json_text C ^ "\"" else "...")
+        | [] =>
+            if exists (fn (names, _) => member (op =) names K) axioms then premise_sentence "assumes" "..."
+            else
+              TAT_Theorem.structure_sentence (TAT_Theorem.not_read_head_of [] keys) K
+                (TAT_Theorem.subscript_remedy subscripted))
+      end
     fun scan (first :: second :: rest) =
-          (case (unmarked_line first, String.isPrefix "If \"" second) of
-            (SOME quoted, true) =>
-              let val (lines, sentences) = scan rest in
-                (case sentence quoted of
-                  SOME s => (lines, s :: sentences)
-                | NONE => (first :: second :: lines, sentences))
-              end
-          | _ => scan (second :: rest) |>> cons first)
+          (case unmarked_lines first second of
+            SOME quoted => scan rest ||> cons (sentence quoted)
+          | NONE => scan (second :: rest) |>> cons first)
       | scan lines = (lines, [])
     val (lines, sentences) = scan (split_lines message)
   in cat_lines lines :: sentences end
@@ -382,7 +392,10 @@ fun open_block ((no_type_reuse, args, name, sent, components, abbrevs, axioms, n
             in
               TAT_Framework.apply_transition
                 (declaration_transition (header ctxt declaration) (ask axioms added) told) st
-              |> (fn Refused messages => Refused (maps (reworded (map #8 axioms)) messages) | answer => answer)
+              |> (fn Refused messages =>
+                    Refused (maps (reworded (map (fn (_, _, for_any, _, _, _, _, unmarked) =>
+                      (map #1 for_any, unmarked)) axioms)) messages)
+                  | answer => answer)
               |> TAT_Framework.bind_answer (fn st' => opened declaration (the (! told)) (! added) st')
               |> TAT_Framework.map_answer (fn (st', (records, notice, structures)) =>
                   (st', (records, notice, structures, applied)))

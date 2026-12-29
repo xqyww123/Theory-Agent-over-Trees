@@ -83,6 +83,7 @@ infixl ‹*› 70
   'a ⇒ 'a ⇒ 'a     ↝  monoid.mult G
   'b ⇒ 'b ⇒ 'b     ↝  monoid.mult H
   ?'a ⇒ ?'a ⇒ ?'a  ↝  times
+infixl ‹*⇩∅› 70    ?'a ⇒ ?'a ⇒ ?'a  ↝  times
 ‹𝟭›
   'a  ↝  monoid.one G
   'b  ↝  monoid.one H
@@ -90,7 +91,9 @@ infixl ‹*› 70
 
 Each symbol's mixfix annotation heads its list of `type  ↝  term` candidates. A single
 candidate goes on the same line as the annotation. Isabelle's ordinary operation comes
-last; a symbol with only that operation is omitted. With `show_short_names` true, short
+last; a symbol with only that operation is omitted. A symbol that has one is followed by
+its `⇩∅` form, which writes Isabelle's ordinary operations alone, with those candidates; a
+short name has no such line. With `show_short_names` true, short
 names such as `carrier` follow the symbols, in alphabetical order. Every call answers in
 full, whether or not the same lines were shown before. A non-empty list, asked without `only`, is recorded as shown to
 the agent under `Forest.item_key("concept_syntax", text)`: the notice of a `ConceptContext`

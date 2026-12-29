@@ -235,17 +235,24 @@ fun unsubscripted_symbols terms =
   without one*)
 fun quoted_key thy on key = quoted (Concept_Notation.key_text thy key on)
 
-(*the head the sentences on what no structure reads share: the fields at `paths`
-  and the keys' texts `keys`, each list by `series`, the nouns in number*)
+(*the head the sentences on what no structure reads share: the fields at `paths`,
+  none for no path, and the keys' texts `keys`, each list by `series`, the nouns in
+  number*)
 fun not_read_head_of paths keys =
-  (if length paths = 1 then "In the field " else "In the fields ") ^ series "and" (map quoted paths) ^ ", " ^
-    series "and" (map quoted keys) ^ (if length keys = 1 then " is" else " are") ^ " not read as "
+  (case paths of
+    [] => ""
+  | [_] => "In the field " ^ series "and" (map quoted paths) ^ ", "
+  | _ => "In the fields " ^ series "and" (map quoted paths) ^ ", ") ^
+  series "and" (map quoted keys) ^ (if length keys = 1 then " is" else " are") ^ " not read as "
 
 fun not_read_head thy paths keys = not_read_head_of paths (map (fn key => Concept_Notation.key_text thy key NONE) keys)
 
 (*the sentence naming the structure `K` (§6), its head and its remedy given*)
 fun structure_sentence head K remedy =
   head ^ quoted K ^ "'s. If you mean " ^ quoted K ^ "'s, " ^ remedy ^ "."
+
+(*the remedy of the subscript: the subscripted keys' texts `keys`*)
+fun subscript_remedy keys = "write " ^ series "and" (map quoted keys)
 
 (*the sentences after a refused reading of `statements`, each the list of its
   fields, a field its path and its parses, the premises' first: none unless
@@ -319,7 +326,7 @@ fun structure_messages ({part, named, ...} : nouns) (statements : parsed_stateme
                       (case concept_type of
                         SOME T => "\"" ^ json_text (typ_text ctxt T) ^ "\""
                       | NONE => "...")}
-              | _ => "write " ^ series "and" (map (quoted_key thy (SOME fact)) all_keys))
+              | _ => subscript_remedy (map (fn key => Concept_Notation.key_text thy key (SOME fact)) all_keys))
           in structure_sentence (not_read_head thy (map #1 keys) all_keys) K remedy end
       in map message (Concept_Notation.unmarked_structures ctxt fields) end
   in maps messages statements end

@@ -240,10 +240,12 @@ async def test_syntax_at_theory_and_block_locations(std_harness, tmp_path):
     assert rows == TABLE, "\n".join(rows)
 
 
-STAR = "infixl ‹*› 70 |   'a ⇒ 'a ⇒ 'a     ↝  monoid.mult {s} |   ?'a ⇒ ?'a ⇒ ?'a  ↝  times"
+STAR = ("infixl ‹*› 70 |   'a ⇒ 'a ⇒ 'a     ↝  monoid.mult {s} |   ?'a ⇒ ?'a ⇒ ?'a  ↝  times"
+        " | infixl ‹*⇩∅› 70    ?'a ⇒ ?'a ⇒ ?'a  ↝  times")
 ONE = STAR + " | ‹𝟭›    'a  ↝  monoid.one {s}"
 BEFORE_BLOCK = ("infixl ‹*› 70 |   'b ⇒ 'b ⇒ 'b     ↝  monoid.mult {s} |   'a ⇒ 'a ⇒ 'a     ↝  monoid.mult 𝒮"
-                " |   ?'a ⇒ ?'a ⇒ ?'a  ↝  times | ‹𝟭› |   'b  ↝  monoid.one {s} |   'a  ↝  monoid.one 𝒮")
+                " |   ?'a ⇒ ?'a ⇒ ?'a  ↝  times | infixl ‹*⇩∅› 70    ?'a ⇒ ?'a ⇒ ?'a  ↝  times"
+                " | ‹𝟭› |   'b  ↝  monoid.one {s} |   'a  ↝  monoid.one 𝒮")
 NAMES = (" | carrier    'a set  ↝  monoid.carrier {s} | inv |   'a ⇒ 'a                  ↝  group.inv {group}"
          " |   (?'a ⇒ ?'b) ⇒ ?'b ⇒ ?'a  ↝  Hilbert_Choice.inv | mult    'a ⇒ 'a ⇒ 'a  ↝  monoid.mult {s}"
          " | one    'a  ↝  monoid.one {s}")
@@ -267,7 +269,7 @@ TABLE = [
     'bad type: 0 | Inner syntax error | at "\'a + ( G :: \'a + )" | Failed to parse prop',
     "clash: 1 | Type unification failed |  | Failed to meet type constraint: |  | Term:  G :: 'a group | Type:  'b group | ",
     "shared: infixl ‹*› 70 |   nat ⇒ nat ⇒ nat  ↝  monoid.mult (F G) |   ?'a ⇒ ?'a ⇒ ?'a  ↝  times"
-    " | ‹𝟭›    nat  ↝  monoid.one (F G)",
+    " | infixl ‹*⇩∅› 70    ?'a ⇒ ?'a ⇒ ?'a  ↝  times | ‹𝟭›    nat  ↝  monoid.one (F G)",
     "sort: " + ONE.format(s="G"),
     'first error: 2 | The term "list (L::\'a list)" marked as an implicit structure must be a concept fact',
     "theory: ",
@@ -281,6 +283,7 @@ TABLE = [
     "only clat: binder ‹⨄› 10    ('a ⇒ 'a) ⇒ 'a  ↝  clat.csup C"
     " | ‹⟨_, _⟩› |   'a ⇒ 'a ⇒ 'a                                 ↝  clat.pair C"
     " |   (?'a ⇒ ?'b) ⇒ (?'a ⇒ ?'c) ⇒ ?'a ⇒ ?'b × ?'c  ↝  convol"
+    " | ‹⟨⇩∅_, _⟩›    (?'a ⇒ ?'b) ⇒ (?'a ⇒ ?'c) ⇒ ?'a ⇒ ?'b × ?'c  ↝  convol"
     " | infixl ‹⊖› 65    'a ⇒ 'a ⇒ 'a  ↝  clat.sub C | ‹⊖ _› [81] 80    'a ⇒ 'a  ↝  clat.neg C | unmatched 3",
     "lemma: f (monoid.mult G x y) = monoid.mult H (f x) (f y)",
     "shared lemma: monoid.mult (F G) x x = x",

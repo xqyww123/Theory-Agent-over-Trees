@@ -602,18 +602,25 @@ callback runs one operation:
    The declaration alone runs with the concept package's text on a refused
    statement's error on (`Concept_Notation.unmarked_structure_hint`, which
    TAT's theories put off, PLUGIN_SYSTEM §1), the theory's value restored
-   before the block opens: two lines per structure an axiom uses without its
-   concept fact marked, the concept package's fixed form
-   (CONCEPT_DESIGN_D_NOTATION.md 12.2). Where the first line's quoted
-   structure is, textually, the `structure` of premises of the second form
-   written without the mark, and all of these give one `concept`, the two
-   lines are taken out of Isabelle's message and THEOREM.md §6's sentence
-   follows it as a message of its own: the field the statement of the axiom
-   holding the premise, which need not be the axiom refused, `assumes` where
-   the premise stands in several axioms, as the package stops at the first
-   clause it refuses and does not say which; the fact as the package quotes
-   it (below). Any other structure's two lines stay as they are:
-   one bound in a term or written in a `where` term has no such premise.
+   before the block opens: two lines per structure a refused term uses
+   without its concept fact marked, the concept package's fixed form
+   (CONCEPT_DESIGN_D_NOTATION.md 12.2). Each such pair is taken out of
+   Isabelle's message, and THEOREM.md §6's sentence follows it as a message
+   of its own, by the first rule that applies, the structure and the keys
+   as the first line quotes them:
+   - premises of the second form written without the mark whose `structure`
+     is, textually, the structure: the premise sentence, the field the
+     statement of the axiom holding them, which need not be the axiom
+     refused, as the package stops at the first clause it refuses and does
+     not say which, `assumes` where they stand in several axioms; their
+     `concept`, `...` where they give different ones;
+   - a `for_any` variable of some axiom with that name, whichever term was
+     refused: the premise sentence, the field `assumes`, the concept `...`;
+   - otherwise — a structure bound in a term, one in a `where` term or in
+     `abbrevs`, one no axiom declares — the subscript sentence with no
+     field, the subscripted keys as the second line quotes them.
+
+   The fact is as the package quotes it (below).
 
 The entry point: `declare' ask header thy` declares the concept once,
 and asks `ask`, for each assumption after the assumptions are read and
@@ -654,12 +661,15 @@ The field `defining_type` must be true: `where` does not specify every component
 The field `assumes[0].statement.premises[0].concept` must be a concept with its type arguments, such as `'a group`: `'a list` is not one.
 ```
 
-Step 7's sentences, THEOREM.md §6's on the field of one axiom or on
-`assumes`:
+Step 7's sentences, THEOREM.md §6's: on the field of one axiom or on
+`assumes`, the concept known or not; the subscript with no field:
 
 ```
 In the field `assumes[0].statement`, `*` is not read as `H`'s. If you mean `H`'s, give `emon H` as the premise `{"structure": "H", "concept": "'b emon", "use_syntax": true}`.
 In the field `assumes`, `*` is not read as `H`'s. If you mean `H`'s, give `emon H` as the premise `{"structure": "H", "concept": "'b emon", "use_syntax": true}`.
+In the field `assumes`, `*` is not read as `H`'s. If you mean `H`'s, give `emon H` as the premise `{"structure": "H", "concept": ..., "use_syntax": true}`.
+`*` is not read as `H`'s. If you mean `H`'s, write `*⇘emon H⇙`.
+`*` and `carrier` are not read as `H`'s. If you mean `H`'s, write `*⇘emon H⇙` and `carrier⇘emon H⇙`.
 ```
 
 When the beginning went through with a bare `parent` applied (step 0),

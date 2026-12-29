@@ -724,12 +724,15 @@ async def test_the_concept_s_own_abbreviations_hold_in_its_axioms_and_its_block(
 
 @pytest.mark.isabelle(deadline=600)
 async def test_a_declaration_the_package_refuses_rewords_its_text_on_an_unmarked_structure(std_conversation):
-    """§6 step 7: the package's two lines on a structure an axiom uses
-    unmarked become THEOREM.md §6's sentence where the agent's premise
-    answers — the axiom's statement, `assumes` for a premise in two axioms,
-    two keys of the structure in one axiom —, after Isabelle's message, and
-    stay where none does; the block has the text off again."""
-    [one, several] = [line for line in fenced_lines(CO, "6.") if "`H`'s, give `emon H`" in line]
+    """§6 step 7: the package's two lines on a structure a refused term
+    uses unmarked become THEOREM.md §6's sentence after Isabelle's message, by
+    the first rule that applies: a premise on it — the axiom's statement,
+    `assumes` for premises in two axioms, the concept `...` where they
+    differ —; a `for_any` variable of its name — `assumes`, `...` —;
+    otherwise the subscript with no field — a structure bound in an axiom or
+    in `abbrevs`; the block has the text off again."""
+    sentences = [line for line in fenced_lines(CO, "6.") if "`H`'s" in line]
+    [one, several, unknown, subscript, subscript_two] = sentences
     two_keys = one.replace("`*` is not", "`*` and `carrier` are not")
     emon = declared("emon", "A carrier with a multiplication",
                     components=[constant("carrier", "'a set"),
@@ -741,6 +744,10 @@ async def test_a_declaration_the_package_refuses_rewords_its_text_on_an_unmarked
     as_term = {"name": "comm", "statement": {"english": "An axiom on another structure", "for_any": list(on_b),
                                              "premises": [{"term": "emon (H::'b emon)"}],
                                              "conclusion": "x * y = y * x"}}
+    def bound(name, conclusion):
+        return {"name": name, "statement": {"english": "An axiom on a bound structure",
+                                            "for_any": [{"name": "x", "type": "'b"}, {"name": "y", "type": "'b"}],
+                                            "conclusion": f"∀H::'b emon. emon H ⟶ {conclusion}"}}
     in_block = lemma("comm_in_block", "x * y = y * x", "A lemma on another structure", for_any=on_b,
                      premises=({"structure": "H", "concept": "'b emon", "use_syntax": False},))
     forest = std_conversation.forest
@@ -748,24 +755,32 @@ async def test_a_declaration_the_package_refuses_rewords_its_text_on_an_unmarked
         result = await session.call_tool("edit", {
             "action": "append", "target_id": "Sessions", "evaluate": True,
             "constructs": [ts.session("TAT_Suite", ts.theory("TAT_Std_CJ") | {"children": [
-                emon, declared("cj", "A point", components=point, assumes=[commutes]),
+                emon, declared("epoint", "A point", components=point),
+                declared("cj", "A point", components=point, assumes=[commutes]),
                 declared("ck", "A point twice", components=point, assumes=[commutes, {**commutes, "name": "again"}]),
                 declared("cl", "A point, the fact a term", components=point, assumes=[as_term]),
                 declared("cn", "A point, two keys", components=point,
                          assumes=[unmarked_axiom("closed", "x * y ∈ carrier", "'b emon", on_b)]),
+                declared("co", "A point, two concepts", components=point,
+                         assumes=[commutes, unmarked_axiom("other", "True", "'b epoint")]),
+                declared("cq", "A point, a bound structure", components=point,
+                         assumes=[bound("comm", "x * y = y * x")]),
+                declared("cr", "A point, a bound structure, two keys", components=point,
+                         assumes=[bound("closed", "x * y ∈ carrier")]),
+                declared("cs", "A point, a bound structure in abbrevs", components=point)
+                | {"abbrevs": [{"name": "?q", "term": "∀H::'a emon. ∀x::'a. emon H ⟶ x * x = x"}]},
                 declared("cm", "A point with a lemma", components=point, children=[in_block])]})]})
         assert not result.is_error, text_of(result)
     (s,) = forest.sub_nodes
     (t,) = s.sub_nodes
-    _, cj, ck, cl, cn, cm = t.sub_nodes
-    for node, sentence in ((cj, one), (ck, several), (cn, two_keys)):
+    _, _, cj, ck, cl, cn, co, cq, cr, cs, cm = t.sub_nodes
+    for node, sentence in ((cj, one), (ck, several), (cn, two_keys), (cl, unknown), (co, unknown),
+                           (cq, subscript), (cr, subscript_two), (cs, subscript)):
         assert isinstance(node.evaluation_status_beginning, M.CannotEvaluate), node.evaluation_status_beginning
         messages = [m.unicode for m in node.evaluation_status_beginning.messages]
         assert len(messages) > 1 and messages[-1] == sentence, messages
-        assert not any('The structure "' in m for m in messages), messages
-    messages = [m.unicode for m in cl.evaluation_status_beginning.messages]
-    assert any('\nThe structure "H" does not provide "*" here, as "emon H" is not marked as an implicit structure\n'
-               'If "H" is meant, please write "emon H ⟦structure⟧" or "*⇘emon H⇙"' in m for m in messages), messages
+        assert not any(text in m for m in messages for text in ('The structure "', "please write", "⟦structure⟧")), \
+            messages
     assert isinstance(cm.evaluation_status_beginning, M.Ready), cm.evaluation_status_beginning
     (refused,) = cm.sub_nodes
     assert isinstance(refused._status, M.CannotEvaluate), refused._status
