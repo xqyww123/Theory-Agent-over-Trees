@@ -125,6 +125,9 @@ written, and the answer is:
 A failure at any other point does not change the answer: the experience is stored, and a
 later search embeds it.
 
+With no embedding service configured, the write is saved without the check of 3, which needs
+the embedding, and without its embedding; a later search with a configured service embeds it.
+
 ## 4. Refusals
 
 An argument that is empty or holds only white space refuses the call, for example:
