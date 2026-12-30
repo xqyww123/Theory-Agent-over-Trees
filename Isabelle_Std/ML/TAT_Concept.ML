@@ -255,7 +255,7 @@ fun type_messages not_defining thy name =
   if not_defining andalso #owner (Concept_Type.the_info thy name) = name then
     map (fn q => "The field `defining_type` must be true: `where` does not specify every component of " ^
         quoted q ^ ".")
-      (Concept_Type.views_with_anonymous_leaves thy name)
+      (Concept_Type.views_with_anonymous_fields thy name)
   else []
 
 (*step 6: whether an axiom's conclusion keeps its parentheses: in the block, its

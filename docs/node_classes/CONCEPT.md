@@ -586,7 +586,7 @@ callback runs one operation:
    type of its own, `#owner (Concept_Type.the_info thy name) = name`:
    refused by the last of the evaluation's sentences below, once for each
    structure whose `where` leaves a component of it unspecified
-   (`Concept_Type.views_with_anonymous_leaves`); its messages join step
+   (`Concept_Type.views_with_anonymous_fields`); its messages join step
    4's in one refusal, after them.
 6. Whether each conclusion needs its parentheses, recorded as
    `parenthesised_conclusions`: in the block, with the axiom's `for_any`
